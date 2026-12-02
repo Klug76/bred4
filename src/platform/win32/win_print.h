@@ -42,12 +42,18 @@ bool win_print_available(void);
  * title (a plain file name); colors and style come from the caller
  * (light palette + [print] prefs). style_changed fires with the final
  * published style on every teardown door (task completion, owner close,
- * timeout + mismatch) so toggled options persist; ud is passed to it. */
+ * session timeout, content mismatch, document replacement) so toggled
+ * options persist; ud is passed to it. */
 bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                     const BrdPrintColors *colors, float font_px,
                     const BrdPrintStyle *style,
                     void (*style_changed)(void *ud, const BrdPrintStyle *s),
                     void *ud);
+
+/* Close the active session (UI thread) before the document it
+ * snapshotted is replaced; no-op when idle. Wired to the app's session
+ * replace hook so src_doc is never read after its document is freed. */
+void win_print_session_abort(void);
 
 /* Silent direct print to a named installed printer (CLI/automation;
  * probe A mechanics — no flyout, no dialogs). Same painter: light

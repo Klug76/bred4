@@ -222,3 +222,15 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: Debug-сборка; `test_brd_print` 15/15; `test.bat fast` 58/58. Release/Asan/gate — в конце серии шагов. Документация: ARCHITECTURE §13, PLAN M8.5, статусы A1/A7 в `audit_print_win32_2026-12-02.md`, факты обновлены.
 
 **Дальше**: шаг 2 — A3+A4+A5 (уничтожение ctl-окна в teardown, teardown на `Completed(Submitted)`, отказ от сырого `src_doc` через хук замены документа).
+
+## 2026-12-02 — Шаг 2 пост-аудита печати: время жизни сеанса (A3+A4+A5)
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_lifetime_2026-12-02.md`, `audit_plan_print_fix_lifetime_2026-12-02.md` (аудит до реализации).
+
+**Что сделано**: `print_session_teardown` теперь принимает контекст по значению (иначе `DestroyWindow` → `WM_DESTROY` → `delete box` оставляет висячую ссылку), ставит `closed`/`cancel`, вызывает `persist_style`, снимает подписки, уничтожает `Bred4PrintCtl` и чистит `cache`/`current` (и `preview` под `layout_mutex`). `PrintTask.Completed` — настоящая дверь teardown: `Submitted` помечает `submitted` и не отменяет job (`MakeDocument` дорабатывает `Close`); остальные статусы отменяют. Удалены `ui_done` и 10-секундный show-cap; completion `ShowPrintUI` остался только для лога, 5-минутный session-cap — страховка открытого flyout'а. `msg_wnd` стал `std::atomic<HWND>` (чтение с пула в `ensure_layout`, запись с UI). `closed` проверяется на входе `GetPreviewPageCollection`/`MakeDocument`/`Paginate`/`MakePage`, в `ensure_layout`, в queued-лямбде и `on_source_requested`. Для замены документа: шов `WinSessionReplaceHook` + `win_session_set_replace_hook`, вызов в `session_release` до `brd_doc_close`; `win_main.c` регистрирует адаптер → `win_print_session_abort()` (новый C ABI), поэтому таймер/`OptionChanged`/relayout не читают `src_doc` после освобождения. Новый тест `test_session_win32/ReplaceHookRunsBeforeClose` (хук видит ещё установленный старый документ).
+
+**Зачем**: A3 — каждая печать оставляла machine (D3D11/D2D/WIC/DWrite) и до трёх клонов до конца процесса; A4 — сеанс висел 10 с/5 мин, повторный Ctrl+P молчал, первая правка после `Submitted` давала ложный тост; A5 — сырой `src_doc` читался после New/Open/Reload (UAF, в т.ч. auto-reload). Заодно закрыт A13 (preview под mutex, msg_wnd atomic).
+
+**Проверки**: Debug-сборка; `test_session_win32` и `test_brd_print` зелёные; `test.bat fast` 58/58. GUI-приёмка (повторная печать, правка после Submitted, Open/Reload во время Close, отсутствие LEAK) — за автором; Release/Asan/gate — в конце серии.
+
+**Дальше**: шаг 3 — A2 (потокобезопасность общего глифового движка: `g_target` + static scratch `win_d2d_wrap.cpp`).
