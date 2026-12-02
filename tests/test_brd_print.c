@@ -174,6 +174,73 @@ UTEST_F(PrintFixture, PagesMathExactAndRemainder)
     close_doc(doc);
 }
 
+/* A trailing empty line spilling into a new page must not print a blank
+ * sheet: "a\nb\nc\n" is four rows (a, b, c, empty) at three rows/page. */
+UTEST_F(PrintFixture, TrailingEmptyRowDropsBlankPage)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "a\nb\nc\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)4, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)1, brd_print_page_count(l));
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 1, 2, &row));
+    ASSERT_EQ(2, row.line);                  /* "c" */
+    ASSERT_FALSE(brd_print_row_at(l, 2, 0, &row));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* Empty rows that do not fill the next page keep it: page 2 still holds
+ * "d" plus the trailing empty line. */
+UTEST_F(PrintFixture, TrailingEmptyRowsKeepPartialPage)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "a\nb\nc\nd\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)5, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)2, brd_print_page_count(l));
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 2, 0, &row));
+    ASSERT_EQ(3, row.line);                  /* "d" */
+    ASSERT_TRUE(brd_print_row_at(l, 2, 1, &row));
+    ASSERT_EQ(4, row.line);                  /* the trailing empty line */
+    ASSERT_EQ(0u, row.end_byte - row.start_byte);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* Whole trailing empty pages are dropped; the content page stays. */
+UTEST_F(PrintFixture, TrailingEmptyPagesDropped)
+{
+    /* Two content lines plus four empty ones: six rows, three pages at
+     * two rows/page, the two all-empty pages are dropped. */
+    char text[16];
+    size_t off = 0;
+    text[off++] = 'a'; text[off++] = '\n';
+    text[off++] = 'b'; text[off++] = '\n';
+    for (int i = 0; i < 3; ++i)
+        text[off++] = '\n';
+    text[off] = 0;
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 2, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)6, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)1, brd_print_page_count(l));
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 1, 1, &row));
+    ASSERT_EQ(1, row.line);                  /* "b" */
+    ASSERT_FALSE(brd_print_row_at(l, 2, 0, &row));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
 /* Every (page, index) row of the layout must equal the row at the flat
  * visual index of a fully measured reference wrap over the same
  * content. */

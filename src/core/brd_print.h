@@ -74,7 +74,10 @@ uint32_t brd_print_content_version(const BrdPrintLayout *l);
 /* Total wrapped rows; 0 for an empty document (no content bytes). */
 uint64_t brd_print_layout_rows(const BrdPrintLayout *l);
 
-/* ceil(rows / rows_per_page); 0 rows → 0 pages. */
+/* Pages to print: ceil(rows / rows_per_page), minus trailing pages whose
+ * every row is an empty line — a document ending with blank lines does
+ * not print blank sheets. A partial last page that holds content stays.
+ * 0 rows → 0 pages. */
 uint64_t brd_print_page_count(const BrdPrintLayout *l);
 
 /* Resolves a requested 1-based inclusive range against page_count.
