@@ -23,8 +23,8 @@ extern "C" {
  * cap are lexed once per page, longer lines are lexed per printed
  * slice. The result is one flat array scoped by clone line
  * (BrdPrintSpanStyle.line) and sorted by (line, byte_off) — the page
- * painter filters per row. The caller serializes: the lex scratch is
- * not thread-safe (frontend work mutex).
+ * painter filters per row. The caller serializes: the lex/layout scratch
+ * is not thread-safe (frontend work mutex).
  */
 
 /* Collect the spans every row of `page` paints. out is heap-allocated

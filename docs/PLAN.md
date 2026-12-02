@@ -837,6 +837,19 @@ ticket (`E_POINTER`), контракт `win_d2d_print.h` обновлён; asser
 `audit_plan_print_fix_direct_geom_2026-12-02.md`; Debug,
 `test_print_win32` 16/16, fast 58/58.
 
+**Пост-аудит 02.12, шаг 7 (A11+A12+A20) — СДЕЛАНО.** `win_log` получил
+рекурсивную критическую секцию (`INIT_ONCE`) вокруг записи, `g_size`,
+ротации и закрытия, флаг `g_closed` (логи после shutdown отбрасываются),
+crash-filter `fflush` под локом; `g_level` — volatile. `MakeDocument` и
+`MakePage` держат `work_mutex` на spans+paint (один лок на все чтения
+layout'а, порядок work_mutex → machine-lock), гонка кэшей клона
+(`brd_grid_line_cells`) снята. Глобальный refcount DWrite-фабрики
+(`s_dw_factory`) — под `s_dw_mutex` (machine может освобождаться на
+потоке пула). План/аудит: `plan_print_fix_shared_state_2026-12-02.md`,
+`audit_plan_print_fix_shared_state_2026-12-02.md`; Debug,
+`test_print_win32` 16/16, `test_render_win32`/`test_session_win32`/
+`test_brd_print` зелёные, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →

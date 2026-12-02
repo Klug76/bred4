@@ -10,9 +10,35 @@
 #include <dbghelp.h>
 #endif
 
-static WinLogLevel g_level = WIN_LOG_OFF;
+static volatile WinLogLevel g_level = WIN_LOG_OFF;
 static FILE *g_file;
 static long g_size;
+static int g_closed;
+
+/* Recursive: win_log_init/shutdown log while holding it, and the crash
+ * filter may re-enter win_log on the crashing thread. */
+static CRITICAL_SECTION g_log_lock;
+static INIT_ONCE g_log_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK log_lock_init(PINIT_ONCE once, PVOID param, PVOID *ctx)
+{
+    (void)once;
+    (void)param;
+    (void)ctx;
+    InitializeCriticalSection(&g_log_lock);
+    return TRUE;
+}
+
+static void log_lock(void)
+{
+    InitOnceExecuteOnce(&g_log_once, log_lock_init, NULL, NULL);
+    EnterCriticalSection(&g_log_lock);
+}
+
+static void log_unlock(void)
+{
+    LeaveCriticalSection(&g_log_lock);
+}
 
 #ifndef WIN_LOG_MAX_BYTES
 #define WIN_LOG_MAX_BYTES (10 * 1024 * 1024)
@@ -237,12 +263,16 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
 #ifdef _DEBUG
     log_crash_stack(ep);
 #endif
+    log_lock();
     if (g_file) fflush(g_file);
+    log_unlock();
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
 void win_log_init(void)
 {
+    log_lock();
+    g_closed = 0;
     SetUnhandledExceptionFilter(crash_filter);
     atexit(win_log_shutdown);
 
@@ -253,26 +283,38 @@ void win_log_init(void)
 #else
     g_level = WIN_LOG_OFF;
 #endif
+    log_unlock();
 }
 
 void win_log_shutdown(void)
 {
+    log_lock();
     static int done;
-    if (done) return;
+    if (done) {
+        log_unlock();
+        return;
+    }
     done = 1;
-    win_log_set_level(WIN_LOG_INFO);
+    g_level = WIN_LOG_INFO;
     win_log(WIN_LOG_INFO, "=== bred4 exit ===");
-    win_log_set_level(WIN_LOG_ERROR);
+    g_level = WIN_LOG_ERROR;
     if (g_file) {
         fclose(g_file);
         g_file = NULL;
     }
+    g_closed = 1;
     g_level = WIN_LOG_OFF;
+    log_unlock();
 }
 
 void win_log(WinLogLevel level, const char *fmt, ...)
 {
     if (level > g_level) return;
+    log_lock();
+    if (g_closed) {
+        log_unlock();
+        return;
+    }
 
     char buf[2048];
     SYSTEMTIME st;
@@ -303,4 +345,5 @@ void win_log(WinLogLevel level, const char *fmt, ...)
     MultiByteToWideChar(CP_UTF8, 0, buf, -1, w, 2048);
     OutputDebugStringW(w);
     OutputDebugStringW(L"\n");
+    log_unlock();
 }

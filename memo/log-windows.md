@@ -282,3 +282,15 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: полная Debug-сборка, `test_print_win32` 16/16, `test.bat fast` 58/58. Ручная приёмка `--out` (размер листа = дефолт принтера; у MS Print to PDF на стенде probe A дефолт Letter — ожидаемо изменит прежний A4-PDF) и физического принтера — за автором.
 
 **Дальше**: шаг 7 — P2: A11 (`win_log` под локом), A12 (общий лок чтений layout'а), A20 (refcount `s_dw_factory`).
+
+## 2026-12-02 — Шаг 7 пост-аудита печати: общее состояние (A11+A12+A20)
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_shared_state_2026-12-02.md`, `audit_plan_print_fix_shared_state_2026-12-02.md`.
+
+**Что сделано**: (A11) `win_log` получил рекурсивную критическую секцию (`CRITICAL_SECTION` + `INIT_ONCE`): под локом идут запись, `g_size`, `ensure_file`/`rotate_file`, `fclose`; флаг `g_closed` отбрасывает логи после `win_log_shutdown`; crash-filter делает `fflush` под тем же локом; `g_level` стал `volatile` (дешёвый гейт без лока). (A12) `MakeDocument`/`MakePage` теперь держат `work_mutex` на spans+`fill_page`+`paint_page`; `draw_preview`/`add_page` — снаружи; порядок локов work_mutex → machine-lock, обратного нет; комментарии обновлены. (A20) глобальные `s_dw_factory`/`s_dw_factory_refs` в `win_d2d_wrap.cpp` — под `std::mutex s_dw_mutex` (create/release целиком), т.к. machine после шага 2 может освобождаться на потоке пула.
+
+**Зачем**: A11 — логгер вызывается из пула, а `FILE*`/ротация/`g_size` не были защищены; A12 — `brd_print_row_at` из spans и paint писал кэши клона (`brd_cells_publish`) под разными локами; A20 — refcount общей DWrite-фабрики гонялся между UI и пулом.
+
+**Проверки**: полная Debug-сборка; `test_print_win32` 16/16; `test_render_win32`/`test_session_win32`/`test_brd_print` зелёные; `test.bat fast` 58/58. Автотеста A11 нет осознанно (парсинг общего тест-лога был бы хрупким); DebugAsan/TRACE-стресс — в конце серии.
+
+**Дальше**: шаг 8 — P3-гигиена (A14-A19): `0.5f+floorf`/UB, tab_size клона, утечки `rt`/`dc` в catch, broken HR_OK, doc-комментарии, `doc_name`/CLI-мелочи; A14/A15 — в приёмку/бэклог.

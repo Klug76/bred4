@@ -22,6 +22,7 @@
 #include <dxgi1_2.h>
 
 #include <atomic>
+#include <mutex>
 #include <vector>
 #include <limits>
 #include <cmath>
@@ -854,6 +855,9 @@ static ID2D1Factory   *s_d2d_factory      = NULL;
 static int             s_d2d_factory_refs = 0;
 static IDWriteFactory *s_dw_factory       = NULL;
 static int             s_dw_factory_refs  = 0;
+/* The print machine may release its DWrite factory on a pool thread
+ * (teardown), while the UI creates or drops the screen renderer. */
+static std::mutex      s_dw_mutex;
 
 HRESULT brd_d2d_factory_create(BrdD2DFactory **out)
 {
@@ -882,6 +886,7 @@ void brd_d2d_factory_release(BrdD2DFactory *f)
 HRESULT brd_dw_factory_create(BrdDWFactory **out)
 {
     *out = NULL;
+    std::lock_guard<std::mutex> g(s_dw_mutex);
     if (!s_dw_factory) {
         LARGE_INTEGER ptc;
         QueryPerformanceCounter(&ptc);
@@ -903,6 +908,7 @@ HRESULT brd_dw_factory_create(BrdDWFactory **out)
 void brd_dw_factory_release(BrdDWFactory *f)
 {
     if (!f) return;
+    std::lock_guard<std::mutex> g(s_dw_mutex);
     if (f != s_dw_factory) { f->Release(); return; }
     if (s_dw_factory_refs > 0 && --s_dw_factory_refs == 0) {
         f->Release();
