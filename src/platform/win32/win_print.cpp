@@ -192,7 +192,7 @@ struct PrintJobContext {
     EventRegistrationToken requested_token = {};
     EventRegistrationToken task_token = {};
     EventRegistrationToken option_token = {};
-    ULONGLONG start_tick = 0;
+    std::atomic<ULONGLONG> last_activity{ 0 };
 };
 
 /* One layout snapshot: the print geometry key is the quantized page +
@@ -218,9 +218,18 @@ const float kA4W = (float)(210.0 / 25.4 * 96.0);
 const float kA4H = (float)(297.0 / 25.4 * 96.0);
 const UINT32 kTimerSession = 1;
 const UINT kPrintDispatch = WM_APP + 20;
-const ULONGLONG kSessionCapMs = 5 * 60 * 1000;
+/* Idle watchdog: a flyout that keeps sending callbacks is never cut off;
+ * a session whose events stopped (lost completion) frees its machine and
+ * clones after this many idle milliseconds. */
+const ULONGLONG kSessionIdleMs = 15 * 60 * 1000;
 const wchar_t *kToggleMono = L"bred4Monochrome";
 const wchar_t *kToggleNums = L"bred4PageNumbers";
+
+void touch_session(const std::shared_ptr<PrintJobContext> &ctx)
+{
+    if (ctx)
+        ctx->last_activity.store(GetTickCount64(), std::memory_order_relaxed);
+}
 
 PageDims dims_a4()
 {
@@ -585,6 +594,7 @@ public:
         auto ctx = ctx_.lock();
         if (!ctx) return E_FAIL;
         if (ctx->closed.load(std::memory_order_relaxed)) return E_FAIL;
+        touch_session(ctx);
         if (!doc_package_target || !out_collection) return E_POINTER;
         *out_collection = NULL;
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
@@ -617,6 +627,7 @@ public:
         if (ctx->closed.load(std::memory_order_relaxed)
             || ctx->cancel.load(std::memory_order_relaxed))
             return E_ABORT;
+        touch_session(ctx);
         if (!doc_package_target) return E_POINTER;
 
         const std::shared_ptr<LayoutEntry> entry =
@@ -697,6 +708,7 @@ public:
         if (ctx->closed.load(std::memory_order_relaxed)
             || ctx->cancel.load(std::memory_order_relaxed))
             return E_ABORT;
+        touch_session(ctx);
 
         PageDims dims = dims_a4();
         if (print_task_options) {
@@ -739,6 +751,7 @@ public:
         if (ctx->closed.load(std::memory_order_relaxed)
             || ctx->cancel.load(std::memory_order_relaxed))
             return E_ABORT;
+        touch_session(ctx);
 
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
         {
@@ -908,6 +921,7 @@ static HRESULT on_print_task_requested(
     if (ctx->closed.load(std::memory_order_relaxed)
         || ctx->cancel.load(std::memory_order_relaxed))
         return E_ABORT;
+    touch_session(ctx);
     win_log(WIN_LOG_DEBUG, "print: task requested");
 
     /* Handlers outlive the global session pointer: each one locks its own
@@ -1020,6 +1034,7 @@ static HRESULT on_print_task_requested(
                 if (!sess || !arg
                     || sess->closed.load(std::memory_order_relaxed))
                     return S_OK;
+                touch_session(sess);
                 ComPtr<IInspectable> id_obj;
                 if (FAILED(arg->get_OptionId(&id_obj)) || !id_obj)
                     return S_OK;
@@ -1128,8 +1143,10 @@ static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
 {
     if (ctx->closed.load(std::memory_order_relaxed))
         return;
-    if (GetTickCount64() - ctx->start_tick >= kSessionCapMs) {
-        print_session_teardown(ctx, "session timeout", false);
+    const ULONGLONG idle = GetTickCount64()
+        - ctx->last_activity.load(std::memory_order_relaxed);
+    if (idle >= kSessionIdleMs) {
+        print_session_teardown(ctx, "session idle timeout", false);
         return;
     }
     if (!ctx->mismatch && ctx->src_doc
@@ -1301,7 +1318,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     }
     ctx->style_changed = style_changed;
     ctx->cb_ud = ud;
-    ctx->start_tick = GetTickCount64();
+    touch_session(ctx);
     publish_style(ctx, style->monochrome, style->page_numbers);
 
     std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());

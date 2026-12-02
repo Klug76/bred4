@@ -758,7 +758,9 @@ imageable; draw теперь row-relative (`build_draw_clusters(base_cell)`).
 loop не создаются, recovery/MRU не трогаются); `--printer` обязателен,
 `--out <файл>` захватывает jobOutputStream (PDF через MS Print to PDF),
 `--pages A|A-B|A-`, `--bw`/`--no-bw`, `--page-numbers`/
-`--no-page-numbers`; bad `--pages` и пустое пересечение диапазона —
+`--no-page-numbers`, `--encoding <name>` (явная кодировка входа вместо
+MRU; имена как в редакторе + `cp1251`/`cp866`, ошибка = exit 1); bad
+`--pages` и пустое пересечение диапазона —
 exit 1; `--print-exit` удалён; flyout — только из меню GUI
 (`win_print_show` без `session_done`). Старый план
 `docs/notes/plan_m8_5_print_cli_2026-12-02.md` — исторический. Приёмка —
@@ -860,7 +862,18 @@ layout'а, порядок work_mutex → machine-lock), гонка кэшей к
 5-мин cap, relayout-версия; A14 (preview с диапазонами) — только
 приёмка, A15 (автотесты frontend) — бэклог. План/аудит:
 `plan_print_fix_p3_2026-12-02.md`, `audit_plan_print_fix_p3_2026-12-02.md`.
-**Серия закрыта: `gate.bat` 59/59 + perf 3/3.**
+**Гейт после шага 8: 59/59 + perf 3/3.**
+
+**Шаг 9 (по замечаниям автора) — СДЕЛАНО.** CLI: `--encoding <name>` —
+явная кодировка входа вместо чтения MRU (`auto` по умолчанию, имена как в
+редакторе плюс `cp1251`/`cp866`, неизвестное имя — exit 1). Сеанс:
+фиксированный 5-минутный cap заменён idle-timeout 15 мин; активность
+(`PrintTaskRequested`, `GetPreviewPageCollection`, `OptionChanged`,
+`Paginate`, `MakePage`, `MakeDocument`) сбрасывает таймер, поэтому живой
+flyout не рвётся, а потерянное событие освобождает machine и клоны.
+План/аудит: `plan_print_fix_cli_encoding_idle_2026-12-02.md`,
+`audit_plan_print_fix_cli_encoding_idle_2026-12-02.md`. Гейт — после
+шага 9.
 
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
