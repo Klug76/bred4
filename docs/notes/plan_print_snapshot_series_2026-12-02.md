@@ -740,3 +740,24 @@ Release/Asan — только по указанию автора (`gate.bat rele
 - A26 — spans guard/enum (шаг 15a);
 - A27 — `LoadLibraryEx` для system DLL (шаг 15b);
 - A28 — direct I/O, preview, мелочи (шаг 15a).
+
+## 14. Итог серии — СДЕЛАНО 2026-12-02
+
+Шаги 10, 11, 12, 13 (логирование), 14, 15a, 15b реализованы. Финальный
+`gate.bat`: **59/59 + perf 3/3**; после каждого шага — Debug +
+`test.bat fast` 58/58. `test_print_win32` 16/16, включая новые
+spans-кейсы (OK/NO_LEXER/ERROR, plain/tabs, NULL out-параметры).
+Импорт-аудит exe чист (combase/WinRT/documenttarget отсутствуют,
+`WINSPOOL.DRV` на месте, добавлен `GetSystemDirectoryW`).
+
+Осталось ручное (нужен запуск `bred4.exe`, только с разрешения автора):
+
+1. снапшот-политика: 100 стр., правка во время `MakeDocument`/`Close`,
+   правка + смена бумаги до Print;
+2. жизненный цикл: flyout/премью/тумблеры, закрытие без печати,
+   повторный Ctrl+P, 2-мин idle, потерянный `Completed`;
+3. шаг 13: проба tid по `bred4_dbg.log`, решение по маршалингу;
+4. шаг 14: большой документ + смена бумаги → сразу Print;
+5. direct: ошибка страницы/`--out` через `win_file_write_atomic`;
+6. чек-лист диапазонов `checklist_print_ranges_2026-12-02.md`;
+7. Release/Asan — только по указанию автора.
