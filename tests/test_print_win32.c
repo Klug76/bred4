@@ -242,6 +242,11 @@ UTEST(print, build_row_matches_glyphs_build)
 
             uint16_t u16_ref[288], u16_out[288];
             BrdDisplayCluster cl_ref[256], cl_out[256];
+            /* the byte comparison below covers the whole struct: zero
+             * the stack buffers so the padding bytes compare equal
+             * (release builds reuse stack garbage between the calls) */
+            memset(cl_ref, 0, sizeof cl_ref);
+            memset(cl_out, 0, sizeof cl_out);
             const uint32_t n_ref = brd_print_build_row(
                 l, page, index, NULL, 0, u16_ref, 288, cl_ref, 256);
             const uint32_t n_out = win_edit_glyphs_build(

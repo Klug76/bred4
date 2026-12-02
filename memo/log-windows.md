@@ -182,3 +182,13 @@ CreatePrintControl оставлены для триажа.
 (lima297→mike298 через word-wrap границу), `--pages 2-2` → 1 страница
 с футером 2/6. Файлы `temp/print_check/wrap_full.pdf`,
 `wrap_range2.pdf`. fast 57/57.
+
+**Release + Asan гейты печати (02.12, по указанию автора)**: Release-гейт
+(чистая `/WX`-сборка, полный набор, perf) с первого раза упал на
+`test_print_win32/build_row_matches_glyphs_build` — `memcmp` по
+стековой `BrdDisplayCluster` сравнивал паддинг: в Debug стек залит
+0xCC одинаково, в Release мусор разный (Release-only
+флейк). Фикс: `memset` обоих буферов перед сборкой (поля по-прежнему
+сравниваются побайтово). После фикса — **Release 58/58 + perf 3/3**,
+**DebugAsan full 58/58**. Артефакт приёмки `print_wrap_pages.txt`
+перенесён из temp в `assets/acceptance/` (описан в acceptance/README).
