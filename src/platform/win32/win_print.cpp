@@ -1315,3 +1315,151 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
             (double)font_px, (double)cw);
     return true;
 }
+
+/* ── direct print (CLI, no flyout) ──────────────────────────────────── */
+
+bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
+                      const BrdPrintColors *colors, float font_px,
+                      const BrdPrintStyle *style, const WCHAR *printer,
+                      const WCHAR *out_path)
+{
+    if (!doc || !colors || !style || !printer || !printer[0]) return false;
+    /* the flyout path gets its apartment from the runtime gate; the
+     * direct path never goes through it, so ensure STA here (never
+     * uninitialized — matching the other COM consumers) */
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED
+                                        | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(co) && co != RPC_E_CHANGED_MODE) {
+        win_log(WIN_LOG_ERROR, "print: CoInitializeEx hr=0x%08lX",
+                (unsigned long)co);
+        return false;
+    }
+    BrdPrintMachine *machine = brd_print_machine_create();
+    if (!machine) {
+        win_toast_show(L"Printing needs Direct2D/Direct3D support.");
+        return false;
+    }
+    float cw = 0, lh = 0, asc = 0;
+    if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
+        win_log(WIN_LOG_ERROR, "print: machine font failed");
+        brd_print_machine_destroy(machine);
+        return false;
+    }
+
+    /* the shared build path, without the flyout-only bits: a context
+     * owns the machine and the A4-default layout cache */
+    auto ctx = std::make_shared<PrintJobContext>();
+    ctx->machine = machine;
+    ctx->ui_tid = GetCurrentThreadId();
+    ctx->src_doc = doc;
+    ctx->snapshot_version = doc->content_version;
+    ctx->tab_size = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
+    ctx->cell_w = cw;
+    ctx->line_h = lh;
+    ctx->ascent = asc;
+    ctx->font_px = font_px;
+    ctx->colors = *colors;
+    ctx->syntax_palette.assign(colors->syntax,
+                               colors->syntax + colors->syntax_count);
+    ctx->colors.syntax = ctx->syntax_palette.empty()
+        ? NULL : ctx->syntax_palette.data();
+    if (doc_name && doc_name[0]) {
+        const WCHAR *slash = wcsrchr(doc_name, L'\\');
+        const WCHAR *last = slash ? slash + 1 : doc_name;
+        ctx->doc_name.assign(last, last + wcslen(last));
+    }
+    publish_style(ctx, style->monochrome, style->page_numbers);
+
+    std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());
+    if (!entry || brd_print_page_count(entry->layout) == 0) {
+        win_toast_show(L"Nothing to print.");
+        return false;   /* ctx dies here, destroying the machine */
+    }
+    const uint64_t count = brd_print_page_count(entry->layout);
+
+    /* the output stream captures the job bytes (MS Print to PDF: PDF) */
+    ComPtr<IStream> output;
+    if (out_path && out_path[0]
+        && FAILED(CreateStreamOnHGlobal(NULL, TRUE, &output))) {
+        win_log(WIN_LOG_ERROR, "print: output stream create failed");
+        return false;
+    }
+
+    std::wstring job = L"Bred4 - ";
+    job += ctx->doc_name;
+    ComPtr<IStream> ticket;
+    if (FAILED(brd_print_default_ticket(printer, &ticket)) || !ticket)
+        win_log(WIN_LOG_ERROR, "print: default ticket failed");
+    HRESULT hr = brd_print_job_begin_named(machine, printer, job.c_str(),
+                                           output.Get(), ticket.Get(),
+                                           300.0f);
+    if (SUCCEEDED(hr)) {
+        for (uint64_t page = 1; page <= count && SUCCEEDED(hr); page++) {
+            BrdPrintSpanStyle *spans = NULL;
+            uint32_t span_count = 0;
+            if (!win_print_page_spans(entry->layout, page, &spans,
+                                      &span_count)) {
+                spans = NULL;
+                span_count = 0;
+            }
+            BrdPrintPage p;
+            fill_page(*ctx, *entry, *style, &p);
+            p.spans = spans;
+            p.span_count = span_count;
+            BrdDCmdList *cl = NULL;
+            hr = brd_print_machine_paint_page(machine, entry->layout, page,
+                                              &p, &cl);
+            free(spans);
+            if (SUCCEEDED(hr) && cl) {
+                hr = brd_print_job_add_page(machine, cl, entry->dims.w,
+                                            entry->dims.h);
+                brd_print_page_release(cl);
+            }
+            if (FAILED(hr))
+                win_log(WIN_LOG_ERROR, "print: direct page %llu hr=0x%08lX",
+                        (unsigned long long)page, (unsigned long)hr);
+        }
+        if (SUCCEEDED(hr))
+            hr = brd_print_job_close(machine);
+        else
+            brd_print_job_close(machine);   /* release the broken job */
+    }
+
+    bool ok = SUCCEEDED(hr);
+    size_t out_len = 0;
+    if (output) {
+        /* read the captured job bytes back out of the HGlobal */
+        std::vector<uint8_t> bytes;
+        LARGE_INTEGER zero = {};
+        if (SUCCEEDED(output->Seek(zero, STREAM_SEEK_SET, NULL))) {
+            uint8_t chunk[65536];
+            for (;;) {
+                ULONG got = 0;
+                HRESULT rd = output->Read(chunk, sizeof chunk, &got);
+                if (got)
+                    bytes.insert(bytes.end(), chunk, chunk + got);
+                if (rd != S_OK || !got)
+                    break;
+            }
+        }
+        out_len = bytes.size();
+        if (ok && out_path && out_path[0] && out_len > 0) {
+            FILE *f = NULL;
+            if (_wfopen_s(&f, out_path, L"wb") != 0 || !f) {
+                win_log(WIN_LOG_ERROR, "print: out file open failed");
+                ok = false;
+            } else {
+                fwrite(bytes.data(), 1, bytes.size(), f);
+                fclose(f);
+            }
+        }
+        if (!out_len)
+            win_log(WIN_LOG_WARN, "print: job output stream is empty");
+    }
+    win_log(WIN_LOG_INFO, "print: direct %ls -> %ls hr=0x%08lX out=%zu",
+            printer, out_path && out_path[0] ? out_path : L"(printer)",
+            (unsigned long)hr, out_len);
+    if (!ok)
+        win_toast_show(L"Printing failed (see bred4_dbg.log).");
+    return ok && (!out_path || !out_path[0] || out_len > 0);
+}

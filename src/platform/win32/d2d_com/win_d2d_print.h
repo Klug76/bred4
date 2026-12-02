@@ -132,6 +132,24 @@ HRESULT brd_print_machine_draw_preview(BrdPrintMachine *m,
  * 0x8007003F). A machine can begin a new job after close/cancel. */
 HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
                             float raster_dpi);
+
+/* Direct job to a named printer (CLI/automation; probe A): the package
+ * target is created for the printer without any dialog. output (may be
+ * NULL) captures the job bytes — Microsoft Print to PDF writes a real
+ * PDF into it; NULL sends the job to the printer normally. The caller
+ * keeps the stream and reads it after close. ticket (may be NULL, but
+ * the driver-side code crashes without one — the platform builds the
+ * default ticket, brd_print_default_ticket). printer must be an
+ * installed printer name; job_name is any label. */
+HRESULT brd_print_job_begin_named(BrdPrintMachine *m, const WCHAR *printer,
+                                  const WCHAR *job_name, IStream *output,
+                                  IStream *ticket, float raster_dpi);
+
+/* The printer's default DEVMODE wrapped into a print ticket stream
+ * (winspool DEVMODE + prntvpt resolved at runtime, no new static
+ * imports). NULL out on failure; the machine's calling thread must
+ * have COM initialized. */
+HRESULT brd_print_default_ticket(const WCHAR *printer, IStream **out);
 HRESULT brd_print_job_add_page(BrdPrintMachine *m, BrdDCmdList *page,
                                float page_w, float page_h);
 HRESULT brd_print_job_close(BrdPrintMachine *m);      /* blocking */
