@@ -129,7 +129,8 @@ HRESULT brd_print_machine_draw_preview(BrdPrintMachine *m,
 
 /* Print job: begin (CreatePrintControl) → add_page× → close (blocking).
  * Cancel is non-blocking and makes the following Close fail (probe A2:
- * 0x8007003F). A machine can begin a new job after close/cancel. */
+ * HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)). A machine can begin a new
+ * job after close/cancel. */
 HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
                             float raster_dpi);
 

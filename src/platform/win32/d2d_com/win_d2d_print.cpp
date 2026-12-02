@@ -745,7 +745,9 @@ HRESULT brd_print_job_close(BrdPrintMachine *m)
     }
     if (FAILED(hr))
         win_log(WIN_LOG_INFO, "print: job close hr=0x%08lX (cancel: %s)",
-                (unsigned long)hr, hr == 0x8007003FL ? "yes" : "no");
+                (unsigned long)hr,
+                hr == HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED) ? "yes"
+                                                                 : "no");
     return hr;
 }
 

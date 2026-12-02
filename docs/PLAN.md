@@ -887,6 +887,15 @@ flyout не рвётся, а потерянное событие освобож�
 `plan_print_snapshot_series_2026-12-02.md`; аудит плана:
 `audit_plan_print_snapshot_series_2026-12-02.md`.
 
+**Пост-аудит 02.12, шаг 11 (A22) — СДЕЛАНО.** `MakeDocument` читает
+`ranges`/`job_pages` до `job_begin`, пустой диапазон → `E_INVALIDARG`;
+`page_failed` сильнее успешного `Close` (частичное задание не
+отправляется), при ошибке paint/AddPage — Cancel с учётом уже
+выставленного `ctx->cancel`; direct делает Cancel→Close и не пишет
+`--out` при ошибке страницы. Литерал `0x8007003F` заменён на
+`HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)`. Debug,
+`test_print_win32` 16/16, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка до старта job →
