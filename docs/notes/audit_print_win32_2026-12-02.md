@@ -76,7 +76,7 @@ A19 — частично (шаги 8–9); A14 (preview с диапазонам�
 | A11 | P2 | `win_log.c:273-306`; `win_d2d_print.cpp:505,712`; `win_print.cpp:537` | `win_log` без синхронизации вызывается из пула (FILE*/g_size/ротация) | исправлено (шаг 7, 02.12): рекурсивный CS + `g_closed` |
 | A12 | P2 | `brd_print.h:18-20`; `win_print.cpp:571-586,692-713`; `brd_grid.c:288-318` | `brd_print_row_at` из spans (`work_mutex`) и paint (machine-lock) одновременно пишет кэши клона | исправлено (шаг 7, 02.12): spans+paint под одним `work_mutex` |
 | A13 | P2 | `win_print.cpp:1014`; `win_print.cpp:659-663,695-701` | `preview.Reset()` без `layout_mutex`, читатели — под ним | подтверждено кодом |
-| A14 | P3 | `win_print.cpp:646-647,560-600` | preview при диапазоне: job-page count полный, MakePage трактует job page как документную | риск, план отмечал непроверенность |
+| A14 | P3 | `win_print.cpp:646-647,560-600` | preview при диапазоне: job-page count полный, MakePage трактует job page как документную | приёмка: `docs/notes/checklist_print_ranges_2026-12-02.md` |
 | A15 | P2 | `CMakeLists.txt:517-520,865-876` | `win_print.cpp` не линкуется ни в один тест: lifetime/ticket/CLI-direct без автотестов | подтверждено |
 | A16 | P3 | `win_print.cpp:372-380` | `(uint32_t)(0.5f + floorf(x))` — no-op; `body_h < 0` → float→unsigned UB | исправлено (шаг 8, 02.12): float-кламп до cast |
 | A17 | P3 | `brd_print.c:59-66` | клон получает tab_size 4, а не `geom.tab_size`; `end_cell` одиночных строк считается по другому tab | исправлено (шаг 8, 02.12): `brd_doc_set_tab_size(clone)` + тест |
@@ -476,7 +476,7 @@ headless-ядро сеанса (без WinRT) с тестовым seam'ом, л�
 | A17 | исправлено (шаг 8, 02.12) | клон получает `geom.tab_size` до wrap/lex; тест `test_brd_print/CloneUsesGeomTabSize` (`"ab\t"`, tab 8 → `end_cell == 8`) |
 | A18 | исправлено (шаг 8, 02.12) | `rt`/`dc`/`render` объявлены до `try` и освобождаются в catch (OOM-путь) |
 | A19 | частично (шаги 8-9, 02.12) | шаг 8: удалён сломанный `HR_OK`; комментарий `win_print_spans.h`; `doc_basename` (`\` и `/`); `RoInitialize` проверяет любые FAILED. Шаг 9: CLI `--encoding <name>` (MRU не читается осознанно) и idle-timeout 15 мин вместо 5-мин cap. Приняты без кода: `-`-значения CLI, relayout-версия. План/аудит шага 9: `plan_print_fix_cli_encoding_idle_2026-12-02.md`, `audit_plan_print_fix_cli_encoding_idle_2026-12-02.md` |
-| A14 | открыто | preview с `CustomPageRanges` — только приёмка (поведение системного UI не подтверждено пробой) |
+| A14 | открыто (приёмка) | preview с `CustomPageRanges` — поведение системного UI не подтверждено пробой; чек-лист `docs/notes/checklist_print_ranges_2026-12-02.md` |
 | A15 | открыто | автотесты frontend/direct — бэклог (headless-ядро сеанса) |
 
 Проверки шага 1: Debug-сборка, `test.bat fast` 58/58, `test_brd_print`
