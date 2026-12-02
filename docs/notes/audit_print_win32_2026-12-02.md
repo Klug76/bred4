@@ -454,7 +454,12 @@ headless-ядро сеанса (без WinRT) с тестовым seam'ом, л�
 |---|---|---|
 | A1 | исправлено (шаг 1, 02.12) | `brd_print_layout_create` принимает `VMemOps` и строит клон в приватном `FloPool` layout'а; пул документа к снапшоту отношения не имеет. Регрессия `test_brd_print/LayoutOutlivesDocumentPool` (документ и его пул уничтожаются до использования layout'а). План/аудит: `plan_print_fix_pool_2026-12-02.md`, `audit_plan_print_fix_pool_2026-12-02.md` |
 | A7 | исправлено (пул, шаг 1) | `brd_doc_close`/`flo_free` клона идут в приватный пул без других пользователей — разрушение с потока печати безопасно; `app_shutdown` больше не освобождает память клона. Quiesce не требуется: колбэк после shutdown трогает только свой пул/machine, лог подавлен (`g_level = OFF`). Остаётся A3 (утечка контекста) — шаг 2 |
-| A2, A3, A4, A5, A6, A8-A19 | открыто | шаги 2+ (см. «Рекомендуемый порядок работ») |
+| A3 | исправлено (шаг 2, 02.12) | teardown уничтожает `Bred4PrintCtl` (box отпускает контекст) и чистит `cache`/`current`; утечка machine и клонов на каждую печать снята. План/аудит: `plan_print_fix_lifetime_2026-12-02.md`, `audit_plan_print_fix_lifetime_2026-12-02.md` |
+| A4 | исправлено (шаг 2, 02.12) | `PrintTask.Completed` вызывает teardown (для `Submitted` — без Cancel, `MakeDocument` дорабатывает `Close`); удалены `ui_done` и 10-секундный show-cap, 5-мин cap остался страховкой. Повторный Ctrl+P работает сразу, ложного тоста на правку после печати нет |
+| A5 | исправлено (шаг 2, 02.12) | замена документа идёт через хук `WinSession` → `win_print_session_abort` до `brd_doc_close`; после teardown `s_sess`/таймер/подписки мертвы, `build_and_publish` отсечён `closed` — `src_doc` не читается после освобождения. Тест шва `test_session_win32/ReplaceHookRunsBeforeClose` |
+| A13 | частично (шаг 2) | `preview.Reset()` перенесён под `layout_mutex`; остальная гонка `msg_wnd` снята `std::atomic<HWND>` |
+| A2, A6, A8-A12, A14-A19 | открыто | шаги 3+ (см. «Рекомендуемый порядок работ») |
 
 Проверки шага 1: Debug-сборка, `test.bat fast` 58/58, `test_brd_print`
-15/15 (включая новый кейс).
+15/15 (включая новый кейс). Шага 2: Debug-сборка, `test.bat fast` 58/58,
+`test_session_win32` и `test_brd_print` — зелёные.

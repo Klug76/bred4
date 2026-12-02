@@ -779,6 +779,21 @@ GUI-приёмка печати автором, чек-лист с физиче�
 `audit_plan_print_fix_pool_2026-12-02.md`; fast 58/58. Остальные находки
 аудита (`audit_print_win32_2026-12-02.md`) — шаги 2+.
 
+**Пост-аудит 02.12, шаг 2 (A3+A4+A5) — СДЕЛАНО.** Сеанс закрывается на
+`PrintTask.Completed` (для `Submitted` — без Cancel, job дорабатывает
+`Close`); teardown уничтожает message-окно, чистит `cache` и роняет
+UI-ссылки (утечка machine/клонов на каждую печать снята), а `closed`-флаг
+отсекает поздние колбэки. Удалены `ui_done`/10-секундный show-cap; 5-мин
+session-cap остался страховкой открытого flyout'а. `msg_wnd` — atomic
+(чтение с пула, запись с UI). Замена документа централизована хуком
+`WinSession` (`win_session_set_replace_hook` в `session_release` до
+`brd_doc_close`): `win_main` регистрирует `win_print_session_abort`,
+поэтому `src_doc` не читается после освобождения документа; таймер
+mismatch остался для правок того же документа. Тест шва —
+`test_session_win32/ReplaceHookRunsBeforeClose`. План/аудит:
+`plan_print_fix_lifetime_2026-12-02.md`,
+`audit_plan_print_fix_lifetime_2026-12-02.md`; fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →

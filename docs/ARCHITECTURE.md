@@ -1090,8 +1090,12 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   копия на входе колбэка: снапшот + print-renderer + иммутабельный стиль);
   `BrdDoc`/lex с пула не трогаются; control-plane (task/опции/OptionChanged/
   отменa-детект/teardown) — на UI-потоке; единый токен отмены (смена
-  `content_version` → `Cancel()` + тост); teardown по трём дверям
-  (`Completed`/закрытие окна/таймаут); печать в рабочем потоке — `Close`
+  `content_version` → `Cancel()` + тост); teardown по дверям
+  (`Completed`/закрытие окна/таймаут/замена документа) уничтожает
+  message-окно и кэш layout'ов, для `Submitted` — без Cancel (job
+  дорабатывает `Close`); замена документа идёт через хук `WinSession`
+  (`win_print_session_abort`, UI), поэтому `src_doc` не читается после
+  закрытия документа; печать в рабочем потоке — `Close`
   блокирующий (~10 с на 100 стр.), D2D-сериализация локом на страницу
   (SINGLE_THREADED factory + print-мьютекс).
 - **UI**: `File → Print`; пункт `File → Print Preview` отсутствует (preview —

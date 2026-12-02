@@ -323,6 +323,14 @@ static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st,
                                             : prefs->print_page_numbers;
 }
 
+/* The session installs/destroys documents on the UI thread; an active
+ * print session must let go of the outgoing BrdDoc before it is closed. */
+static void print_on_doc_replace(void *ud)
+{
+    (void)ud;
+    win_print_session_abort();
+}
+
 /* Editor-menu print: the system flyout, prefs style, toggles persist. */
 static void print_flow(void)
 {
@@ -1635,6 +1643,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     win_log_init();
     win_session_init(&g_session);
+    win_session_set_replace_hook(&g_session, print_on_doc_replace, NULL);
     win_prefs_load();
     brd_oom_set_hook(app_oom_report);
 

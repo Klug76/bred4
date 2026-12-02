@@ -283,6 +283,8 @@ static void attach_language(WinSession *s, const WCHAR *path,
 
 static void session_release(WinSession *s)
 {
+    if (s->replace_hook)
+        s->replace_hook(s->replace_ud);
     if (s->doc) {
         brd_doc_close(s->doc);
         s->doc = NULL;
@@ -327,6 +329,14 @@ void win_session_init(WinSession *s)
     s->diag_enabled = true;
     s->diag_limit = BRD_DIAG_MAX_SPANS_DEFAULT;
     s->diag_lang = BRD_DIAG_NONE;
+}
+
+void win_session_set_replace_hook(WinSession *s, WinSessionReplaceHook fn,
+                                  void *ud)
+{
+    if (!s) return;
+    s->replace_hook = fn;
+    s->replace_ud = ud;
 }
 
 void win_session_destroy(WinSession *s)

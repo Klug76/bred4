@@ -225,6 +225,42 @@ UTEST_F(SessionFixture, NewIsClean)
     ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
 }
 
+struct ReplaceProbe {
+    WinSession *s;
+    BrdDoc     *expect_doc;
+    int         calls;
+    bool        doc_still_installed;
+    uint32_t    first_line_len;
+};
+
+static void replace_probe(void *ud)
+{
+    struct ReplaceProbe *p = (struct ReplaceProbe *)ud;
+    p->calls++;
+    p->doc_still_installed = p->s->doc == p->expect_doc;
+    if (p->s->doc)
+        p->first_line_len = brd_doc_line_len(p->s->doc, 0);
+}
+
+UTEST_F(SessionFixture, ReplaceHookRunsBeforeClose)
+{
+    BrdDoc *first = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(first != NULL);
+    win_session_install_new(&utest_fixture->s, first);
+
+    struct ReplaceProbe probe = { &utest_fixture->s, first, 0, false, 0 };
+    win_session_set_replace_hook(&utest_fixture->s, replace_probe, &probe);
+
+    BrdDoc *second = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(second != NULL);
+    win_session_install_new(&utest_fixture->s, second);
+
+    ASSERT_EQ(1, probe.calls);
+    ASSERT_TRUE(probe.doc_still_installed);
+    ASSERT_TRUE(utest_fixture->s.doc == second);
+    win_session_set_replace_hook(&utest_fixture->s, NULL, NULL);
+}
+
 UTEST_F(SessionFixture, EditUndoBeforeFirstSaveStaysDirty)
 {
     BrdDoc *doc = brd_doc_new(utest_fixture->pool);

@@ -53,6 +53,11 @@ typedef struct {
     WinFileStat  disk;                  /* mtime/size of the loaded file */
 } WinDocMeta;
 
+/* Called on the thread that installs or destroys the session (UI), before
+ * the outgoing document is closed: the app tears down anything that still
+ * reads the old BrdDoc (the print session). */
+typedef void (*WinSessionReplaceHook)(void *ud);
+
 typedef struct {
     WinDocMeta meta;
     BrdFile   *file;
@@ -63,9 +68,14 @@ typedef struct {
     uint32_t   diag_mode;      /* language-specific mode */
     char       diag_schema_key[MAX_PATH * 3];   /* JSON schema; "" = none */
     BrdLang    auto_lang;      /* detected before the per-type policy */
+    WinSessionReplaceHook replace_hook;
+    void                 *replace_ud;
 } WinSession;
 
 void win_session_init(WinSession *s);
+
+void win_session_set_replace_hook(WinSession *s, WinSessionReplaceHook fn,
+                                  void *ud);
 
 /* Closes the document, then the file. */
 void win_session_destroy(WinSession *s);
