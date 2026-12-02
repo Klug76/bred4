@@ -82,6 +82,7 @@ A19 — частично (шаги 8–9); A14 (preview с диапазонам�
 | A17 | P3 | `brd_print.c:59-66` | клон получает tab_size 4, а не `geom.tab_size`; `end_cell` одиночных строк считается по другому tab | исправлено (шаг 8, 02.12): `brd_doc_set_tab_size(clone)` + тест |
 | A18 | P3 | `win_d2d_print.cpp:386-485,781-822` | при C++ exception `rt`/`dc` не освобождаются | исправлено (шаг 8, 02.12): release в catch |
 | A19 | P3 | `test_print_win32.c:57-62`; `win_print_spans.h:30-32`; `win_print.cpp:1190-1194,1336-1340`; `win_cli.c:29-39` | сломанный неиспользуемый `HR_OK`; неверный комментарий про пустую страницу; обрезка пути только по `\`; значения с `-`; MRU-кодировка CLI; 5-мин cap | частично (шаги 8-9, 02.12): HR_OK/комментарий/`doc_basename`/RoInitialize, `--encoding`, idle-cap; остальное принято |
+| A21 | P1 | `win_print.cpp:468,633-638,1051-1056,1152` | `option_handler` ставит `mismatch` и глушит тик; `build_and_publish` клонирует живой `src_doc`, relayout после правки печатает новое содержимое; нет `job_started` | исправлено (шаг 10, 02.12): замороженный `ctx->snapshot`, `content_version` в `LayoutEntry`/поиске, `job_started` перед `job_begin`, mismatch-блок удалён |
 
 ## Детали
 
@@ -494,3 +495,7 @@ fast 58/58. Шага 8: полный гейт `gate.bat` — 59/59 + perf 3/3;
 `test_brd_print` 16/16 (новый кейс A17), `test_print_win32` 16/16.
 Шага 9: Debug, `test_cli_win32` 18/18 (кейс `EncodingFlag`),
 `test_print_win32` 16/16, fast 58/58; гейт — в конце шага.
+Шага 10 (A21): Debug, `test_print_win32` 16/16, fast 58/58; ручная
+приёмка снапшот-политики — за автором. План серии:
+`docs/notes/plan_print_snapshot_series_2026-12-02.md`; аудит плана:
+`docs/notes/audit_plan_print_snapshot_series_2026-12-02.md`.

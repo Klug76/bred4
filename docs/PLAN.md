@@ -875,10 +875,23 @@ flyout не рвётся, а потерянное событие освобож�
 `audit_plan_print_fix_cli_encoding_idle_2026-12-02.md`. Гейт — после
 шага 9.
 
+**Пост-аудит 02.12, шаг 10 (A21) — СДЕЛАНО.** Снапшот сеанса
+заморожен: `PrintJobContext` пиннит первый `LayoutEntry`, все relayout'ы
+строятся из `brd_print_layout_doc` этого клона, а не из живого
+`src_doc`; `content_version` входит в `LayoutEntry` и проверяется в
+`ensure_layout`/`MakeDocument`. `job_started` ставится после успешного
+`brd_print_job_begin`; mismatch-блок из `option_handler` удалён, тик
+после старта job пишет INFO «printing the snapshot» и не отменяет
+(до старта — прежний тост и teardown). T16/ARCHITECTURE/design
+обновлены. Debug, `test_print_win32` 16/16, fast 58/58. План серии:
+`plan_print_snapshot_series_2026-12-02.md`; аудит плана:
+`audit_plan_print_snapshot_series_2026-12-02.md`.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
-live-обновлением превью, A4 доезжает до PDF, правка во время задачи →
-`Cancel` + тост, Win7 — пункты печати серые, импорт-аудит exe (WinRT
+live-обновлением превью, A4 доезжает до PDF, правка до старта job →
+`Cancel` + тост, правка после старта — снапшот без Cancel, Win7 —
+пункты печати серые, импорт-аудит exe (WinRT
 только api-ms), полный гейт + Asan. Физический принтер (margins/origin)
 — чек-лист тестера. mac slice — отдельный этап после win32
 (`NSPrintOperation`, симметричный painter; handoff mac без него не
