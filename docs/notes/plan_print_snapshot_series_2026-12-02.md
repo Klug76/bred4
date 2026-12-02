@@ -512,6 +512,16 @@ show-handler проверяет `Callback.Get`/`put_Completed` и делает t
 - Повторная печать после смены бумаги использует новый layout, но
   содержимое — замороженный снапшот сеанса, не правки после старта.
 
+**Статус — СДЕЛАНО 2026-12-02.** `ensure_layout` — 30-с цикл по 100 мс,
+hoisted future, проверки `closed`/`cancel`/`msg_wnd` и результата
+`PostMessage`; `build_and_publish` не публикует layout закрытого
+контекста. `dims_from_options` вынесен и использует
+`JOB_PAGE_APPLICATION_DEFINED`; `Paginate` и `MakeDocument` берут
+геометрию из options; при расхождении ключа `MakeDocument` делает
+relayout, перечитывает только `entry`, `style` остаётся снятым один
+раз. Debug, `test_print_win32` 16/16, fast 58/58. Ручная приёмка
+«большой документ + смена бумаги → сразу Print» — за автором.
+
 ### 7.4. Документация
 
 - Аудит: A25 «ensure_layout и геометрия в MakeDocument» — статус
