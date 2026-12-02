@@ -17,8 +17,10 @@
 #include "utest.h"
 #include "core/flo_pool.h"
 #include "core/brd_print.h"
+#include "core/brd_print_spans.h"
 #include "core/brd_doc.h"
 #include "core/brd_wrap.h"
+#include "core/lex/brd_lex.h"
 #include "test_vmem.h"
 #include <stdlib.h>
 #include <string.h>
@@ -528,6 +530,103 @@ UTEST(PrintRange, EmptyIntersection)
     ASSERT_FALSE(brd_print_resolve_range(0, NULL, &first, &last));
     ASSERT_FALSE(brd_print_resolve_range(5, NULL, NULL, &last));
     ASSERT_FALSE(brd_print_resolve_range(5, NULL, &first, NULL));
+}
+
+/* ── lex spans of printable pages (brd_print_spans) ────────────────── */
+
+UTEST_F(PrintFixture, PageSpansFromLex)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "int a = 42; // k\nplain text\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
+
+    BrdPrintGeom g = {40, 4, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    BrdDoc *clone = brd_print_layout_doc(l);
+    ASSERT_TRUE(clone != NULL);
+    ASSERT_TRUE(brd_lex_state_id(clone) != 0);
+    ASSERT_EQ(doc->line_count, clone->line_count);
+
+    BrdPrintSpanStyle *spans = NULL;
+    uint32_t n = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(l, 1, &spans, &n));
+    ASSERT_TRUE(n >= 3);   /* keyword/number/comment around `int a = 42;` */
+    bool comment_found = false;
+    uint32_t comment_off = 0, comment_len = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (spans[i].style == 2 && spans[i].line == 0) {   /* comment+1 */
+            comment_found = true;
+            comment_off = spans[i].byte_off;
+            comment_len = spans[i].byte_len;
+        }
+        ASSERT_TRUE(spans[i].style >= 1);
+        ASSERT_TRUE(spans[i].line >= 0);
+    }
+    ASSERT_TRUE(comment_found);
+
+    /* Identity with a direct line_view against the clone. */
+    const BrdLexSpan *raw = NULL;
+    int rn = brd_lex_line_view(clone, 0, 0,
+                               (uint32_t)brd_doc_line_len(clone, 0), &raw,
+                               NULL);
+    bool raw_match = false;
+    for (int i = 0; i < rn; i++)
+        if (raw[i].kind + 1u == 2 && raw[i].start == comment_off
+            && raw[i].end - raw[i].start == comment_len)
+            raw_match = true;
+    ASSERT_TRUE(raw_match);
+    free(spans);
+
+    /* Out-of-range pages and NULL out parameters are errors. */
+    spans = NULL;
+    n = 123u;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_ERROR,
+              (int)brd_print_page_spans(l, 99, &spans, &n));
+    ASSERT_TRUE(spans == NULL);
+    ASSERT_EQ(0u, n);
+    uint32_t keep = 123u;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_ERROR,
+              (int)brd_print_page_spans(l, 1, NULL, &keep));
+    ASSERT_EQ(123u, keep);
+    ASSERT_EQ((int)BRD_PRINT_SPANS_ERROR,
+              (int)brd_print_page_spans(l, 1, &spans, NULL));
+
+    /* Without a lexer: NO_LEXER, plain ink. */
+    BrdDoc *plain = doc_from_text(utest_fixture->pool, "x\n");
+    ASSERT_TRUE(plain != NULL);
+    BrdPrintLayout *l2 = make_layout(plain, &g, NULL);
+    ASSERT_TRUE(l2 != NULL);
+    spans = NULL;
+    n = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_NO_LEXER,
+              (int)brd_print_page_spans(l2, 1, &spans, &n));
+    ASSERT_TRUE(spans == NULL);
+    ASSERT_EQ(0u, n);
+    brd_print_layout_destroy(l2);
+    close_doc(plain);
+
+    /* A lexer with no spans on plain/whitespace lines is OK, not an
+     * error; tabs and plain text are the regression here. */
+    BrdDoc *plain_lex = doc_from_text(utest_fixture->pool,
+                                      "plain text\n   \n\t\n");
+    ASSERT_TRUE(plain_lex != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(plain_lex, BRD_LANG_CS));
+    BrdPrintLayout *l3 = make_layout(plain_lex, &g, NULL);
+    ASSERT_TRUE(l3 != NULL);
+    spans = NULL;
+    n = 123u;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(l3, 1, &spans, &n));
+    ASSERT_TRUE(spans == NULL);
+    ASSERT_EQ(0u, n);
+
+    brd_print_layout_destroy(l3);
+    close_doc(plain_lex);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
 }
 
 UTEST_MAIN();

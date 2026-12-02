@@ -358,11 +358,12 @@ mac-среза.
 
 M0 можно вести параллельно с M1 (разные машины).
 
-### M1 — core lift (Windows)
+### M1 — core lift (Windows) — СДЕЛАНО 03.12
 
 Перенос spans + win call sites + core-тесты. Гейт: `build.bat Debug`,
-`test_brd_print`, `test_print_win32`, `test.bat fast`; отдельный коммит
-(win не ломается). Трим хвостовых страниц — только после решения §9.1.
+`test_brd_print` (17/17), `test_print_win32` (15/15), `test.bat fast`
+(58/58); отдельный коммит (win не ломается). Трим хвостовых страниц —
+только после решения §9.1.
 
 ### M2 — painter + метрики (mac)
 

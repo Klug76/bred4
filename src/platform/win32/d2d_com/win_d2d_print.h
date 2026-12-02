@@ -13,6 +13,7 @@
 extern "C" {
 #endif
 #include "core/brd_print.h"
+#include "core/brd_print_spans.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/render/win_edit_glyphs.h"
 
@@ -49,19 +50,6 @@ typedef struct {
     const BrdColor *syntax;      /* may be NULL                    */
     int             syntax_count;
 } BrdPrintColors;
-
-/* Lex-span substitute: byte range inside the LINE (clone line bytes,
- * not the row slice) -> printed style. Slice 3 fills it from the lex
- * state on the clone (brd_print_layout_doc); slice-2 tests pass
- * synthetic data. style >= 2 paints with colors.syntax[style-2]; line
- * scopes the span to one clone line, negative line applies to every
- * row of the page. */
-typedef struct {
-    uint32_t byte_off, byte_len;
-    uint8_t  style;              /* used as is when >= 2           */
-    int32_t  line;               /* clone line, < 0 = any line     */
-    uint8_t  pad[2];
-} BrdPrintSpanStyle;
 
 /* Page setup in DIPs (96/inch; A4 = 793.7x1122.5). The frontend derives
  * the print geometry from the font metrics: columns = img_w/cell_w,

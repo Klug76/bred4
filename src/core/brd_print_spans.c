@@ -1,10 +1,9 @@
-#include "win_print_spans.h"
-#include "core/lex/brd_lex.h"
+#include "brd_print_spans.h"
+#include "lex/brd_lex.h"
 #include <stdlib.h>
-#include <string.h>
 
 /*
- * win_print_spans.c — see the header. Rows of a page cover contiguous
+ * brd_print_spans.c — see the header. Rows of a page cover contiguous
  * clone lines; short lines are lexed whole once per page (a wrapped row
  * prints the same spans again), mega lines are lexed per row slice like
  * the screen renderer. Span coordinates stay line-relative; style is
@@ -38,7 +37,7 @@ static bool push_span(SpanBuf *b, const BrdLexSpan *s, int line)
     return true;
 }
 
-BrdPrintSpansResult win_print_page_spans(BrdPrintLayout *l, uint64_t page,
+BrdPrintSpansResult brd_print_page_spans(BrdPrintLayout *l, uint64_t page,
                                          BrdPrintSpanStyle **out_spans,
                                          uint32_t *out_count)
 {

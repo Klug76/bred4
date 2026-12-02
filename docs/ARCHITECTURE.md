@@ -1027,6 +1027,11 @@ Print — вторые SDK-острова по M8-паттерну («один C
 
 ```
 src/core/brd_print.{h,c}         ← срез 1: пагинация (C)
+src/core/brd_print_spans.{h,c}   ← lex-спаны печатных страниц (pure C,
+     brd_print_layout_doc + brd_lex_line_view; scoping-поле line в
+     BrdPrintSpanStyle); перенесены из win (M1 mac-плана 03.12),
+     общий источник для win-painter и mac-painter; headless в
+     test_brd_print (покрыт Asan-деревом)
 src/platform/win32/d2d_com/
   win_d2d_print.{h,cpp}          ← срез 2 (A5), стиль win_d2d_wrap.h:
      print device на задачу, command list painter (склейка с
@@ -1038,9 +1043,6 @@ src/platform/win32/
   win_print.{h,cpp}              ← срез 3, стиль win_dlg_system.cpp:
      WinRT frontend (IPrintManagerInterop, source/collection, PrintTask,
      PrintJobContext/threading), пользуется C-ABI win_d2d_print.h
-  win_print_spans.{h,c}          ← срез 3: lex-спаны клона (pure C,
-     brd_print_layout_doc + brd_lex_line_view; scoping-поле line в
-     BrdPrintSpanStyle) — тестируется headless в test_print_win32
 ```
 
 WinRT-импорты срез 3: нулевые статические (`GetProcAddress` пятачка

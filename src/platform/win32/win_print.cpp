@@ -16,7 +16,6 @@
 
 #include "win_print.h"
 #include "win_dll.h"
-#include "win_print_spans.h"
 #include "platform/win32/render/win_theme.h"
 extern "C" {
 #include "platform/win32/win_file_io.h"
@@ -782,7 +781,7 @@ public:
             BrdDCmdList *cl = NULL;
             {
                 std::lock_guard<std::mutex> g(ctx->work_mutex);
-                const BrdPrintSpansResult sr = win_print_page_spans(
+                const BrdPrintSpansResult sr = brd_print_page_spans(
                     entry->layout, page, &spans, &span_count);
                 if (sr == BRD_PRINT_SPANS_ERROR) {
                     win_log(WIN_LOG_ERROR, "print: spans page %u", page);
@@ -914,7 +913,7 @@ public:
         BrdDCmdList *cl = NULL;
         {
             std::lock_guard<std::mutex> g(ctx->work_mutex);
-            const BrdPrintSpansResult sr = win_print_page_spans(
+            const BrdPrintSpansResult sr = brd_print_page_spans(
                 entry->layout, job_page, &spans, &span_count);
             if (sr == BRD_PRINT_SPANS_ERROR) {
                 win_log(WIN_LOG_ERROR, "print: spans page %u", job_page);
@@ -1740,7 +1739,7 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                                         && SUCCEEDED(hr); page++) {
             BrdPrintSpanStyle *spans = NULL;
             uint32_t span_count = 0;
-            const BrdPrintSpansResult sr = win_print_page_spans(
+            const BrdPrintSpansResult sr = brd_print_page_spans(
                 entry->layout, page, &spans, &span_count);
             if (sr == BRD_PRINT_SPANS_ERROR) {
                 win_log(WIN_LOG_ERROR, "print: spans page %llu",
