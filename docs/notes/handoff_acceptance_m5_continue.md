@@ -121,7 +121,7 @@ disk.`; затем Ctrl+S: `Yes = reload / No = overwrite / Cancel`; тост о
 
 ### §9 Статус-бар (4 пункта)
 
-Ln/Col и `U+xxxx`; кодировка + `, BOM`; EOL `CRLF/LF/CR/Mixed` (`VIRLIST.TXT` → `Mixed`);
+Ln/Col и `U+xxxx`; кодировка + `, BOM`; EOL `CRLF/LF/CR/Mixed` (`mixed_eol.txt` → `Mixed`);
 узкое окно без наездов.
 
 ### §10 Специальные файлы (3 пункта)
