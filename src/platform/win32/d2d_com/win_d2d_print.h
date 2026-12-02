@@ -137,10 +137,11 @@ HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
  * target is created for the printer without any dialog. output (may be
  * NULL) captures the job bytes — Microsoft Print to PDF writes a real
  * PDF into it; NULL sends the job to the printer normally. The caller
- * keeps the stream and reads it after close. ticket (may be NULL, but
- * the driver-side code crashes without one — the platform builds the
- * default ticket, brd_print_default_ticket). printer must be an
- * installed printer name; job_name is any label. */
+ * keeps the stream and reads it after close. ticket must not be NULL:
+ * the package target/driver crashes without one, so the caller builds
+ * the default ticket with brd_print_default_ticket and treats its
+ * failure as a job failure. printer must be an installed printer name;
+ * job_name is any label. */
 HRESULT brd_print_job_begin_named(BrdPrintMachine *m, const WCHAR *printer,
                                   const WCHAR *job_name, IStream *output,
                                   IStream *ticket, float raster_dpi);

@@ -258,3 +258,15 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: компиляция объектов и `test_print_win32` 16/16 (job_cancel_and_reuse), `test.bat fast` 58/58. Полный линк exe не выполнен: на машине запущен чужой `bred4.exe` (PID 2820, LNK1168) — не закрывал; тестовые цели собраны отдельно. Ручной сценарий «правка во время 100 стр.» — в приёмку.
 
 **Дальше**: шаг 5 — A8 (direct-путь: ошибка `brd_print_default_ticket` = exit 1, не NULL ticket).
+
+## 2026-12-02 — Шаг 5 пост-аудита печати: NULL print ticket (A8)
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_ticket_2026-12-02.md`, `audit_plan_print_fix_ticket_2026-12-02.md`.
+
+**Что сделано**: `win_print_direct` при ошибке `brd_print_default_ticket` пишет hr, показывает тост и делает `return false` до `brd_print_job_begin_named` — NULL ticket больше не доходит до драйвера (CLI exit 1). Контракт машины ужесточён: `brd_print_job_begin_named` возвращает `E_POINTER` при NULL ticket, комментарий `win_d2d_print.h` обновлён («must not be NULL»). Новый assert в `test_print_win32/invalid_args_null` (фиктивное имя принтера + NULL ticket → E_POINTER).
+
+**Зачем**: A8 — заголовок и probe A фиксируют крэш драйвера/package target без ticket; код лишь логировал ошибку и продолжал.
+
+**Проверки**: пользователь закрыл запущенный `bred4.exe` (PID 2820) — полная Debug-сборка снова проходит; `test_print_win32` 16/16; `test.bat fast` 58/58. Приёмка на принтере без ticket-провайдера (exit 1) — за автором.
+
+**Дальше**: шаг 6 — A9+A10 (геометрия direct из DEVMODE/DC; таймаут relayout → E_FAIL).

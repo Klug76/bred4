@@ -574,7 +574,8 @@ HRESULT brd_print_job_begin_named(BrdPrintMachine *m, const WCHAR *printer,
                                   const WCHAR *job_name, IStream *output,
                                   IStream *ticket, float raster_dpi)
 {
-    if (!m || !printer || !printer[0] || !job_name) return E_POINTER;
+    if (!m || !printer || !printer[0] || !job_name || !ticket)
+        return E_POINTER;
     std::lock_guard<std::mutex> g(m->lock);
     if (m->ctl) {
         m->ctl->Release();

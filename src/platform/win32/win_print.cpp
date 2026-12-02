@@ -1409,11 +1409,15 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
     std::wstring job = L"Bred4 - ";
     job += ctx->doc_name;
     ComPtr<IStream> ticket;
-    if (FAILED(brd_print_default_ticket(printer, &ticket)) || !ticket)
-        win_log(WIN_LOG_ERROR, "print: default ticket failed");
-    HRESULT hr = brd_print_job_begin_named(machine, printer, job.c_str(),
-                                           output.Get(), ticket.Get(),
-                                           300.0f);
+    HRESULT hr = brd_print_default_ticket(printer, &ticket);
+    if (FAILED(hr) || !ticket) {
+        win_log(WIN_LOG_ERROR, "print: default ticket failed hr=0x%08lX",
+                (unsigned long)hr);
+        win_toast_show(L"Printing failed (see bred4_dbg.log).");
+        return false;
+    }
+    hr = brd_print_job_begin_named(machine, printer, job.c_str(),
+                                   output.Get(), ticket.Get(), 300.0f);
     if (SUCCEEDED(hr)) {
         for (uint64_t page = first_page; page <= last_page
                                         && SUCCEEDED(hr); page++) {
