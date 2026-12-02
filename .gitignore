@@ -41,6 +41,9 @@ compile_commands.json
 # SVN working-copy metadata (the project has moved to git)
 .svn/
 
+# Local-only third-party samples that are not redistributable
+local-assets/
+
 # Patch leftovers
 *.orig
 *.rej

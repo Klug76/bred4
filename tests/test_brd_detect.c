@@ -265,7 +265,7 @@ UTEST(detect, AssetKoi8Txt)
 {
     size_t n = 0;
     uint8_t *buf = load_asset("KOI8.TXT", &n);
-    ASSERT_TRUE(buf != NULL);   /* 362 KB of real 1998 koi8-r text */
+    ASSERT_TRUE(buf != NULL);   /* synthetic koi8-r text (tools/gen_encoding_samples.py) */
     ASSERT_EQ(BRD_ENC_KOI8_R, brd_detect_no_bom(buf, n, BRD_HINT_NONE));
     free(buf);
 }

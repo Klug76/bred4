@@ -79,6 +79,14 @@ B-таблицы).
 - `*.gold` — сгенерированные фикстуры (hex текста + класс на байт); читаются
   ctest без Node.
 
+## Тестовые ассеты кодировок (`assets/encodings/`)
+
+`KOI8.TXT` (KOI8-R) и `mixed_eol.txt` (UTF-8, смешанные CRLF/LF/CR) —
+синтетические, генерируются `tools/gen_encoding_samples.py`; стороннего
+текста не содержат. Исторические образцы (`VIRLIST.TXT`, старый `KOI8.TXT`,
+`B_RTF.TXT`) в публичный репозиторий не входят и хранятся только локально
+в `local-assets/` (gitignored); в истории git до 03.12.2026 они остаются.
+
 ## Не поставляется (только пробники/референсы)
 
 - **vscode-textmate 9.3.2** и **vscode-oniguruma** — oracle в `lex_probe1/r3_oracle`
