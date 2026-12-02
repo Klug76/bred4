@@ -270,3 +270,15 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: пользователь закрыл запущенный `bred4.exe` (PID 2820) — полная Debug-сборка снова проходит; `test_print_win32` 16/16; `test.bat fast` 58/58. Приёмка на принтере без ticket-провайдера (exit 1) — за автором.
 
 **Дальше**: шаг 6 — A9+A10 (геометрия direct из DEVMODE/DC; таймаут relayout → E_FAIL).
+
+## 2026-12-02 — Шаг 6 пост-аудита печати: геометрия direct и таймаут relayout (A9+A10)
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_direct_geom_2026-12-02.md`, `audit_plan_print_fix_direct_geom_2026-12-02.md`.
+
+**Что сделано**: в `win_print.cpp` добавлен `printer_dims` — дефолтный `DEVMODEW` принтера (`OpenPrinterW`+`DocumentPropertiesW`), `CreateDCW(L"WINSPOOL", printer, NULL, dm)`, `GetDeviceCaps` (LOGPIXELS, PHYSICALWIDTH/HEIGHT, PHYSICALOFFSETX/Y, HORZRES/VERTRES) → page/imageable rect в DIP; кламп imageable к листу, вырожденный rect → полный лист, любой отказ → WARN и A4-фолбэк. `win_print_direct` строит layout по этой геометрии до `build_and_publish`, ticket — из того же дефолтного DEVMODE. `ensure_layout` на таймауте 1500 мс теперь возвращает NULL (комментарий обновлён), поэтому `Paginate` отвечает E_FAIL вместо печати старой геометрии.
+
+**Зачем**: A9 — direct всегда был A4 при тикете из DEVMODE (Letter/иная бумага → расхождение и возможное масштабирование/обрезка); A10 — комментарий/план обещали ошибку Paginate, а код молча печатал старую геометрию.
+
+**Проверки**: полная Debug-сборка, `test_print_win32` 16/16, `test.bat fast` 58/58. Ручная приёмка `--out` (размер листа = дефолт принтера; у MS Print to PDF на стенде probe A дефолт Letter — ожидаемо изменит прежний A4-PDF) и физического принтера — за автором.
+
+**Дальше**: шаг 7 — P2: A11 (`win_log` под локом), A12 (общий лок чтений layout'а), A20 (refcount `s_dw_factory`).

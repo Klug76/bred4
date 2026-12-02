@@ -825,6 +825,18 @@ ticket (`E_POINTER`), контракт `win_d2d_print.h` обновлён; asser
 `audit_plan_print_fix_ticket_2026-12-02.md`; полная Debug-сборка,
 `test_print_win32` 16/16, fast 58/58.
 
+**Пост-аудит 02.12, шаг 6 (A9+A10) — СДЕЛАНО.** `win_print_direct` берёт
+геометрию страницы у принтера: дефолтный DEVMODE + `CreateDCW(WINSPOOL)`
++ `GetDeviceCaps` (PHYSICALWIDTH/HEIGHT, PHYSICALOFFSET, HORZRES/VERTRES)
+→ page/imageable rect в DIP; отказ → WARN и A4-фолбэк. Layout и ticket
+строятся из одного дефолта, AddPage больше не расходится с бумагой
+(на стенде MS Print to PDF дефолт может быть Letter — зафиксировать в
+приёмке). Таймаут relayout теперь возвращает NULL → `Paginate` E_FAIL
+вместо печати старой геометрии. План/аудит:
+`plan_print_fix_direct_geom_2026-12-02.md`,
+`audit_plan_print_fix_direct_geom_2026-12-02.md`; Debug,
+`test_print_win32` 16/16, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →

@@ -24,6 +24,7 @@ extern "C" {
 }
 
 #include <dxgi.h>
+#include <winspool.h>
 #include <roapi.h>
 #include <winstring.h>
 #include <windows.foundation.h>
@@ -45,6 +46,7 @@ extern "C" {
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <cwchar>
 #include <deque>
 #include <functional>
@@ -250,6 +252,65 @@ void dims_from_desc(float pw, float ph, float ix, float iy, float iw,
     }
 }
 
+/* Default page geometry of an installed printer: the sheet comes from the
+ * driver's default DEVMODE, the imageable rect from a driver DC — the same
+ * source the system flyout reads through GetPageDescription. False keeps
+ * the caller's A4 fallback. */
+bool printer_dims(const WCHAR *printer, PageDims *out)
+{
+    if (!printer || !printer[0] || !out) return false;
+    HANDLE hprinter = NULL;
+    if (!OpenPrinterW(const_cast<LPWSTR>(printer), &hprinter, NULL))
+        return false;
+    const LONG size = DocumentPropertiesW(NULL, hprinter,
+                                          const_cast<LPWSTR>(printer),
+                                          NULL, NULL, 0);
+    DEVMODEW *dm = size > 0 ? (DEVMODEW *)malloc((size_t)size) : NULL;
+    bool ok = false;
+    if (dm && DocumentPropertiesW(NULL, hprinter,
+                                  const_cast<LPWSTR>(printer), dm, NULL,
+                                  DM_OUT_BUFFER) >= 0) {
+        HDC dc = CreateDCW(L"WINSPOOL", printer, NULL, dm);
+        if (dc) {
+            const int dpi_x = GetDeviceCaps(dc, LOGPIXELSX);
+            const int dpi_y = GetDeviceCaps(dc, LOGPIXELSY);
+            const int pw = GetDeviceCaps(dc, PHYSICALWIDTH);
+            const int ph = GetDeviceCaps(dc, PHYSICALHEIGHT);
+            const int off_x = GetDeviceCaps(dc, PHYSICALOFFSETX);
+            const int off_y = GetDeviceCaps(dc, PHYSICALOFFSETY);
+            const int hres = GetDeviceCaps(dc, HORZRES);
+            const int vres = GetDeviceCaps(dc, VERTRES);
+            if (dpi_x > 0 && dpi_y > 0 && pw > 0 && ph > 0) {
+                const float sx = 96.0f / (float)dpi_x;
+                const float sy = 96.0f / (float)dpi_y;
+                PageDims d;
+                d.w = (float)pw * sx;
+                d.h = (float)ph * sy;
+                d.l = (float)off_x * sx;
+                d.t = (float)off_y * sy;
+                d.r = d.l + (float)hres * sx;
+                d.b = d.t + (float)vres * sy;
+                if (d.l < 0) d.l = 0;
+                if (d.t < 0) d.t = 0;
+                if (d.r > d.w) d.r = d.w;
+                if (d.b > d.h) d.b = d.h;
+                if (d.r - d.l < 1.0f || d.b - d.t < 1.0f) {
+                    d.l = 0;
+                    d.t = 0;
+                    d.r = d.w;
+                    d.b = d.h;
+                }
+                *out = d;
+                ok = true;
+            }
+            DeleteDC(dc);
+        }
+    }
+    free(dm);
+    ClosePrinter(hprinter);
+    return ok;
+}
+
 void quant_key(const PageDims &d, float key[6])
 {
     const float vals[6] = { d.w, d.h, d.l, d.t, d.r, d.b };
@@ -408,8 +469,8 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
 
 /* Ensures the current layout matches `dims` (quantized). A miss rebuilds
  * on the UI thread with a timeout when called from a pool thread
- * (design §5.4); timing out leaves the old layout in place and the
- * caller fails the pagination round. */
+ * (design §5.4). A timeout fails the round (NULL) so Paginate answers
+ * E_FAIL instead of printing stale geometry. */
 static std::shared_ptr<LayoutEntry> ensure_layout(
     const std::shared_ptr<PrintJobContext> &ctx, const PageDims &dims)
 {
@@ -451,6 +512,7 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
     if (done->get_future().wait_for(std::chrono::milliseconds(1500))
         != std::future_status::ready) {
         win_log(WIN_LOG_ERROR, "print: relayout wait timed out");
+        return NULL;
     }
     if (ctx->closed.load(std::memory_order_relaxed))
         return NULL;
@@ -1381,7 +1443,12 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
     }
     publish_style(ctx, style->monochrome, style->page_numbers);
 
-    std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());
+    PageDims dims = dims_a4();
+    if (!printer_dims(printer, &dims))
+        win_log(WIN_LOG_WARN,
+                "print: printer geometry unavailable, using A4 (%ls)",
+                printer);
+    std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims);
     if (!entry || brd_print_page_count(entry->layout) == 0) {
         win_toast_show(L"Nothing to print.");
         return false;   /* ctx dies here, destroying the machine */
