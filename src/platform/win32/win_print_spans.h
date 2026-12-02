@@ -2,6 +2,7 @@
 #define WIN_PRINT_SPANS_H
 
 #include <stdint.h>
+#include <stdbool.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,13 +28,21 @@ extern "C" {
  * is not thread-safe (frontend work mutex).
  */
 
+typedef enum {
+    BRD_PRINT_SPANS_OK = 0,   /* page valid; spans may be NULL/0        */
+    BRD_PRINT_SPANS_NO_LEXER, /* no lexer attached: paint plain ink     */
+    BRD_PRINT_SPANS_ERROR     /* invalid args/page or OOM; paint plain  */
+} BrdPrintSpansResult;
+
 /* Collect the spans every row of `page` paints. out is heap-allocated
- * (free() by the caller). False with {NULL, 0} on a missing lexer (no
- * language attached / above the doc cap), an out-of-range page, failure
- * or OOM; a page with no spans (including an empty page) is a successful
- * {NULL, 0}. */
-bool win_print_page_spans(BrdPrintLayout *l, uint64_t page,
-                          BrdPrintSpanStyle **out_spans, uint32_t *out_count);
+ * (free() by the caller). `OK` with {NULL, 0} is a page without spans
+ * (plain text, empty page); `NO_LEXER` means no lexer is attached (plain
+ * text / document above the lex cap); `ERROR` is an invalid layout/page,
+ * NULL out pointers or OOM. Callers fall back to plain ink on `NO_LEXER`
+ * and `ERROR`; an empty lex result is normal, not an error. */
+BrdPrintSpansResult win_print_page_spans(BrdPrintLayout *l, uint64_t page,
+                                          BrdPrintSpanStyle **out_spans,
+                                          uint32_t *out_count);
 
 #ifdef __cplusplus
 }

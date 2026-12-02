@@ -923,6 +923,18 @@ flyout; watchdog: 2 мин idle без задачи + 60 мин backstop на п
 перечитывает `entry`, стиль остаётся снятым один раз. Debug,
 `test_print_win32` 16/16, fast 58/58.
 
+**Пост-аудит 02.12, шаг 15a (A26+A28) — СДЕЛАНО.**
+`win_print_page_spans` возвращает `BrdPrintSpansResult`
+(`OK`/`NO_LEXER`/`ERROR`): out-параметры проверяются до записи,
+`end <= start` отбрасывается, `n == 0` — норма, `NO_LEXER` — только
+отсутствие лексера, `ERROR` — невалидные аргументы/страница/OOM.
+Call sites логируют `ERROR` и печатают plain. Direct проверяет
+`Seek`/`Read`, `--out` пишется через `win_file_write_atomic`
+(fs policy), layout-ошибка и пустой документ различаются. Preview
+делает белый `Clear`; `FakeXpsTarget::factory_` инициализирован;
+`BrdPrintMachine` — explicit nullptr; ветки `option_handler` слиты.
+`test_print_win32` 16/16 (plain/tabs/NULL out-параметры), fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка до старта job →

@@ -18,6 +18,8 @@ typedef struct {
 
 static bool push_span(SpanBuf *b, const BrdLexSpan *s, int line)
 {
+    if (s->end <= s->start)
+        return true;
     if (b->n == b->cap) {
         const uint32_t cap = b->cap ? b->cap * 2 : 32;
         BrdPrintSpanStyle *nv =
@@ -36,19 +38,20 @@ static bool push_span(SpanBuf *b, const BrdLexSpan *s, int line)
     return true;
 }
 
-bool win_print_page_spans(BrdPrintLayout *l, uint64_t page,
-                          BrdPrintSpanStyle **out_spans, uint32_t *out_count)
+BrdPrintSpansResult win_print_page_spans(BrdPrintLayout *l, uint64_t page,
+                                         BrdPrintSpanStyle **out_spans,
+                                         uint32_t *out_count)
 {
+    if (!out_spans || !out_count)
+        return BRD_PRINT_SPANS_ERROR;
     *out_spans = NULL;
     *out_count = 0;
-    if (!l || !out_spans || !out_count || page == 0)
-        return false;
-    if (page > brd_print_page_count(l))
-        return false;
+    if (!l || page == 0 || page > brd_print_page_count(l))
+        return BRD_PRINT_SPANS_ERROR;
 
     BrdDoc *doc = brd_print_layout_doc(l);
     if (!doc || !doc->lex)
-        return false;
+        return BRD_PRINT_SPANS_NO_LEXER;
 
     SpanBuf buf = { NULL, 0, 0 };
     int whole_line = -1;   /* the short line lexed as [0, line_len) */
@@ -85,9 +88,9 @@ bool win_print_page_spans(BrdPrintLayout *l, uint64_t page,
 
     if (!ok) {
         free(buf.v);
-        return false;
+        return BRD_PRINT_SPANS_ERROR;
     }
     *out_spans = buf.v;
     *out_count = buf.n;
-    return true;
+    return BRD_PRINT_SPANS_OK;
 }
