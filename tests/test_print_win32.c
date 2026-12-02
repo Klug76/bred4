@@ -919,6 +919,127 @@ UTEST(print, preview_texture_smoke)
     POOL_LEAK_CHECK(pool, "preview_texture_smoke");
 }
 
+/* ── slice fix: screen and print share the glyph engine ────────────── */
+
+static bool replay_ref(BrdPrintMachine *m, BrdPrintLayout *l,
+                       const BrdPrintPage *p, BrdPrintBitmap *out)
+{
+    BrdDCmdList *cl = NULL;
+    if (FAILED(brd_print_machine_paint_page(m, l, 1, p, &cl)) || !cl)
+        return false;
+    memset(out, 0, sizeof *out);
+    HRESULT hr = brd_print_machine_replay_page(m, cl, p->page_w, p->page_h,
+                                               1, out);
+    brd_print_page_release(cl);
+    return SUCCEEDED(hr) && out->data != NULL;
+}
+
+struct GlyphWorker {
+    BrdPrintMachine *m;
+    BrdPrintLayout  *l;
+    BrdPrintPage     p;
+    BrdPrintBitmap   ref;
+    int              iterations;
+    int              ok;
+    HANDLE           start;
+};
+
+static DWORD WINAPI glyph_worker(LPVOID arg)
+{
+    struct GlyphWorker *w = (struct GlyphWorker *)arg;
+    HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED
+                                      | COINIT_DISABLE_OLE1DDE);
+    WaitForSingleObject(w->start, INFINITE);
+    w->ok = 1;
+    for (int i = 0; i < w->iterations && w->ok; i++) {
+        BrdDCmdList *cl = NULL;
+        if (FAILED(brd_print_machine_paint_page(w->m, w->l, 1, &w->p, &cl))
+            || !cl) {
+            w->ok = 0;
+            break;
+        }
+        BrdPrintBitmap bmp;
+        memset(&bmp, 0, sizeof bmp);
+        HRESULT hr = brd_print_machine_replay_page(w->m, cl, w->p.page_w,
+                                                   w->p.page_h, 1, &bmp);
+        brd_print_page_release(cl);
+        if (FAILED(hr) || !bmp.data || bmp.w != w->ref.w
+            || bmp.h != w->ref.h
+            || memcmp(bmp.data, w->ref.data,
+                      (size_t)bmp.w * bmp.h * 4u) != 0)
+            w->ok = 0;
+        brd_print_bitmap_free(&bmp);
+    }
+    if (SUCCEEDED(co))
+        CoUninitialize();
+    return 0;
+}
+
+UTEST(print, glyph_renderer_threads_isolated)
+{
+    if (!ensure_machine()) return;
+    BrdPrintMachine *m2 = brd_print_machine_create();
+    if (!m2) {
+        printf("second print machine unavailable, skipping\n");
+        return;
+    }
+    float cw = 0, lh = 0, asc = 0;
+    ASSERT_TRUE(brd_print_machine_set_font(m2, 15.0f, &cw, &lh, &asc));
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc1 = doc_from_text(pool, "alpha thread one\nrow two\nrow three\n"
+                                       "row four\n");
+    BrdDoc *doc2 = doc_from_text(pool, "bravo thread two\nrow two\nrow three\n"
+                                       "row four\n");
+    ASSERT_TRUE(doc1 != NULL && doc2 != NULL);
+    BrdPrintLayout *l1 = layout_of(doc1, 24, 4);
+    BrdPrintLayout *l2 = layout_of(doc2, 24, 4);
+    ASSERT_TRUE(l1 != NULL && l2 != NULL);
+
+    const BrdPrintStyle style = { true, true };
+    const BrdPrintColors colors = default_colors();
+    struct GlyphWorker w1;
+    struct GlyphWorker w2;
+    memset(&w1, 0, sizeof w1);
+    memset(&w2, 0, sizeof w2);
+    w1.m = g_m;
+    w1.l = l1;
+    w1.p = make_page(24, 4, style, colors, NULL, 0);
+    w1.iterations = 24;
+    w2.m = m2;
+    w2.l = l2;
+    w2.p = make_page(24, 4, style, colors, NULL, 0);
+    w2.iterations = 24;
+
+    ASSERT_TRUE(replay_ref(g_m, l1, &w1.p, &w1.ref));
+    ASSERT_TRUE(replay_ref(m2, l2, &w2.p, &w2.ref));
+
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ASSERT_TRUE(ev != NULL);
+    w1.start = ev;
+    w2.start = ev;
+    HANDLE t1 = CreateThread(NULL, 0, glyph_worker, &w1, 0, NULL);
+    HANDLE t2 = CreateThread(NULL, 0, glyph_worker, &w2, 0, NULL);
+    SetEvent(ev);
+    if (t1) WaitForSingleObject(t1, INFINITE);
+    if (t2) WaitForSingleObject(t2, INFINITE);
+    if (t1) CloseHandle(t1);
+    if (t2) CloseHandle(t2);
+    CloseHandle(ev);
+    ASSERT_TRUE(t1 != NULL && t2 != NULL);
+    ASSERT_TRUE_MSG(w1.ok && w2.ok, "concurrent glyph rendering mismatch");
+
+    brd_print_bitmap_free(&w1.ref);
+    brd_print_bitmap_free(&w2.ref);
+    brd_print_machine_destroy(m2);
+    brd_print_layout_destroy(l1);
+    brd_print_layout_destroy(l2);
+    close_doc(doc1);
+    close_doc(doc2);
+    POOL_LEAK_CHECK(pool, "glyph_renderer_threads_isolated");
+}
+
 UTEST_STATE();
 
 int main(int argc, const char *const argv[])

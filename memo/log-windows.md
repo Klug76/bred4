@@ -234,3 +234,15 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: Debug-сборка; `test_session_win32` и `test_brd_print` зелёные; `test.bat fast` 58/58. GUI-приёмка (повторная печать, правка после Submitted, Open/Reload во время Close, отсутствие LEAK) — за автором; Release/Asan/gate — в конце серии.
 
 **Дальше**: шаг 3 — A2 (потокобезопасность общего глифового движка: `g_target` + static scratch `win_d2d_wrap.cpp`).
+
+## 2026-12-02 — Шаг 3 пост-аудита печати: потокобезопасный глифовый движок (A2)
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_threadsafe_glyphs_2026-12-02.md`, `audit_plan_print_fix_threadsafe_glyphs_2026-12-02.md`.
+
+**Что сделано**: в `win_d2d_wrap.cpp` пер-поточное состояние общего движка переведено в `thread_local`: `GridGlyphRenderer::g_target` (объявление и определение) и пять function-local scratch-векторов `DrawGlyphRun` (`adv`, `new_advances`, `new_offsets`, `glyph_pos`, `piece_anchor`); `static bool logged` в цветном пути заменён на `std::atomic<bool>` с `exchange`; добавлен `<atomic>`. Общий `g_grid_renderer` остался одним — у него нет полей. Новый кейс `test_print_win32/glyph_renderer_threads_isolated`: две машины и два разных документа/layout'а, эталон BMP на каждую машину, два потока по 24 итерации `paint_page`+`replay_page` одновременно, сравнение с эталоном побайтово. Кейс стабилен на трёх прогонах (~42–51 мс), `test_print_win32` 16/16, `test.bat fast` 58/58.
+
+**Зачем**: A2 — экран на UI и печать из пула одновременно зовут `brd_dw_draw_grid_text`; общий `g_target` перетирался (глифы в чужой render target с чужого потока), а параллельные `assign`/`resize` одних scratch-векторов портили heap. Глобальный мьютекс не годится (остановил бы экран на время печати), thread_local даёт изоляцию без блокировок.
+
+**Найдено попутно**: **A20** (P2) — `brd_dw_factory_create/release` мутируют глобальные `s_dw_factory`/`s_dw_factory_refs` без синхронизации; после шага 2 печатная machine может освобождаться на потоке пула. Записано в реестр аудита, фикс — шаг 7.
+
+**Дальше**: шаг 4 — A6 (неблокирующий `brd_print_job_cancel` вне machine-lock).

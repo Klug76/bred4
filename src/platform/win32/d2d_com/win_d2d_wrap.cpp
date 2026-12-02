@@ -21,6 +21,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 
+#include <atomic>
 #include <vector>
 #include <limits>
 #include <cmath>
@@ -319,10 +320,10 @@ public:
         return E_NOTIMPL;
     }
 
-    static ID2D1RenderTarget *g_target;
+    static thread_local ID2D1RenderTarget *g_target;
 };
 
-ID2D1RenderTarget *GridGlyphRenderer::g_target = NULL;
+thread_local ID2D1RenderTarget *GridGlyphRenderer::g_target = NULL;
 static GridGlyphRenderer g_grid_renderer;
 
 static float glyph_natural_advance(IDWriteFontFace *face, UINT16 gid,
@@ -440,11 +441,9 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
     rt->base->PopAxisAlignedClip();
     layers->Release();
     if (drew) {
-        static bool logged = false;
-        if (!logged) {
-            logged = true;
+        static std::atomic<bool> logged{ false };
+        if (!logged.exchange(true))
             win_log(WIN_LOG_INFO, "color: color glyph layers drawn");
-        }
     }
     return drew;
 }
@@ -479,7 +478,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         && g->count == glyph_run->glyphCount
         && glyph_run->glyphOffsets == NULL) {
         UINT32 n = glyph_run->glyphCount;
-        static std::vector<FLOAT> adv;
+        static thread_local std::vector<FLOAT> adv;
         if (!g->record) adv.assign(n, g->cell_w);
         UINT32 s = 0;
         while (s < n) {
@@ -514,12 +513,12 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         return S_OK;
     }
 
-    /* Scratch buffers reused across runs: the renderer is single-threaded
-     * and nothing here re-enters DrawGlyphRun. */
-    static std::vector<FLOAT> new_advances;
-    static std::vector<DWRITE_GLYPH_OFFSET> new_offsets;
-    static std::vector<UINT32> glyph_pos;
-    static std::vector<FLOAT> piece_anchor;
+    /* Per-thread scratch: screen painting and print page recording may
+     * run on different threads at the same time. */
+    static thread_local std::vector<FLOAT> new_advances;
+    static thread_local std::vector<DWRITE_GLYPH_OFFSET> new_offsets;
+    static thread_local std::vector<UINT32> glyph_pos;
+    static thread_local std::vector<FLOAT> piece_anchor;
     new_advances.assign(run.glyphCount, 0.0f);
     new_offsets.assign(run.glyphCount, k_zero_offset);
     /* keep DWrite's offsets: zero-advance marks carry their placement
