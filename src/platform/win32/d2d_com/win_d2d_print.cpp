@@ -52,9 +52,13 @@ struct BrdPrintMachine {
     BrdTextFormat      *fmt;       /* base font of the print pipeline */
     float               cell_w, line_h, ascent;
 
-    /* Job state: begin → add_page× → close/cancel, then re-begin. */
-    IPrintDocumentPackageTarget *pkg;
-    ID2D1PrintControl           *ctl;
+    /* Job state: begin → add_page× → close/cancel, then re-begin.
+     * pkg/job_open sit behind cancel_mutex so Cancel never waits on the
+     * page lock held by a blocking Close. */
+    std::mutex                  cancel_mutex;
+    IPrintDocumentPackageTarget *pkg;      /* guarded by cancel_mutex */
+    bool                        job_open = false;   /* same guard  */
+    ID2D1PrintControl           *ctl;      /* guarded by `lock`      */
 
     /* Row scratch, reused across the page body. */
     std::vector<uint16_t>       u16;
@@ -136,7 +140,14 @@ void brd_print_machine_destroy(BrdPrintMachine *m)
 {
     if (!m) return;
     if (m->ctl) m->ctl->Release();
-    if (m->pkg) m->pkg->Release();
+    {
+        std::lock_guard<std::mutex> g(m->cancel_mutex);
+        m->job_open = false;
+        if (m->pkg) {
+            m->pkg->Release();
+            m->pkg = NULL;
+        }
+    }
     if (m->fmt) brd_dw_text_format_release(m->fmt);
     if (m->wic) m->wic->Release();
     if (m->dw)  brd_dw_factory_release(m->dw);
@@ -522,9 +533,13 @@ HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
         m->ctl->Release();
         m->ctl = NULL;
     }
-    if (m->pkg) {
-        m->pkg->Release();
-        m->pkg = NULL;
+    {
+        std::lock_guard<std::mutex> g2(m->cancel_mutex);
+        m->job_open = false;
+        if (m->pkg) {
+            m->pkg->Release();
+            m->pkg = NULL;
+        }
     }
     IPrintDocumentPackageTarget *pkg = NULL;
     HRESULT hr = package_target->QueryInterface(
@@ -540,7 +555,11 @@ HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
         pkg->Release();
         return hr;
     }
-    m->pkg = pkg;
+    {
+        std::lock_guard<std::mutex> g2(m->cancel_mutex);
+        m->pkg = pkg;
+        m->job_open = true;
+    }
     
     return S_OK;
 }
@@ -561,9 +580,13 @@ HRESULT brd_print_job_begin_named(BrdPrintMachine *m, const WCHAR *printer,
         m->ctl->Release();
         m->ctl = NULL;
     }
-    if (m->pkg) {
-        m->pkg->Release();
-        m->pkg = NULL;
+    {
+        std::lock_guard<std::mutex> g2(m->cancel_mutex);
+        m->job_open = false;
+        if (m->pkg) {
+            m->pkg->Release();
+            m->pkg = NULL;
+        }
     }
     IPrintDocumentPackageTargetFactory *fac = NULL;
     HRESULT hr = CoCreateInstance(kPrintDocumentPackageTargetFactory, NULL,
@@ -593,7 +616,11 @@ HRESULT brd_print_job_begin_named(BrdPrintMachine *m, const WCHAR *printer,
         pkg->Release();
         return hr;
     }
-    m->pkg = pkg;
+    {
+        std::lock_guard<std::mutex> g2(m->cancel_mutex);
+        m->pkg = pkg;
+        m->job_open = true;
+    }
     return S_OK;
 }
 
@@ -704,9 +731,13 @@ HRESULT brd_print_job_close(BrdPrintMachine *m)
     HRESULT hr = m->ctl->Close();
     m->ctl->Release();
     m->ctl = NULL;
-    if (m->pkg) {
-        m->pkg->Release();
-        m->pkg = NULL;
+    {
+        std::lock_guard<std::mutex> g2(m->cancel_mutex);
+        m->job_open = false;
+        if (m->pkg) {
+            m->pkg->Release();
+            m->pkg = NULL;
+        }
     }
     if (FAILED(hr))
         win_log(WIN_LOG_INFO, "print: job close hr=0x%08lX (cancel: %s)",
@@ -717,11 +748,12 @@ HRESULT brd_print_job_close(BrdPrintMachine *m)
 void brd_print_job_cancel(BrdPrintMachine *m)
 {
     if (!m) return;
-    std::lock_guard<std::mutex> g(m->lock);
+    std::lock_guard<std::mutex> g(m->cancel_mutex);
     /* Cancel goes through the package target: ID2D1PrintControl has no
-     * cancel (probe A2 called target->Cancel), the next Close then
-     * fails with the cancel code. */
-    if (m->pkg)
+     * cancel (probe A2 called target->Cancel), the next Close then fails
+     * with the cancel code. Deliberately not the page lock: Close may
+     * hold it for seconds. */
+    if (m->job_open && m->pkg)
         m->pkg->Cancel();
 }
 
