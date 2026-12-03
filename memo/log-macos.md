@@ -209,3 +209,29 @@ binary, таблица файлов) и расширенного M0. Core-деф
 касаются и win — закрыть до mac M3 и проверить `test_print_win32`/ручной
 пробой «правка до печати → смена бумаги» и «прыжок на дальнюю страницу с
 блочным комментарием».
+## 2026-12-03 — план M0-пробы печати mac (пустое окно + foo4/wrap)
+
+**Место пробы.** Решено не использовать `temp/` (чистится): проба живёт в
+`~/bred4-probes/print-mac/` — вне репозитория, переживает `git clean` и
+пересборку; `app/` (Swift + Info.plist + build.sh), `out/runs/<ts>/`
+(JSONL/PDF/notes), `README.md`. Ассеты не копируются: `assets/render/
+foo4.txt` и `assets/acceptance/print_wrap_pages.txt` читаются read-only по
+абсолютным путям из репозитория. Ссылка в `plan_print_mac_2026-12-03.md`
+§M0 обновлена.
+
+**План.** `docs/notes/plan_print_probe_mac_2026-12-03.md`: пустое
+`ProbeWindow` (без редактора) + `ProbePrintView` (paper vs imageable
+посадка), operation.printInfo как источник геометрии, layout из
+`brd_print` с LRU(3), accessory B&W/Page numbers через
+`NSPrintPanelAccessorizing`, JSONL-лог событий/CTM/printInfo. Сценарии:
+S1 headless paper/imageable (foo4), S2 wrap-страницы (print_wrap_pages,
+маркеры A/B, footer), S3 preview, S4 смена бумаги/ориентации, S5 scale,
+S6 диапазоны, S7 тумблеры, S8 cancel/PDF/повтор, S9 жизненный цикл и
+Replace Source, S10 перф/LRU/дальняя страница/lex-state, S11 PDF-корпус
+(grid painter), S12 края. Критерии GO/NO-GO: preview вызывает пагинацию;
+смена paper/orientation перезапрашивает knowsPageRange/rectForPage;
+printInfo операции; imageable-посадка; диапазоны/footer; accessory KVO;
+lifecycle; перф. Fallback при провале 1–3 — панель отдельно → снять
+printInfo → layout → операция без панели. PDF-only, без реального
+принтера; GUI-сценарии — в сессии автора, headless не требует
+NSApplication.

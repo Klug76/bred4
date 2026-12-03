@@ -324,7 +324,8 @@ mac-среза.
 
 ## 5. Этапы и гейты
 
-### M0 — проба (mac, `temp/print_probe_mac`, вне git)
+### M0 — проба (mac, `~/bred4-probes/print-mac`, вне git; план —
+`plan_print_probe_mac_2026-12-03.md`)
 
 1. **Preview и порядок вызовов**: сколько раз и когда зовутся
    `knowsPageRange`/`rectForPage`/`draw` при открытой панели; смена
