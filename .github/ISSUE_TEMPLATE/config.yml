@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and general discussion
+    url: https://github.com/Klug76/bred4/discussions
+    about: Ask questions, share tips or discuss Bred4.
+  - name: Latest beta build
+    url: https://github.com/Klug76/bred4/releases
+    about: Download the current Windows build.

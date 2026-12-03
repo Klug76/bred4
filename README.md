@@ -47,6 +47,7 @@ with a PerMonitorV2 manifest for high-DPI setups.
 
 Public beta. Persisted file formats (`settings.ini`, `find.ini`, `mru.ini`,
 recovery containers) are not stable yet and may change without migration.
+Feedback and bug reports: [Issues](../../issues) and [Discussions](../../discussions).
 
 ## Download
 
