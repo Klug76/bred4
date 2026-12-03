@@ -88,6 +88,10 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         return NULL;
     }
 
+    /* Relayouts build from this clone, so it must carry the source
+     * version; brd_doc_from_snapshot starts at 0. */
+    clone->content_version = doc->content_version;
+
     brd_doc_set_tab_size(clone, (int)g->tab_size);
 
     void *ud = hooks ? hooks->ud : NULL;
