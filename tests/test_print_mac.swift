@@ -30,6 +30,7 @@ struct TestPrintMac {
         testBinaryControls()
         testDestroyTwice()
         testBigDocBaseline()
+        testFullPDFBaseline()
         MacTest.finish()
     }
 
@@ -829,5 +830,45 @@ struct TestPrintMac {
               + "layout=\(String(format: "%.1f", layoutMs))ms "
               + "total=\(String(format: "%.1f", totalMs))ms "
               + "lastDraw=\(String(format: "%.1f", drawMs))ms")
+    }
+
+    static func testFullPDFBaseline() {
+        var lines: [String] = []
+        for i in 0..<2000 { lines.append("row \(i) tail of the line here") }
+        guard let f = makeFixture(lines.joined(separator: "\n")) else {
+            MacTest.expect(false, "full PDF fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        var layoutMs = 0.0
+        job.onRelayout = { _, ms in layoutMs = ms }
+        let url = tempPDF("full-baseline")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let info = pdfInfo(url)
+        MacTest.expect(job.update(geometry: geometry(for: info)),
+                       "full PDF layout")
+        let view = PrintView(frame: .zero, job: job, printInfo: info)
+        let op = NSPrintOperation(view: view, printInfo: info)
+        view.fallbackInfo = op.printInfo
+        op.showsPrintPanel = false
+        op.showsProgressPanel = false
+        let started = CFAbsoluteTimeGetCurrent()
+        let ok = op.run()
+        let totalMs = (CFAbsoluteTimeGetCurrent() - started) * 1000
+        MacTest.expect(ok, "full PDF run")
+        guard let pdf = PDFDocument(url: url) else {
+            MacTest.expect(false, "full PDF document"); return
+        }
+        MacTest.expectEq(pdf.pageCount, Int(job.pageCount), "full PDF pages")
+        let compact = (pdf.string ?? "").filter { !$0.isWhitespace }
+        MacTest.expect(compact.contains("row0tail"), "full PDF keeps first row")
+        MacTest.expect(compact.contains("row1999tail"),
+                       "full PDF keeps last row")
+        let perPage = totalMs / Double(max(1, job.pageCount))
+        print("print full PDF: pages=\(job.pageCount) "
+              + "layout=\(String(format: "%.1f", layoutMs))ms "
+              + "total=\(String(format: "%.1f", totalMs))ms "
+              + "perPage=\(String(format: "%.1f", perPage))ms")
     }
 }
