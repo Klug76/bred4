@@ -48,6 +48,7 @@ PerMonitorV2 для HiDPI.
 
 Публичная бета. Persisted-форматы (`settings.ini`, `find.ini`, `mru.ini`,
 recovery-контейнеры) пока не стабильны и могут меняться без миграции.
+Отзывы и баг-репорты: [Issues](../../issues) и [Discussions](../../discussions).
 
 ## Загрузка
 
