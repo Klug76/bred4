@@ -276,3 +276,37 @@ layout2=0; дальняя стр. 250 первой — 0 comment-спанов, �
 S4–S9/S11: paper/orientation в панели, scale, диапазоны, accessory,
 Cancel/PDF/повтор, закрытие/⌘Q; по S4 — решение fallback, если
 перезапроса нет.
+## 2026-12-03 — M0-проба печати mac: ручные сценарии через CUA
+
+**Панель и preview.** `Probe.app` с `--panel --auto-print`: preview
+показывает страницы, `knowsPageRange` вызывается до draw, всё main;
+`op.printInfo === info` false. Accessory B&W/Page numbers переключаются,
+состояние переживает переоткрытие панели, preview перерисовывается.
+
+**Диапазон/PDF.** В панели выставлены Range 2–2 на `print_wrap_pages`:
+`draw` только страницы 2, PDF из панели — 1 лист, footer `2 / 5` (Page
+numbers on), `panel.done success=true`; `printInfo` first/last=2/2, а
+`op.pageRange` остаётся `{1,5}`. PDF-кнопка открывает Save panel напрямую.
+Cancel: `panel.done success=false`, окно живёт, повторный Print… работает.
+
+**Ограничения машины.** `No Printer Selected` → кнопка Print disabled,
+Paper Handling `Destination Paper Size` disabled, orientation/scale
+controls отсутствуют; S4 (paper/orientation) и S5 (scale) на этой машине
+не проверить — нужен настроенный принтер. Программная смена
+`op.printInfo.paperSize` preview не обновляет.
+
+**Selection.** `printPanel.options.remove(.showsPrintSelection)` в пробе
+не скрыл радио Selection: оно кликабельно, на 1-страничном документе
+выбор Selection напечатал полную страницу. Строка плана §3.4 требует
+пересмотра; в план добавлено предупреждение.
+
+**Lifecycle.** `performClose` при открытой панели игнорируется sheet;
+⌘W/⌘Q через CUA не доставились (фокус), поэтому закрытие/quit остаётся
+ручным сценарием. `NSPrintOperation.cancel()` отсутствует — отмена только
+кнопкой панели.
+
+**Документы.** Обновлены `docs/notes/print_probe_mac_2026-12-03.md`
+(CUA-раздел, статус), `audit_plan_print_probe_mac_2026-12-03.md`
+(CUA-находки), `plan_print_mac_2026-12-03.md` (§3.4: Selection/scale/
+pageRange). Осталось: S4/S5 на машине с принтером, ручное закрытие/⌘Q,
+решение по Selection и fallback по результатам S4.

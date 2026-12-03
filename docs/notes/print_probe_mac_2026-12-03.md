@@ -58,32 +58,65 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
    Смена бумаги/ориентации через UI — ручной сценарий; это остаётся
    главным незакрытым GO/NO-GO.
 
+## Панель через CUA (ручной UI)
+
+- **Диапазон 2–2** (`print_wrap_pages`): в панели выбран Range 2–2, PDF из
+  панели — **1 лист**, footer `2 / 5` (Page numbers on), `panel.done
+  success=true`; `printInfo` first/last = 2/2, `draw` только стр. 2.
+- **Accessory**: B&W и Page numbers переключаются, состояния переживают
+  повторное открытие панели, `accessory.change` в логе; preview
+  перерисовывается.
+- **Cancel**: `panel.done success=false`, окно остаётся, повторное Print…
+  работает.
+- **PDF из панели**: кнопка PDF открывает Save panel; сохранены
+  `range22` (1 лист) и `range22-footer` (1 лист, footer `2 / 5`).
+- **Принтер не выбран** (`No Printer Selected`): `Print` кнопка disabled,
+  «Destination Paper Size» в Paper Handling disabled (A4), controls
+  orientation/scale отсутствуют. **S4 (paper/orientation) и S5 (scale)
+  на этой машине не проверить**; нужен настроенный принтер или отдельная
+  проба с `NSPrintInfo` (программная смена paper preview не обновляет).
+- **`options.remove(.showsPrintSelection)`**: в пробе опция удалена, но
+  радио **Selection** в Pages осталось и кликабельно; на 1-страничном
+  документе выбор Selection всё равно напечатал полную страницу. Плану
+  нельзя рассчитывать на скрытие этим вызовом — проверить/принять.
+- **Lifecycle**: `performClose` при открытой панели игнорируется (sheet);
+  ⌘W/⌘Q через CUA в этом окружении не доставились (фокус), поэтому
+  закрытие/quit остаётся ручным сценарием. `NSPrintOperation.cancel()`
+  отсутствует — отмена только кнопкой панели.
+
 ## Статус GO/NO-GO
 
 - **Preview есть и вызывает пагинацию** — да (panel-прогон).
 - **`NSPrintInfo` операции** — да (`sameObject=false`, view читает
   `current.printInfo`).
 - **imageable-посадка** — да; paper-вариант сдвигает контент.
-- **Диапазоны** — headless подтверждены; панельный UI — вручную.
-- **Смена paper/orientation в панели** — **не подтверждена**; нужен
-  ручной прогон (S4), т.к. программная установка не обновляет preview.
-- **Accessory/KVO** — код собран, live-проверка вручную (S7).
-- **Lifecycle** — закрытие окна при panel заблокировано; нужен ручной
-  Cancel/OK + ⌘Q/Close; `didRun` пока не сработал в авто-прогоне.
+- **Диапазоны** — да: headless и панельный UI (2–2 → 1 лист, footer
+  `2 / 5`, `draw` только стр. 2).
+- **Смена paper/orientation в панели** — **не проверена**: на машине
+  `No Printer Selected`, в Paper Handling поле Destination Paper Size
+  disabled, orientation/scale controls отсутствуют; нужен настроенный
+  принтер.
+- **Accessory/KVO** — да: переключения B&W/Page numbers меняют состояние
+  и перерисовывают preview; состояния переживают переоткрытие панели.
+- **Lifecycle** — Cancel да (`panel.done success=false`, окно живёт,
+  повторный Print работает); закрытие окна при panel блокируется sheet,
+  ⌘Q/⌘W через CUA не доставились — остаётся ручным сценарием.
 
 ## Артефакты
 
 - `out/runs/foo4-imageable4/`, `foo4-paper2/`, `wrap-imageable2/`,
   `wrap-range-2-2/`, `wrap-repeat20/`, `wrap-bench2/`, `panel-foo4/`,
-  `panel-paper/`, `core-checks/` — `events.jsonl`, PDF, PNG (где снят).
+  `panel-paper/`, `panel-cua/`, `panel-selection/`, `core-checks/` —
+  `events.jsonl`, PDF, PNG (где снят); PDF из панели сохранены в
+  `~/Documents/bred4-print-probe-cua-*.pdf`.
 - `app/*.swift`, `app/build.sh`, `app/Info.plist`.
 
 ## Дальше
 
-1. Ручные S4–S9/S11: смена paper/orientation, scale, диапазоны, тумблеры,
-   Cancel/PDF/повтор, закрытие/⌘Q. Для paper-change можно добавить в
-   пробу кнопки/шов, дергающие UI панели, либо проверять лог после ручных
-   действий.
+1. S4/S5 (paper/orientation/scale) — только на машине с настроенным
+   принтером: панель без принтера не даёт этих контролов. S6–S8 (диапазон,
+   тумблеры, Cancel/PDF/повтор) пройдены через CUA; S11 (PDF-корпус) —
+   headless; остаётся ручное закрытие/⌘Q (S9).
 2. По результатам S4 решить fallback (если preview не перезапрашивает
    пагинацию).
 3. Core-фиксы версии клона и дальнего lex-state — отдельным этапом (чинят
