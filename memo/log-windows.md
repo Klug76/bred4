@@ -511,3 +511,13 @@ CreatePrintControl оставлены для триажа.
 **Окружение**: VS Code на этой машине установлен в версионную подпапку (`.../Microsoft VS Code/661626d0e7/resources/app`), поэтому `gen_lex_a_oracle.js` требует `BRED4_VSCODE_APP=.../661626d0e7` и запуска корневого `Code.exe`; заметка добавлена в `tests/assets/lex_a/README.md`.
 
 **Коммит**: `149e7c6`, запушен в main. Docs обновлены: README/README_RU (около 40 языков, диагностика), ARCHITECTURE §12 (30/40, keyword-флаги, SV/Tcl-валидаторы, 67/67), PLAN/REQUIREMENTS, `third_party.md`, `tests/assets/lex_a/README.md`, `memo/facts-common.md`.
+
+## 2026-12-04 — Тоггл wrap сохраняет off-screen каретку
+
+**Причина**: `brd_edit_set_wrap` в конце безусловно звал `ensure_caret_visible`, а `win_edit_set_wrap` повторял reveal с reveal-шириной. Включение переноса по словам (Alt+Z) при каретке, уведённой скроллом, возвращало вид к каретке; ресайз и зум уже следовали политике «не раскрывать off-screen каретку» через `caret_in_viewport` до смены метрик.
+
+**Что сделано**: core сэмплирует `brd_edit_caret_in_viewport` до перекладки и раскрывает каретку только если она была в кадре; win сэмплирует `caret_in_viewport` до `brd_edit_set_wrap` и повторяет reveal (floor+1) только при этом условии; mac `setWordWrap` делает `caretInViewport` до тоггла, при отсутствии reveal — `syncWrap` + `clampScroll` вместо `finishCaret`; tty получает поведение из core. Контракт записан в `brd_edit_state.h`; ARCHITECTURE §wrap: ресайз и тоггл не раскрывают ушедшую из вида каретку, видимая раскрывается.
+
+**Тесты**: `EditState.SetWrapKeepsOffscreenCaretParked` (core: v_scroll=5, вкл/выкл wrap сохраняет верхнюю строку 5 и off-screen каретку) и `Edit.WrapToggleKeepsOffscreenCaretParked` (Win32: DOC_END, 5×PageUp, вкл/выкл wrap сохраняет top line и v_scroll). Оба падают на старом коде, зелены с правкой. `test.bat fast` 58/58; `gate.bat` 59/59 + perf 3/3; Release/Asan не запускались, mac-правка на этой машине не собиралась.
+
+**Коммит**: `5d13c24`, запушен в main.
