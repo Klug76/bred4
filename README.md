@@ -13,6 +13,8 @@ C++ translation unit is a thin wrapper over the Direct2D/DirectWrite COM
 headers. The platform baseline is Windows 7+ (Direct2D 1.0 / DirectWrite 1.0),
 with a PerMonitorV2 manifest for high-DPI setups.
 
+![Bred4 0.2.0](docs/images/bred4-beta.gif)
+
 ## Highlights
 
 - **Custom grid renderer** — viewport-only layout, horizontal slicing of very

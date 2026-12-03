@@ -77,6 +77,8 @@ jobs:
           body: |
             Bred4 ${{ steps.version.outputs.version }} — first public beta.
 
+            ![Bred4 screenshot](https://raw.githubusercontent.com/Klug76/bred4/main/docs/images/bred4-beta.png)
+
             A from-scratch Windows text editor: a custom monospace grid,
             large-file editing, syntax highlighting, search and replace,
             dark theme, split view and crash recovery.
