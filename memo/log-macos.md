@@ -115,3 +115,97 @@
 ## 2026-11-30 — чек-лист ручной приёмки end session
 
 **Файл.** `docs/notes/checklist_mac_end_session_2026-11-30.md`: изолированный запуск через `open -n --env` (CFFIXED_USER_HOME + BRED4_RECOVERY_DIR), шов `BRED4_QUIT_REASON=rlgo`, реальные logout/shutdown/restart, Dock Quit/`⌘Q`/`⌘W`, fast user switching, `kAEQuitAll`, недоступные AX ветки (Save Over/Don’t Save), жизненный цикл снимка и уборка. В план добавлена ссылка.
+## 2026-12-03 — аудит mac-плана печати по коду (второй проход)
+
+**Что сделано.** `git pull` до `0049703` (win GUI-печать M8.5). Изучен
+win-слайс: core `brd_print` (клон в приватном пуле, wrap, пагинация, трим
+пустых хвостов), D2D painter `win_d2d_print` (command list на страницу,
+footer, mono/color, спаны из core), WinRT frontend `win_print` (flyout-
+preview, PrintTask, тумблеры B&W/page numbers, A4, ranges, snapshot,
+threading/teardown), headless CLI `--print/--printer/--out/--pages/...`;
+пост-аудиты 1–15b, гейты 03.12: Debug/Release/Asan 59/59 + perf. Осталось:
+GUI-приёмка автора, чек-лист диапазонов, физический принтер. Проведён
+повторный аудит `docs/notes/plan_print_mac_2026-12-03.md` (ред. 2) —
+`docs/notes/audit_plan_print_mac_2026-12-03_2.md`. Метод: сверка с кодом
+mac/core/win, заголовками SDK, `swiftc -typecheck` и три локальные пробы
+(headless `NSPrintOperation` → PDF с NSApplication и без, page range,
+scaling, PDFKit; C-проба на `libbred4_core.a` про версию клона и lex-state
+дальней страницы). CLI/tty-печать — backlog, в аудит не входили.
+
+**Критичные находки (воспроизведены).** 1) Геометрия: AppKit кладёт
+`rectForPage` в imageable по верхнему левому углу и клипует; полоса
+размером с бумагу плюс рисование от `img.minX` даёт двойное смещение и
+обрезку. Проба: paper 595×842, imageable (18,41,559,783); view 595×842 →
+CTM tx=18, ty=−18; view 559×783 → tx=18, ty=41. План должен считать
+геометрию/view в imageable-локальных координатах, `originX=0`,
+`frame=imgW×imgH·N`, `rectForPage=(0,(n−1)·imgH,imgW,imgH)`. 2)
+`NSPrintPanel` ретенсит printInfo, а фабрика `NSPrintOperation(view:
+printInfo:)` копирует (`op.printInfo === info` = false); view обязан
+читать `operation.printInfo`/`NSPrintOperation.current?.printInfo`, первый
+layout и relayout — из него, а не из копии shared. 3) Версия снапшота:
+`brd_print_layout_create` берёт версию источника, клон из
+`brd_doc_from_snapshot`/`brd_doc_from_file` — calloc с `content_version=0`;
+C-проба: live=1, layout1=1, layout2=0. Win `build_and_publish` сравнивает
+версию layout'а со `snapshot_version`, поэтому на документе, правленном до
+печати, relayout из клона (смена бумаги) отвергается — латентный win-баг;
+нужен core-фикс: выставлять `clone->content_version = doc->content_version`
+до lex attach, плюс тест, и/или отдельный `snapshotVersion` в платформе.
+4) В сигнатуре `CoreTextGrid.drawClusters` плана нет row-base: у
+`win_edit_glyphs_build` `first_cell` абсолютный, печать с `cell_col =
+row.start_cell` без вычитания `row.start_cell` уведёт продолженные
+wrap-строки за лист; нужен параметр `cellBase` (screen — `row.cellBase`,
+print — `row.start_cell`), а `compCellOffset` — только GB11; `byte_off`
+кластеров относителен срезу, для спанов добавлять `row.start_byte`. 5)
+Цвет многострочных конструкций на дальней странице: `lexb_ensure_state`
+при прыжке > 2048 строк (`BRD_LEX_STATE_SCAN_MAX`) сбрасывает state;
+`brd_print_page_spans` не прогревает клон. C-проба: 3000 строк C, `/*` в
+строке 0, страница 250 первой → 0 comment-спанов; страница 1 → 10; 250
+повторно → 0. Нужно решение: прогрев `brd_lex_scan_to` до страницы
+(замерить), отдельный API состояния или принять plain на дальней странице
+(тогда тест фиксирует ограничение); тест — дальняя страница первой.
+
+**Серьёзное.** e2e-PDF headless без `NSApplication.shared` работает (PDF +
+PDFKit извлёк `Hello мир 你好 🚀` из прямых `CTFontDrawGlyphs`), поэтому
+`test_hermetic` не надо ломать: тест не должен звать NSApplication/NSApp и
+обязан строить `NSPrintInfo` явно (с NSApp margins по умолчанию 72/90, без
+него 0; imageable на машине 18/41). Swift-имена для M3: `NSPrintInfo.
+AttributeKey.jobSavingURL`, `.firstPage/.lastPage`,
+`NSPrintPanel.AccessorySummaryKey.itemName/.itemDescription`,
+`localizedSummaryItems() -> [[NSPrintPanel.AccessorySummaryKey: String]]`
+(старые `NSPrintJobSavingURL`/`NSPrintFirstPage`/`NSPrintPanelAccessory*` в
+Swift удалены). Page range: проба firstPage=lastPage=2 — draw только
+страницы 2, PDF 1 лист, а `op.pageRange` остался `{1,2}` (полный диапазон);
+выбор лежит в printInfo first/last, `pageRange` readonly — §3.4 плана
+поправить. Спаны страницы не кэшируются — `brd_print_page_spans` на каждый
+draw; кэш по `(layout,page)`. `scalingFactor=2` в пробе не изменил CTM
+(для custom rectForPage, похоже, инертен) — проверить панелью, вероятно
+убрать `.showsScaling`. Footer: win держит зазор 8 DIP **под** текстом,
+план ставит текст вплотную к низу (зазор сверху) — для паритета
+`baseline = minY + footerGap + descent`. `imageablePageBounds` может
+выходить за бумагу — пересекать с paperSize. Первый layout из
+`operation.printInfo`, высота frame обновляется при смене N; порядок
+страниц в превью — M0. Противоречия плана: `NSPrintInfo.shared` «не
+мутировать» vs запись дефолтов после успеха; A4-default vs системный
+дефолт; binary в §3.7 (условие `brd_doc_has_text` его не исключает);
+таблица файлов §4 устарела (M1 сделан). Жизненный цикл: у mac нет
+win-хука `win_print_session_abort`; sheet обычно блокирует File/Open, но
+⌘Q/Close/Reload/watcher надо закрыть в M4 (layout независим, `doc` не
+читать).
+
+**Проверено в порядке.** M1: `brd_print_spans` в core, win-исходников нет,
+call sites/тесты/трим `TrailingEmpty*`; core API плана на месте; mac
+инфраструктура (`bred4_glyphs`, bridging, `posix_vmem`, offscreen
+`test_render_mac`, `BRED4_MAC_TEST_SOURCES`) соответствует §2; `EditView`
+даёт painter'у y-up после flip; `GridMetrics.make(size:scale:)` меряет
+`size·scale` с округлением asc/desc вверх. SDK: preview-опция `1<<17` и
+комментарий «more messages … draw the preview»; `paperSize` учитывает
+orientation; `imageablePageBounds` — imageable от нижнего левого угла
+ориентированной страницы; `pageRange` readonly, `currentPage` 1-based.
+
+**Итог.** План сильный, но GO только после правок §3.2–§3.4 (imageable-
+локальная геометрия, printInfo операции, `cellBase`, footer gap, scaling,
+page range), §3.5/§9 (версия снапшота, дальний lex-state, shared/A4/persist,
+binary, таблица файлов) и расширенного M0. Core-дефекты версии и lex-state
+касаются и win — закрыть до mac M3 и проверить `test_print_win32`/ручной
+пробой «правка до печати → смена бумаги» и «прыжок на дальнюю страницу с
+блочным комментарием».
