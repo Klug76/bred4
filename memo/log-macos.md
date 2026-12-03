@@ -649,3 +649,16 @@ success=false`, повторный Print работает; Quit после Cance
 **Вывод.** Q9 закрыт в доступном объёме; аварийный выход с активной
 sheet не освобождает job до процесса (принято). Остаток — реальный
 принтер (Q10) и win-гейт после F6/Q6. Отчёт — `q9_mac_2026-12-03.md`.
+
+## 2026-12-03 — handoff win-проверки после mac-слайса
+
+**Сделано.** `docs/notes/handoff_print_win_check_2026-12-03.md`:
+изменения общего слоя (content_version клона, far-page lex warm-up,
+`brd_glyphs` F6), win-гейт (`build.bat Debug`, `test.bat fast`,
+`gate.bat`, `test_render_glyphs`/`test_print_win32`/`test_brd_print`),
+два ручных сценария (правка до печати → смена бумаги; дальняя страница
+с блочным комментарием), Q10/приёмка.
+
+**Почему.** Windows-машины здесь нет; win-гейт после core-изменений
+M1–M7 не прогонялся. Mac-гейты закрыты: Debug 61/61, Asan 49/49,
+strict perf.
