@@ -1116,10 +1116,13 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 - Не в v1: печать выделения, номера строк, пользовательские поля/Page
   Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь (только
   аварийный fallback в backlog), Win7-печать, tty (libcups — backlog).
-- mac: Swift/AppKit slice (`NSPrintOperation`/`NSPrintPanel`, painter поверх
-  RowSource+GridMetrics, `brd_print` через Bred4Core) — отдельный этап;
-  план — `docs/notes/plan_print_mac_2026-12-03.md` (включая перенос
-  print-спанов из win в core и общий `CoreTextGrid`-хелпер).
+- mac (СДЕЛАНО 03.12): Swift/AppKit slice — `NSPrintOperation`/
+  `NSPrintPanel`/`NSPageLayout`, `PrintJob` (base-клон + LRU(2)),
+  `PrintView` (imageable-страйпы), `PrintController` (operation-first,
+  async sheet), accessory B&W/Page numbers, `CoreTextGrid` поверх
+  RowSource/GridMetrics, `brd_print`/`brd_print_spans` через Bred4Core;
+  план — `docs/notes/plan_print_mac_2026-12-03.md`. Остаток — реальный
+  принтер (Q10) и lifecycle-края панели (⌘Q/Close).
 
 ## Открытые вопросы дизайна
 

@@ -109,6 +109,19 @@ ctest --test-dir build -LE perf --output-on-failure
   `plan_macos_ui_2026-11-18.md` (M9), `plan_macos_t5_3_2026-11-25.md`
   (перевод на `BrdEditState`, срезы M0–M8).
 
+- **Печать M8.5 mac (03.12):** `print/` — `PrintJob` (base-клон +
+  LRU(2), версия снапшота), `PrintView` (imageable-страйпы,
+  `knowsPageRange`/`rectForPage`/`draw`), `PrintController`
+  (operation-first, `operation.printInfo`, async sheet, Page Setup на
+  app-owned `NSPrintInfo`), `PrintAccessoryController` (B&W/Page
+  numbers, KVO). `CoreTextGrid` общий с экраном; `mac_vmem` — production
+  VMemOps. Панель: File → Page Setup… (⇧⌘P)/Print… (⌘P), preview,
+  system Color не перекрашивает наш контент; диапазон 99–99 даёт
+  модальный alert AppKit (в автотест не включать). PDFKit вставляет
+  пробел между CJK-кластерами (per-cluster draw) — тест сравнивает без
+  пробелов. GUI-приёмка 03.12 на `print_wrap_pages.txt`: 10 страниц,
+  landscape, range 2–2 → 1 лист/`2 / 10`, `flo exit: 0`.
+
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
   (`on_caret`, `on_doc_note`, `clip_get/clip_set`), clipboard-бэкендом,
