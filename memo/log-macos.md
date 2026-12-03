@@ -310,3 +310,23 @@ controls отсутствуют; S4 (paper/orientation) и S5 (scale) на эт�
 (CUA-находки), `plan_print_mac_2026-12-03.md` (§3.4: Selection/scale/
 pageRange). Осталось: S4/S5 на машине с принтером, ручное закрытие/⌘Q,
 решение по Selection и fallback по результатам S4.
+## 2026-12-03 — Bonjour-принтер для пробы печати: без sudo не подхватывается
+
+**Что пробовали.** Встроенный `/usr/bin/ippeveprinter -p 8631 -F
+application/pdf ... "Bred4 PDF Test"` (без sudo): запускается, анонсирует
+`ipp://mac-mini-gladiators.local.:8631/ipp/print`. Панель печати пробы
+(`Probe.app --panel --auto-print`) по-прежнему показывает `No Printer
+Selected`; popup содержит только `No Printer Selected`, `Add Printer…`,
+`Printers & Scanners Settings…`. Неавторизованный Bonjour-принтер в
+список печати не попадает.
+
+**Вывод.** Аналог «MS Print to PDF» на этой машине требует либо очереди
+`lpadmin` на `ipp://127.0.0.1:8631/ipp/print` (нужен sudo/админ), либо
+добавления через System Settings → Printers & Scanners (тоже админ), либо
+стороннего CUPS-PDF/PDFwriter. Выбранный автором вариант «только
+Bonjour, без sudo» для S4/S5 (paper/orientation/scale) не работает;
+S4/S5 остаются непроверенными.
+
+**Состояние.** Процесс ippeveprinter и Probe.app остановлены по PID,
+очередь не добавлялась, spool-каталог пуст. Результат внесён в
+`print_probe_mac_2026-12-03.md` и `audit_plan_print_probe_mac_2026-12-03.md`.
