@@ -106,3 +106,20 @@ imageable/paper, page range) и C-проба core (version/lex-state).
 P2 — панель/accessory/range/lifecycle; P3 — grid painter/PDF-корпус;
 P4 — perf/lex; P5 — отчёт. Начинать с P1, панельные пункты — после
 сборки `.app`.
+
+## По итогам CUA (2026-12-03)
+
+- **Selection**: `printPanel.options.remove(.showsPrintSelection)` в пробе
+  не скрыл радио Selection; оно кликабельно, на 1-страничном документе
+  выбор Selection напечатал полную страницу. Плану нужен отдельный
+  способ скрыть/принять этот контрол; текущая строка §3.4 неверна.
+- **Без принтера**: `No Printer Selected` → `Print` disabled, Paper
+  Handling `Destination Paper Size` disabled, orientation/scale controls
+  отсутствуют. S4/S5 нельзя проверить на этой машине; нужен настроенный
+  принтер (или иная проба).
+- **Диапазон/accessory/Cancel/PDF**: через CUA подтверждены; диапазон
+  2–2 даёт 1 PDF-лист и footer `2 / 5`, Cancel — `panel.done
+  success=false` с живым окном, PDF из панели сохраняется.
+- **Lifecycle**: закрытие окна при panel блокирует sheet, ⌘W/⌘Q через
+  CUA не доставились; закрытие/quit остаётся ручным сценарием.
+

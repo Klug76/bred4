@@ -206,12 +206,16 @@ struct PrintPageGeometry {
 - `canSpawnSeparateThread = false` (утверждение «main thread» держится
   на нём), `showsPrintPanel = true`, `showsProgressPanel = true`,
   `jobTitle = session.displayName` (Untitled для безымянного);
-- `printPanel.options.remove(.showsPrintSelection)`; scaling оставить,
-  но задокументировать «не влияет на пагинацию»;
-- диапазон: панель пишет `NSPrintOperation.pageRange` (readonly,
-  1-based); AppKit зовёт `draw` только для выбранных страниц; footer —
-  абсолютный `page`, `total` — полный `page_count`; пустое пересечение
-  — ничего не печатается, без крэша (кламп — M0);
+- `printPanel.options.remove(.showsPrintSelection)` — **проба CUA:
+  опция не скрыла радио Selection** (оно кликабельно; на 1-страничном
+  документе выбор Selection напечатал полную страницу); проверить/принять,
+  не рассчитывать на скрытие; scaling — headless CTM не меняет, панельный
+  Scale проверить на машине с принтером;
+- диапазон: панель пишет `firstPage`/`lastPage` в `printInfo`; `pageRange`
+  readonly и остаётся полным диапазоном; AppKit зовёт `draw` только для
+  выбранных страниц; footer — абсолютный `page`, `total` — полный
+  `page_count`; пустое пересечение — ничего не печатается, без крэша
+  (кламп — M0);
 - `page_count == 0` after create (документ из одних EOL) — alert
   «Nothing to print.», операция не создаётся;
 - повторный `Print…` при открытой панели — игнор (флаг active).
