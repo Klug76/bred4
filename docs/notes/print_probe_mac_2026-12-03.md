@@ -75,6 +75,13 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
   orientation/scale отсутствуют. **S4 (paper/orientation) и S5 (scale)
   на этой машине не проверить**; нужен настроенный принтер или отдельная
   проба с `NSPrintInfo` (программная смена paper preview не обновляет).
+- **Bonjour-попытка без sudo**: `/usr/bin/ippeveprinter -p 8631 -F
+  application/pdf ...` запускается и анонсирует
+  `ipp://mac-mini-gladiators.local.:8631/ipp/print`, но панель печати
+  по-прежнему показывает только `No Printer Selected`, `Add Printer…`,
+  `Printers & Scanners Settings…` — неавторизованный Bonjour-принтер в
+  список печати не попадает. Без `lpadmin` (sudo) очередь не создать;
+  S4/S5 остаются незакрытыми. Процесс остановлен, очередь не добавлялась.
 - **`options.remove(.showsPrintSelection)`**: в пробе опция удалена, но
   радио **Selection** в Pages осталось и кликабельно; на 1-страничном
   документе выбор Selection всё равно напечатал полную страницу. Плану

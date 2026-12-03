@@ -116,7 +116,9 @@ P4 — perf/lex; P5 — отчёт. Начинать с P1, панельные �
 - **Без принтера**: `No Printer Selected` → `Print` disabled, Paper
   Handling `Destination Paper Size` disabled, orientation/scale controls
   отсутствуют. S4/S5 нельзя проверить на этой машине; нужен настроенный
-  принтер (или иная проба).
+  принтер (или иная проба). Bonjour-попытка с `ippeveprinter` без очереди
+  не помогла: панель видит только `Add Printer…`/`Printers & Scanners`,
+  сам принтер в списке не появляется; нужен `lpadmin` (sudo).
 - **Диапазон/accessory/Cancel/PDF**: через CUA подтверждены; диапазон
   2–2 даёт 1 PDF-лист и footer `2 / 5`, Cancel — `panel.done
   success=false` с живым окном, PDF из панели сохраняется.
