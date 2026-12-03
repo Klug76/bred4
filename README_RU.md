@@ -13,7 +13,7 @@ bred4 — текстовый редактор для Windows, написанны
 Базовая платформа — Windows 7+ (Direct2D 1.0 / DirectWrite 1.0), манифест
 PerMonitorV2 для HiDPI.
 
-![Bred4 0.2.0](docs/images/bred4-beta.gif)
+![Bred4 beta](docs/images/bred4-beta.gif)
 
 ## Возможности
 

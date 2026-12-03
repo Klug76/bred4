@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.28)
 if (POLICY CMP0157)
   cmake_policy(SET CMP0157 NEW)
 endif()
-project(bred4 VERSION 0.2.0 LANGUAGES C CXX)
+project(bred4 VERSION 0.2.1 LANGUAGES C CXX)
 
 # ReleaseStatic is generated for multi-config Visual Studio too, so the
 # release workflow can build the self-contained Windows asset with MSBuild.

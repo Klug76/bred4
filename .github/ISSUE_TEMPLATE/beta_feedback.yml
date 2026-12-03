@@ -14,8 +14,8 @@ body:
     id: version
     attributes:
       label: Bred4 version
-      description: From the title bar or the release tag, for example 0.2.0.
-      placeholder: "0.2.0"
+      description: From the title bar or the release tag, for example 0.2.1.
+      placeholder: "0.2.1"
     validations:
       required: true
 
