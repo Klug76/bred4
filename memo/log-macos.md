@@ -330,3 +330,37 @@ S4/S5 остаются непроверенными.
 **Состояние.** Процесс ippeveprinter и Probe.app остановлены по PID,
 очередь не добавлялась, spool-каталог пуст. Результат внесён в
 `print_probe_mac_2026-12-03.md` и `audit_plan_print_probe_mac_2026-12-03.md`.
+## 2026-12-03 — Dummy PDF Printer: Page Setup, N-up и crash подписи
+
+**Принтер.** `Dummy_PDF_Printer` установлен автором, `lpstat` видит его
+default. В панели пробы он появился в Printer popup и выбран по
+умолчанию, `Print` enabled; imageable сменился на
+`(16.84,16.84,561.32,808.32)`, появились `Print in Color` и Printer
+Options. N-up 2: preview переключился на `Sheet 1 of 3`, AppKit зовёт
+`rectForPage/draw` страниц 1–5 без нового `knowsPageRange`; stripe-модель
+выдерживает N-up.
+
+**Page Setup — реальный контрол paper/orientation/scale.** В print panel
+этих контролов нет (`Destination Paper Size` disabled, orientation/scale
+отсутствуют). `NSPageLayout` на общем `NSPrintInfo` даёт Paper Size
+(A4/Letter/Legal/…), Orientation и Scaling; margins 0/centering false/
+pagination clip сохраняются. После Letter landscape 150 % print panel
+дал 6 страниц (было 5), CTM `0.6667` (AppKit применил 1/1.5), PDF —
+6 листов 792×612, footer `6 / 6`. План §1/§9.2 исправлен: Page Setup
+добавляется, без него paper/orientation/scale недоступны; scaling
+применяется к CTM, пагинация не меняется (контент может обрезаться —
+осознанно).
+
+**Crash.** Диалог «Probe quit unexpectedly» — `SIGKILL (Code Signature
+Invalid)` (`Taskgated Invalid Signature`) после копирования пересобранного
+бинарника в `.app` без повторной ad-hoc подписи; это не падение
+print-кода.
+В `build.sh` добавлен `codesign --force --deep --sign -`; после подписи
+`--core-checks` и Page Setup/Print проходят. Три отчёта
+`Probe-2026-12-03-1453/1454*.ips` — все про подпись.
+
+**Документы.** Обновлены `print_probe_mac_2026-12-03.md`,
+`audit_plan_print_probe_mac_2026-12-03.md`, `plan_print_mac_2026-12-03.md`
+(Page Setup в §1/§3.7/§9.2, M0/чек-лист). Selection-опция
+`options.remove(.showsPrintSelection)` по-прежнему не скрывает радио;
+плановое решение остаётся за автором.

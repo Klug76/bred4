@@ -70,11 +70,31 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
   работает.
 - **PDF из панели**: кнопка PDF открывает Save panel; сохранены
   `range22` (1 лист) и `range22-footer` (1 лист, footer `2 / 5`).
-- **Принтер не выбран** (`No Printer Selected`): `Print` кнопка disabled,
-  «Destination Paper Size» в Paper Handling disabled (A4), controls
-  orientation/scale отсутствуют. **S4 (paper/orientation) и S5 (scale)
-  на этой машине не проверить**; нужен настроенный принтер или отдельная
-  проба с `NSPrintInfo` (программная смена paper preview не обновляет).
+- **Dummy_PDF_Printer (установлен автором)**: появляется в списке и
+  выбран по умолчанию, `Print` enabled; imageable стал
+  `(16.84,16.84,561.32,808.32)`; есть драйверные `Print in Color` и
+  Printer Options (Color Matching/Paper Feed). **В самом print panel
+  paper size/orientation/scale отсутствуют**: `Destination Paper Size`
+  в Paper Handling disabled (A4), orientation/scale controls нет.
+- **Page Setup — это и есть место paper/orientation/scale.**
+  `NSPageLayout` показывает Format For (Dummy_PDF_Printer), Paper Size
+  (A3/A4/A5/B5/Letter/Legal/…), Orientation Portrait/Landscape и
+  Scaling. С нашим `printInfo` (margins 0, centering false, pagination
+  clip) Page Setup сохранил margins/centering/pagination; после Letter
+  landscape + 150 % в print panel стало **6 страниц** (было 5), CTM
+  `0.6667` (AppKit применил масштаб 1/1.5), PDF — 6 листов 792×612,
+  footer `6 / 6`. Значит, **план ошибочно исключил Page Setup**:
+  без него paper/orientation/scale пользователю недоступны.
+- **N-up**: Pages per Sheet = 2 → preview переключился на `Sheet 1 of 3`;
+  AppKit зовёт `rectForPage/draw` для страниц 1–5 **без нового
+  `knowsPageRange`**, сам раскладывает по 2 на лист. Stripe-модель
+  выдерживает N-up.
+- **До установки принтера** (`No Printer Selected`): `Print` был
+  disabled, всё то же без media/ориентации.
+- **Ad-hoc подпись пробы**: после пересборки .app без `codesign` процесс
+  получал SIGKILL (exit 137); в `build.sh` добавлен
+  `codesign --force --deep --sign -`. Это только про пробу, не про
+  bred4.
 - **Bonjour-попытка без sudo**: `/usr/bin/ippeveprinter -p 8631 -F
   application/pdf ...` запускается и анонсирует
   `ipp://mac-mini-gladiators.local.:8631/ipp/print`, но панель печати
@@ -91,6 +111,16 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
   закрытие/quit остаётся ручным сценарием. `NSPrintOperation.cancel()`
   отсутствует — отмена только кнопкой панели.
 
+## Crash 14:53–14:54 — не логика пробы
+
+Диалог «Probe quit unexpectedly» относится к `SIGKILL (Code Signature
+Invalid)` (DiagnosticReports `Probe-2026-12-03-145358/145411/145414.ips`,
+`Taskgated Invalid Signature`): после пересборки бинарь копировался в
+`.app` без повторной ad-hoc подписи. Это артефакт сборки пробы, не
+падение print-кода. В `build.sh` добавлен
+`codesign --force --deep --sign -`; после этого `--core-checks` и
+Page Setup/Print прогоны проходят. Если диалог ещё висит — `Ignore`.
+
 ## Статус GO/NO-GO
 
 - **Preview есть и вызывает пагинацию** — да (panel-прогон).
@@ -99,10 +129,14 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
 - **imageable-посадка** — да; paper-вариант сдвигает контент.
 - **Диапазоны** — да: headless и панельный UI (2–2 → 1 лист, footer
   `2 / 5`, `draw` только стр. 2).
-- **Смена paper/orientation в панели** — **не проверена**: на машине
-  `No Printer Selected`, в Paper Handling поле Destination Paper Size
-  disabled, orientation/scale controls отсутствуют; нужен настроенный
-  принтер.
+- **Paper/orientation/scale** — они **не в print panel**, а в
+  `NSPageLayout` (Page Setup): с Dummy_PDF_Printer доступны Paper Size,
+  Orientation и Scaling; после Letter landscape 150 % print panel дал
+  6 страниц, CTM `0.6667`, PDF 792×612 с footer `6 / 6`. План должен
+  добавить `File → Page Setup…` (или отказаться от этих контролов);
+  текущее «Page Setup не добавлять» несовместимо с parity.
+  В print panel только N-up 2 (3 sheet'а, draw страниц 1–5 без нового
+  `knowsPageRange`).
 - **Accessory/KVO** — да: переключения B&W/Page numbers меняют состояние
   и перерисовывают preview; состояния переживают переоткрытие панели.
 - **Lifecycle** — Cancel да (`panel.done success=false`, окно живёт,
@@ -113,7 +147,8 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
 
 - `out/runs/foo4-imageable4/`, `foo4-paper2/`, `wrap-imageable2/`,
   `wrap-range-2-2/`, `wrap-repeat20/`, `wrap-bench2/`, `panel-foo4/`,
-  `panel-paper/`, `panel-cua/`, `panel-selection/`, `core-checks/` —
+  `panel-paper/`, `panel-cua/`, `panel-selection/`, `panel-dummy-pdf/`,
+  `panel-bonjour/`, `panel-pagesetup4/`, `core-checks/` —
   `events.jsonl`, PDF, PNG (где снят); PDF из панели сохранены в
   `~/Documents/bred4-print-probe-cua-*.pdf`.
 - `app/*.swift`, `app/build.sh`, `app/Info.plist`.
