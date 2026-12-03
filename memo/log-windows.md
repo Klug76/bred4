@@ -422,3 +422,9 @@ CreatePrintControl оставлены для триажа.
 **Сделано**: по решению автора `brd_print_page_count` больше не чистый ceil: вычитаются хвостовые страницы, все ряды которых — пустые строки (пустая строка = ровно один визуальный ряд, поэтому хвост считается по длинам строк клона, без обхода wrap). Частичная страница с контентом остаётся. Контракт обновлён в `brd_print.h`; поведение общее для win/mac, правка только в core. Тесты: `TrailingEmptyRowDropsBlankPage` (a,b,c + EOL при rpp=3 → 1 страница), `TrailingEmptyRowsKeepPartialPage` (a,b,c,d + EOL при rpp=3 → 2 страницы, пустая строка на второй), `TrailingEmptyPagesDropped` (2 строки + 4 пустые при rpp=2 → 1 страница). Обновлены PLAN M8.5, ARCHITECTURE §13, план mac (§3.9/§9.1 закрыты), факты Windows.
 
 **Проверки**: `build.bat Debug`; `test_brd_print` 20/20; `test_print_win32` 15/15; `test.bat fast` 58/58; `build.bat DebugAsan` и `test_brd_print` под ASan — 20/20, репортов нет.
+
+## 2026-12-03 — Privacy policy для заявки SignPath
+
+**Сделано**: добавлен `PRIVACY.md` (EN) — приложение не собирает и не передаёт данные, нет телеметрии и сетевых запросов, настройки/MRU/история поиска/сессия/recovery лежат локально (`%LOCALAPPDATA%\Bred4` на Windows), файлы и клипборд — только по действию пользователя; контакт — GitHub Issues. URL для формы: `https://github.com/Klug76/bred4/blob/main/PRIVACY.md`. **Download URL**: `https://github.com/Klug76/bred4/releases` — релизов и тегов в репозитории пока нет, поэтому прямая ссылка `releases/latest/download/...` была бы 404; после первого подписанного релиза её можно поставить.
+
+**Проверки**: сетевых API (`WinHttp`/`WinInet`/`socket`/`curl`) и телеметрии в `src` нет; `CreateProcessW` — только локальный recovery-спавн; URL в `win_session.c` — фильтр `$schema`, сеть намеренно не фетчится. Форма SignPath заполняется, подпись ещё не настроена.
