@@ -27,7 +27,9 @@ row/glyph-движка, опции как на Windows: B&W (default on), Page n
 
 - печати выделения (`options.remove(.showsPrintSelection)`), номеров строк,
   header'а, пользовательских полей;
-- `Page Setup…` (бумага/ориентация — в `NSPrintPanel`);
+- ~~`Page Setup…`~~ — **добавляется**: проба CUA на Dummy_PDF_Printer
+  показала, что paper/orientation/scale в print panel отсутствуют, а
+  `NSPageLayout` их даёт; без Page Setup паритет с win недостижим (§3.7);
 - CLI-печати (`--print` — win-only, T16);
 - tty-линии (CUPS — backlog);
 - фонового потока: печать идёт на главном потоке
@@ -258,9 +260,15 @@ struct PrintPageGeometry {
 
 ### 3.7 UI и настройки
 
-- File-меню: после `Save As…` — separator, `Print…` (⌘P), затем
-  существующие пункты. `validateMenuItem`: enabled ⇔ `doc != nil &&
-  brd_doc_has_text(doc)` (пустой/binary — выключен).
+- File-меню: после `Save As…` — separator, `Page Setup…` и `Print…`
+  (⌘P), затем существующие пункты. `validateMenuItem`: enabled ⇔ `doc !=
+  nil && brd_doc_has_text(doc)` (пустой/binary — выключен).
+- **Page Setup**: `NSPageLayout.runModal(with:)` на общем `NSPrintInfo`
+  (margins 0/centering false/pagination clip сохраняются — проверено),
+  Paper Size/Orientation/Scaling; затем Print использует тот же объект.
+  `scalingFactor` AppKit применяет к CTM (`1/1.5` при 150 %), пагинация
+  по нашему layout не меняется — контент может обрезаться, это осознанное
+  ограничение/проверка M0.
 - Accessory: `NSViewController & NSPrintPanelAccessorizing` через
   `printPanel.addAccessoryController(_:)` (не deprecated
   `accessoryView`): два чекбокса, `localizedSummaryItems()` (обязателен),
@@ -339,7 +347,8 @@ mac-среза.
 2. **Геометрия**: `paperSize`, `imageablePageBounds` (origin, поворот,
    scaling), margins/centering/`horizontalPagination`/`verticalPagination`,
    реальный CTM в `draw`; A4/Letter, portrait/landscape; вырожденный
-   imageable.
+   imageable; **Page Setup** (`NSPageLayout`) — paper/orientation/scale,
+   сохранение margins/centering, применение scaling к CTM.
 3. **Page range**: 1-based, `NSPrintFirstPage`/`NSPrintLastPage`,
    Pages 2–3, 4–99, 99 (за пределами), All; какие страницы попадают в
    `draw`; `pageRange`/`currentPage`.
@@ -447,7 +456,9 @@ PDFKit (`PDFDocument`).
       ориентации; B&W/Page numbers меняют его live.
 - [ ] «Save as PDF»: векторный текст, Menlo, кириллица/CJK, footer
       `N / M`; извлечение текста (PDFKit) на смешанном корпусе.
-- [ ] A4/Letter, portrait/landscape: page count/footer пересчитываются.
+- [ ] `File → Page Setup…`: A4/Letter, portrait/landscape, scaling
+      100/150 %; затем Print использует выбранное, page count/footer
+      пересчитываются, scaling применяется (проверить обрезку).
 - [ ] Диапазоны: 2–2, 2–3, 4–99 (кламп), 99, 1–M; footer абсолютный.
 - [ ] 100+ страниц: layout не подвешивает UI надолго; Cancel панели
       возвращает редактор без изменений; повторный ⌘P работает.
@@ -479,7 +490,9 @@ PDFKit (`PDFDocument`).
 ## 9. Открытые вопросы (рекомендации)
 
 1. **Трим хвостовых пустых страниц** — решено и сделано 03.12 (§3.9).
-2. **Page Setup…** — не добавлять (всё в `NSPrintPanel`).
+2. **Page Setup…** — **добавить** (`NSPageLayout`): в print panel
+   paper/orientation/scale отсутствуют (проба Dummy_PDF_Printer),
+   без Page Setup эти контролы недоступны; win-паритет требует их.
 3. **`Print Selection`** — выключен.
 4. **Шрифт печати** — Menlo + `fontPt` (зависит от зума, как win);
    отдельная настройка «print font» — позже.

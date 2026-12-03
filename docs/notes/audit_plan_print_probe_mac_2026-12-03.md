@@ -115,10 +115,22 @@ P4 — perf/lex; P5 — отчёт. Начинать с P1, панельные �
   способ скрыть/принять этот контрол; текущая строка §3.4 неверна.
 - **Без принтера**: `No Printer Selected` → `Print` disabled, Paper
   Handling `Destination Paper Size` disabled, orientation/scale controls
-  отсутствуют. S4/S5 нельзя проверить на этой машине; нужен настроенный
-  принтер (или иная проба). Bonjour-попытка с `ippeveprinter` без очереди
-  не помогла: панель видит только `Add Printer…`/`Printers & Scanners`,
-  сам принтер в списке не появляется; нужен `lpadmin` (sudo).
+  отсутствуют. Bonjour-попытка с `ippeveprinter` без очереди не помогла:
+  панель видит только `Add Printer…`/`Printers & Scanners`, сам принтер в
+  списке не появляется; нужен `lpadmin` (sudo).
+- **Dummy_PDF_Printer**: принтер появился в списке и выбран по умолчанию,
+  `Print` enabled, imageable `(16.84,16.84,561.32,808.32)`; N-up 2
+  работает (3 sheet'а, draw страниц 1–5 без нового `knowsPageRange`).
+  S4/S5 через print panel не проверяются: `Destination Paper Size`
+  disabled, orientation/scale controls отсутствуют.
+- **Page Setup — обязательный контрол.** `NSPageLayout` на общем
+  `NSPrintInfo` даёт Paper Size (A4/Letter/Legal/…), Orientation и
+  Scaling; margins 0/centering false/pagination clip сохраняются. После
+  Letter landscape 150 % print panel дал 6 страниц (было 5), CTM
+  `0.6667` (AppKit применил 1/1.5), PDF 792×612 с footer `6 / 6`.
+  План §1/§9.2 исправлен: Page Setup добавляется, иначе paper/
+  orientation/scale недоступны; scaling применяется к CTM, пагинация
+  не меняется (контент может обрезаться — осознанно).
 - **Диапазон/accessory/Cancel/PDF**: через CUA подтверждены; диапазон
   2–2 даёт 1 PDF-лист и footer `2 / 5`, Cancel — `panel.done
   success=false` с живым окном, PDF из панели сохраняется.
