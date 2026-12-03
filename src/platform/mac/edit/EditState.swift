@@ -483,6 +483,11 @@ final class EditState {
         brd_edit_clamp_scroll(core, &vp)
     }
 
+    func caretInViewport(rows: Int, cells: Int) -> Bool {
+        var vp = coreViewport(rows: rows, cells: cells)
+        return brd_edit_caret_in_viewport(core, &vp)
+    }
+
     func finishCaret(rows: Int, cells: Int) {
         syncWrap(widthCells: cells, visibleRows: rows)
         var vp = coreViewport(rows: rows, cells: cells)

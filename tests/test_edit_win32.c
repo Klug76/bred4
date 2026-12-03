@@ -6179,6 +6179,59 @@ UTEST(Edit, WrapToggleNearDocEndKeepsCaretVisible)
     wrap_off_all();
 }
 
+/* A caret scrolled out of view must survive the wrap toggle: the pinned
+ * top line stays on top and the viewport does not jump back to the caret. */
+UTEST(Edit, WrapToggleKeepsOffscreenCaretParked)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+
+    char *text = many_a_lines(300, 100);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    brd_cells_recompute_max(g_doc);
+
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    exec(BRED4CMD_DOC_END, false);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw;
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int vis = (int)(((float)rc.bottom - pt) / lh);
+    ASSERT_TRUE(vis > 0);
+    for (int i = 0; i < 5; i++)
+        SendMessageW(g_edit, WM_VSCROLL, SB_PAGEUP, 0);
+
+    BrdView before = cur_view();
+    ASSERT_TRUE(before.caret_row >= before.v_scroll + vis);
+    int top_line = (int)before.v_scroll;
+    ASSERT_TRUE(top_line > 0);
+
+    win_edit_set_wrap(g_edit, true);
+    pump_wrap_scan();
+
+    BrdView after = cur_view();
+    ASSERT_TRUE(caret_vrow(&after) >= after.v_scroll + vis);
+    int line = -1;
+    uint32_t cell = 0;
+    ASSERT_TRUE(top_row_of(&after, &line, &cell));
+    ASSERT_EQ((int64_t)top_line, (int64_t)line);
+    ASSERT_EQ(0, (int64_t)cell);
+
+    win_edit_set_wrap(g_edit, false);
+    BrdView off = cur_view();
+    ASSERT_TRUE(off.caret_row >= off.v_scroll + vis);
+    ASSERT_EQ((int64_t)top_line, (int64_t)off.v_scroll);
+
+    wrap_off_all();
+    resize_edit(1184, 361);
+}
+
 /* A width change invalidates every break while v_scroll keeps its number;
  * the row that was on top must stay on top, both right after WM_SIZE and
  * after the scan has made the rows above it exact. */

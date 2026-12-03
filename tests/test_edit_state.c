@@ -2168,6 +2168,42 @@ UTEST(EditState, SetWrapOffRestoresLogicalRow)
     es_close(&e);
 }
 
+UTEST(EditState, SetWrapKeepsOffscreenCaretParked)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_scan_idle(&e, vp_std());
+    ES_EXPECT(e.st.wrap_scan_idle);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, false, vp_std()));
+    ES_EXPECT(e.st.view.v_scroll == 0);
+
+    brd_edit_scroll_to_rows(&e.st, 5, vp_std());
+    ES_EXPECT(e.st.view.v_scroll == 5);
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, vp_std()));
+
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, vp_std()));
+    BrdWrapRow wr;
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &wr));
+    ES_EXPECT(wr.line == 5 && wr.row == 0);
+
+    es_scan_idle(&e, vp_std());
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, vp_std()));
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &wr));
+    ES_EXPECT(wr.line == 5 && wr.row == 0);
+
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, false, vp_std()));
+    ES_EXPECT(e.st.view.v_scroll == 5);
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, vp_std()));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, WrapSyncWidthPinsTopContent)
 {
     es_fail = 0;
