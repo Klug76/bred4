@@ -71,9 +71,18 @@ def auto_mask(pair):
 def bracket_flag(pair):
     if len(pair) <= 2:
         return 0
-    if pair[2] == "comment":
-        return 1
-    raise SystemExit(f"unknown bracket flag: {pair[2]}")
+    flags = pair[2]
+    if isinstance(flags, str):
+        flags = (flags,)
+    mask = 0
+    for flag in flags:
+        if flag == "comment":
+            mask |= 1
+        elif flag == "word":
+            mask |= 2
+        else:
+            raise SystemExit(f"unknown bracket flag: {flag}")
+    return mask
 
 
 def bracket_arrays(name, brackets):

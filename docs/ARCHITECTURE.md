@@ -698,19 +698,21 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ### 12.1 Слои и модули
 
 - core/lex: `brd_lang` (расширения, имена, first-line/head префиксы, пары
-  скобок и autoClosingPairs → генерируемый реестр), `brd_lex` (два
+  скобок и autoClosingPairs → генерируемый реестр; keyword-пары несут флаг
+  `BRD_BRACKET_PAIR_WORD`, чтобы `module` не совпадал внутри `endmodule`),
+  `brd_lex` (два
   яруса: A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный
   сканер), `types/brd_lex_tables_<lang>.c` (B-таблицы) и
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 37; A-таблицы — 28 (JSON, INI, BAT, HTML, JS, TS,
+- Языки: B-таблицы — 40; A-таблицы — 30 (JSON, INI, BAT, HTML, JS, TS,
   C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++,
   Python, Registry, CMake, Shell, Swift, Diff, Git Commit, Git Rebase,
-  Docker, Makefile); CSV/SCSV/TSV — flat-сканер столбцов в B (без VM),
-  WinSCP — B-тир с автоопределением по первым строкам, см. §12.2.
-  nginx, Apache, Samba, systemd и ssh — B-тир: CONF-сканер директив
-  (nginx/Apache/ssh) и INI-сканер с секциями/спецификаторами
+  Docker, Makefile, SystemVerilog, Tcl); CSV/SCSV/TSV — flat-сканер столбцов
+  в B (без VM), WinSCP — B-тир с автоопределением по первым строкам, см. §12.2.
+  nginx, Apache, Samba, systemd, ssh и Surfer Script — B-тир: CONF-сканер
+  директив (nginx/Apache/ssh/Surfer) и INI-сканер с секциями/спецификаторами
   (Samba/systemd), см. §12.2.
   B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
@@ -835,7 +837,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   HTML/XML — общий byte-level автомат `brd_diag_markup.c`
   (теги/атрибуты/комментарии/CDATA/PI/DOCTYPE/entity, чекпоинты ≤1024 Б,
   многострочные теги); HTML — стек с void/optional/raw и custom elements,
-  XML — well-formedness (QName, entities, roots). Per-type `[diagnostics]`
+  XML — well-formedness (QName, entities, roots). CSS — баланс фигурных
+  скобок/комментарии/строки; CSV — число полей и незакрытая кавычка;
+  SystemVerilog — баланс блоков (`module/endmodule`, `begin/end`,
+  `case/endcase`, `fork/join*`, `generate/endgenerate`), скобок,
+  комментариев и строк (preprocessor-строки и escaped identifiers
+  пропускаются); Tcl — braced words, command substitutions и quoted words.
+  Per-type `[diagnostics]`
   (`Highlight errors`, `Show error tooltips`) решает
   `win_main.diag_policy_apply`; выключение — detach пасса. Чанк скана 16 КиБ,
   prime 16 мс.
@@ -921,8 +929,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   type-политики. Смена языка при Save As/Reload As пересчитывается (Save As с
   новым расширением заново запускает автоопределение); `lang` переживает
   перезапуск (MRU v2, recovery v4; старые версии отвергаются).
-- UI: View → Syntax (Auto/Off/37 языков; меню Win32 — 64 слота,
-  занято 37), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/40 языков; меню Win32 — 64 слота,
+  занято 40), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка + Diagnostics); подпись типа — `.txt @ CMake`
@@ -978,7 +986,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   проверяет style-коды в `BrdGlyphPos`. Прототип B (`lex_probe1/b_runtime`):
   Release 240–1161 МБ/с, Debug 82–479, кадр ≤24 мкс, approx 0.024–0.090 мс;
   согласие с oracle 80–99%.
-- Golden (28 A-языков, 30 фикстур; 65/65 кейсов): cpp 99.44/98.4, c_sample
+- Golden (30 A-языков, 32 фикстуры; 67/67 кейсов): cpp 99.44/98.4, c_sample
   76.22/96.2 (свойство грамматик C vs C++, не движка), MD 100/94.8 (bash-fence
   теперь красится `source.shell`, oracle — markup), PHP 100/99.6, Python
   99.12/99.7, Shell 99.35/98.1, Swift 98.40/97.7, Git Commit 99.01/100,

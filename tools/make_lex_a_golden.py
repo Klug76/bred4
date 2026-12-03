@@ -52,6 +52,8 @@ FIXTURES = [
     ("git_rebase", "git-rebase-todo"),
     ("docker", "docker.dockerfile"),
     ("make", "make.makefile"),
+    ("systemverilog", "systemverilog.sv"),
+    ("tcl", "tcl.tcl"),
 ]
 
 

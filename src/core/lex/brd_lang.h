@@ -52,18 +52,24 @@ typedef enum {
     BRD_LANG_SAMBA,
     BRD_LANG_SYSTEMD,
     BRD_LANG_SSH,
+    BRD_LANG_SYSTEMVERILOG,
+    BRD_LANG_TCL,
+    BRD_LANG_SURFER,
     BRD_LANG_COUNT
 } BrdLang;
 
 #define BRD_LANG_HEAD_BYTES 4096u
 #define BRD_LANG_HEAD_LINES 16u
 
+#define BRD_BRACKET_PAIR_COMMENT 0x01u
+#define BRD_BRACKET_PAIR_WORD    0x02u
+
 typedef struct {
     const char *open;
     const char *close;
     uint8_t     open_len;
     uint8_t     close_len;
-    uint8_t     comment_delim;
+    uint8_t     flags;      /* BRD_BRACKET_PAIR_* */
 } BrdLangBracketPair;
 
 typedef struct {

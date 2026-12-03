@@ -266,6 +266,8 @@ final class MacSession {
             || lang == BRD_LANG_TSV {
             return BRD_DIAG_CSV
         }
+        if lang == BRD_LANG_SYSTEMVERILOG { return BRD_DIAG_SYSTEMVERILOG }
+        if lang == BRD_LANG_TCL { return BRD_DIAG_TCL }
         return BRD_DIAG_NONE
     }
 

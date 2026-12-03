@@ -30,14 +30,14 @@ with a PerMonitorV2 manifest for high-DPI setups.
 - **Search and replace** — Two-Way search, case and whole-word options,
   wrap-around, replace-all, search/replace history.
 - **Syntax highlighting** — TextMate/VS Code grammars interpreted by an own
-  Pike-VM engine (two tiers, about 37 languages), including C/C++, C#, Python,
+  Pike-VM engine (two tiers, about 40 languages), including C/C++, C#, Python,
   TypeScript/JavaScript, JSON, HTML/CSS/XML, Markdown, PowerShell, PHP, CMake,
   Registry, YAML/Unity, HLSL/ShaderLab, Haxe, ActionScript 3, Shell/Bash,
-  Swift, Diff, Git, Docker, Makefile, nginx, Apache, Samba, systemd and
-  ssh/sshd configs.
-- **Diagnostics** — JSON/JSONC/JSONL (including JSON Schema), HTML/XML, CSS and
-  CSV/TSV validation with red squiggles, gutter markers, tooltips and F8
-  navigation.
+  Swift, SystemVerilog/Verilog, Tcl, Diff, Git, Docker, Makefile, Surfer Script,
+  nginx, Apache, Samba, systemd and ssh/sshd configs.
+- **Diagnostics** — JSON/JSONC/JSONL (including JSON Schema), HTML/XML, CSS,
+  CSV/TSV, and structural SystemVerilog/Tcl balance checks with red squiggles,
+  gutter markers, tooltips and F8 navigation.
 - **Encodings** — UTF-8, UTF-16 LE/BE, windows-1251, KOI8-R, OEM-866; BOM and
   heuristic detection, per-extension hints, byte-preserving round-trips for
   undecodable input.

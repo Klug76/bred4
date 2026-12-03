@@ -14,14 +14,38 @@ static bool lit_at(const uint8_t *p, uint32_t len, uint32_t pos,
     return n != 0 && pos + n <= len && memcmp(p + pos, lit, n) == 0;
 }
 
-/* Earliest occurrence of the literal that covers byte `pos`. */
-static bool lit_covering(const uint8_t *p, uint32_t len, uint32_t pos,
-                         const char *lit, uint8_t n, uint32_t *start)
+static bool ident_char(uint8_t c)
 {
-    if (n == 0 || pos >= len) return false;
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9') || c == '_' || c == '$';
+}
+
+static bool lit_word_at(const BrdLineBytes *lb, uint32_t pos, uint8_t n)
+{
+    if (pos > 0 && ident_char(lb->ptr[pos - 1])) return false;
+    uint32_t end = pos + n;
+    if (end < lb->len && ident_char(lb->ptr[end])) return false;
+    return true;
+}
+
+/* Literal at `pos`, honouring the word-boundary flag of keyword pairs. */
+static bool lit_match(const BrdLineBytes *lb, uint32_t pos, const char *lit,
+                      uint8_t n, uint8_t flags)
+{
+    if (!lit_at(lb->ptr, lb->len, pos, lit, n)) return false;
+    if (!(flags & BRD_BRACKET_PAIR_WORD)) return true;
+    return lit_word_at(lb, pos, n);
+}
+
+/* Earliest occurrence of the literal that covers byte `pos`. */
+static bool lit_covering(const BrdLineBytes *lb, uint32_t pos,
+                         const char *lit, uint8_t n, uint8_t flags,
+                         uint32_t *start)
+{
+    if (n == 0 || pos >= lb->len) return false;
     uint32_t from = pos + 1u >= n ? pos + 1u - n : 0u;
     for (uint32_t s = from; s <= pos; s++) {
-        if (lit_at(p, len, s, lit, n)) {
+        if (lit_match(lb, s, lit, n, flags)) {
             *start = s;
             return true;
         }
@@ -39,11 +63,11 @@ static int pair_candidates(const BrdLineBytes *lb, uint32_t pos,
     int n = 0;
     for (int i = 0; i < count && n < max; i++) {
         uint32_t start;
-        if (lit_covering(lb->ptr, lb->len, pos, pairs[i].open,
-                         pairs[i].open_len, &start) && n < max)
+        if (lit_covering(lb, pos, pairs[i].open,
+                         pairs[i].open_len, pairs[i].flags, &start) && n < max)
             out[n++] = (AtPair){ &pairs[i], 1, start, pairs[i].open_len };
-        if (lit_covering(lb->ptr, lb->len, pos, pairs[i].close,
-                         pairs[i].close_len, &start) && n < max)
+        if (lit_covering(lb, pos, pairs[i].close,
+                         pairs[i].close_len, pairs[i].flags, &start) && n < max)
             out[n++] = (AtPair){ &pairs[i], 0, start, pairs[i].close_len };
     }
     for (int i = 1; i < n; i++) {
@@ -87,12 +111,13 @@ static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
             uint8_t b = lb.ptr[i];
             if (b == (uint8_t)pair->open[0]
                 || b == (uint8_t)pair->close[0]) {
-                if (!code_at(lex, r, i, pair->comment_delim)) {
+                if (!code_at(lex, r, i,
+                             (pair->flags & BRD_BRACKET_PAIR_COMMENT) != 0)) {
                     i++;
                     continue;
                 }
-                if (lit_at(lb.ptr, lb.len, i, pair->close,
-                           pair->close_len)) {
+                if (lit_match(&lb, i, pair->close, pair->close_len,
+                              pair->flags)) {
                     if (--depth == 0) {
                         out->kind = BRD_BRACKET_MATCH;
                         out->row0 = row;
@@ -106,8 +131,8 @@ static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
                     i += pair->close_len;
                     continue;
                 }
-                if (lit_at(lb.ptr, lb.len, i, pair->open,
-                           pair->open_len)) {
+                if (lit_match(&lb, i, pair->open, pair->open_len,
+                              pair->flags)) {
                     depth++;
                     i += pair->open_len;
                     continue;
@@ -141,12 +166,16 @@ static bool match_backward(BrdDoc *doc, int32_t row, uint32_t start,
             if (b != (uint8_t)pair->close[0]
                 && b != (uint8_t)pair->open[0])
                 continue;
-            if (!code_at(lex, r, i, pair->comment_delim)) continue;
-            if (lit_at(lb.ptr, lb.len, i, pair->close, pair->close_len)) {
+            if (!code_at(lex, r, i,
+                         (pair->flags & BRD_BRACKET_PAIR_COMMENT) != 0))
+                continue;
+            if (lit_match(&lb, i, pair->close, pair->close_len,
+                          pair->flags)) {
                 depth++;
                 continue;
             }
-            if (lit_at(lb.ptr, lb.len, i, pair->open, pair->open_len)) {
+            if (lit_match(&lb, i, pair->open, pair->open_len,
+                          pair->flags)) {
                 if (--depth == 0) {
                     out->kind = BRD_BRACKET_MATCH;
                     out->row0 = r;
@@ -192,7 +221,9 @@ bool brd_bracket_match(BrdDoc *doc, int32_t row, uint32_t col,
 
     for (int i = 0; i < nc; i++) {
         AtPair at = cands[i];
-        if (!code_at(lex, row, at.start, at.pair->comment_delim)) continue;
+        if (!code_at(lex, row, at.start,
+                     (at.pair->flags & BRD_BRACKET_PAIR_COMMENT) != 0))
+            continue;
         bool ok = at.is_open
             ? match_forward(doc, row, at.start, at.pair, lex, max_bytes,
                             max_rows, out)

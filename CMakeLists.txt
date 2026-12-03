@@ -204,6 +204,9 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_samba.c
   src/core/lex/types/brd_lex_tables_systemd.c
   src/core/lex/types/brd_lex_tables_ssh.c
+  src/core/lex/types/brd_lex_tables_systemverilog.c
+  src/core/lex/types/brd_lex_tables_tcl.c
+  src/core/lex/types/brd_lex_tables_surfer.c
   src/core/lex/brd_lex_vm_blob.c
   src/core/lex/brd_lex_inflate.c
   src/core/lex/miniz/miniz_tinfl.c
@@ -235,6 +238,8 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_vm_blob_git_rebase.c
   src/core/lex/types/brd_lex_vm_blob_docker.c
   src/core/lex/types/brd_lex_vm_blob_make.c
+  src/core/lex/types/brd_lex_vm_blob_systemverilog.c
+  src/core/lex/types/brd_lex_vm_blob_tcl.c
   src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
   src/core/diag/brd_diag.c
@@ -242,6 +247,8 @@ set(BRED4_CORE_SOURCES
   src/core/diag/brd_diag_markup.c
   src/core/diag/brd_diag_css.c
   src/core/diag/brd_diag_csv.c
+  src/core/diag/brd_diag_sv.c
+  src/core/diag/brd_diag_tcl.c
   src/core/diag/brd_json_dom.c
   src/core/diag/brd_schema.c
   src/core/diag/brd_schema_data.c

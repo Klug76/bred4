@@ -1,8 +1,8 @@
 # Сторонние компоненты и лицензии
 
-Статус: грамматики вендорены 2026-11-07…19 (A1, волна 2, Python, Shell/Swift);
-состав сверен с `tools/grammars/manifest.json`, лицензии — ниже. Языков
-вне таблицы нет.
+Статус: грамматики вендорены 2026-11-07…19 и 2026-12-04 (SystemVerilog,
+Tcl); состав сверен с `tools/grammars/manifest.json`, лицензии — ниже.
+Языков вне таблицы нет.
 
 ## Грамматики подсветки (`tools/grammars/<lang>/`)
 
@@ -43,11 +43,24 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | Git Commit/Rebase | `git-base/git-{commit,rebase}.tmLanguage.json` (+ language-configurations) | VS Code MIT | vendored 20.11 |
 | Docker | `docker/docker.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 20.11 |
 | Makefile | `make/make.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 20.11 |
+| SystemVerilog | `systemverilog/systemverilog.tmLanguage.json` (+ `language-configuration.json`) | MIT (eirikpre/VSCode-SystemVerilog; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; scope patch for compiler directives |
+| Tcl | `tcl/tcl.tmLanguage.json` (+ `language-configuration.json`) | MIT (Digital-EDA/Digital-IDE; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; escaped `\[` patch |
 
 `extensions/python/syntaxes/MagicRegExp.tmLanguage.json` не вендорен: MagicPython
 на него не ссылается, а его регистрация как `source.regexp.python` подмешивается
 в md/cpp-грамматики (raw regex strings, fenced `regexp_python`) и меняет их
 A-блобы вне задачи Python.
+
+SystemVerilog и Tcl взяты из `mshr-h/vscode-verilog-hdl-support` (MIT), где
+лежат поддерживаемые копии грамматик `eirikpre/VSCode-SystemVerilog` и
+`Digital-EDA/Digital-IDE` с уведомлениями `THIRD_PARTY_NOTICES.md`; их
+лицензии продублированы в `tools/grammars/systemverilog/` и
+`tools/grammars/tcl/`. В вендоренных копиях по одной правке: у SystemVerilog
+имена compiler-директив переведены из `string.regexp` в
+`keyword.control.preprocessor` (иначе `` `include ``/`` `ifdef `` красились как
+строки), у Tcl открывающая `[` получила negative lookbehind `(?<!\\)`, чтобы
+`\[` в именах сигналов не считалась command substitution. Правки записаны в
+`conversion` манифеста, `source_sha256` хранит исходный файл.
 
 ## Конфигурации языка (`tools/langdefs.py`)
 
@@ -60,7 +73,10 @@ VS Code MIT
 (`tools/grammars/LICENSE.vscode.txt`). Данные входят в генерируемую таблицу
 `src/core/lex/brd_lang_table.c`. Для INI и Batch встроенного конфига в VS Code
 нет — сохранён прежний набор `()[]{}`; у CSV пар нет. YAML-конфигурация взята из
-`redhat-developer/vscode-yaml` (MIT, `tools/grammars/yaml/`).
+`redhat-developer/vscode-yaml` (MIT, `tools/grammars/yaml/`). Конфигурации
+SystemVerilog и Tcl взяты из `mshr-h/vscode-verilog-hdl-support` (MIT,
+`tools/grammars/systemverilog/language-configuration.json` и
+`tools/grammars/tcl/language-configuration.json`).
 
 Для nginx, Apache, Samba, systemd и ssh встроенных конфигураций VS Code нет:
 пары заданы локально в `langdefs.py`, A-грамматик у этих языков нет (только

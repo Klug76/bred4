@@ -33,6 +33,8 @@ static BrdDiagLang diag_lang_for(BrdLang lang)
     case BRD_LANG_CSV:
     case BRD_LANG_SCSV:
     case BRD_LANG_TSV:  return BRD_DIAG_CSV;
+    case BRD_LANG_SYSTEMVERILOG: return BRD_DIAG_SYSTEMVERILOG;
+    case BRD_LANG_TCL:  return BRD_DIAG_TCL;
     default:            return BRD_DIAG_NONE;
     }
 }
