@@ -267,8 +267,8 @@ static void update_title(void)
                            && full[0] ? full : g_session.meta.path;
         win_path_brief(src, TITLE_PATH_CHARS, path);
     }
-    swprintf(buf, MAX_PATH + 64, L"%ls%ls - Bred4.%ls",
-             win_session_dirty(&g_session) ? L"*" : L"", path, APP_VERSION);
+    swprintf(buf, MAX_PATH + 64, L"%ls%ls - Bred4 " APP_VERSION,
+             win_session_dirty(&g_session) ? L"*" : L"", path);
     SetWindowTextW(g_main, buf);
 }
 
@@ -1714,7 +1714,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     g_pool = flo_pool_create(512, win_vmem_ops());
     if (!g_pool) return 1;
 
-    g_main = CreateWindowExW(0, MAIN_WND_CLASS, L"NoName - Bred4.0.1",
+    g_main = CreateWindowExW(0, MAIN_WND_CLASS, L"NoName - Bred4 " APP_VERSION,
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700,
         NULL, NULL, inst, NULL);
     if (!g_main) {

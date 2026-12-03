@@ -36,7 +36,12 @@
 #define MAIN_WND_CLASS   L"Bred4MainWnd"
 #define DOC_MARKER_CLASS L"Bred4DocPath"
 #define IDM_FILE_FIRST   200
-#define APP_VERSION      L"0.1"
+#ifndef BRED4_PRODUCT_VERSION
+#define BRED4_PRODUCT_VERSION "dev"
+#endif
+#define BRED4_WIDE_LITERAL_(s) L##s
+#define BRED4_WIDE_LITERAL(s)  BRED4_WIDE_LITERAL_(s)
+#define APP_VERSION            BRED4_WIDE_LITERAL(BRED4_PRODUCT_VERSION)
 #define MRU_MENU_PATH_CHARS  65
 #define TITLE_PATH_CHARS     128
 

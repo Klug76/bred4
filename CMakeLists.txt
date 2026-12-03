@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.28)
 if (POLICY CMP0157)
   cmake_policy(SET CMP0157 NEW)
 endif()
-project(bred4 C CXX)
+project(bred4 VERSION 0.2.0 LANGUAGES C CXX)
 
 # ReleaseStatic is generated for multi-config Visual Studio too, so the
 # release workflow can build the self-contained Windows asset with MSBuild.
@@ -17,8 +17,14 @@ if (CMAKE_CONFIGURATION_TYPES AND MSVC)
       CACHE STRING "" FORCE)
 endif()
 
-# macOS bundle version; the tag-triggered release workflow overrides both.
-set(BRED4_APP_VERSION "0.1.0" CACHE STRING "macOS bundle short version")
+# macOS bundle version: the product version unless a tag build overrides it.
+# PROJECT_VERSION is not cached, so existing build trees follow the bump.
+set(BRED4_APP_VERSION_OVERRIDE "" CACHE STRING "macOS bundle version override (tag builds)")
+if (BRED4_APP_VERSION_OVERRIDE)
+  set(BRED4_APP_VERSION "${BRED4_APP_VERSION_OVERRIDE}")
+else()
+  set(BRED4_APP_VERSION "${PROJECT_VERSION}")
+endif()
 set(BRED4_APP_BUILD "1" CACHE STRING "macOS bundle build number")
 
 # AddressSanitizer: MSVC and clang/gcc paths. The Asan tree is C + tty
@@ -608,6 +614,10 @@ target_link_libraries(bred4_darkmodelib PUBLIC
 
 # ── app ────────────────────────────────────────────────────────────────
 
+# Numeric and string version for res/bred4.rc (VERSIONINFO) and the UI.
+configure_file(res/bred4_version.h.in
+               "${CMAKE_CURRENT_BINARY_DIR}/bred4_version.h" @ONLY)
+
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
   src/platform/win32/win_cli.c
@@ -650,7 +660,8 @@ add_executable(bred4 WIN32
   res/app.manifest
   res/bred4.rc
 )
-target_include_directories(bred4 PRIVATE res)
+target_include_directories(bred4 PRIVATE res ${CMAKE_CURRENT_BINARY_DIR})
+target_compile_definitions(bred4 PRIVATE BRED4_PRODUCT_VERSION="${PROJECT_VERSION}")
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs bred4_darkmodelib
                                    comctl32 d2d1 dwrite d3d11 dxgi dxguid
