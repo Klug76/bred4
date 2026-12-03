@@ -25,6 +25,11 @@ struct TestPrintMac {
         testSettingsPrint()
         testE2EPDF()
         testE2ERange()
+        testPaperSwap()
+        testSnapshotRelayout()
+        testBinaryControls()
+        testDestroyTwice()
+        testBigDocBaseline()
         MacTest.finish()
     }
 
@@ -599,10 +604,13 @@ struct TestPrintMac {
                        "e2e PDF keeps the footer")
     }
 
-    static func testE2ERange() {
-        let probeURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("bred4-print-probe.pdf")
-        let info = pdfInfo(probeURL)
+    static func tempPDF(_ tag: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-\(tag)-\(UUID().uuidString).pdf")
+    }
+
+    static func rangeText() -> String {
+        let info = pdfInfo(tempPDF("probe"))
         let g = geometry(for: info)
         let rows = max(2, Int(g.rowsPerPage))
         var lines: [String] = []
@@ -611,15 +619,20 @@ struct TestPrintMac {
                 lines.append("page1")
             } else if i == rows {
                 lines.append("page2")
+            } else if i == rows * 2 {
+                lines.append("page3")
             } else {
                 lines.append("filler \(i)")
             }
         }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("bred4-print-range-\(UUID().uuidString).pdf")
+        return lines.joined(separator: "\n")
+    }
+
+    static func testE2ERange() {
+        let url = tempPDF("range")
         defer { try? FileManager.default.removeItem(at: url) }
-        let (ok, job, fixture) = runPDF(text: lines.joined(separator: "\n"),
-                                        url: url, first: 2, last: 2)
+        let (ok, job, fixture) = runPDF(text: rangeText(), url: url,
+                                        first: 2, last: 2)
         guard let job = job, let fixture = fixture else {
             MacTest.expect(false, "range fixture"); return
         }
@@ -636,7 +649,185 @@ struct TestPrintMac {
         let text = pdf.string ?? ""
         MacTest.expect(text.contains("page2"), "range PDF keeps page 2")
         MacTest.expect(!text.contains("page1"), "range PDF drops page 1")
+        MacTest.expect(!text.contains("page3"), "range PDF drops page 3")
         MacTest.expect(text.contains("2 / \(job.pageCount)"),
                        "range footer is absolute")
+
+        let clampURL = tempPDF("clamp")
+        defer { try? FileManager.default.removeItem(at: clampURL) }
+        let (clampOK, clampJob, clampFixture) = runPDF(
+            text: rangeText(), url: clampURL, first: 2, last: 99)
+        guard let clampJob = clampJob, let clampFixture = clampFixture else {
+            MacTest.expect(false, "clamp fixture"); return
+        }
+        defer {
+            clampJob.destroy()
+            close(clampFixture)
+        }
+        MacTest.expect(clampOK, "clamp NSPrintOperation.run")
+        guard let clampPDF = PDFDocument(url: clampURL) else {
+            MacTest.expect(false, "clamp PDF document"); return
+        }
+        MacTest.expectEq(clampPDF.pageCount, 2, "clamp keeps pages 2 and 3")
+        let clampText = clampPDF.string ?? ""
+        MacTest.expect(clampText.contains("page2") && clampText.contains("page3"),
+                       "clamp PDF keeps selected tail")
+        MacTest.expect(clampText.contains("2 / \(clampJob.pageCount)")
+                       && clampText.contains("3 / \(clampJob.pageCount)"),
+                       "clamp footer is absolute")
+
+        /* Out-of-document range (99–99) makes AppKit show its own modal
+         * alert and aborts the run; an automated run would hang on it, so
+         * the behavior is pinned by the headless probe (docs/notes/
+         * plan_print_mac_m4_2026-12-03.md §2) and checked at acceptance.
+         * Reversed 4–2 is AppKit's "print all", also acceptance-only. */
+    }
+
+    static func testPaperSwap() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 120)) else {
+            MacTest.expect(false, "paper fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let portrait = geometry()
+        let landscape = PrintPageGeometry(
+            paper: CGSize(width: 842, height: 595),
+            imageable: CGRect(x: 41, y: 18, width: 783, height: 559),
+            metrics: metrics)
+
+        MacTest.expect(job.update(geometry: portrait), "portrait layout")
+        let base = job.layout
+        let portraitPages = job.pageCount
+        let portraitCols = job.geometry?.columns ?? 0
+        MacTest.expect(job.update(geometry: landscape), "landscape layout")
+        MacTest.expect(job.layout != nil && job.layout != base,
+                       "landscape builds a new layout")
+        MacTest.expect(job.pageCount != portraitPages,
+                       "landscape changes the page count")
+        MacTest.expect((job.geometry?.columns ?? 0) != portraitCols,
+                       "landscape changes the column count")
+        MacTest.expect(job.update(geometry: portrait), "portrait again")
+        MacTest.expect(job.layout == base, "portrait layout is cached")
+    }
+
+    static func lineText(_ layout: OpaquePointer, _ line: Int32) -> String {
+        let lb = brd_print_layout_line_bytes(layout, line)
+        guard let p = lb.ptr else { return "" }
+        return String(decoding: UnsafeBufferPointer(start: p, count: Int(lb.len)),
+                      as: UTF8.self)
+    }
+
+    static func testSnapshotRelayout() {
+        guard let f = makeFixture("x\ny") else {
+            MacTest.expect(false, "snapshot relayout fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let landscape = PrintPageGeometry(
+            paper: CGSize(width: 842, height: 595),
+            imageable: CGRect(x: 41, y: 18, width: 783, height: 559),
+            metrics: metrics)
+        MacTest.expect(job.update(geometry: geometry()), "snapshot base layout")
+
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        MacTest.expect(brd_doc_insert_cp(f.doc, 0, 0, 0x41, &ei, &nr, &nc),
+                       "source edit before relayout")
+        MacTest.expect(job.update(geometry: landscape),
+                       "relayout from the snapshot clone")
+        guard let layout = job.layout else {
+            MacTest.expect(false, "relayout layout"); return
+        }
+        MacTest.expectEq(lineText(layout, 0), "x",
+                         "relayout keeps the snapshot text")
+        MacTest.expectEq(brd_print_content_version(layout),
+                         job.snapshotVersion,
+                         "relayout keeps the snapshot version")
+    }
+
+    static func testBinaryControls() {
+        guard let f = makeFixture("\u{1}ABC\n") else {
+            MacTest.expect(false, "binary control fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        let g = geometry()
+        MacTest.expect(job.update(geometry: g), "binary control layout")
+        guard let layout = job.layout, job.pageCount > 0 else {
+            MacTest.expect(false, "binary control pages"); return
+        }
+        guard let rep = render(layout, page: 1, total: job.pageCount,
+                               geometry: g, monochrome: true,
+                               pageNumbers: false) else {
+            MacTest.expect(false, "binary control render"); return
+        }
+        let cellW = GridMetrics.make(size: 12, scale: PrintPageGeometry.units).cellW
+            / PrintPageGeometry.units
+        let lineH = GridMetrics.make(size: 12, scale: PrintPageGeometry.units).lineH
+            / PrintPageGeometry.units
+        let inkControl = ink(rep, x0: 0, y0: 0,
+                             x1: Int(cellW * 4) + 1, y1: Int(lineH) + 1)
+        MacTest.expect(inkControl.count > 2,
+                       "control characters still paint their substitutions")
+    }
+
+    static func testDestroyTwice() {
+        guard let f = makeFixture("x") else {
+            MacTest.expect(false, "destroy fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        let g = geometry()
+        MacTest.expect(job.update(geometry: g), "destroy layout")
+        job.destroy()
+        job.destroy()
+        MacTest.expect(job.layout == nil, "destroy clears the layout")
+        MacTest.expect(!job.update(geometry: g),
+                       "destroyed job refuses a relayout")
+    }
+
+    static func testBigDocBaseline() {
+        var lines: [String] = []
+        for i in 0..<2000 { lines.append("row \(i) tail of the line here") }
+        guard let f = makeFixture(lines.joined(separator: "\n")) else {
+            MacTest.expect(false, "big doc fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        var layoutMs = 0.0
+        job.onRelayout = { _, ms in layoutMs = ms }
+        let started = CFAbsoluteTimeGetCurrent()
+        MacTest.expect(job.update(geometry: geometry()), "big doc layout")
+        let totalMs = (CFAbsoluteTimeGetCurrent() - started) * 1000
+        MacTest.expect(job.pageCount > 30, "big doc has many pages")
+        guard let layout = job.layout, let g = job.geometry else {
+            MacTest.expect(false, "big doc layout pointer"); return
+        }
+        let drawStart = CFAbsoluteTimeGetCurrent()
+        let rep = render(layout, page: job.pageCount, total: job.pageCount,
+                         geometry: g, monochrome: true, pageNumbers: false)
+        let drawMs = (CFAbsoluteTimeGetCurrent() - drawStart) * 1000
+        let cellW = GridMetrics.make(size: 12, scale: PrintPageGeometry.units).cellW
+            / PrintPageGeometry.units
+        let lineH = GridMetrics.make(size: 12, scale: PrintPageGeometry.units).lineH
+            / PrintPageGeometry.units
+        if let rep = rep {
+            let lastInk = ink(rep, x0: 0, y0: 0,
+                              x1: Int(cellW * 4) + 1, y1: Int(lineH) + 1)
+            MacTest.expect(lastInk.count > 2, "big doc last page paints")
+        } else {
+            MacTest.expect(false, "big doc last page render")
+        }
+        print("print baseline: pages=\(job.pageCount) "
+              + "layout=\(String(format: "%.1f", layoutMs))ms "
+              + "total=\(String(format: "%.1f", totalMs))ms "
+              + "lastDraw=\(String(format: "%.1f", drawMs))ms")
     }
 }
