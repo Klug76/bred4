@@ -542,3 +542,10 @@ CreatePrintControl оставлены для триажа.
 **CI и публикация**: Windows `Release` run `47208194581` — success за 2m2s (tag-guard версии прошёл, ReleaseStatic собран, core/policy-тесты зелёные), GitHub Release `Bred4 0.2.1` (prerelease) с единственным ассетом `bred4-0.2.1-windows-x64.exe` (5 929 984 байт); скачанный ассет — FileVersion/ProductVersion `0.2.1`, FileDescription «Bred4 text editor». URL: `https://github.com/Klug76/bred4/releases/tag/v0.2.1`. macOS run `47208194532` — success за 2m2s, только Actions-артефакт `bred4-0.2.1-macos` (4 990 592 байт), в Releases не публикуется.
 
 **Осталось**: ручная приёмка 0.2.1 на Win7 VM и раздача тестерам — за автором.
+## 2026-12-04 — Скриншот убран из 0.2.1 и шаблона релиза
+
+**Причина**: на странице Releases скриншот дублировал hero-изображение README и выглядел лишним; для 0.2.1 и будущих релизов решили его не показывать.
+
+**Сделано**: из inline-тела `.github/workflows/release.yml` удалена строка `![Bred4 screenshot](.../bred4-beta.png)` — будущие тег-релизы будут без картинки. У уже опубликованного `v0.2.1` тело отредактировано через `gh release edit --notes-file` (title/prerelease/ассет не менялись). `v0.2.0` оставлен как был, со скриншотом.
+
+**Проверки**: `gh release view v0.2.1 --json body | grep -c bred4-beta.png` → 0; `v0.2.0` → 1. `docs/images/bred4-beta.png` оставлен в репозитории — добавим картинку в тело только явно, если понадобится.
