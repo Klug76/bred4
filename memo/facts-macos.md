@@ -323,9 +323,10 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3):** Debug `ctest -LE perf` 59/59 + strict perf;
-  DebugAsan `ctest --test-dir build/DebugAsan -LE perf` 48/48 (Swift-таргетов
-  в Asan-дереве нет);
+- **Гейты mac (T5.3; с M8.5-печатью 03.12):** Debug `ctest -LE perf`
+  61/61 + strict perf; DebugAsan `ctest --test-dir build/DebugAsan
+  -LE perf` 49/49 (Swift-таргетов в Asan-дереве нет; `test_print_mac`
+  в Asan не входит);
   Release-дерево `build/Release` (сборка + `ctest -LE perf` + strict
   perf); ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
