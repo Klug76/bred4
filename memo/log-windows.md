@@ -521,3 +521,13 @@ CreatePrintControl оставлены для триажа.
 **Тесты**: `EditState.SetWrapKeepsOffscreenCaretParked` (core: v_scroll=5, вкл/выкл wrap сохраняет верхнюю строку 5 и off-screen каретку) и `Edit.WrapToggleKeepsOffscreenCaretParked` (Win32: DOC_END, 5×PageUp, вкл/выкл wrap сохраняет top line и v_scroll). Оба падают на старом коде, зелены с правкой. `test.bat fast` 58/58; `gate.bat` 59/59 + perf 3/3; Release/Asan не запускались, mac-правка на этой машине не собиралась.
 
 **Коммит**: `5d13c24`, запушен в main.
+
+## 2026-12-04 — Ensure visible только для каретки на экране
+
+**Причина**: возврат фокуса в панель (`WM_SETFOCUS`) безусловно звал `ensure_caret_visible`. Поэтому закрытие Settings/диалога или возврат с тулбар-дропдауна (в т.ч. после переключения подсветки) возвращало вид к каретке, которую пользователь увёл скроллом. Аудит остальных вызовов нашёл ещё безусловные reveal: гуттер (`set_line_numbers`), DPI, tab size, max-cells publish и core `set_vspace`.
+
+**Что сделано**: в `EditState` добавлен `focus_reveal` — видимость каретки в момент потери фокуса; `edit_gain_focus` раскрывает каретку только при нём (F6-сценарий с кареткой, уведённой правками соседа, сохраняется), на mac аналогичный `revealCaretOnFocus`. `win_edit_set_line_numbers`/`set_dpi`/`set_tab_size` сэмплируют `caret_in_viewport` до перестройки; `BRED4WM_SCAN_PUBLISHED` восстанавливает только каретку с видимым вертикальным рядом (`caret_row_in_viewport` — горизонтальное восстановление mega-paste сохранено); `brd_edit_set_vspace` раскрывает только видимую каретку. Оставлены обоснованные пути: движение/правка каретки, F6 при видимой на момент потери фокуса каретке, restore view (MRU/recovery/reload), wrapped copy-view handover. Политика записана в ARCHITECTURE §wrap.
+
+**Тесты**: `Edit.FocusReturnKeepsOffscreenCaretParked` (проверено: падает на старом безусловном ensure), `LineNumbersToggleKeepsOffscreenCaretParked`, `MetricsChangesKeepOffscreenCaretParked`, `ScanPublishKeepsOffscreenCaretParked`, `EditState.VspaceToggleKeepsOffscreenCaretParked`; существующие `SplitKeyboardFocusRevealsPulledCaret`, `SetDpiRevealsFocusedCaretAtBottomEdge`, `SplitPasteMegaClipRevealsWhenMeasured` подтверждают сохранение нужных reveal-путей. `test.bat fast` 58/58, `gate.bat` 59/59 + perf 3/3; mac-правка на этой машине не собиралась.
+
+**Коммит**: `84baaf3`, запушен в main.
