@@ -1791,6 +1791,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard let doc = session?.doc else { return false }
             return !printController.isActive && brd_doc_has_text(doc)
         }
+        if printController.isActive {
+            let blocked: [Selector] = [
+                #selector(newDocument(_:)), #selector(openDocument(_:)),
+                #selector(openRecent(_:)), #selector(reloadDocument(_:)),
+                #selector(reloadAs(_:)), #selector(saveDocument(_:)),
+                #selector(saveDocumentAs(_:)),
+            ]
+            if let action = item.action, blocked.contains(action) {
+                return false
+            }
+        }
         if item.action == #selector(saveDocument(_:)) {
             return MacDiskPolicy.saveEnabled(
                 dirty: documentDirty,
