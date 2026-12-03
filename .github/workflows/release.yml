@@ -34,6 +34,16 @@ jobs:
             echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify tag version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          cmake_version=$(sed -n 's/^project(bred4 VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$cmake_version" != "${{ steps.version.outputs.version }}" ]; then
+            echo "::error::tag version ${{ steps.version.outputs.version }} != project version $cmake_version"
+            exit 1
+          fi
+
       - name: Configure
         run: cmake -S . -B build -A x64
 
@@ -61,9 +71,23 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: Bred4 ${{ steps.version.outputs.version }}
+          prerelease: ${{ startsWith(steps.version.outputs.version, '0.') }}
           files: bred4-${{ steps.version.outputs.version }}-windows-x64.exe
-          generate_release_notes: true
           body: |
-            Windows x64 build — a single self-contained exe.
+            Bred4 ${{ steps.version.outputs.version }} — first public beta.
 
-            Systems requirements: **Windows 7 SP1 and later**. The C/C++ runtime is linked in, so no Visual C++ Redistributable is needed.
+            A from-scratch Windows text editor: a custom monospace grid,
+            large-file editing, syntax highlighting, search and replace,
+            dark theme, split view and crash recovery.
+
+            **Requirements:** Windows 7 SP1 or later, 64-bit. The exe is
+            self-contained: the C/C++ runtime is linked in, so no Visual C++
+            Redistributable is required.
+
+            **Printing** (Ctrl+P) requires Windows 10 version 1803 or later;
+            on Windows 7 the Print commands are disabled.
+
+            This is a beta: the settings, MRU and recovery formats may change
+            between builds. Please report issues at
+            https://github.com/Klug76/bred4/issues

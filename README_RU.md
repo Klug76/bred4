@@ -46,15 +46,16 @@ PerMonitorV2 для HiDPI.
 
 ## Статус
 
-Ранняя разработка, не бета. Persisted-форматы (`settings.ini`, `find.ini`,
-`mru.ini`, recovery-контейнеры) пока не стабильны и могут меняться без миграции.
+Публичная бета. Persisted-форматы (`settings.ini`, `find.ini`, `mru.ini`,
+recovery-контейнеры) пока не стабильны и могут меняться без миграции.
 
 ## Загрузка
 
 Windows-сборки публикуются на странице релизов как
 `bred4-<версия>-windows-x64.exe` — один самодостаточный exe. C/C++-рантайм
 слинкован внутрь, поэтому он работает на **Windows 7 SP1 и новее** без
-Visual C++ Redistributable.
+Visual C++ Redistributable. Печать (Ctrl+P) требует Windows 10 версии 1803
+или новее; на Windows 7 пункты Print неактивны.
 
 ## Сборка
 

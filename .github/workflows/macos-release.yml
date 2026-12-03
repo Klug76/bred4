@@ -40,7 +40,7 @@ jobs:
       - name: Configure
         run: >
           cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release
-          -DBRED4_APP_VERSION="${{ steps.version.outputs.version }}"
+          -DBRED4_APP_VERSION_OVERRIDE="${{ steps.version.outputs.version }}"
           -DBRED4_APP_BUILD="${{ github.run_number }}"
 
       - name: Build
