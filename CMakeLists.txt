@@ -8,6 +8,15 @@ if (POLICY CMP0157)
 endif()
 project(bred4 C CXX)
 
+# ReleaseStatic is generated for multi-config Visual Studio too, so the
+# release workflow can build the self-contained Windows asset with MSBuild.
+if (CMAKE_CONFIGURATION_TYPES AND MSVC)
+  list(APPEND CMAKE_CONFIGURATION_TYPES ReleaseStatic)
+  list(REMOVE_DUPLICATES CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_CONFIGURATION_TYPES "${CMAKE_CONFIGURATION_TYPES}"
+      CACHE STRING "" FORCE)
+endif()
+
 # macOS bundle version; the tag-triggered release workflow overrides both.
 set(BRED4_APP_VERSION "0.1.0" CACHE STRING "macOS bundle short version")
 set(BRED4_APP_BUILD "1" CACHE STRING "macOS bundle build number")
