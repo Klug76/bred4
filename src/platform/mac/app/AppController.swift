@@ -219,6 +219,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
      * logout/shutdown/restart reason there. That path must never show a
      * modal prompt: it would cancel the session end. */
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        printController.abort()
         let reason = MacQuitPolicy.currentReason()
         if let reason = reason {
             MacLog.event("quit reason: \(MacQuitPolicy.name(reason))"

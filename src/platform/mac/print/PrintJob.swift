@@ -18,6 +18,7 @@ final class PrintJob {
     let fontName: String
     let fontPt: CGFloat
     var style: BrdPrintStyle
+    var onRelayout: ((LayoutKey, Double) -> Void)?
     private(set) var geometry: PrintPageGeometry?
     private(set) var pageCount: UInt64 = 0
     private var base: OpaquePointer?
@@ -59,10 +60,12 @@ final class PrintJob {
         guard let source = source else { return false }
 
         var geom = g.brdGeom(tabSize: tabSize)
+        let started = CFAbsoluteTimeGetCurrent()
         guard let fresh = brd_print_layout_create(source, &geom, nil,
                                                   mac_vmem_ops()) else {
             return false
         }
+        let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
         if base == nil {
             base = fresh
             baseKey = key
@@ -76,6 +79,7 @@ final class PrintJob {
         current = fresh
         geometry = g
         pageCount = brd_print_page_count(fresh)
+        onRelayout?(key, ms)
         return true
     }
 

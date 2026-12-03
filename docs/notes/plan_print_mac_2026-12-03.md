@@ -488,11 +488,19 @@ app-owned info), accessory B&W/Page numbers с KVO, меню/validate,
 PDFKit). Гейт: `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
 зелёный. Живая приёмка панели/Page Setup — M6 (нужен запуск GUI).
 
-### M4 — диапазоны и края (mac)
+### M4 — диапазоны и края (mac) — СДЕЛАНО 03.12
 
-Page range через панель, clamping/пустой диапазон, смена бумаги и
-ориентации в preview, большой документ, Cancel, пустой/binary doc,
-⌘Q/Close/Reload при панели.
+Детальный план — `plan_print_mac_m4_2026-12-03.md`, аудит —
+`audit_plan_print_mac_m4_2026-12-03.md`. Пробой AppKit зафиксированы
+диапазоны (2–99 клампится, 4–2 игнорируется, 99–99 → `run() == false`
++ модальный alert, 0–0 = all); e2e — 2–2 и 2–99; 99–99 исключён из
+автотеста. Проверены landscape/portrait (LRU/base), relayout из
+снапшота после правки, binary/control doc, destroy-идемпотентность,
+большой doc (2000 строк, 38 страниц: layout 6.5 мс, last draw 8.3 мс),
+`onRelayout` лог. `abort()` больше не ставит залипающий флаг;
+`applicationShouldTerminate` зовёт abort до диалога. Гейт: Debug
+`ctest -LE perf` зелёный, strict perf зелёный. Живые ⌘Q/Close/Reload
+и реальный принтер — M6.
 
 ### M5 — гейты (mac)
 

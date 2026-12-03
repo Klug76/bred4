@@ -500,3 +500,29 @@ PDFKit вставляет пробел между CJK-кластерами (per-
 
 **Гейт.** `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
 зелёный, `test_hermetic` чист. Живая приёмка панели/Page Setup — M6.
+
+## 2026-12-03 — mac-печать M4: диапазоны, края, lifecycle
+
+**План и аудит.** `plan_print_mac_m4_2026-12-03.md` +
+`audit_plan_print_mac_m4_2026-12-03.md`. Headless-проба AppKit на
+3 страницах: 1–3 → 3 листа; 2–2 → 1; 2–99 → 2,3; 4–2 (обратный) →
+1,2,3 (диапазон игнорируется); 99–99 → `run() == false` + модальный
+alert, draw/PDF нет; 0–0 → all. Свой кламп не нужен; 99–99 не
+включается в автотест (alert виснет), 4–2 только на приёмке.
+
+**Критичная правка.** `PrintController.abort()` больше не ставит
+`aborting` (флаг залипал при отменённом ⌘Q и блокировал печать);
+`applicationShouldTerminate` зовёт abort до dirty-диалога, teardown —
+только didRun.
+
+**Реализовано.** `PrintJob.onRelayout(key, ms)` + лог
+`print: relayout`; тесты: 2–99 (2 листа, footer 2/3 и 3/3), landscape/
+portrait (pageCount/columns меняются, base layout кэшируется),
+relayout из снапшота после правки (старые байты + версия), binary/
+control doc (escape-клетки рисуются), `destroy` дважды идемпотентен,
+big doc 2000 строк: 38 страниц, layout 6.5 мс, last draw 8.3 мс
+(baseline, без strict).
+
+**Гейт.** `./build.sh Debug`; `ctest -LE perf` 61/61; strict perf
+зелёный; `test_print_mac` все кейсы. Живые ⌘Q/Close/Reload/панель и
+реальный принтер — M6 (нужно разрешение на запуск app).

@@ -8,7 +8,6 @@ final class PrintController: NSObject {
     private let pageSetupInfo: NSPrintInfo
     private var active: (operation: NSPrintOperation, view: PrintView,
                          job: PrintJob)?
-    private var aborting = false
 
     override init() {
         pageSetupInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo)
@@ -28,14 +27,17 @@ final class PrintController: NSObject {
 
     func printDocument(window: NSWindow, session: MacSession,
                        settings: SettingsStore?) {
-        guard active == nil, !aborting, let doc = session.doc,
+        guard active == nil, let doc = session.doc,
               brd_doc_has_text(doc) else { return }
-        aborting = false
         let values = settings?.values ?? MacSettings()
         let style = BrdPrintStyle(monochrome: values.printMonochrome,
                                   page_numbers: values.printPageNumbers)
         let job = PrintJob(doc: doc, fontName: "Menlo",
                            fontPt: CGFloat(values.fontPt), style: style)
+        job.onRelayout = { key, ms in
+            MacLog.event("print: relayout \(key.width)x\(key.height) "
+                         + "ms=\(String(format: "%.1f", ms))")
+        }
         let info = (pageSetupInfo.copy() as? NSPrintInfo) ?? pageSetupInfo
         Self.normalize(info)
 
@@ -93,7 +95,6 @@ final class PrintController: NSObject {
      * freed here. printOperationDidRun owns the teardown. */
     func abort() {
         guard active != nil else { return }
-        aborting = true
         MacLog.event("print: abort requested")
     }
 
@@ -102,7 +103,6 @@ final class PrintController: NSObject {
                                             contextInfo: UnsafeMutableRawPointer?) {
         active?.job.destroy()
         active = nil
-        aborting = false
         MacLog.event("print: done success=\(success)")
     }
 
