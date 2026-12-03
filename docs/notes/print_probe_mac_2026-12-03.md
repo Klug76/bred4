@@ -124,6 +124,24 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
   закрытие/quit остаётся ручным сценарием. `NSPrintOperation.cancel()`
   отсутствует — отмена только кнопкой панели.
 
+## Ответ на сторонний аудит (2026-12-03)
+
+**Исправлено.** Q7 — core: клон наследует `content_version` источника
+(`brd_print.c`), регресс `test_brd_print/RelayoutKeepsSourceVersion`
+(21/21); `--core-checks` теперь live=1/layout1=1/layout2=1. В пробе: F2
+(scale убран из ключа layout), F3 (страница из `currentPage`/midY
+dirtyRect), F5 (один источник стиля через `pageSpans(page:mono:)`), F7
+(проверка `isValidJSONObject`), Q1 (label “Print syntax colors”,
+checked = цвет), F1 (`normalizePrintInfo` на printInfo операции:
+margins 0/centering false/pagination clip). Q3 — добавлен лог
+`panel.options.contains(.showsPrintSelection)`.
+
+**Открыто.** Q4 (матрица scale×N-up×range), Q5 (PDF-текст под Scale to
+Fit), Q6 (lex-state дальней страницы), Q9 (lifecycle `.terminateLater`),
+Q10 (реальный принтер), F4 (группировка run/спанов), F6 (слои сборки).
+Аудит также подтвердил: Q2 (Page Setup как source, Destination Paper как
+постобработка), Q8 (cellBase/textMatrix), Q11 (не мутировать shared).
+
 ## Crash 14:53–14:54 — не логика пробы
 
 Диалог «Probe quit unexpectedly» относится к `SIGKILL (Code Signature

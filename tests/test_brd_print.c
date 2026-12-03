@@ -174,6 +174,32 @@ UTEST_F(PrintFixture, PagesMathExactAndRemainder)
     close_doc(doc);
 }
 
+/* A relayout is built from the first layout's clone; it must report the
+ * source content_version, not the clone's initial 0. */
+UTEST_F(PrintFixture, RelayoutKeepsSourceVersion)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "a\nb\n");
+    ASSERT_TRUE(doc != NULL);
+    brd_doc_touch_content_range(doc, 0, 0);
+    const uint32_t live = doc->content_version;
+    ASSERT_TRUE(live != 0);
+
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l1 = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l1 != NULL);
+    ASSERT_EQ(live, brd_print_content_version(l1));
+
+    BrdPrintLayout *l2 = brd_print_layout_create(brd_print_layout_doc(l1),
+                                                 &g, NULL,
+                                                 test_vmem_ops());
+    ASSERT_TRUE(l2 != NULL);
+    ASSERT_EQ(live, brd_print_content_version(l2));
+
+    brd_print_layout_destroy(l2);
+    brd_print_layout_destroy(l1);
+    close_doc(doc);
+}
+
 /* A trailing empty line spilling into a new page must not print a blank
  * sheet: "a\nb\nc\n" is four rows (a, b, c, empty) at three rows/page. */
 UTEST_F(PrintFixture, TrailingEmptyRowDropsBlankPage)
@@ -519,8 +545,8 @@ UTEST_F(PrintFixture, ModeratePagination)
     ASSERT_TRUE(text != NULL);
     char *p = text;
     for (int i = 0; i < 2000; ++i) {
-        p += sprintf_s(p, (size_t)(text + 2000 * 40 - p),
-                       "row %04d tail of the line here\n", i);
+        p += snprintf(p, (size_t)(text + 2000 * 40 - p),
+                      "row %04d tail of the line here\n", i);
     }
     *p = 0;
     BrdDoc *doc = doc_from_text(utest_fixture->pool, text);

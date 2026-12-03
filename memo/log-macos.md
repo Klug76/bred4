@@ -391,3 +391,32 @@ paper/orientation/scale — по-прежнему Page Setup (Letter landscape 1
 **Документы.** Обновлены `print_probe_mac_2026-12-03.md`,
 `audit_plan_print_probe_mac_2026-12-03.md`, `plan_print_mac_2026-12-03.md`
 (B&W не дубль, Page Setup vs Destination Paper Size).
+## 2026-12-03 — ответ на сторонний аудит пробы печати
+
+**Q7 (блокер) — исправлено в core.** `brd_print_layout_create` теперь
+выставляет `clone->content_version = doc->content_version` до lex/wrap;
+регресс `test_brd_print/RelayoutKeepsSourceVersion`, `test_brd_print`
+21/21. `--core-checks`: live=1, layout1=1, layout2=1 (было 1/1/0).
+В win это снимает ложный mismatch при relayout грязного документа.
+Попутно `sprintf_s` в `test_brd_print` заменён на `snprintf` (mac clang
+не имеет MSVC-функции).
+
+**Проба.** F2: `scalingFactor` убран из ключа layout (на геометрию не
+влияет, лишний relayout/сброс span-кэша). F3: страница в `draw`
+берётся из `NSPrintOperation.currentPage`, fallback midY dirtyRect.
+F5: один источник стиля — `pageSpans(page:mono:)`, `session.style`
+удалён. F7: `ProbeLog` проверяет `isValidJSONObject` перед записью.
+Q1: accessory переименован в «Print syntax colors» (checked = цвет,
+`monochrome` инвертирован). F1: `normalizePrintInfo` на printInfo
+операции (margins 0, centering false, pagination clip) в panel и
+headless. Q3: лог `panel.options.contains(.showsPrintSelection)`.
+
+**Открыто.** Q4 (матрица scale×N-up×range), Q5 (PDF-текст под Scale to
+Fit), Q6 (lex-state дальней страницы — нужен checkpoints/прогрев),
+Q9 (lifecycle `.terminateLater`), Q10 (реальный принтер), F4
+(группировка run/спанов), F6 (слои сборки: win_edit_glyphs/posix_vmem).
+Q2/Q8/Q11 аудит подтвердил.
+
+**Артефакты.** `AUDIT.md` обновлён статусом; zip пробы пересобран
+(`~/bred4-probes/bred4-print-probe-audit-2026-12-03.zip`), без `._*`/
+`__MACOSX`.
