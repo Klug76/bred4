@@ -766,11 +766,15 @@ exit 1; `--print-exit` удалён; flyout — только из меню GUI
 `docs/notes/plan_m8_5_print_cli_2026-12-02.md` — исторический. Приёмка —
 автором. `gate.bat release` и `test.bat full Asan` пройдены 03.12:
 Release 59/59 + perf 3/3 (`/WX`-чисто), полный Asan 59/59 (slow 19.3 с,
-ASan-репортов нет). Остаток этапа: GUI-приёмка печати автором, чек-лист
-с физическим принтером; **mac-слайс** — план
-`docs/notes/plan_print_mac_2026-12-03.md` (M0 проба → M1 core lift
-spans → M2 CoreText-painter → M3 frontend → M4 диапазоны → M5 гейты →
-M6 приёмка).
+ASan-репортов нет). Остаток win-этапа: GUI-приёмка печати автором,
+чек-лист с физическим принтером. **mac-слайс СДЕЛАН 03.12** (план
+`docs/notes/plan_print_mac_2026-12-03.md`): `CoreTextGrid`/
+`PrintPainter`/`PrintGeometry`, `PrintJob`/`PrintView`/`PrintController`,
+`Page Setup…`, accessory B&W/Page numbers, `[print]` в SettingsStore,
+headless e2e PDF; Debug 61/61, Asan 49/49, strict perf; GUI-приёмка на
+`print_wrap_pages.txt` (preview 10 стр., landscape, range 2–2 → 1 лист,
+footer `2 / 10`, `flo exit: 0`). Остаток mac: физический принтер (Q10),
+тёмная тема/Split, lifecycle панели при ⌘Q/Close.
 
 **M1 mac-плана (03.12) — СДЕЛАНО.** `BrdPrintSpanStyle`,
 `BrdPrintSpansResult` и сборщик спанов перенесены из

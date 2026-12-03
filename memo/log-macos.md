@@ -540,3 +540,28 @@ Asan поймал `sprintf` под `-Werror` в `test_brd_print`
 автора; `leaks --atExit` — по желанию. Факты `memo/facts-macos.md`
 обновлены (61/61, 49/49). Живая приёмка/реальный принтер — M6, нужно
 разрешение на запуск app.
+
+## 2026-12-03 — mac-печать M6: GUI-приёмка
+
+**Запуск.** По разрешению автора `open -n build/bred4.app --args
+assets/acceptance/print_wrap_pages.txt` (один инстанс, CUA).
+
+**Панель.** File → Print… открывает системную панель: preview 10
+страниц, footer `1 / 10`, Dummy_PDF_Printer, accessory `Black & white
+text`/`Page numbers`, system `Print in Color`, Pages All/Range/
+Selection. Page Setup… (`NSPageLayout`) показывает Format For/Paper
+Size A4/Orientation/Scaling; выбран Landscape → preview и PDF
+842×595. Page numbers off → PDF без footer (118 319 байт), page count
+10 не меняется. Диапазон 2–2 из панели → PDF 1 лист, footer `2 / 10`.
+PDF из панели проверены `pdfinfo`/`pdftotext`; временные PDF удалены из
+`docs/`. Выход через Quit: `flo exit: 0 live blocks, 0 bytes`; лог
+`print: start/done success=true`, relayout'ы 3–10 мс.
+
+**Ловушка для тестов.** AppKit при диапазоне 99–99 показывает модальный
+alert «No pages … selected» и `run() == false`; в автотест не включать
+(виснет), поведение зафиксировано headless-пробой M4.
+
+**Не покрыто.** Реальный принтер (ColorSwitch/media/hardware margins,
+Q10), тёмная тема, Split, ⌘Q/Close/Reload при открытой панели,
+Scaling 150 %. `docs/PLAN.md` M8.5 и `ARCHITECTURE §13` обновлены —
+mac-слайс M2–M6 сделан.

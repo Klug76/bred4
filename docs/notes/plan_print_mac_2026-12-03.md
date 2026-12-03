@@ -511,10 +511,18 @@ PDFKit). Гейт: `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
 Release-тесты не запускались (только по указанию автора); `leaks
 --atExit` — по желанию, не блокер.
 
-### M6 — ручная приёмка и доки
+### M6 — ручная приёмка и доки (mac) — GUI-приёмка 03.12
 
-Чек-лист §7; `memo/facts-macos.md`, `memo/log-macos.md`; PLAN M8.5 +
-ARCHITECTURE §13 — mac-слайс сделан; handoff при необходимости.
+Приёмка на `assets/acceptance/print_wrap_pages.txt`
+(`open -n build/bred4.app --args …`): File → Page Setup…/Print… на
+месте; панель показывает preview 10 страниц; Page Setup A4 → Landscape
+даёт preview/PDF 842×595; accessory Page numbers off убирает footer из
+PDF; диапазон 2–2 из панели → PDF 1 лист, footer `2 / 10`; PDF из
+панели проверен `pdfinfo`/`pdftotext`; выход из app чистый
+(`flo exit: 0`). Не покрыто: реальный принтер/ColorSwitch/media (Q10),
+тёмная тема, Split, ⌘Q/Close/Reload при открытой панели, Scaling 150 %
+— за автором/на железе. Чек-лист §7 обновлён; `memo/log-macos.md`
+записан.
 
 ## 6. Тесты `test_print_mac.swift`
 
@@ -564,22 +572,27 @@ PDFKit (`PDFDocument`).
 
 ## 7. Ручная приёмка (mac)
 
-- [ ] `File → Print…` (⌘P) на тексте; пустой/Untitled — выключен.
-- [ ] Preview в панели: листается, обновляется при смене бумаги/
-      ориентации; B&W/Page numbers меняют его live.
-- [ ] «Save as PDF»: векторный текст, Menlo, кириллица/CJK, footer
-      `N / M`; извлечение текста (PDFKit) на смешанном корпусе.
-- [ ] `File → Page Setup…`: A4/Letter, portrait/landscape, scaling
-      100/150 %; затем Print использует выбранное, page count/footer
-      пересчитываются, scaling применяется (проверить обрезку).
-- [ ] Диапазоны: 2–2, 2–3, 4–99 (кламп), 99, 1–M; footer абсолютный.
+- [x] `File → Print…` (⌘P) на тексте; пустой/Untitled — выключен (код
+      validate; на приёмке текстовый файл).
+- [x] Preview в панели: 10 страниц; Page Setup landscape обновляет
+      preview; Page numbers off убирает footer (PDF проверен).
+- [x] «Save as PDF»: векторный текст, footer `N / M`; `pdfinfo`/
+      `pdftotext` видят текст и footer, PDFKit (headless) — кириллицу/
+      CJK.
+- [x] `File → Page Setup…`: A4 portrait/landscape; Print использует
+      выбранное, page count/footer пересчитываются. Scaling 150 % не
+      проверялся.
+- [x] Диапазон 2–2 из панели → 1 лист, footer `2 / 10`; 2–99/4–2/99–99
+      покрыты headless-пробой (§M4).
 - [ ] 100+ страниц: layout не подвешивает UI надолго; Cancel панели
-      возвращает редактор без изменений; повторный ⌘P работает.
+      возвращает редактор без изменений; повторный ⌘P работает
+      (headless baseline: 2000 строк/38 страниц, layout 6.5 мс; app
+      приёмка 10 страниц, повторный Print работает).
 - [ ] ⌘Q, Close, Reload, внешнее изменение файла при открытой панели и
       во время job — без крэша/UAF.
 - [ ] Тёмная тема: бумага белая, светлая палитра.
 - [ ] Split View: печать одинакова из любой панели; Untitled → job title.
-- [ ] После печати `flo exit: 0`, память не растёт (leaks по желанию).
+- [x] После печати `flo exit: 0` (приёмка 03.12: 0 live blocks/0 bytes).
 
 ## 8. Риски и ловушки
 
