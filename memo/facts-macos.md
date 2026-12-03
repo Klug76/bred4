@@ -120,7 +120,11 @@ ctest --test-dir build -LE perf --output-on-failure
   модальный alert AppKit (в автотест не включать). PDFKit вставляет
   пробел между CJK-кластерами (per-cluster draw) — тест сравнивает без
   пробелов. GUI-приёмка 03.12 на `print_wrap_pages.txt`: 10 страниц,
-  landscape, range 2–2 → 1 лист/`2 / 10`, `flo exit: 0`.
+  landscape, range 2–2 → 1 лист/`2 / 10`, `flo exit: 0`. N-up 2 All →
+  5 листов, range 2–3 → 1, footer абсолютный; Page Setup 150 % меняет
+  preview, но **не PDF** (100/150 дали одинаковые координаты, разница
+  только CreationDate); Scale to Fit B5 499×709 — текст и footer
+  извлекаются `pdftotext`/PDFKit (Q5 закрыт).
 
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
