@@ -531,3 +531,14 @@ CreatePrintControl оставлены для триажа.
 **Тесты**: `Edit.FocusReturnKeepsOffscreenCaretParked` (проверено: падает на старом безусловном ensure), `LineNumbersToggleKeepsOffscreenCaretParked`, `MetricsChangesKeepOffscreenCaretParked`, `ScanPublishKeepsOffscreenCaretParked`, `EditState.VspaceToggleKeepsOffscreenCaretParked`; существующие `SplitKeyboardFocusRevealsPulledCaret`, `SetDpiRevealsFocusedCaretAtBottomEdge`, `SplitPasteMegaClipRevealsWhenMeasured` подтверждают сохранение нужных reveal-путей. `test.bat fast` 58/58, `gate.bat` 59/59 + perf 3/3; mac-правка на этой машине не собиралась.
 
 **Коммит**: `84baaf3`, запушен в main.
+## 2026-12-04 — Релиз 0.2.1: фиксы каретки и EDA-языки
+
+**Что вошло**: тег `v0.2.1` на `ab1d700` (`Release 0.2.1: caret fixes and EDA languages`) охватывает всё после `v0.2.0`: EDA-языки и диагностика (`149e7c6`), wrap-фикс (`5d13c247`), reveal-фикс (`84baaf3`). Версия поднята в единственном источнике — `project(bred4 VERSION 0.2.1)`; из неё обновились RC/`VERSIONINFO`, title/About и macOS bundle. Отдельного `CHANGELOG.md` в проекте нет и не заводили: тело GitHub Release + этот журнал.
+
+**Release notes**: `.github/workflows/release.yml` — тело переписано с «first public beta» на «beta update» с блоком «In this build»: добавленные SystemVerilog/Verilog, Tcl, Surfer Script и структурная диагностика SV/Tcl; фикс каретки, которая после закрытия диалога/возврата фокуса, wrap/line-number/DPI/tab-size/scan publish прыгала к off-screen позиции. Requirements/Printing/beta-предупреждение сохранены; auto-generated notes по-прежнему выключены. README/README_RU alt-текст hero приведён к `Bred4 beta`; issue-template пример версии — `0.2.1`; факт «Версия и релиз» в `memo/facts-windows.md` обновлён.
+
+**Проверки**: `gate.bat release` — Debug 59/59 + perf 3/3, Release 59/59 + perf 3/3; отдельно `build.bat ReleaseStatic` + `test.bat full ReleaseStatic` — 59/59. `VersionInfo` локального `build/ReleaseStatic/bred4.exe`: FileVersion/ProductVersion `0.2.1`, FileDescription «Bred4 text editor». Приложение не запускалось.
+
+**CI и публикация**: Windows `Release` run `47208194581` — success за 2m2s (tag-guard версии прошёл, ReleaseStatic собран, core/policy-тесты зелёные), GitHub Release `Bred4 0.2.1` (prerelease) с единственным ассетом `bred4-0.2.1-windows-x64.exe` (5 929 984 байт); скачанный ассет — FileVersion/ProductVersion `0.2.1`, FileDescription «Bred4 text editor». URL: `https://github.com/Klug76/bred4/releases/tag/v0.2.1`. macOS run `47208194532` — success за 2m2s, только Actions-артефакт `bred4-0.2.1-macos` (4 990 592 байт), в Releases не публикуется.
+
+**Осталось**: ручная приёмка 0.2.1 на Win7 VM и раздача тестерам — за автором.
