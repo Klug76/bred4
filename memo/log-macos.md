@@ -587,3 +587,27 @@ win-painter/win_print tests, mac bridging/RowSource/PrintPainter,
 5/5, `test_render_mac`, `test_print_mac` зелёные. Windows-гейт
 (`test_render_glyphs`/`test_print_win32`/`test.bat fast`/`gate.bat`) —
 на win-машине после мержа.
+
+## 2026-12-03 — M8: Q4/Q5 matrix (N-up × scale × range, PDF text)
+
+**План/аудит.** `plan_print_mac_m8_q4_q5_2026-12-03.md` +
+`audit_plan_print_mac_m8_q4_q5_2026-12-03.md`: headless `run()`
+игнорирует `pagesAcross/pagesDown/scalingFactor`, поэтому матрица
+снята через GUI-панель на Dummy_PDF_Printer (10 страниц), по
+разрешению автора.
+
+**Q4.** N-up 2 All → `Sheet 1..5`, PDF 5 листов 842×595, footer
+1/10…10/10 (PDFKit видит оба footer'а на листе). N-up 2 + range 2–3 →
+1 лист, footer 2/10,3/10. Page Setup 150 % + range 2–2 → 1 лист A4,
+footer 2/10; **PDF не изменился**: 100 % и 150 % дали одинаковые
+`pdftotext -bbox` координаты слов, отличается только CreationDate;
+N-up + 150 % совпал с N-up 100 %. Вывод: `scalingFactor` на этом
+SDK/Dummy-пути в PDF не попадает (preview CTM меняется, M0);
+записано как ограничение/кандидат на собственный scale.
+
+**Q5 закрыт.** Scale to Fit → B5: PDF 10 листов 499×709, `pdftotext`
+и PDFKit извлекают тело и footer; потеря тела из M0 не воспроизвелась,
+F4-группировка для текста не нужна.
+
+**Артефакты.** Отчёт `q4_q5_mac_2026-12-03.md`; PDF'ы после проверки
+удалены; выход из app чистый (`flo exit: 0`). Кодовых изменений нет.

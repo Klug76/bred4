@@ -636,9 +636,11 @@ PDFKit (`PDFDocument`).
    отключён; цветные эмодзи остаются цветными в обоих режимах
    (ограничение CoreText/Apple Color Emoji) — принять или решать
    моно-фолбэком позже. Метка «Black & white text», default on.
-6. **Scaling панели** — оставить; Page Setup Scale применяется к CTM, на
-   пагинацию не влияет (осознанно); Destination Paper Size — только
-   вывод.
+6. **Scaling панели** — оставить; Page Setup Scale меняет preview CTM,
+   на пагинацию не влияет; **в PDF на Dummy-пути не попадает** (Q4,
+   03.12: 100 % и 150 % дали одинаковые координаты/текст, отличается
+   только CreationDate). Принять как ограничение или отдельной задачей
+   применять scale самим; Destination Paper Size — только вывод.
 7. **Q6 far-page lex** — решено: прогрев `brd_lex_scan_to` в core
    (см. §3.5); win получает поведение автоматически.
 8. **CLI-печать** — вне среза.
@@ -688,3 +690,20 @@ PDFKit (`PDFDocument`).
 | Scaling Page Setup применяется к CTM, пагинация не меняется | **Принято**: документировано, контент может клипаться |
 | B&W/Page numbers accessory live-preview работает | **Принято**: `NSPrintPanelAccessorizing` + KVO |
 | Q6 win-паритет | **Уточнено**: чинится в core, win получает автоматически |
+
+## 12. Q4/Q5 — матрица и PDF-текст (03.12)
+
+Отчёт — `q4_q5_mac_2026-12-03.md`, план/аудит —
+`plan_print_mac_m8_q4_q5_2026-12-03.md`,
+`audit_plan_print_mac_m8_q4_q5_2026-12-03.md`.
+
+- **N-up 2**: All → 5 листов, footer 1/10…10/10 (PDFKit видит оба
+  footer'а на листе); range 2–3 → 1 лист, 2/10 и 3/10.
+- **Page Setup 150 %**: preview CTM меняется, PDF — нет: 100 % и 150 %
+  дали одинаковые координаты слов, отличается только CreationDate;
+  N-up + 150 % совпал с N-up 100 %. Принято как ограничение Dummy/
+  AppKit (см. §9.6).
+- **Q5 закрыт**: Scale to Fit → B5 (499×709) — `pdftotext` и PDFKit
+  извлекают тело и footer; потеря тела из M0 не воспроизвелась, F4 для
+  текста не нужен.
+- Остаток: реальный принтер (Q10), lifecycle ⌘Q/Close при панели.
