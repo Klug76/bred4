@@ -549,3 +549,8 @@ CreatePrintControl оставлены для триажа.
 **Сделано**: из inline-тела `.github/workflows/release.yml` удалена строка `![Bred4 screenshot](.../bred4-beta.png)` — будущие тег-релизы будут без картинки. У уже опубликованного `v0.2.1` тело отредактировано через `gh release edit --notes-file` (title/prerelease/ассет не менялись). `v0.2.0` оставлен как был, со скриншотом.
 
 **Проверки**: `gh release view v0.2.1 --json body | grep -c bred4-beta.png` → 0; `v0.2.0` → 1. `docs/images/bred4-beta.png` оставлен в репозитории — добавим картинку в тело только явно, если понадобится.
+## 2026-12-04 — Skill для выпуска Windows-тега
+
+**Что сделано**: добавлен project-skill `.agents/skills/release-windows-tag/SKILL.md` (`.zcode/` в gitignore, а `.agents/skills/` — штатное project-scope место, общее для ZCode и других агентов). В skill — чек-лист выпуска: preflight (чистое дерево, `main == origin/main`, отсутствие тега), выбор patch/minor, единственный источник версии `CMakeLists.txt:9`, tag-guard, обновляемые файлы, шаблон release notes без скриншота, локальные гейты (`gate.bat release`, затем `build.bat ReleaseStatic` + `test.bat full ReleaseStatic` — первая команда ReleaseStatic не собирает), проверка `VersionInfo`, annotated tag/push, CI-проверка Windows/macOS, `gh release download` + VersionInfo, memo-запись. Отдельно зафиксированы грабли: не переписывать опубликованные теги, не запускать exe без разрешения, не включать auto-generated notes, не добавлять CHANGELOG, скриншот — только по явной просьбе.
+
+**Доступность**: ZCode подхватил skill сразу (появился в списке доступных); в `memo/facts-windows.md` в факт «Версия и релиз» добавлен указатель на runbook, чтобы он находился и без автотриггера.
