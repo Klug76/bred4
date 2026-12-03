@@ -368,7 +368,8 @@ bool brd_edit_sel_restore(BrdEditState *st, const BrdOpSelSnap *snap);
  * OOM). on: the BLOCK selection drops (unavailable under wrap), a
  * stream selection survives, the top logical line becomes the top
  * visual row; off: the top visual row becomes the top logical line.
- * Does not arm the undo seal (a toggle is not an edit). */
+ * A caret outside the viewport stays there; an on-screen caret is
+ * revealed again. Does not arm the undo seal (a toggle is not an edit). */
 bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp);
 
 /* Reconcile the owned layout with the viewport/doc after a resize, a

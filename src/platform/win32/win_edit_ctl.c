@@ -179,12 +179,13 @@ void win_edit_set_wrap(HWND edit, bool on)
     /* the core owns layout, anchor and the caret remap; its internal
      * clamp/reveal uses the layout width, so the platform redoes both
      * with the reveal width (floor + 1) */
+    bool reveal = caret_in_viewport(st);
     BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
     if (!brd_edit_set_wrap(&st->core, on, &layout_vp)) return;
     /* a block drag cannot survive into wrap mode */
     if (on) brd_edit_drag_end(&st->core);
     clamp_scroll(st);
-    ensure_caret_visible(st);
+    if (reveal) ensure_caret_visible(st);
     update_scrollbar(st);
     scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);

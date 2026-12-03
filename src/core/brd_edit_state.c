@@ -733,6 +733,8 @@ bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp)
     BrdView *v = &st->view;
     if (!v->doc) return false;
     if (on == wrap_on(st)) return true;
+    /* an off-screen caret must not pull the viewport back */
+    bool caret_visible = brd_edit_caret_in_viewport(st, vp);
     es_wrap_anchor_clear(st);
 
     if (on) {
@@ -781,7 +783,7 @@ bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp)
         brd_edit_set_caret(st, v->caret_row, v->caret_col, true);
     }
     clamp_scroll(st, vp);
-    ensure_caret_visible(st, vp);
+    if (caret_visible) ensure_caret_visible(st, vp);
     return true;
 }
 

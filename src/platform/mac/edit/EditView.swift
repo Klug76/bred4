@@ -835,14 +835,21 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     }
 
     /* Soft wrap toggle: the layout is rebuilt for the current pane width
-     * and the caret reveal keeps the position stable across the change. */
+     * and a visible caret is revealed again; a caret parked off screen
+     * keeps the viewport content in place. */
     func setWordWrap(_ on: Bool) {
         guard on != wordWrap else { return }
         wordWrap = on
         guard let state = state else { return }
         let vp = viewport()
+        let reveal = state.caretInViewport(rows: vp.rows, cells: vp.cells)
         state.setWrap(on)
-        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        if reveal {
+            state.finishCaret(rows: vp.rows, cells: vp.cells)
+        } else {
+            state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+            state.clampScroll(rows: vp.rows, cells: vp.cells)
+        }
         pullScrollFromState()
         updateStatus()
         startScanTimer()
