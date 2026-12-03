@@ -124,7 +124,9 @@ ctest --test-dir build -LE perf --output-on-failure
   5 листов, range 2–3 → 1, footer абсолютный; Page Setup 150 % меняет
   preview, но **не PDF** (100/150 дали одинаковые координаты, разница
   только CreationDate); Scale to Fit B5 499×709 — текст и footer
-  извлекаются `pdftotext`/PDFKit (Q5 закрыт).
+  извлекаются `pdftotext`/PDFKit (Q5 закрыт). Полный PDF 37 страниц
+  (2000 строк) в Debug — 643 мс, 17.4 мс/страница (`testFullPDFBaseline`);
+  F4-группировка run не требуется.
 
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
