@@ -716,3 +716,19 @@ PDFKit (`PDFDocument`).
 >100 мс/страница — F4-группировка run не требуется, painter оставлен.
 План/аудит — `plan_print_mac_m9_f4_2026-12-03.md`,
 `audit_plan_print_mac_m9_f4_2026-12-03.md`.
+
+## 14. Q9 — lifecycle панели (03.12)
+
+Отчёт — `q9_mac_2026-12-03.md`, план/аудит —
+`plan_print_mac_m10_q9_2026-12-03.md`,
+`audit_plan_print_mac_m10_q9_2026-12-03.md`.
+
+- При открытой sheet: File New/Open/Reload/Save/Save As/Page Setup/
+  Print disabled (guard в `validateMenuItem`; до фикса Open/Reload/
+  Save As были enabled), Open Recent/Reload As дети disabled.
+- app-menu Quit enabled, но клик игнорируется sheet (app жив, abort/done
+  лога нет); red close button также игнорируется; крэша/UAF нет.
+- Cancel → `print: done success=false`, повторный Print работает; Quit
+  после Cancel — `flo exit: 0`.
+- Остаток: реальный принтер (Q10); аварийный выход с активной sheet
+  не освобождает job до процесса (принято).

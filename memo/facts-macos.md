@@ -126,7 +126,10 @@ ctest --test-dir build -LE perf --output-on-failure
   только CreationDate); Scale to Fit B5 499×709 — текст и footer
   извлекаются `pdftotext`/PDFKit (Q5 закрыт). Полный PDF 37 страниц
   (2000 строк) в Debug — 643 мс, 17.4 мс/страница (`testFullPDFBaseline`);
-  F4-группировка run не требуется.
+  F4-группировка run не требуется. С открытой sheet Quit/red-close
+  игнорируются, File New/Open/Reload/Save/Save As/Page Setup/Print
+  disabled (`validateMenuItem` + `printController.isActive`); Cancel →
+  `done success=false`, повторный Print работает, `flo exit: 0`.
 
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами

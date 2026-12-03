@@ -626,3 +626,26 @@ F4-группировка run не требуется — painter оставле
 
 **Гейт.** `./build.sh Debug`; `ctest -LE perf` 61/61; strict perf
 зелёный. Asan не затронут (Swift-тест).
+
+## 2026-12-03 — M10: Q9 lifecycle панели печати
+
+**План/аудит.** `plan_print_mac_m10_q9_2026-12-03.md` +
+`audit_plan_print_mac_m10_q9_2026-12-03.md`: abort не освобождает job
+до didRun, painter читает клон; проверка — GUI.
+
+**Находка/фикс.** При открытой print sheet File New/Open/Reload/Save
+As оставались enabled (validate не учитывал active); добавлен guard в
+`AppController.validateMenuItem` — при `printController.isActive`
+блокируются New/Open/Open Recent/Reload/Reload As/Save/Save As.
+Page Setup/Print уже были закрыты. Проверено после пересборки:
+Open Recent/Reload As дети disabled.
+
+**Поведение sheet.** app-menu Quit enabled, но клик игнорируется sheet
+(app жив, `print: abort`/`done` в логе нет, крэша нет); red close
+button (координатный клик) тоже игнорируется. Cancel → `print: done
+success=false`, повторный Print работает; Quit после Cancel —
+`flo exit: 0 live blocks, 0 bytes`.
+
+**Вывод.** Q9 закрыт в доступном объёме; аварийный выход с активной
+sheet не освобождает job до процесса (принято). Остаток — реальный
+принтер (Q10) и win-гейт после F6/Q6. Отчёт — `q9_mac_2026-12-03.md`.
