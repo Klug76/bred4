@@ -526,3 +526,17 @@ big doc 2000 строк: 38 страниц, layout 6.5 мс, last draw 8.3 мс
 **Гейт.** `./build.sh Debug`; `ctest -LE perf` 61/61; strict perf
 зелёный; `test_print_mac` все кейсы. Живые ⌘Q/Close/Reload/панель и
 реальный принтер — M6 (нужно разрешение на запуск app).
+
+## 2026-12-03 — mac-печать M5: гейты Debug/Asan
+
+**Гейты.** Debug: `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
+зелёный. Asan: `./build.sh DebugAsan`, `ctest --test-dir build/DebugAsan
+-LE perf` 49/49 (Swift-таргетов в Asan нет, `test_print_mac` не входит).
+Asan поймал `sprintf` под `-Werror` в `test_brd_print`
+(`FarPageFirstSeesBlockComment`) — заменён `memcpy`; после фикса оба
+гейта зелёные.
+
+**Не запускалось.** Release/Release-тесты — только по явному указанию
+автора; `leaks --atExit` — по желанию. Факты `memo/facts-macos.md`
+обновлены (61/61, 49/49). Живая приёмка/реальный принтер — M6, нужно
+разрешение на запуск app.

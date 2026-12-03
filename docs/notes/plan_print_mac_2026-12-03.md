@@ -502,12 +502,14 @@ PDFKit). Гейт: `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
 `ctest -LE perf` зелёный, strict perf зелёный. Живые ⌘Q/Close/Reload
 и реальный принтер — M6.
 
-### M5 — гейты (mac)
+### M5 — гейты (mac) — СДЕЛАНО 03.12
 
-`./build.sh Debug` + `ctest -LE perf`; Release + ctest (по указанию);
-`./build.sh DebugAsan` + ctest (C-часть; Swift-таргетов в Asan нет);
-strict perf; `leaks --atExit` на `test_print_mac` по желанию (Swift-ASan
-не блокер).
+`./build.sh Debug` + `ctest -LE perf` 61/61; strict perf зелёный;
+`./build.sh DebugAsan` + `ctest -LE perf` 49/49 (Swift-таргетов в Asan
+нет). Asan вскрыл `sprintf` под `-Werror` в `test_brd_print`
+(`FarPageFirstSeesBlockComment`) — заменён `memcpy`. Release и
+Release-тесты не запускались (только по указанию автора); `leaks
+--atExit` — по желанию, не блокер.
 
 ### M6 — ручная приёмка и доки
 

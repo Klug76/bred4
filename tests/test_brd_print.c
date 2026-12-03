@@ -734,10 +734,14 @@ UTEST_F(PrintFixture, FarPageFirstSeesBlockComment)
     char *text = (char *)malloc((size_t)kLines * 4 + 8);
     ASSERT_TRUE(text != NULL);
     char *p = text;
-    p += sprintf(p, "/*\n");
-    for (int i = 1; i < kLines - 1; ++i)
-        p += sprintf(p, "x\n");
-    p += sprintf(p, "*/");
+    memcpy(p, "/*\n", 3);
+    p += 3;
+    for (int i = 1; i < kLines - 1; ++i) {
+        memcpy(p, "x\n", 2);
+        p += 2;
+    }
+    memcpy(p, "*/", 2);
+    p += 2;
     *p = 0;
 
     BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
