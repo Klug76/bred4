@@ -136,4 +136,14 @@ P4 — perf/lex; P5 — отчёт. Начинать с P1, панельные �
   success=false` с живым окном, PDF из панели сохраняется.
 - **Lifecycle**: закрытие окна при panel блокирует sheet, ⌘W/⌘Q через
   CUA не доставились; закрытие/quit остаётся ручным сценарием.
+- **B&W не дубль system Print in Color**: system Color off не меняет
+  preview/PDF (`json-systemoff.pdf` цветной), наш B&W даёт чёрный PDF
+  и серый preview. System — драйверная ColorMode, наша — контентная
+  (syntax off/pure black); оставить, возможно переименовать в
+  «Black & white text».
+- **Scale to Fit → Destination Paper Size** — это масштабирование вывода
+  под destination (B5 PDF 499×709, page count 1, CTM 0.7815), а не
+  source paper; layout/пагинация не меняются. Source paper/orientation/
+  scale — Page Setup (Letter landscape 150 % → 6 страниц). Оба контрола
+  разные; план должен явно различать их в UI/доках.
 

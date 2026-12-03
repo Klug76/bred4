@@ -85,6 +85,19 @@ footer `N / M` на месте. `NSPrintOperation.run()` headless без
   `0.6667` (AppKit применил масштаб 1/1.5), PDF — 6 листов 792×612,
   footer `6 / 6`. Значит, **план ошибочно исключил Page Setup**:
   без него paper/orientation/scale пользователю недоступны.
+- **JSON + B&W vs system Print in Color**: на `valid.json` спаны
+  собираются (14), preview/PDF цветные. System **Print in Color = off**
+  не меняет preview и PDF (`json-systemoff.pdf` остался цветным); наш
+  **Black and white** даёт чёрный PDF (`json-bw.pdf`) и серый preview.
+  Это разные уровни: system — драйверная ColorMode, наша — контентная
+  (syntax off + pure black). **Не дубль**; можно переименовать нашу в
+  «Black & white text», чтобы не путать.
+- **Scale to Fit + Destination Paper Size**: включение `Scale to fit`
+  разрешает Destination Paper Size; B5 даёт PDF **499×709** при том же
+  page count 1, CTM `0.7815` — это масштабирование вывода под destination,
+  а не source paper: layout/пагинация не меняются. Source paper/
+  orientation/scale — по-прежнему Page Setup (Letter landscape 150 %
+  дал 6 страниц). Оба контрола разные, оба нужны.
 - **N-up**: Pages per Sheet = 2 → preview переключился на `Sheet 1 of 3`;
   AppKit зовёт `rectForPage/draw` для страниц 1–5 **без нового
   `knowsPageRange`**, сам раскладывает по 2 на лист. Stripe-модель

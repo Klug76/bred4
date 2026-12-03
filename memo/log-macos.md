@@ -364,3 +364,30 @@ print-кода.
 (Page Setup в §1/§3.7/§9.2, M0/чек-лист). Selection-опция
 `options.remove(.showsPrintSelection)` по-прежнему не скрывает радио;
 плановое решение остаётся за автором.
+## 2026-12-03 — JSON, B&W vs Print in Color, Scale to Fit / Destination Paper
+
+**JSON.** В пробу добавлено `attachLexer` по расширению файла
+(`brd_lang_from_path` + `brd_lex_attach_ex`). `valid.json`: 14 спанов,
+preview/PDF цветные — syntax-путь печати работает.
+
+**B&W vs system Print in Color.** System `Print in Color = off` не меняет
+preview и PDF (`json-systemoff.pdf` остался цветным). Наш
+`Black and white` даёт серый preview и чёрный PDF (`json-bw.pdf`).
+Это разные уровни: system — драйверная ColorMode, наша — контентная
+(syntax off + pure black). **Не дубль**; можно переименовать нашу в
+«Black & white text», чтобы не путать с system.
+
+**Scale to Fit → Destination Paper Size.** Включение `Scale to fit`
+разрешает Destination Paper Size; B5 даёт PDF **499×709** при том же
+page count 1, CTM `0.7815`. Это масштабирование **вывода** под
+destination, а не source paper: layout/пагинация не меняются. Source
+paper/orientation/scale — по-прежнему Page Setup (Letter landscape 150 %
+даёт 6 страниц, PDF 792×612). Оба контрола разные.
+
+**Crash.** «Probe quit unexpectedly» — `SIGKILL (Code Signature Invalid)`
+после пересборки .app без ad-hoc подписи; в `build.sh` уже добавлен
+`codesign --force --deep --sign -`. После подписи прогоны идут.
+
+**Документы.** Обновлены `print_probe_mac_2026-12-03.md`,
+`audit_plan_print_probe_mac_2026-12-03.md`, `plan_print_mac_2026-12-03.md`
+(B&W не дубль, Page Setup vs Destination Paper Size).

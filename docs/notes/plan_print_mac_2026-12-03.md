@@ -269,6 +269,15 @@ struct PrintPageGeometry {
   `scalingFactor` AppKit применяет к CTM (`1/1.5` при 150 %), пагинация
   по нашему layout не меняется — контент может обрезаться, это осознанное
   ограничение/проверка M0.
+- **Print panel Paper Handling**: `Scale to Fit Paper Size` +
+  `Destination Paper Size` — это масштабирование **вывода** под
+  destination (B5 PDF 499×709), а не source paper; page count/layout не
+  меняются. Не смешивать с Page Setup: source paper/orientation/scale —
+  только там.
+- **B&W**: system `Print in Color` — драйверная ColorMode, preview/PDF
+  она не перекрашивает; наш `Black and white` — контентная (syntax off,
+  pure black), не дубль. Кандидат на переименование в «Black & white
+  text», чтобы не путать.
 - Accessory: `NSViewController & NSPrintPanelAccessorizing` через
   `printPanel.addAccessoryController(_:)` (не deprecated
   `accessoryView`): два чекбокса, `localizedSummaryItems()` (обязателен),
