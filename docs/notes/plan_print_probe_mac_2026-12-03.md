@@ -2,7 +2,8 @@
 
 Дата: 2026-12-03. Объект: M0 mac-плана печати
 (`plan_print_mac_2026-12-03.md` §5) после аудита
-`audit_plan_print_mac_2026-12-03_2.md`. Цель — закрыть контракт AppKit
+`audit_plan_print_mac_2026-12-03_2.md`; аудит этого плана —
+`audit_plan_print_probe_mac_2026-12-03.md`. Цель — закрыть контракт AppKit
 (preview, перезапрос пагинации, `NSPrintInfo`, диапазоны, accessory,
 жизненный цикл) и проверить геометрию на реальных ассетах до M2/M3.
 
@@ -55,7 +56,10 @@ Source`. Редактора нет. Sheet печати вешается на э�
   копии `NSPrintInfo.shared`;
 - первый layout — после создания операции, из `operation.printInfo`;
   relayout'ы — из `brd_print_layout_doc(snapshot)`, LRU(3) по
-  квантованному ключу.
+  квантованному ключу;
+- `knowsPageRange` обновляет `frame.size.height` под текущее N до возврата;
+- оба режима используют один layout imageable-размера (различается только
+  посадка view), это пишется в лог.
 
 **Два режима геометрии (главное сравнение):**
 
@@ -87,18 +91,23 @@ Swift-имена `NSPrintPanel.AccessorySummaryKey.itemName/itemDescription`).
 `event, ts, main_thread, page, dirty, ctm, paper, imageable, margins,
 centered, pagination, scale, range, current_page, layout_key, layout_id,
 layout_ms, draw_ms, page_count, columns, rows, style, note`. Кнопка `Mark`
-пишет маркер с меткой для ручных сценариев; `Replace Source` освобождает
-layout/view при открытой панели (проверка UAF/teardown).
+пишет маркер с меткой для ручных сценариев. `Replace Source` имеет два
+режима: `safe` — старый layout уходит в retired-список до callback
+(ссылки живы), `unsafe` — реально освобождает при открытой панели
+(отдельный прогон, лог сброшен заранее).
 
 **Сборка.** `app/build.sh`:
 
 1. `cmake --build <repo>/build --target bred4_core` (свежая `libbred4_core.a`
    с `brd_print`/`brd_print_spans`);
 2. `cc -c <repo>/tests/posix_vmem.c` и
-   `<repo>/src/platform/win32/render/win_edit_glyphs.c`;
-3. `swiftc` со Swift-исходниками пробы, `-I <repo>/src/platform/mac/bridging
-   -Xcc -I<repo>/src -Xcc -I<repo>/src/core`, линковка
-   `libbred4_core.a` + объектники;
+   `<repo>/src/platform/win32/render/win_edit_glyphs.c` (второй тянет
+   `brd_grid/brd_invis/brd_sesc` из core);
+3. `swiftc` со Swift-исходниками пробы, `-target arm64-apple-macosx14.0`,
+   `-I <repo>/src/platform/mac/bridging -Xcc -I<repo>/src
+   -Xcc -I<repo>/src/core`, `GridMetrics.swift`/палитра (включить
+   `src/platform/mac/render/GridMetrics.swift` или скопировать минимум),
+   линковка `libbred4_core.a` + объектники;
 4. сборка минимального `Probe.app` (`Contents/MacOS`, `Info.plist` с
    `CFBundleIdentifier com.bred4.printprobe`), чтобы панель и активация
    вели себя штатно; headless-режимы можно запускать бинарём напрямую.
@@ -202,8 +211,9 @@ B&W on/off, Page numbers on/off при открытой панели.
 
 ### S9. Жизненный цикл
 
-Отдельными запусками: закрыть окно при открытой панели; ⌘Q; `Replace
-Source` при панели; `kill -9`; закрыть после успешной печати.
+Отдельными запусками: закрыть окно при открытой панели; ⌘Q;
+`Replace Source` при панели (`safe` и отдельно `unsafe`); `kill -9`;
+закрыть после успешной печати.
 
 - Когда приходит `printOperationDidRun`; ровно один teardown; нет UAF/краша
   при draw после замены; окно/приложение завершаются штатно.

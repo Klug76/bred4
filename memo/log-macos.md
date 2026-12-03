@@ -235,3 +235,44 @@ lifecycle; перф. Fallback при провале 1–3 — панель от�
 printInfo → layout → операция без панели. PDF-only, без реального
 принтера; GUI-сценарии — в сессии автора, headless не требует
 NSApplication.
+## 2026-12-03 — M0-проба печати mac: каркас и первый прогон
+
+**Каркас.** `~/bred4-probes/print-mac/` (вне git): `app/` — Swift-проба
+(`ProbeCore/Painter/PrintView/App`), `build.sh` (core → `libbred4_core.a`,
+`posix_vmem.c`, `win_edit_glyphs.c`, Swift + `Probe.app`), `out/runs/` —
+JSONL/PDF/PNG. Пустое `ProbeWindow` + `ProbePrintView` с режимами
+`imageable`/`paper`, layout из `brd_print` с LRU(3), accessory
+B&W/Page numbers, логи CTM/printInfo/событий.
+
+**Первый прогон.** `foo4` imageable: 1 стр., columns 71/rows 49, CTM
+`(18,41)`, текст в imageable; paper: CTM `(18,−18)`, контент сдвинут.
+`print_wrap_pages`: 5 стр., маркеры A/B, footer `N / 5`; диапазон 2–2 —
+draw только стр. 2, PDF 1 лист, footer `2 / 5`, `pageRange` остаётся
+`{1,5}`. Landscape: paper 842×595, imageable `(18,18,783,559)`.
+Wrap×20: 101 стр., layout 35.8 мс, полный PDF 2.57 с; LRU A4↔Letter:
+build 63.5 мс, возврат A4 — 0.09 мс (hit). PDFKit извлекает
+Cyrillic/CJK/emoji, wrap-маркеры, footer. Панель `--panel --auto-print`:
+preview есть, `knowsPageRange` ×2, повторные `rectForPage`/`draw`, всё
+main; `op.printInfo === info` false (фабрика копирует).
+
+**Находки реализации.** (1) `CTFontDrawGlyphs` после `CTLineDraw`
+уезжает к правому краю — нужен `ctx.textMatrix = .identity`/
+`textPosition = .zero` (или не смешивать line/glyph draw); (2) в `draw`
+нельзя вычитать `(page−1)·pageH`: AppKit уже транслирует страницу, надо
+прибавлять — иначе страницы 2+ пустые; (3) `jobDisposition`/`jobSavingURL`
+ставить на `op.printInfo`, иначе `run()` false и PDF нет; (4) парсер
+`--key=value`; (5) `--auto-close` при панели блокируется sheet (окно не
+закрывается), `NSPrintOperation.cancel()` отсутствует; (6) программная
+смена `op.printInfo.paperSize` не вызывает новый `knowsPageRange`/preview —
+смену бумаги/ориентации проверять вручную через UI.
+
+**Core.** `--core-checks` воспроизводит оба дефекта: live=1, layout1=1,
+layout2=0; дальняя стр. 250 первой — 0 comment-спанов, стр. 1 — 10,
+повторно — 0. После core-фиксов перезапустить.
+
+**Документы.** `docs/notes/print_probe_mac_2026-12-03.md` (результаты),
+`plan_print_probe_mac_2026-12-03.md` (план), `audit_plan_print_probe_mac_2026-12-03.md`
+(аудит), ссылки в `plan_print_mac_2026-12-03.md`. Осталось ручное
+S4–S9/S11: paper/orientation в панели, scale, диапазоны, accessory,
+Cancel/PDF/повтор, закрытие/⌘Q; по S4 — решение fallback, если
+перезапроса нет.
