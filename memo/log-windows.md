@@ -436,3 +436,13 @@ CreatePrintControl оставлены для триажа.
 **Сделано**: include заменён на `"core/brd_glyphs.h"` (b0bf096). Из закомментированных path-фильтров `.github/workflows/macos-core.yml` убраны две мёртвые строки со старым путём — `src/core/**` их уже покрывает (35957b0). Прочие ссылки на старый путь — исторические (`tests/test_edit_replay_data.c`, docs/notes, memo-логи) — не трогались.
 
 **Проверки**: `build.bat Debug`; затем `gate.bat` — Debug 59/59, perf 3/3; `test_render_glyphs`, `test_print_win32`, `test_brd_print`, `core_pure` зелёные. Из handoff не закрыты ручные GUI-сценарии (правка→смена бумаги, дальняя страница с блочным комментарием) и реальный принтер Q10 — требуют запуска exe с разрешения автора.
+
+## 2026-12-03 — ручная приёмка win-печати (handoff F6/Q6)
+
+**Сценарий 1 (правка → смена бумаги/orientation).** `edit-before-print.txt` (40 строк): правка внесена (title `*`, Save/Undo enabled), затем Ctrl+P. В диалоге печати (UWP `PrintDialog.exe`, окно `ApplicationFrameWindow` под explorer — CUA его не захватывает) смена Orientation Portrait → Landscape перестроила preview: было 1/1, стало 1/2, страница расширилась. В логе `print: OptionChanged` → `Paginate` → `options page 1056.0x816.0`; ошибок и NULL layout нет.
+
+**Сценарий 2 (дальняя страница с блочным комментарием).** `far-page-lex.c` — 3500 строк, `/*` с первой строки, `*/` на 3401. Preview: страница 1/88 с зелёным комментарием; переход Next page до 60/88 — строки 2561+ (внутри комментария) зелёные, warm-up сработал; возврат на 1/88 — цвет на месте. Лог без ошибок.
+
+**Особенность инструментов.** CUA не может захватить UWP-диалоги печати и нативный Open (`#32770`): `getAXState`/capture даёт `invalid_target`, хотя keyboard-ввод через explorer-привязку доходит. Для таких окон обзор делался скриншотом всего экрана (PowerShell + System.Drawing), ввод — только клавиатурой CUA (Tab/Return/стрелки/Alt+Down).
+
+**Завершение.** Приложение закрыто по PID (`taskkill //PID`, без `/F`), `flo exit: 0 live blocks, 0 bytes`. Q10 на реальном принтере (ColorSwitch, media list, hardware margins, landscape) остаётся — нет оборудования.
