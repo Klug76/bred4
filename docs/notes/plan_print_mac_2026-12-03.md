@@ -347,7 +347,8 @@ mac-среза.
 
 ### M0 — проба (mac, `~/bred4-probes/print-mac`, вне git; план —
 `plan_print_probe_mac_2026-12-03.md`, результаты —
-`print_probe_mac_2026-12-03.md`)
+`print_probe_mac_2026-12-03.md`, handoff —
+`handoff_print_probe_mac_2026-12-03.md`)
 
 1. **Preview и порядок вызовов**: сколько раз и когда зовутся
    `knowsPageRange`/`rectForPage`/`draw` при открытой панели; смена
