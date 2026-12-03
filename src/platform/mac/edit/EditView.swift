@@ -53,6 +53,9 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     private var scanTimer: Timer?
     private var lexChunk: UInt32 = 16384
     private(set) var caretVisible = true
+    /* Focus returns from a dialog without pulling a scrolled-away caret
+     * back; keyboard pane activation still reveals a pulled caret. */
+    private var revealCaretOnFocus = true
     private var blockDrag = false
     private var dragAutoscrollTimer: Timer?
     private var dragAutoscrollDX = 0
@@ -141,7 +144,12 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if let state = state {
             state.setFocused(true)
             let vp = viewport()
-            state.finishCaret(rows: vp.rows, cells: vp.cells)
+            if revealCaretOnFocus {
+                state.finishCaret(rows: vp.rows, cells: vp.cells)
+            } else {
+                state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+                state.clampScroll(rows: vp.rows, cells: vp.cells)
+            }
             pullScrollFromState()
         }
         restartBlink()
@@ -154,6 +162,11 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     override func resignFirstResponder() -> Bool {
         commitComposition()
         inputContext?.deactivate()
+        if let state = state {
+            let vp = viewport()
+            revealCaretOnFocus = state.caretInViewport(rows: vp.rows,
+                                                       cells: vp.cells)
+        }
         state?.setFocused(false)
         blinkTimer?.invalidate()
         blinkTimer = nil

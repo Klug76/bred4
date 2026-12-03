@@ -131,6 +131,7 @@ static void send_char(WCHAR ch)
 
 static void vspace_on(void);
 static void vspace_off(void);
+static void open_lines(int n);
 
 static void send_wheel(WORD mods, int delta)
 {
@@ -3644,6 +3645,34 @@ UTEST(Edit, SplitKeyboardFocusRevealsPulledCaret)
     SendMessageW(g_edit2, WM_KILLFOCUS, 0, 0);
 }
 
+/* A settings dialog takes focus while a display option is toggled; closing
+ * it must not pull a caret the user had scrolled out of view. */
+UTEST(Edit, FocusReturnKeepsOffscreenCaretParked)
+{
+    ASSERT_TRUE(env_ensure());
+    open_lines(60);
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    click_at_cell(0, 2.0f);
+    for (int i = 0; i < 20; i++)
+        exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(0, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+
+    bool brackets = win_edit_get_highlight_brackets(g_edit);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);   /* dialog takes focus */
+    win_edit_set_highlight_brackets(g_edit, !brackets);
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);    /* dialog closed */
+
+    BrdView after = cur_view();
+    ASSERT_EQ(0, after.caret_row);
+    ASSERT_EQ((int64_t)before.v_scroll, (int64_t)after.v_scroll);
+    ASSERT_TRUE(after.caret_row < after.v_scroll);
+
+    win_edit_set_highlight_brackets(g_edit, brackets);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+}
+
 UTEST(Edit, SplitCopyViewHandsOverFullState)
 {
     ASSERT_TRUE(env_ensure2());
@@ -3902,6 +3931,33 @@ UTEST(Edit, SplitPasteMegaClipRevealsWhenMeasured)
     fake_clip_utf8("");
 }
 
+/* The max-cells publish restores a caret clamped horizontally, but a caret
+ * whose row the user scrolled out of view must stay parked. */
+UTEST(Edit, ScanPublishKeepsOffscreenCaretParked)
+{
+    ASSERT_TRUE(env_ensure());
+    open_lines(120);
+    brd_cells_max_prime(g_doc);
+    ASSERT_TRUE(g_doc->max_scan_active);
+
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    click_at_cell(0, 2.0f);
+    for (int i = 0; i < 20; i++)
+        exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(0, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+
+    for (int i = 0; i < 64 && g_doc->max_scan_active; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(g_doc->max_scan_active);
+
+    BrdView after = cur_view();
+    ASSERT_EQ((int64_t)before.v_scroll, (int64_t)after.v_scroll);
+    ASSERT_TRUE(after.caret_row < after.v_scroll);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+}
+
 /* Vertical moves are integer-cell (int32 goal): a goal that lands inside
  * a wide char resolves by the CELL midpoint (2*(cell-first) vs cells) —
  * the same landing as the click's half rule, no pixel math involved. */
@@ -4089,6 +4145,36 @@ UTEST(Edit, ZoomKeepsOffscreenCaretParkedWrap)
     send_wheel(MK_CONTROL, -360);
 
     win_edit_set_wrap(g_edit, false);
+}
+
+/* DPI and tab-size changes reflow the grid; like zoom, they must not pull
+ * a caret the user had scrolled out of view. */
+UTEST(Edit, MetricsChangesKeepOffscreenCaretParked)
+{
+    ASSERT_TRUE(env_ensure());
+    win_edit_set_dpi(g_edit, 96);
+    open_lines(60);
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    click_at_cell(0, 2.0f);
+    for (int i = 0; i < 20; i++)
+        exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(0, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+
+    win_edit_set_dpi(g_edit, 144);
+    BrdView dpi = cur_view();
+    ASSERT_EQ((int64_t)before.v_scroll, (int64_t)dpi.v_scroll);
+    ASSERT_TRUE(dpi.caret_row < dpi.v_scroll);
+    win_edit_set_dpi(g_edit, 96);
+
+    win_edit_set_tab_size(g_edit, 8);
+    BrdView tab = cur_view();
+    ASSERT_EQ((int64_t)before.v_scroll, (int64_t)tab.v_scroll);
+    ASSERT_TRUE(tab.caret_row < tab.v_scroll);
+    win_edit_set_tab_size(g_edit, 4);
+
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
 }
 
 /* A caret on the last visible row falls below the fold when the font
@@ -7892,6 +7978,29 @@ UTEST(Edit, ReloadSourceAnchorFallsBackToCell)
     win_edit_restore_reload_anchor(g_edit, &snap, &a);
     ASSERT_EQ(0, cur_view().caret_row);
     ASSERT_EQ(15, cur_view().caret_col);
+}
+
+/* The gutter toggle changes the pane width; a caret scrolled out of view
+ * must keep its viewport instead of being revealed. */
+UTEST(Edit, LineNumbersToggleKeepsOffscreenCaretParked)
+{
+    ASSERT_TRUE(env_ensure());
+    open_lines(60);
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    click_at_cell(0, 2.0f);
+    for (int i = 0; i < 20; i++)
+        exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(0, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+
+    win_edit_set_line_numbers(g_edit, false);
+    BrdView after = cur_view();
+    ASSERT_EQ((int64_t)before.v_scroll, (int64_t)after.v_scroll);
+    ASSERT_TRUE(after.caret_row < after.v_scroll);
+
+    win_edit_set_line_numbers(g_edit, true);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
 }
 
 UTEST(edit, LineNumbersToggleChangesGeometry)

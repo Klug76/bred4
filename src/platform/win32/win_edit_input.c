@@ -845,9 +845,10 @@ static void edit_gain_focus(EditState *st, HWND other)
     brd_edit_set_focus(&st->core, true);
     log_focus("edit set", other);
     restart_blink(st);
-    /* keyboard activation (F6) must reveal a caret that a sibling's
-     * edits may have moved out of this pane's viewport */
-    ensure_caret_visible(st);
+    /* keyboard activation (F6) must reveal a caret that a sibling's edits
+     * may have moved out of this pane's viewport; returning from a dialog
+     * keeps a viewport the user scrolled away from */
+    if (st->focus_reveal) ensure_caret_visible(st);
     SendMessageW(GetParent(st->self), BRED4WM_PANE_FOCUSED,
                  (WPARAM)st->self, 0);
     InvalidateRect(st->self, NULL, FALSE);
@@ -856,6 +857,7 @@ static void edit_gain_focus(EditState *st, HWND other)
 static void edit_lose_focus(EditState *st, HWND other)
 {
     if (!st->core.focused) return;
+    st->focus_reveal = caret_in_viewport(st);
     log_focus("edit kill", other);
     brd_edit_set_focus(&st->core, false);
     st->pending_high = 0;
@@ -1400,10 +1402,12 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case BRED4WM_SCAN_PUBLISHED:
-        /* max_cells became exact: scroll limits may have grown and a
-         * caret parked short of the old max_scroll_h must come back */
+        /* max_cells became exact: scroll limits may have grown and a caret
+         * parked short of the old max_scroll_h must come back. Only a caret
+         * whose row is on screen is restored; an off-screen viewport stays */
         clamp_scroll(st);
-        if (st->core.focused) ensure_caret_visible(st);
+        if (st->core.focused && caret_row_in_viewport(st))
+            ensure_caret_visible(st);
         update_scrollbar(st);
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
