@@ -420,3 +420,22 @@ Q2/Q8/Q11 аудит подтвердил.
 **Артефакты.** `AUDIT.md` обновлён статусом; zip пробы пересобран
 (`~/bred4-probes/bred4-print-probe-audit-2026-12-03.zip`), без `._*`/
 `__MACOSX`.
+## 2026-12-03 — handoff mac-печати после M0-пробы
+
+**Вердикт.** M0-проба признана достаточной: preview/пагинация,
+imageable-геометрия, `NSPrintInfo` операции, диапазоны/footer, N-up,
+Page Setup (source paper/orientation/scale), B&W vs system Color и JSON
+проверены. Остальное — реализация/приёмка; GO на M2/M3 с правками из
+`audit_plan_print_mac_2026-12-03_2.md`.
+
+**Сделано.** Handoff `docs/notes/handoff_print_probe_mac_2026-12-03.md`:
+статус, доказанные факты, обязательные правки M2/M3 (imageable-локальная
+геометрия, `NSPrintInfo` операции + normalize, `CoreTextGrid` cellBase/
+textMatrix, Page Setup, версия снапшота, far-page lex, selection,
+scaling, footer), открытые Q4/Q5/Q6/Q9/Q10/F4/F6, порядок M2→M6 и
+win-проверка после core-фикса.
+
+**Контекст.** Проба — `~/bred4-probes/print-mac/` (вне git; zip больше не
+обновляется по решению автора). Core-фикс Q7 — в `src/core/brd_print.c` +
+`test_brd_print/RelayoutKeepsSourceVersion` (21/21). Отчёт/аудит/proba
+лежат в `docs/notes/`; ссылки в плане §M0.
