@@ -2,7 +2,7 @@
  * tests/test_print_win32.c — print machine integration (slice 2).
  *
  * Real D2D/D3D11/DWrite without windows or dialogs: pages are recorded
- * as command lists through the shared glyph engine (win_edit_glyphs +
+ * as command lists through the shared glyph engine (brd_glyphs +
  * brd_dw_draw_grid_text), jobs run against the in-memory package
  * target. Checks pin the row build identity with the screen-side
  * builder, the page/footer/pixel smoke, mono vs color ink and the
@@ -19,7 +19,7 @@
 #include "core/brd_wrap.h"
 #include "core/lex/brd_lex.h"
 #include "platform/win32/d2d_com/win_d2d_print.h"
-#include "platform/win32/render/win_edit_glyphs.h"
+#include "core/brd_glyphs.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
 #include <dxgi.h>
@@ -241,7 +241,7 @@ UTEST(print, build_row_matches_glyphs_build)
             memset(cl_out, 0, sizeof cl_out);
             const uint32_t n_ref = brd_print_build_row(
                 l, page, index, NULL, 0, u16_ref, 288, cl_ref, 256);
-            const uint32_t n_out = win_edit_glyphs_build(
+            const uint32_t n_out = brd_glyphs_build(
                 lb.ptr + row.start_byte, len, (int)geom.tab_size,
                 row.start_cell, false, u16_out, 288, cl_out, 256);
             ASSERT_EQ_MSG(n_out, n_ref, "cluster count mismatch");

@@ -5,7 +5,7 @@ import Foundation
 
 /* Draws one printable page into an imageable-local y-up context measured
  * in PrintPageGeometry units. Rows come from the layout clone through
- * win_edit_glyphs_build (the same cluster walk as the screen) and the
+ * brd_glyphs_build (the same cluster walk as the screen) and the
  * shared CoreTextGrid painter, so wrap rows place identically on paper
  * and on screen. */
 enum PrintPainter {
@@ -62,7 +62,7 @@ enum PrintPainter {
             var out16 = [UniChar](repeating: 0, count: Int(sliceLen) * 2 + 8)
             var raw = [BrdDisplayCluster](repeating: BrdDisplayCluster(),
                                           count: Int(sliceLen) + 8)
-            let n = win_edit_glyphs_build(text + Int(row.start_byte), sliceLen,
+            let n = brd_glyphs_build(text + Int(row.start_byte), sliceLen,
                                           Int32(geom.tab_size),
                                           row.start_cell, false,
                                           &out16, UInt32(out16.count),

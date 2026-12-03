@@ -476,11 +476,11 @@ endif()
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
 # conversion. Plain C with core headers; no Win32 or DirectWrite.
-add_library(bred4_glyphs STATIC src/platform/win32/render/win_edit_glyphs.c)
+add_library(bred4_glyphs STATIC src/core/brd_glyphs.c)
 target_link_libraries(bred4_glyphs PUBLIC bred4_core)
 bred4_warnings_as_errors(bred4_glyphs)
 
-add_library(bred4_glyphs_test STATIC src/platform/win32/render/win_edit_glyphs.c)
+add_library(bred4_glyphs_test STATIC src/core/brd_glyphs.c)
 target_link_libraries(bred4_glyphs_test PUBLIC bred4_core_test)
 bred4_warnings_as_errors(bred4_glyphs_test)
 

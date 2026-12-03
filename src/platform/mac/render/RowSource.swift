@@ -94,7 +94,7 @@ enum RowSource {
         let clCap = UInt32(textLen) + 8
         var cls = [BrdDisplayCluster](repeating: BrdDisplayCluster(), count: Int(clCap))
 
-        let count = win_edit_glyphs_build(text, textLen, tabSize, sliceFirstCell,
+        let count = brd_glyphs_build(text, textLen, tabSize, sliceFirstCell,
                                           showInvis, &u16, u16Cap, &cls, clCap)
         if count == 0 { return nil }
 

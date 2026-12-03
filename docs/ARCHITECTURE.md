@@ -1032,10 +1032,13 @@ src/core/brd_print_spans.{h,c}   ← lex-спаны печатных стран�
      BrdPrintSpanStyle); перенесены из win (M1 mac-плана 03.12),
      общий источник для win-painter и mac-painter; headless в
      test_brd_print (покрыт Asan-деревом)
+src/core/brd_glyphs.{h,c}        ← glyph-policy builder (F6, 03.12):
+     Байты строки → UTF-16 + BrdDisplayCluster (invisibles/escape/tab,
+     GB11 comp); общий для win-рендера, win-печати и mac (экран/печать)
 src/platform/win32/d2d_com/
   win_d2d_print.{h,cpp}          ← срез 2 (A5), стиль win_d2d_wrap.h:
      print device на задачу, command list painter (склейка с
-     render/win_edit_glyphs — C→C), CreatePrintControl/AddPage/Close,
+     core/brd_glyphs — C→C), CreatePrintControl/AddPage/Close,
      PNG-smoke; БЕЗ WinRT — painter тестируем до появления frontend
 src/platform/win32/
   win_cli.{h,c}                  ← разбор командной строки (pure C, без
@@ -1190,7 +1193,7 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   добавляются (класс тома проверяется при открытии, UNC — лексически), при показе
   меню ФС по путям списка не трогается вообще.
 - **D6 (M2).** РЕШЕНО: escape — отдельный кластер ровно в 1 клетку; core отдаёт `kind`,
-  а render-policy (`src/platform/win32/render/win_edit_glyphs.c`) выбирает тусклый `×` U+00D7 и `dim`.
+  а glyph-policy (`src/core/brd_glyphs.c`) выбирает тусклый `×` U+00D7 и `dim`.
   Ширина валидных кластеров — `brd_width_cells`: 1 клетка для кодпоинтов,
   которые основной шрифт (Consolas) реально покрывает с одноместным advance (таблица
   генерируется `tools/gen_width_table.py`), плюс исключения для combining/halfwidth;
