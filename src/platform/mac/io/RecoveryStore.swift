@@ -90,7 +90,7 @@ final class RecoveryStore {
             MacLog.event("recovery: unreadable \(candidate.url.lastPathComponent)")
             return nil
         }
-        guard let pool = flo_pool_create(512, posix_vmem_ops()) else {
+        guard let pool = flo_pool_create(512, mac_vmem_ops()) else {
             MacLog.event("recovery: pool create failed")
             return nil
         }

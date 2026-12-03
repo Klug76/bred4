@@ -339,7 +339,10 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/render/GridMetrics.swift
     src/platform/mac/render/RowSource.swift
     src/platform/mac/render/RowCache.swift
+    src/platform/mac/render/CoreTextGrid.swift
     src/platform/mac/render/RowPainter.swift
+    src/platform/mac/print/PrintGeometry.swift
+    src/platform/mac/print/PrintPainter.swift
     src/platform/mac/io/DocLoader.swift
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
@@ -349,7 +352,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/RecoveryStore.swift
     src/platform/mac/io/RestorePolicy.swift
     res/bred4.icns
-    tests/posix_vmem.c)
+    src/platform/mac/mac_vmem.c)
   target_include_directories(bred4_mac PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
@@ -369,7 +372,7 @@ if (BRED4_MAC_SWIFT)
 
   add_executable(bred4_mac_smoke
     src/platform/mac/smoke/main.swift
-    tests/posix_vmem.c)
+    src/platform/mac/mac_vmem.c)
   target_include_directories(bred4_mac_smoke PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
@@ -409,7 +412,11 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/render/GridMetrics.swift
     src/platform/mac/render/RowSource.swift
     src/platform/mac/render/RowCache.swift
+    src/platform/mac/render/CoreTextGrid.swift
     src/platform/mac/render/RowPainter.swift
+    src/platform/mac/print/PrintGeometry.swift
+    src/platform/mac/print/PrintPainter.swift
+    src/platform/mac/mac_vmem.c
     tests/posix_vmem.c)
 
   function(bred4_add_test_mac name)
@@ -425,6 +432,7 @@ if (BRED4_MAC_SWIFT)
   endfunction()
 
   bred4_add_test_mac(test_render_mac)
+  bred4_add_test_mac(test_print_mac)
   bred4_add_test_mac(test_edit_mac)
   bred4_add_test_mac(test_session_mac)
   bred4_add_test_mac(test_file_errors_mac)
