@@ -62,9 +62,15 @@ Other configurations:
 
 ```sh
 build.bat Release
+build.bat ReleaseStatic
 build.bat DebugAsan
 build.bat DebugStatic
 ```
+
+`ReleaseStatic` is the self-contained build: the C/C++ runtime is linked in,
+so it runs on a clean machine and on Windows 7, where the current VC++
+redistributable is not supported. `Release` keeps the dynamic CRT for
+development.
 
 Debug output goes to `build\` (with `compile_commands.json` for clangd); other
 configurations use `build\<Config>`. The scripts expect Visual Studio at

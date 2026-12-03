@@ -446,3 +446,17 @@ CreatePrintControl оставлены для триажа.
 **Особенность инструментов.** CUA не может захватить UWP-диалоги печати и нативный Open (`#32770`): `getAXState`/capture даёт `invalid_target`, хотя keyboard-ввод через explorer-привязку доходит. Для таких окон обзор делался скриншотом всего экрана (PowerShell + System.Drawing), ввод — только клавиатурой CUA (Tab/Return/стрелки/Alt+Down).
 
 **Завершение.** Приложение закрыто по PID (`taskkill //PID`, без `/F`), `flo exit: 0 live blocks, 0 bytes`. Q10 на реальном принтере (ColorSwitch, media list, hardware margins, landscape) остаётся — нет оборудования.
+
+## 2026-12-03 — Краш Release на Win7: ABI std::mutex и ReleaseStatic
+
+**Симптом**: WER APPCRASH на Win7 SP1 — модуль MSVCP140.dll 14.10.25008.0, код c0000005, смещение 0x18644, AV read at 0; в `bred4_dbg.log` три раза `=== CRASH: code 0xC0000005` + `AV: read at address 0000000000000000`. PE timestamp приложения 6b1072b7 совпал с `build\Release\bred4.exe` от 02.12 23:34 — упал именно этот Release, не DebugStatic.
+
+**Причина**: с VS 2022 17.10 (тулсет 14.40) STL делает `std::mutex`/`condition_variable` constexpr-конструируемыми: объект инициализируется прямо в хедере (`_Mtx_storage._Critical_section = {}`, `_Thread_id = -1`, `_Count = 0`), а `_Mtx_init_in_situ`/`_Cnd_init_in_situ` больше не вызываются. Старый msvcp140 (≤ 14.39) в `_Mtx_lock`/`_Cnd_*` идёт через vptr, который новый хедер оставляет NULL → AV read at 0 в msvcp140. В bred4 первый `std::mutex::lock` на старте — `brd_dw_factory_create` (`s_dw_mutex` в `win_d2d_wrap.cpp`), поэтому падение выглядело как краш при запуске. Официально redist должен быть не старее тулсета, а VC++ redist v14 из VS 2026 поддерживает только Windows 10/11 — на Win7 подходящего нового рантайма нет.
+
+**Доказательство**: изолированный пробник в `%TEMP%\mtx_probe` (`std::mutex::lock`) собран 14.51 /MD: с System32-рантаймом работает, с app-local msvcp140 14.16 падает точно так же (`MSVCP140!Cnd_wait+0x140`, `mov rax,[rax]`, rax=0). С `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` тот же пробник с 14.16 печатает `locked ok`.
+
+**Правки**: в CMake для MSVC — глобальный `_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR` (возвращает in-situ init, совместимость с рантаймами 14.00+) и новая конфигурация `ReleaseStatic` (static CRT + Release-флаги, каталог `build\ReleaseStatic`) — самодостаточная поставляемая сборка для Win7/чистых машин; `test.bat` получил mapping `ReleaseStatic`; README/README_RU — список конфигураций и назначение ReleaseStatic.
+
+**Проверки**: `build.bat Debug` + `test.bat fast` 58/58; `build.bat ReleaseStatic` + `test.bat full ReleaseStatic` 59/59 (включая slow); `build.bat Release` + `test.bat fast Release` 58/58; Release-импорты msvcp140 теперь содержат `_Mtx_init_in_situ`/`_Cnd_init_in_situ`; `test_render_win32` 69/69 и `test_print_win32` 15/15 в Release с app-local msvcp140 14.16; `dumpbin /dependents` ReleaseStatic — без msvcp/vcruntime/api-ms-win, импорт-аудит Win8+/Win10+-API чист (`GetTickCount64` — Vista+).
+
+**Осталось**: прогон на Win7-VM за автором — `build\ReleaseStatic\bred4.exe` (+ `assets\`) должен запуститься без краха; альтернатива — `build\Release\bred4.exe` с уже установленным старым redist.

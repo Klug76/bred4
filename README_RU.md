@@ -62,9 +62,15 @@ build.bat Debug
 
 ```sh
 build.bat Release
+build.bat ReleaseStatic
 build.bat DebugAsan
 build.bat DebugStatic
 ```
+
+`ReleaseStatic` — самодостаточная сборка: C/C++-рантайм слинкован внутрь,
+поэтому она работает на чистой машине и на Windows 7, где текущий
+VC++-редистрибутив не поддерживается. `Release` оставляет динамический CRT
+для разработки.
 
 Debug собирается в `build\` (там же `compile_commands.json` для clangd),
 остальные конфигурации — в `build\<Конфиг>`. Скрипты ожидают Visual Studio по

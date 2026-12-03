@@ -54,6 +54,11 @@ if (WIN32)
 endif()
 if (MSVC)
   add_compile_options(/W4 /utf-8)
+  # VS 2022 17.10+ headers make std::mutex/condition_variable constexpr
+  # constructible; such binaries need msvcp140.dll >= 14.40 and crash on
+  # the first lock with older runtimes (Win7 ships an old redist).
+  # The macro restores the in-situ init path available since VS 2015.
+  add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 else()
   add_compile_options($<$<COMPILE_LANGUAGE:C>:-Wall> $<$<COMPILE_LANGUAGE:C>:-Wextra>)
 endif()
@@ -86,14 +91,18 @@ endfunction()
 
 # DebugStatic: Debug parity on a static CRT — deploys to clean machines
 # without the non-redistributable VC debug DLLs (VCRUNTIME140d etc.)
+# ReleaseStatic is its optimized counterpart: the Win7/clean-machine build,
+# independent of the VC redistributable (14.40+ no longer supports Win7).
 if (MSVC)
   set(CMAKE_MSVC_RUNTIME_LIBRARY
-      "MultiThreaded$<$<CONFIG:Debug,DebugStatic>:Debug>$<$<NOT:$<CONFIG:DebugStatic>>:DLL>")
+      "MultiThreaded$<$<CONFIG:Debug,DebugStatic>:Debug>$<$<NOT:$<CONFIG:DebugStatic,ReleaseStatic>>:DLL>")
 endif()
 foreach(lang C CXX)
   set(CMAKE_${lang}_FLAGS_DEBUGSTATIC "${CMAKE_${lang}_FLAGS_DEBUG}")
+  set(CMAKE_${lang}_FLAGS_RELEASESTATIC "${CMAKE_${lang}_FLAGS_RELEASE}")
 endforeach()
 set(CMAKE_EXE_LINKER_FLAGS_DEBUGSTATIC "${CMAKE_EXE_LINKER_FLAGS_DEBUG}")
+set(CMAKE_EXE_LINKER_FLAGS_RELEASESTATIC "${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
 
 # ── core: portable C17, no windows.h (enforced by the core_pure test) ──
 
