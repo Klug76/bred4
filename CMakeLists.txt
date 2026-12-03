@@ -343,6 +343,10 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/render/RowPainter.swift
     src/platform/mac/print/PrintGeometry.swift
     src/platform/mac/print/PrintPainter.swift
+    src/platform/mac/print/PrintJob.swift
+    src/platform/mac/print/PrintView.swift
+    src/platform/mac/print/PrintController.swift
+    src/platform/mac/print/PrintAccessoryController.swift
     src/platform/mac/io/DocLoader.swift
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
@@ -416,6 +420,8 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/render/RowPainter.swift
     src/platform/mac/print/PrintGeometry.swift
     src/platform/mac/print/PrintPainter.swift
+    src/platform/mac/print/PrintJob.swift
+    src/platform/mac/print/PrintView.swift
     src/platform/mac/mac_vmem.c
     tests/posix_vmem.c)
 

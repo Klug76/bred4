@@ -44,6 +44,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let mru: MruStore? = MruStore()
     private let settings: SettingsStore? = SettingsStore()
     private var settingsWindow: SettingsWindowController?
+    private let printController = PrintController()
     private var recentMenu: NSMenu?
     private var statusBar: StatusBarView?
     private var saveEncodingPopup: NSPopUpButton?
@@ -613,6 +614,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func saveDocumentAs(_ sender: Any?) {
         _ = saveAs()
+    }
+
+    @objc func pageSetup(_ sender: Any?) {
+        printController.pageSetup()
+    }
+
+    @objc func printDocument(_ sender: Any?) {
+        guard let window = window, let session = session else { return }
+        printController.printDocument(window: window, session: session,
+                                      settings: settings)
     }
 
     /* File → Copy Full Path (win parity): the document's path only. */
@@ -1540,6 +1551,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func install(_ fresh: MacSession,
                          restoreViews: [BrdViewPersist?]? = nil,
                          activeIndex: Int? = nil) {
+        printController.abort()
         cancelRecoveryTimer()
         saveViewState()
         for pane in panes {
@@ -1608,6 +1620,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func closeSession() {
+        printController.abort()
         cancelRecoveryTimer()
         evictTimer?.invalidate()
         evictTimer = nil
@@ -1770,6 +1783,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* MARK: - Menu */
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(pageSetup(_:)) {
+            return session != nil && !printController.isActive
+        }
+        if item.action == #selector(printDocument(_:)) {
+            guard let doc = session?.doc else { return false }
+            return !printController.isActive && brd_doc_has_text(doc)
+        }
         if item.action == #selector(saveDocument(_:)) {
             return MacDiskPolicy.saveEnabled(
                 dirty: documentDirty,
@@ -1910,6 +1930,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         fileMenu.addItem(saveAs)
         fileMenu.addItem(fileMenuItem("Copy Full Path",
                                       #selector(copyFullPath(_:)), ""))
+        fileMenu.addItem(.separator())
+        let pageSetupItem = fileMenuItem("Page Setup…",
+                                         #selector(pageSetup(_:)), "p")
+        pageSetupItem.keyEquivalentModifierMask = [.command, .shift]
+        fileMenu.addItem(pageSetupItem)
+        fileMenu.addItem(fileMenuItem("Print…", #selector(printDocument(_:)), "p"))
         fileMenu.addItem(.separator())
         fileMenu.addItem(NSMenuItem(title: "Close",
                                     action: #selector(NSWindow.performClose(_:)),

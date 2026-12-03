@@ -3,6 +3,7 @@ import AppKit
 import CoreText
 import CoreGraphics
 import Foundation
+import PDFKit
 
 /* Headless print-slice tests: imageable-local geometry, pagination from
  * the core layout, the CoreText painter pixels (footer, mono/colour,
@@ -18,6 +19,12 @@ struct TestPrintMac {
         testMonoAndColor()
         testFarPageSpans()
         testSnapshotVersion()
+        testJobLRU()
+        testJobVersion()
+        testViewContract()
+        testSettingsPrint()
+        testE2EPDF()
+        testE2ERange()
         MacTest.finish()
     }
 
@@ -408,5 +415,228 @@ struct TestPrintMac {
         var row = BrdWrapRow()
         MacTest.expect(brd_print_row_at(l, 1, 0, &row), "snapshot row readable")
         MacTest.expectEq(row.end_byte, UInt32(1), "snapshot keeps the old text")
+    }
+
+    // MARK: - Frontend
+
+    static func makeJob(_ f: Fixture, style: BrdPrintStyle =
+                        BrdPrintStyle(monochrome: true, page_numbers: true))
+        -> PrintJob {
+        PrintJob(doc: f.doc, fontName: "Menlo", fontPt: 12, style: style)
+    }
+
+    static func pdfInfo(_ url: URL, first: Int? = nil, last: Int? = nil)
+        -> NSPrintInfo {
+        let info = NSPrintInfo()
+        info.paperSize = NSSize(width: 595, height: 842)
+        info.topMargin = 0
+        info.bottomMargin = 0
+        info.leftMargin = 0
+        info.rightMargin = 0
+        info.isHorizontallyCentered = false
+        info.isVerticallyCentered = false
+        info.horizontalPagination = .clip
+        info.verticalPagination = .clip
+        info.jobDisposition = .save
+        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
+        if let first = first {
+            info.dictionary()[NSPrintInfo.AttributeKey.firstPage] = first
+        }
+        if let last = last {
+            info.dictionary()[NSPrintInfo.AttributeKey.lastPage] = last
+        }
+        return info
+    }
+
+    static func geometry(for info: NSPrintInfo) -> PrintPageGeometry {
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        return PrintPageGeometry(paper: info.paperSize,
+                                 imageable: info.imageablePageBounds,
+                                 metrics: metrics)
+    }
+
+    static func testJobLRU() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 30)) else {
+            MacTest.expect(false, "job fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        let a = geometry()
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let b = PrintPageGeometry(
+            paper: CGSize(width: 500, height: 600),
+            imageable: CGRect(x: 0, y: 0, width: 500, height: 600),
+            metrics: metrics)
+
+        MacTest.expect(job.update(geometry: a), "job first layout")
+        let first = job.layout
+        MacTest.expect(first != nil && job.pageCount > 0, "job pages")
+        MacTest.expect(job.update(geometry: a), "job same geometry")
+        MacTest.expect(job.layout == first, "job reuses the same layout")
+
+        MacTest.expect(job.update(geometry: b), "job second geometry")
+        let second = job.layout
+        MacTest.expect(second != nil && second != first, "job builds a new layout")
+        MacTest.expect(job.update(geometry: a), "job returns to the first geometry")
+        MacTest.expect(job.layout == first, "job LRU serves the base layout")
+    }
+
+    static func testJobVersion() {
+        guard let f = makeFixture("x\ny") else {
+            MacTest.expect(false, "job version fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        let g = geometry()
+        MacTest.expect(job.update(geometry: g), "job version layout")
+        let version = job.snapshotVersion
+        let pages = job.pageCount
+
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        MacTest.expect(brd_doc_insert_cp(f.doc, 0, 0, 0x41, &ei, &nr, &nc),
+                       "job source edit")
+        MacTest.expect(job.update(geometry: g), "job survives a source edit")
+        MacTest.expectEq(job.snapshotVersion, version, "job snapshot version fixed")
+        MacTest.expectEq(job.pageCount, pages, "job page count stays on the snapshot")
+    }
+
+    static func testViewContract() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 120)) else {
+            MacTest.expect(false, "view fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-contract.pdf")
+        let info = pdfInfo(url)
+        let view = PrintView(frame: .zero, job: job, printInfo: info)
+
+        var range = NSRange()
+        MacTest.expect(view.knowsPageRange(&range), "view knows its page range")
+        MacTest.expectEq(range.location, 1, "view range is 1-based")
+        MacTest.expectEq(range.length, Int(job.pageCount), "view range length")
+        MacTest.expect(job.pageCount >= 2, "view contract needs two pages")
+
+        let g = geometry(for: info)
+        let pageH = g.imgH / PrintPageGeometry.units
+        MacTest.expectEq(view.rectForPage(1).minY, 0, "page 1 starts at the bottom")
+        MacTest.expectEq(view.rectForPage(2).minY, pageH,
+                         "page 2 is the next stripe")
+        MacTest.expectEq(view.rectForPage(1).height, pageH, "stripe height")
+        MacTest.expectEq(view.frame.height, pageH * CGFloat(job.pageCount),
+                         "frame height covers every page")
+    }
+
+    static func testSettingsPrint() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-settings-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("settings.ini")
+        guard let store = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "print settings store"); return
+        }
+        MacTest.expect(store.values.printMonochrome, "print mono default on")
+        MacTest.expect(store.values.printPageNumbers, "print footer default on")
+        store.update {
+            $0.printMonochrome = false
+            $0.printPageNumbers = false
+        }
+        guard let reloaded = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "print settings reload"); return
+        }
+        MacTest.expect(!reloaded.values.printMonochrome, "print mono persisted")
+        MacTest.expect(!reloaded.values.printPageNumbers, "print footer persisted")
+    }
+
+    static func runPDF(text: String, url: URL, first: Int? = nil,
+                       last: Int? = nil) -> (Bool, PrintJob?, Fixture?) {
+        guard let f = makeFixture(text) else { return (false, nil, nil) }
+        let job = makeJob(f)
+        let info = pdfInfo(url, first: first, last: last)
+        guard job.update(geometry: geometry(for: info)) else {
+            job.destroy()
+            return (false, job, f)
+        }
+        let view = PrintView(frame: .zero, job: job, printInfo: info)
+        let op = NSPrintOperation(view: view, printInfo: info)
+        view.fallbackInfo = op.printInfo
+        op.showsPrintPanel = false
+        op.showsProgressPanel = false
+        let ok = op.run()
+        return (ok, job, f)
+    }
+
+    static func testE2EPDF() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-e2e-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (ok, job, fixture) = runPDF(text: "Hello\nмир\n你好\n", url: url)
+        guard let job = job, let fixture = fixture else {
+            MacTest.expect(false, "e2e fixture"); return
+        }
+        defer {
+            job.destroy()
+            close(fixture)
+        }
+        MacTest.expect(ok, "e2e NSPrintOperation.run")
+        guard let pdf = PDFDocument(url: url) else {
+            MacTest.expect(false, "e2e PDF document"); return
+        }
+        MacTest.expect(pdf.pageCount >= 1, "e2e PDF has pages")
+        let text = pdf.string ?? ""
+        let compact = text.filter { !$0.isWhitespace }
+        MacTest.expect(text.contains("Hello"), "e2e PDF keeps Latin text")
+        MacTest.expect(text.contains("мир"), "e2e PDF keeps Cyrillic text")
+        MacTest.expect(compact.contains("你好"), "e2e PDF keeps CJK text")
+        MacTest.expect(text.contains("1 / \(job.pageCount)"),
+                       "e2e PDF keeps the footer")
+    }
+
+    static func testE2ERange() {
+        let probeURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-probe.pdf")
+        let info = pdfInfo(probeURL)
+        let g = geometry(for: info)
+        let rows = max(2, Int(g.rowsPerPage))
+        var lines: [String] = []
+        for i in 0..<(rows * 3) {
+            if i == 0 {
+                lines.append("page1")
+            } else if i == rows {
+                lines.append("page2")
+            } else {
+                lines.append("filler \(i)")
+            }
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-range-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let (ok, job, fixture) = runPDF(text: lines.joined(separator: "\n"),
+                                        url: url, first: 2, last: 2)
+        guard let job = job, let fixture = fixture else {
+            MacTest.expect(false, "range fixture"); return
+        }
+        defer {
+            job.destroy()
+            close(fixture)
+        }
+        MacTest.expect(ok, "range NSPrintOperation.run")
+        MacTest.expectEq(job.pageCount, UInt64(3), "range source has three pages")
+        guard let pdf = PDFDocument(url: url) else {
+            MacTest.expect(false, "range PDF document"); return
+        }
+        MacTest.expectEq(pdf.pageCount, 1, "range PDF has one sheet")
+        let text = pdf.string ?? ""
+        MacTest.expect(text.contains("page2"), "range PDF keeps page 2")
+        MacTest.expect(!text.contains("page1"), "range PDF drops page 1")
+        MacTest.expect(text.contains("2 / \(job.pageCount)"),
+                       "range footer is absolute")
     }
 }

@@ -1,0 +1,147 @@
+import AppKit
+import Bred4Core
+
+/* Owns the app-level print info (Page Setup writes here) and one active
+ * sheet operation. The view/job live until printOperationDidRun; abort
+ * only marks the session replaced because AppKit may still call draw. */
+final class PrintController: NSObject {
+    private let pageSetupInfo: NSPrintInfo
+    private var active: (operation: NSPrintOperation, view: PrintView,
+                         job: PrintJob)?
+    private var aborting = false
+
+    override init() {
+        pageSetupInfo = (NSPrintInfo.shared.copy() as? NSPrintInfo)
+            ?? NSPrintInfo()
+        super.init()
+        Self.normalize(pageSetupInfo)
+    }
+
+    var isActive: Bool { active != nil }
+
+    func pageSetup() {
+        guard active == nil else { return }
+        let response = NSPageLayout().runModal(with: pageSetupInfo)
+        Self.normalize(pageSetupInfo)
+        MacLog.event("print: page setup \(response)")
+    }
+
+    func printDocument(window: NSWindow, session: MacSession,
+                       settings: SettingsStore?) {
+        guard active == nil, !aborting, let doc = session.doc,
+              brd_doc_has_text(doc) else { return }
+        aborting = false
+        let values = settings?.values ?? MacSettings()
+        let style = BrdPrintStyle(monochrome: values.printMonochrome,
+                                  page_numbers: values.printPageNumbers)
+        let job = PrintJob(doc: doc, fontName: "Menlo",
+                           fontPt: CGFloat(values.fontPt), style: style)
+        let info = (pageSetupInfo.copy() as? NSPrintInfo) ?? pageSetupInfo
+        Self.normalize(info)
+
+        let started = CFAbsoluteTimeGetCurrent()
+        guard job.update(geometry: geometry(for: info, job: job)),
+              let g = job.geometry else {
+            MacLog.event("print: layout failed")
+            presentError("Could not prepare the document for printing.")
+            job.destroy()
+            return
+        }
+        if job.pageCount == 0 {
+            MacLog.event("print: nothing to print")
+            presentError("Nothing to print.")
+            job.destroy()
+            return
+        }
+
+        let s = PrintPageGeometry.units
+        let view = PrintView(
+            frame: NSRect(x: 0, y: 0, width: g.imgW / s,
+                          height: g.imgH / s * CGFloat(job.pageCount)),
+            job: job, printInfo: info)
+        let operation = NSPrintOperation(view: view, printInfo: info)
+        view.fallbackInfo = operation.printInfo
+        _ = job.update(geometry: geometry(for: operation.printInfo, job: job))
+
+        operation.canSpawnSeparateThread = false
+        operation.showsPrintPanel = true
+        operation.showsProgressPanel = true
+        operation.jobTitle = session.displayName
+        operation.printPanel.options.remove(.showsPrintSelection)
+
+        let accessory = PrintAccessoryController(style: job.style)
+        accessory.onChange = { [weak self] style in
+            self?.apply(style: style, settings: settings)
+        }
+        operation.printPanel.addAccessoryController(accessory)
+
+        if job.snapshotVersion != doc.pointee.content_version {
+            MacLog.event("print: source changed after snapshot; printing snapshot")
+        }
+        let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
+        MacLog.event("print: start pages=\(job.pageCount) "
+                     + "geometry=\(g.description) ms=\(String(format: "%.1f", ms))")
+
+        active = (operation, view, job)
+        operation.runModal(for: window, delegate: self,
+                           didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
+                           contextInfo: nil)
+    }
+
+    /* AppKit may still call draw while the sheet is alive; the job's
+     * layouts are independent of the document session, so nothing is
+     * freed here. printOperationDidRun owns the teardown. */
+    func abort() {
+        guard active != nil else { return }
+        aborting = true
+        MacLog.event("print: abort requested")
+    }
+
+    @objc private func printOperationDidRun(_ operation: NSPrintOperation,
+                                            success: Bool,
+                                            contextInfo: UnsafeMutableRawPointer?) {
+        active?.job.destroy()
+        active = nil
+        aborting = false
+        MacLog.event("print: done success=\(success)")
+    }
+
+    private func apply(style: BrdPrintStyle, settings: SettingsStore?) {
+        guard let active = active else { return }
+        active.job.style = style
+        active.view.needsDisplay = true
+        settings?.update {
+            $0.printMonochrome = style.monochrome
+            $0.printPageNumbers = style.page_numbers
+        }
+    }
+
+    private func geometry(for info: NSPrintInfo,
+                          job: PrintJob) -> PrintPageGeometry {
+        let metrics = GridMetrics.make(fontName: job.fontName,
+                                       size: job.fontPt,
+                                       scale: PrintPageGeometry.units)
+        return PrintPageGeometry(paper: info.paperSize,
+                                 imageable: info.imageablePageBounds,
+                                 metrics: metrics)
+    }
+
+    private func presentError(_ message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private static func normalize(_ info: NSPrintInfo) {
+        info.topMargin = 0
+        info.bottomMargin = 0
+        info.leftMargin = 0
+        info.rightMargin = 0
+        info.isHorizontallyCentered = false
+        info.isVerticallyCentered = false
+        info.horizontalPagination = .clip
+        info.verticalPagination = .clip
+    }
+}

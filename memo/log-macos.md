@@ -469,3 +469,34 @@ smoke), `posix_vmem` остался тестам; `test_print_mac` — геом�
 async sheet, RAII, `abort()`), Page Setup, accessory, SettingsStore,
 e2e PDF без `NSApplication`; затем M4–M6 и win-прогон
 `test_print_win32`/`gate.bat` после core-фикса.
+
+## 2026-12-03 — mac-печать M3: frontend, Page Setup, e2e PDF
+
+**План и аудит.** `plan_print_mac_m3_2026-12-03.md` +
+`audit_plan_print_mac_m3_2026-12-03.md`: проверены AppKit/PDFKit-имена
+typecheck-пробой (knowsPageRange/rectForPage, NSPrintInfo margins/
+pagination/job keys, `NSPrintOperation.current?.printInfo`, printPanel,
+`NSPageLayout.runModal -> Int`, accessory protocol). Критичные правки:
+`PrintJob.sourceDoc` optional и nil после первого клона; view создаётся
+до операции, `fallbackInfo` заменяется на `operation.printInfo`; abort
+только флаг/лог, teardown в didRun; draw циклом по всем полосам
+dirtyRect; кэш метрик; accessory closure weak.
+
+**Реализовано.** `PrintJob` (base-клон + LRU(2), версия снапшота,
+relayout из клона), `PrintView` (imageable-страйпы, frame `imgW×imgH·N`,
+page 1 снизу), `PrintController` (operation-first, `operation.printInfo`,
+async sheet, Page Setup на app-owned `NSPrintInfo`, normalize margins/
+centering/.clip, abort-хук из install/closeSession), `PrintAccessoryController`
+(B&W/Page numbers, KVO preview, persist сразу как win), меню
+`Page Setup…` ⇧⌘P / `Print…` ⌘P с validate по `brd_doc_has_text` и
+`!printActive`, `SettingsStore [print]` (`print_monochrome`,
+`print_page_numbers`).
+
+**Тесты.** `test_print_mac` расширен: LRU/версия Job, view-контракт
+(диапазон/полосы/frame), settings roundtrip, e2e PDF без NSApplication
+(Latin/Cyrillic/CJK + footer), диапазон 2–2 → один лист, footer `2 / 3`.
+PDFKit вставляет пробел между CJK-кластерами (per-cluster draw) — тест
+сравнивает без пробелов, ограничение записано (F4).
+
+**Гейт.** `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
+зелёный, `test_hermetic` чист. Живая приёмка панели/Page Setup — M6.
