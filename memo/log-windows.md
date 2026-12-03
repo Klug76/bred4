@@ -428,3 +428,11 @@ CreatePrintControl оставлены для триажа.
 **Сделано**: добавлен `PRIVACY.md` (EN) — приложение не собирает и не передаёт данные, нет телеметрии и сетевых запросов, настройки/MRU/история поиска/сессия/recovery лежат локально (`%LOCALAPPDATA%\Bred4` на Windows), файлы и клипборд — только по действию пользователя; контакт — GitHub Issues. URL для формы: `https://github.com/Klug76/bred4/blob/main/PRIVACY.md`. **Download URL**: `https://github.com/Klug76/bred4/releases` — релизов и тегов в репозитории пока нет, поэтому прямая ссылка `releases/latest/download/...` была бы 404; после первого подписанного релиза её можно поставить.
 
 **Проверки**: сетевых API (`WinHttp`/`WinInet`/`socket`/`curl`) и телеметрии в `src` нет; `CreateProcessW` — только локальный recovery-спавн; URL в `win_session.c` — фильтр `$schema`, сеть намеренно не фетчится. Форма SignPath заполняется, подпись ещё не настроена.
+
+## 2026-12-03 — win-гейт после F6: сломанный include
+
+**Проблема**: коммит `8f409b1` перенёс glyph-policy из `src/platform/win32/render/win_edit_glyphs.{h,c}` в `src/core/brd_glyphs.{h,c}`, но в `win_edit_renderer_d2d.c` остался include `"brd_glyphs.h"` без префикса `core/`; win-сборка падала C1083 на этом файле. Mac-гейт этого не видел — win-renderer там не компилируется, а аудит плана прямо оставлял win-гейт на после мержа.
+
+**Сделано**: include заменён на `"core/brd_glyphs.h"` (b0bf096). Из закомментированных path-фильтров `.github/workflows/macos-core.yml` убраны две мёртвые строки со старым путём — `src/core/**` их уже покрывает (35957b0). Прочие ссылки на старый путь — исторические (`tests/test_edit_replay_data.c`, docs/notes, memo-логи) — не трогались.
+
+**Проверки**: `build.bat Debug`; затем `gate.bat` — Debug 59/59, perf 3/3; `test_render_glyphs`, `test_print_win32`, `test_brd_print`, `core_pure` зелёные. Из handoff не закрыты ручные GUI-сценарии (правка→смена бумаги, дальняя страница с блочным комментарием) и реальный принтер Q10 — требуют запуска exe с разрешения автора.
