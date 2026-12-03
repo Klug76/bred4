@@ -478,3 +478,11 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: `build.bat Debug` + `test.bat fast` — 58/58; `build.bat ReleaseStatic` + `test.bat full ReleaseStatic` — 59/59; VS-генератор (`--config ReleaseStatic`) собирается (RC/`configure_file` путь тот же, что в CI). `VersionInfo` собранного exe: FileVersion/ProductVersion `0.2.0`, строки `NoName - Bred4 0.2.0` и `Version 0.2.0` в бинаре. Тег `v0.2.0` и прогон CI/релиз — после push.
 
 **Осталось**: прогон `ReleaseStatic` 0.2.0 на Win7 VM за автором; проверка опубликованного релиза (title/prerelease/body, единственный ассет, macOS — только артефакт).
+
+## 2026-12-04 — Релиз v0.2.0 опубликован
+
+**Что вышло**: GitHub Release `Bred4 0.2.0` (prerelease) — единственный ассет `bred4-0.2.0-windows-x64.exe` (5.88 МБ); тело содержит версию, «first public beta», требования Windows 7 SP1+/self-contained без redist, ограничение печати (Win10 1803+, на Win7 пункты Print неактивны) и предупреждение о нестабильных форматах. URL: `https://github.com/Klug76/bred4/releases/tag/v0.2.0`.
+
+**Проверки**: Windows-workflow `Release` (47190669895) — success за 2m42s (tag-guard версии прошёл, `ReleaseStatic` собран, core/policy-тесты зелёные); скачанный с релиза exe — FileVersion/ProductVersion 0.2.0, FileDescription «Bred4 text editor». macOS-run (47190669762) стоит в очереди и публикует только Actions-артефакт — в релизе macOS-файлов нет; Linux по тегу не запускался.
+
+**Осталось**: прогон автором 0.2.0 на Win7 VM и раздача тестерам.
