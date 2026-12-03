@@ -474,13 +474,19 @@ M0 можно вести параллельно с M1 (разные машины
 правок. `CoreTextGrid`, `PrintGeometry`, `PrintPainter`, `mac_vmem`,
 `test_print_mac` — в дереве.
 
-### M3 — frontend и UI (mac)
+### M3 — frontend и UI (mac) — СДЕЛАНО 03.12
 
-`PrintView` (stripe, frame `imgW × imgH·N`), `PrintController`
-(operation-first, `operation.printInfo`, async sheet, RAII,
-`abort()`-хук), `Page Setup…` (`NSPageLayout`), accessory, меню,
-`SettingsStore`, e2e PDF-тест без `NSApplication`. Гейт: сборка +
-`test_print_mac` + ручная PDF-проба.
+Детальный план — `plan_print_mac_m3_2026-12-03.md`, аудит —
+`audit_plan_print_mac_m3_2026-12-03.md` (правки §1–§9 применены).
+
+`PrintJob` (base-клон + LRU(2), версия снапшота), `PrintView` (stripe,
+frame `imgW × imgH·N`, draw по всем полосам dirtyRect),
+`PrintController` (operation-first, `operation.printInfo`, async sheet,
+teardown в didRun, `abort()`-хук), `Page Setup…` (`NSPageLayout` на
+app-owned info), accessory B&W/Page numbers с KVO, меню/validate,
+`SettingsStore [print]`, e2e PDF без `NSApplication` (диапазон 2–2,
+PDFKit). Гейт: `./build.sh Debug`, `ctest -LE perf` 61/61, strict perf
+зелёный. Живая приёмка панели/Page Setup — M6 (нужен запуск GUI).
 
 ### M4 — диапазоны и края (mac)
 

@@ -16,6 +16,8 @@ struct MacSettings {
     var syntaxEnabled = true
     var diagnosticsEnabled = true
     var diagTips = true
+    var printMonochrome = true
+    var printPageNumbers = true
     /* Extension -> BrdLang raw value; 0 disables, absent means auto. */
     var syntaxOverrides: [String: Int32] = [:]
     /* Extension -> 0 default, 1 on, 2 off. */
@@ -174,6 +176,8 @@ final class SettingsStore {
             case "syntax": values.syntaxEnabled = value != 0
             case "diagnostics": values.diagnosticsEnabled = value != 0
             case "diag_tips": values.diagTips = value != 0
+            case "print_monochrome": values.printMonochrome = value != 0
+            case "print_page_numbers": values.printPageNumbers = value != 0
             default: break
             }
         }
@@ -216,6 +220,11 @@ final class SettingsStore {
                 brd_ini_w_key_i32(&writer, $0, mode)
             }
         }
+        brd_ini_w_section(&writer, "print")
+        brd_ini_w_key_i32(&writer, "print_monochrome",
+                          values.printMonochrome ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "print_page_numbers",
+                          values.printPageNumbers ? 1 : 0)
         var len = 0
         guard let raw = brd_ini_w_finish(&writer, &len) else {
             brd_ini_w_free(&writer)
