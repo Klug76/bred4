@@ -280,8 +280,8 @@ enum RowPainter {
             guard cell >= 0 else { continue }
             let x = textOrigin + CGFloat(cell) * metrics.cellW
             let u16 = [UniChar(mark <= 0xFFFF ? UInt16(mark) : 0xFFFD)]
-            drawUnit(ctx: ctx, metrics: metrics, u16: u16, x: x,
-                     boxW: metrics.cellW, baselineY: baselineY)
+            CoreTextGrid.drawUnit(ctx: ctx, metrics: metrics, u16: u16, x: x,
+                                  boxW: metrics.cellW, baselineY: baselineY)
         }
     }
 
@@ -360,96 +360,11 @@ enum RowPainter {
                                 theme: Theme, baselineY: CGFloat,
                                 clipEndCell: UInt32 = .max,
                                 cellBase: UInt32 = 0) {
-        var lastStyle = -1
-        for (index, c) in data.clusters.enumerated() {
-            if c.firstCell >= clipEndCell { break }
-            let style = index < styles.count ? Int(styles[index]) : 0
-            if style != lastStyle {
-                ctx.setFillColor(syntaxColor(style: style, theme: theme))
-                lastStyle = style
-            }
-            let clusterX = textOrigin
-                + (CGFloat(c.firstCell) - CGFloat(cellBase)
-                   - CGFloat(hScroll)) * metrics.cellW
-            if c.compCells.count > 1 {
-                var u16Base = Int(c.u16Off)
-                var cellBase = 0
-                for k in 0..<c.compCells.count {
-                    let len = Int(c.compU16[k])
-                    let cells = max(Int(c.compCells[k]), 1)
-                    if len > 0 {
-                        drawUnit(ctx: ctx, metrics: metrics,
-                                 u16: Array(data.u16[u16Base..<u16Base + len]),
-                                 x: clusterX + CGFloat(cellBase) * metrics.cellW,
-                                 boxW: CGFloat(cells) * metrics.cellW,
-                                 baselineY: baselineY)
-                        u16Base += len
-                    }
-                    cellBase += cells
-                }
-            } else {
-                drawUnit(ctx: ctx, metrics: metrics,
-                         u16: Array(data.u16[Int(c.u16Off)..<Int(c.u16Off) + Int(c.u16Len)]),
-                         x: clusterX,
-                         boxW: CGFloat(c.cells) * metrics.cellW,
-                         baselineY: baselineY)
-            }
-        }
-    }
-
-    /* One cluster (or GB11 component): shape its UTF-16 as its own line
-     * so font fallback picks one glyph set for the unit; the first glyph
-     * lands at x, trailing glyphs fill the box with suffix sums. Fallback
-     * may split the unit into several runs: glyphs are flattened across
-     * runs and positioned as one sequence, then drawn per run. */
-    private static func drawUnit(ctx: CGContext, metrics: GridMetrics,
-                                 u16: [UniChar], x: CGFloat, boxW: CGFloat,
-                                 baselineY: CGFloat) {
-        guard !u16.isEmpty else { return }
-        let cfStr = u16.withUnsafeBufferPointer { bp -> CFString in
-            CFStringCreateWithCharacters(nil, bp.baseAddress, u16.count)
-        }
-        let attrs = [kCTFontAttributeName: metrics.font] as CFDictionary
-        guard let attrStr = CFAttributedStringCreate(nil, cfStr, attrs) else { return }
-        let line = CTLineCreateWithAttributedString(attrStr)
-
-        var glyphs: [CGGlyph] = []
-        var advances: [CGSize] = []
-        var runs: [(font: CTFont, start: Int, count: Int)] = []
-        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-            let n = CTRunGetGlyphCount(run)
-            guard n > 0 else { continue }
-            let range = CFRange(location: 0, length: n)
-            var g = [CGGlyph](repeating: 0, count: n)
-            var a = [CGSize](repeating: .zero, count: n)
-            CTRunGetGlyphs(run, range, &g)
-            CTRunGetAdvances(run, range, &a)
-            let attrs = CTRunGetAttributes(run) as NSDictionary
-            let font = attrs[kCTFontAttributeName] as! CTFont
-            runs.append((font, glyphs.count, n))
-            glyphs.append(contentsOf: g)
-            advances.append(contentsOf: a)
-        }
-        let total = glyphs.count
-        guard total > 0 else { return }
-
-        var positions = [CGPoint](repeating: .zero, count: total)
-        positions[0] = CGPoint(x: x, y: baselineY)
-        if total > 1 {
-            var suffix: CGFloat = 0
-            for i in (1..<total).reversed() {
-                suffix += advances[i].width
-                positions[i] = CGPoint(x: x + boxW - suffix, y: baselineY)
-            }
-        }
-        for run in runs {
-            let slice = run.start..<(run.start + run.count)
-            glyphs[slice].withUnsafeBufferPointer { gp in
-                positions[slice].withUnsafeBufferPointer { pp in
-                    CTFontDrawGlyphs(run.font, gp.baseAddress!, pp.baseAddress!,
-                                     run.count, ctx)
-                }
-            }
-        }
+        CoreTextGrid.drawClusters(ctx: ctx, metrics: metrics, u16: data.u16,
+                                  clusters: data.clusters, styles: styles,
+                                  originX: textOrigin, baselineY: baselineY,
+                                  cellBase: cellBase, hScroll: hScroll,
+                                  clipEndCell: clipEndCell,
+                                  colorForStyle: { syntaxColor(style: $0, theme: theme) })
     }
 }

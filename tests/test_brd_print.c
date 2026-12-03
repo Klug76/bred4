@@ -701,8 +701,8 @@ UTEST_F(PrintFixture, PageSpansFromLex)
     brd_print_layout_destroy(l2);
     close_doc(plain);
 
-    /* A lexer with no spans on plain/whitespace lines is OK, not an
-     * error; tabs and plain text are the regression here. */
+    /* A lexer on plain/whitespace lines is OK, not an error; identifier
+     * spans are legitimate and tabs must not produce out-of-page ones. */
     BrdDoc *plain_lex = doc_from_text(utest_fixture->pool,
                                       "plain text\n   \n\t\n");
     ASSERT_TRUE(plain_lex != NULL);
@@ -713,11 +713,82 @@ UTEST_F(PrintFixture, PageSpansFromLex)
     n = 123u;
     ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
               (int)brd_print_page_spans(l3, 1, &spans, &n));
-    ASSERT_TRUE(spans == NULL);
-    ASSERT_EQ(0u, n);
+    for (uint32_t i = 0; i < n; ++i) {
+        ASSERT_TRUE(spans[i].style >= 1);
+        ASSERT_TRUE(spans[i].line >= 0 && spans[i].line < 3);
+    }
+    free(spans);
 
     brd_print_layout_destroy(l3);
     close_doc(plain_lex);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* A page requested before its predecessors must still see cross-line lex
+ * state: the block comment opening on line 0 colors a far page, and the
+ * page order does not matter (tier-A scan warm-up in brd_print_page_spans). */
+UTEST_F(PrintFixture, FarPageFirstSeesBlockComment)
+{
+    const int kLines = 3001;   /* opening marker, 2999 fillers, closer */
+    char *text = (char *)malloc((size_t)kLines * 4 + 8);
+    ASSERT_TRUE(text != NULL);
+    char *p = text;
+    p += sprintf(p, "/*\n");
+    for (int i = 1; i < kLines - 1; ++i)
+        p += sprintf(p, "x\n");
+    p += sprintf(p, "*/");
+    *p = 0;
+
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
+
+    BrdPrintGeom g = {20, 10, 4};   /* page 250 = lines 2490..2499 */
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_TRUE(brd_print_page_count(l) >= 251);
+
+    BrdPrintSpanStyle *spans = NULL;
+    uint32_t n = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(l, 250, &spans, &n));
+    int comment_lines = 0;
+    for (int line = 2490; line <= 2499; ++line) {
+        bool found = false;
+        for (uint32_t i = 0; i < n; ++i)
+            if (spans[i].style == 2 && spans[i].line == line)
+                found = true;
+        if (found) ++comment_lines;
+    }
+    ASSERT_EQ(10, comment_lines);
+    free(spans);
+
+    /* The scan warmed the prefix, so page 1 and a repeat of page 250 keep
+     * their spans. */
+    spans = NULL;
+    n = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(l, 1, &spans, &n));
+    bool first_found = false;
+    for (uint32_t i = 0; i < n; ++i)
+        if (spans[i].style == 2 && spans[i].line == 0)
+            first_found = true;
+    ASSERT_TRUE(first_found);
+    free(spans);
+
+    spans = NULL;
+    n = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(l, 250, &spans, &n));
+    uint32_t repeat = 0;
+    for (uint32_t i = 0; i < n; ++i)
+        if (spans[i].style == 2 && spans[i].line == 2490)
+            repeat++;
+    ASSERT_TRUE(repeat >= 1);
+    free(spans);
+
     brd_print_layout_destroy(l);
     close_doc(doc);
 }

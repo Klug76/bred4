@@ -1,6 +1,7 @@
 # План: mac-слайс печати (M8.5 mac) — NSPrintOperation + CoreText painter
 
-Дата: 2026-12-03 (ред. 2, после аудита `audit_print_mac_2026-12-03.md`).
+Дата: 2026-12-03 (ред. 3, после M0-пробы `print_probe_mac_2026-12-03.md`
+и аудита `audit_plan_print_mac_2026-12-03_2.md`).
 Контекст: PLAN M8.5 (win-слайс закрыт 02–03.12), ARCHITECTURE §13,
 `docs/notes/plan_print_probes_2026-12-01.md` §4/§12 (mac — Swift/AppKit,
 `.mm` не вводить, `CTFramesetter` не используется), `handoff_print_2026-12-01.md`
@@ -89,7 +90,7 @@ src/core/brd_print_spans.{h,c}
   успешного `create`. Решение по триму пустых хвостовых страниц —
   §3.9/§9; M1 делает только перенос, если автор не подтвердит трим.
 
-### 3.2 Painter: один глифовый источник
+### 3.2 Painter: один глифовый источник (imageable-локальные координаты)
 
 Из `RowPainter` выделяется `render/CoreTextGrid.swift`:
 
@@ -100,16 +101,22 @@ enum CoreTextGrid {
                              clusters: [RowDisplayData.Cluster],
                              styles: [UInt8],
                              originX: CGFloat, baselineY: CGFloat,
-                             compCellOffset: UInt32,   // не `cellBase`:
-                             hScroll: UInt32,          // не затенять параметр
+                             cellBase: UInt32,        // row base: wrap start
+                             compCellOffset: UInt32,  // GB11 only
+                             hScroll: UInt32,
                              clipEndCell: UInt32,
                              colorForStyle: (Int) -> CGColor)
 }
 ```
 
-- Внутренняя `var cellBase` GB11-ветки переименовывается
-  (`compCellOffset`); оптимизация `lastStyle` (setFillColor только на смену
-  стиля) сохраняется.
+- `cellBase` — обязательный row-rebase: экран передаёт `row.cellBase`,
+  печать — `row.start_cell`. Внутренняя `var cellBase` GB11-ветки
+  переименовывается в `compCellOffset`; оптимизация `lastStyle`
+  (setFillColor только на смену стиля) сохраняется.
+- Перед каждой `CTFontDrawGlyphs` сбрасывать `textMatrix` и
+  `textPosition` (`ctx.textMatrix = .identity`, `ctx.textPosition = .zero`):
+  проба показала, что после `CTLineDraw`/предыдущего run глифы уезжают,
+  если текстовое состояние контекста не сброшено.
 - `RowPainter.drawRow/drawUnit` делегируют; экранная картинка не меняется —
   регресс `test_render_mac` без правок.
 - Цвет стиля — **только** через `RowPainter.syntaxColor(style:theme:)`
@@ -118,20 +125,23 @@ enum CoreTextGrid {
 `PrintPainter.swift`:
 
 - вход — `PrintPageContext`: layout, page/total, `BrdPrintStyle`, метрики,
-  геометрия, палитра;
+  геометрия (imageable-локальная), палитра;
 - белый лист → `brd_print_row_at` → `brd_print_layout_line_bytes` →
   `win_edit_glyphs_build` (slice `start_byte..end_byte`, `cell_col =
   row.start_cell`) → `brd_print_page_spans` (style = kind+1) →
-  `CoreTextGrid.drawClusters` с `hScroll = 0`, `originX = img.minX`,
-  `clipEndCell = row.end_cell`;
+  `CoreTextGrid.drawClusters` с `hScroll = 0`, `originX = 0`,
+  `cellBase = row.start_cell`, `clipEndCell = row.end_cell`;
+- спаны line-relative: стиль кластера ищется по **абсолютному** смещению
+  `row.start_byte + cluster.byteOff` (как win `apply_span_styles`); без
+  этого цвет сдвигается на начало ряда;
 - mono: **не вызывать** `brd_print_page_spans` вообще (как win с
   `colors.syntax = NULL`);
 - footer при `page_numbers`: `"\(page) / \(total)"`, right-aligned по
-  `img.maxX`, baseline = `img.minY + descent` (полоса `line_h` внизу
-  imageable; резерв — §3.3);
+  `imgW`, baseline = `footerGap + descent` в imageable-локальных
+  координатах (win-паритет: зазор 6 pt под текстом, §3.3);
 - никаких gutter/caret/selection/find/brackets/diagnostics/invisibles;
-- координаты — y-up, origin — левый нижний угол страницы; строка:
-  `rowBottom = img.maxY − (i+1)·lineH`, `baseline = rowBottom + descent`
+- координаты — y-up, origin — левый нижний угол **imageable**; строка:
+  `rowBottom = imgH − (i+1)·lineH`, `baseline = rowBottom + descent`
   (совпадает с экраном; `EditView.draw` даёт painter'у y-up через flip).
 
 ### 3.3 Геометрия, единицы и числовая безопасность
@@ -139,7 +149,7 @@ enum CoreTextGrid {
 `GridMetrics.make` округляет ascent/descent вверх в единицах `scale`,
 поэтому при `scale = 1` lineH завышается (до ~10–12 % на 10–12 pt) и
 печать будет заметно реже экрана. Решение: **метрики на масштабе
-`s = 4`** (единица = 1/4 pt), страница тоже в этих единицах,
+`s = 4`** (единица = 1/4 pt), imageable-размер тоже в этих единицах,
 `ctx.scaleBy(1/s)` перед рисованием; точность сетки ≈ 1/12 pt, строка —
 в пределах ~0.25 pt от естественной. Шрифт векторный, на PDF/принтер
 это не влияет.
@@ -148,48 +158,65 @@ enum CoreTextGrid {
 
 ```swift
 struct PrintPageGeometry {
-    let paperW, paperH: CGFloat      // points
-    let minX, minY, maxX, maxY: CGFloat  // imageable, page-local y-up
+    let imgW, imgH: CGFloat          // imageable size, units (s = 4)
     let cellW, lineH, ascent, descent: CGFloat  // units (s = 4)
-    var columns: UInt32 { cells((maxX-minX) / cellW) }
+    var columns: UInt32 { cells(imgW / cellW) }
     var rowsPerPage: UInt32 {
-        cells((maxY-minY - lineH - footerGap) / lineH)
+        cells((imgH - lineH - footerGap) / lineH)
     }
 }
 ```
 
+- **Геометрия imageable-локальная.** Origin — левый нижний угол
+  imageable, `(0,0)`; `paperSize` не входит в пагинацию и остаётся только
+  для лога/fallback. Проба: AppKit кладёт rect view в imageable по
+  верхнему левому углу и клипует по нему; использование paper-полосы и
+  `img.minX/minY` в координатах даёт двойное смещение и обрезку
+  (18 pt по X, 59 pt по Y на A4 этой машины).
+- `imageablePageBounds` из `NSPrintInfo` **пересекать с бумагой**
+  (`(0,0,paperW,paperH)`): SDK разрешает imageable выходить за лист
+  (borderless). После пересечения сторона `< 1 pt`/не finite — fallback
+  на полный лист + WARN; иначе layout не строится.
 - `footerGap = 6 * s` (win резервирует 8 DIP = 6 pt — физический паритет;
-  в юнитах 24).
+  в юнитах 24). Footer baseline = `footerGap + descent`, right edge =
+  `imgW`.
 - **Никаких `UInt32(floor(x))` без проверки**: `isFinite`, `<= 0`,
   верхний кламп (`1...1_000_000`), только потом каст (Swift трапает на
   NaN/inf/negative). `cellW <= 0`/не finite → layout не строится,
   alert (а не деление на 0).
-- **y-up**: поля — `minY/maxY`, не `imgT/imgB`; формула `maxY − minY`
+- **y-up**: поля — `imgW/imgH`, формулы от нижнего края imageable
   (в win координаты y-вниз, знак не копировать).
-- Вырожденный imageable (меньше 1 pt по стороне, пустой/NaN) — fallback
-  win: полный лист `paperSize` как imageable + WARN-лог.
 - `columns/rows_per_page` (min 1) + `doc.tab_size` → `BrdPrintGeom`.
 - Margins/centering: `printInfo.isHorizontallyCentered = false`,
   `isVerticallyCentered = false`, margins = 0, pagination `.clip` обе оси;
-  `rectForPage` отдаёт ровно страничную полосу, AppKit не сдвигает и не
-  центрирует. `imageablePageBounds` (без scaling) даёт hardware-поля;
-  контент рисуется от них. Масштаб панели (`scalingFactor`) не меняет
-  нашу пагинацию — AppKit применяет его к странице; это осознанное
-  ограничение (M0 проверяет CTM).
-- `NSPrintInfo.shared` не мутируется: на операцию берётся `copy()`;
-  после успешной печати выбранные paper/orientation/printer записываются
-  обратно как новые дефолты (одна точка, M0).
+  `rectForPage` отдаёт ровно imageable-полосу, AppKit не сдвигает и не
+  центрирует.
+- **`NSPrintInfo` операции — единственный источник геометрии.** Операция
+  создаётся первой (фабрика копирует info); первый layout и все relayout'ы
+  строятся из `operation.printInfo`, view читает его же. Копия
+  `NSPrintInfo.shared` — только вход фабрики; `NSPrintInfo.shared` не
+  мутируется, обратная запись paper/orientation/printer не делается
+  (win job settings тоже не персистит).
+- Системные бумага/ориентация по умолчанию (mac-конвенция); A4
+  принудительно не ставится. Page Setup меняет общий `NSPrintInfo` до
+  создания операции.
+- `scalingFactor`: Page Setup Scale применяется AppKit к CTM (`0.6667`
+  при 150 %), пагинация по нашему layout не меняется — контент может
+  обрезаться; задокументировано, `.showsScaling` остаётся. Print panel
+  `Scale to Fit Paper Size`/`Destination Paper Size` — постобработка
+  вывода (B5 PDF 499×709), page count/layout не меняет; с Page Setup
+  Scale не смешивать.
 
 ### 3.4 Frontend: PrintView, stripe-модель, async sheet
 
 `PrintView: NSView`:
 
-- frame — `pageW × (pageH · N)` в пунктах (высота — после построения
+- frame — `imgW × (imgH · N)` в пунктах (высота — после построения
   layout); не flipped (y-up), страница 1 — нижняя полоса; painter/тест
-  работают с page-local y-up;
+  работают с page-local imageable y-up;
 - `knowsPageRange` → `1...N` (1-based; `length = 0` не отдавать — при
   `page_count == 0` контроллер вообще не создаёт операцию);
-- `rectForPage(n)` → `n`-я полоса `(0, (n−1)·pageH, pageW, pageH)`;
+- `rectForPage(n)` → `n`-я полоса `(0, (n−1)·imgH, imgW, imgH)`;
   страница в `draw` вычисляется из `dirtyRect` (не из
   `NSPrintOperation.currentPage` — stripe-модель детерминирована в
   preview и N-up; `currentPage` документирован, но не нужен);
@@ -198,51 +225,78 @@ struct PrintPageGeometry {
 
 `PrintController`:
 
+- операция создаётся **первой**: `NSPrintOperation(view:printInfo:)` на
+  копии `NSPrintInfo.shared`; дальше единственный источник —
+  `operation.printInfo` (фабрика копирует info; проба: `op.printInfo ===
+  info` — false). Первый layout и все relayout'ы — из него; view получает
+  объект операции (или `NSPrintOperation.current?.printInfo`);
 - `BrdPrintLayout*` + LRU(3) геометрий — в RAII-классе `PrintJob`;
   освобождение в `printOperationDidRun:success:contextInfo:` **и** в
-  `deinit` (alert-пути/ранние выходы не текут);
+  `deinit` (alert-пути/ранние выходы не текут); `PrintJob` хранит
+  `snapshotVersion` с живого doc;
 - `runOperationModalForWindow:delegate:didRunSelector:contextInfo:`
   (Swift `runModal(for:delegate:didRun:contextInfo:)`) — **асинхронный
   sheet**: после вызова layout НЕ освобождать; callback — единственная
-  точка teardown;
+  точка teardown; `printOperationDidRun` — единственный teardown;
 - `canSpawnSeparateThread = false` (утверждение «main thread» держится
   на нём), `showsPrintPanel = true`, `showsProgressPanel = true`,
   `jobTitle = session.displayName` (Untitled для безымянного);
 - `printPanel.options.remove(.showsPrintSelection)` — **проба CUA:
   опция не скрыла радио Selection** (оно кликабельно; на 1-страничном
-  документе выбор Selection напечатал полную страницу); проверить/принять,
-  не рассчитывать на скрытие; scaling — headless CTM не меняет, панельный
-  Scale проверить на машине с принтером;
-- диапазон: панель пишет `firstPage`/`lastPage` в `printInfo`; `pageRange`
-  readonly и остаётся полным диапазоном; AppKit зовёт `draw` только для
-  выбранных страниц; footer — абсолютный `page`, `total` — полный
-  `page_count`; пустое пересечение — ничего не печатается, без крэша
-  (кламп — M0);
+  документе выбор Selection напечатал полную страницу); принять как
+  ограничение панели (не рассчитывать на скрытие), решение о поддержке
+  `.selectionOnly` — §9;
+- диапазон: панель пишет `firstPage`/`lastPage` в
+  `printInfo.dictionary()`; `NSPrintOperation.pageRange` readonly и
+  остаётся полным диапазоном (проба: `{1,2}` при выбранной странице 2);
+  AppKit зовёт `draw` только для выбранных страниц; footer — абсолютный
+  `page`, `total` — полный `page_count`; пустое пересечение — ничего не
+  печатается, без крэша (кламп — `brd_print_resolve_range`/M0);
+- **Page Setup** (`NSPageLayout`) на общем `NSPrintInfo` до создания
+  операции; margins 0/centering false/pagination clip сохраняются
+  (проба); Paper Size/Orientation/Scaling — единственное место source
+  paper/orientation/scale;
 - `page_count == 0` after create (документ из одних EOL) — alert
   «Nothing to print.», операция не создаётся;
-- повторный `Print…` при открытой панели — игнор (флаг active).
+- повторный `Print…` при открытой панели — игнор (флаг active);
+- жизненный цикл: `PrintController.abort()` вызывается из
+  `install`/`closeSession` (win-хук `win_print_session_abort`); painter
+  читает только layout-клон и не трогает `MacSession.doc`, `displayName`
+  захватывается строкой — UAF при ⌘Q/Close/Reload исключён.
 
 ### 3.5 Снимок и кэш геометрий (схема win)
 
-- **Первый layout строится до панели** на живом doc с геометрией из копии
-  `NSPrintInfo.shared` (дефолтная бумага); `content_version`
-  фиксируется как версия снапшота; `page_count` сразу даёт проверку
-  «Nothing to print».
-- **Все relayout'ы (смена бумаги/ориентации/масштаба в preview)** — из
-  клона `brd_print_layout_doc(snapshot)`, а не из живого doc: preview и
-  итоговая печать всегда об одном тексте.
-- Ключ LRU — квант 0.01 pt по `(paperW, paperH, imageable rect,
-  orientation)`; версия контента в ключе не нужна (клон неизменен), но
-  сверяется с живым `content_version` на построении и в `draw`:
-  расхождение (reload/внешнее изменение при открытой панели) — INFO и
-  печать снапшота; правка невозможна (модальность), политика «отмена до
-  job / снапшот после» сводится к «снапшот».
-- LRU(3) (A4-default + текущая + предыдущая), как win: переключение
-  A4 ↔ Letter в preview не перестраивает всё каждый раз; каждая запись
-  владеет своим пулом (память ×3 — как win; замерить в M0).
+- **Операция создаётся до первого layout.** Первый layout строится на
+  живом doc с геометрией из `operation.printInfo` (системная бумага);
+  `content_version` фиксируется как версия снапшота в `PrintJob`;
+  `page_count` сразу даёт проверку «Nothing to print».
+- **Все relayout'ы (смена бумаги/ориентации в preview)** — из клона
+  `brd_print_layout_doc(snapshot)`, а не из живого doc: preview и
+  итоговая печать всегда об одном тексте. Геометрия каждого relayout'а —
+  из того же `operation.printInfo`.
+- **Версия:** `PrintJob.snapshotVersion` снимается с живого doc при
+  первом layout и сравнивается только с живым `doc->content_version`
+  (политика «документ изменился»). Версию layout-клона против живого doc
+  не проверять и layout на mismatch не уничтожать: core-фикс
+  `brd_print_layout_create` наследует версию источника при relayout из
+  клона (`RelayoutKeepsSourceVersion`); расхождение с живым doc — INFO и
+  печать снапшота (правка невозможна при модальной панели).
+- Ключ LRU — квант 0.01 pt по `(imgW, imgH, orientation)`;
+  `scalingFactor` в ключ не входит (пагинацию не меняет). LRU(3)
+  (текущая + предыдущая + запасная), как win: переключение A4 ↔ Letter
+  в preview не перестраивает всё каждый раз; каждая запись владеет своим
+  пулом (память ×3 — как win; замер M0: 101 страница — layout ~36 мс).
 - Lexer: `create` сам навешивает его на клон (best-effort); тест
   проверяет, что на живом doc mac-сессии lexer есть (`brd_lex_lang`),
   цвет не пропадает после relayout из клона, и логируется «без lexer».
+- **Дальняя страница (Q6) — решено: прогрев.** `brd_print_page_spans`
+  перед сбором замеряет последнюю строку страницы и, если lex-state клона
+  ещё не дошёл, гонит `brd_lex_scan_to` чанками до неё (снапшот
+  неизменен, прогрев сохраняется между страницами и draw). Стоимость —
+  O(префикса) один раз на снапшот; замерить первый прыжок на дальнюю
+  страницу (логировать ms в painter). Тест: страница с продолжением
+  блочного комментария запрашивается **первой**; после прогрева цвет
+  корректен. Win получает то же поведение через core.
 
 ### 3.6 Потоки, прогресс, отмена
 
@@ -262,7 +316,8 @@ struct PrintPageGeometry {
 
 - File-меню: после `Save As…` — separator, `Page Setup…` и `Print…`
   (⌘P), затем существующие пункты. `validateMenuItem`: enabled ⇔ `doc !=
-  nil && brd_doc_has_text(doc)` (пустой/binary — выключен).
+  nil && brd_doc_has_text(doc)`; binary этим предикатом не исключается и
+  печатается как текст (win-паритет, escape'ы), отдельного гейта нет.
 - **Page Setup**: `NSPageLayout.runModal(with:)` на общем `NSPrintInfo`
   (margins 0/centering false/pagination clip сохраняются — проверено),
   Paper Size/Orientation/Scaling; затем Print использует тот же объект.
@@ -275,9 +330,11 @@ struct PrintPageGeometry {
   меняются. Не смешивать с Page Setup: source paper/orientation/scale —
   только там.
 - **B&W**: system `Print in Color` — драйверная ColorMode, preview/PDF
-  она не перекрашивает; наш `Black and white` — контентная (syntax off,
-  pure black), не дубль. Кандидат на переименование в «Black & white
-  text», чтобы не путать.
+  она не перекрашивает; наш чекбокс — контентный (syntax off, pure
+  black), не дубль. Метка — `Black & white text` (checked = моно, win
+  parity, default on); в пробе accessory назывался «Print syntax
+  colors» (checked = цвет) — эта инверсия отклонена, чтобы не путать с
+  системным Color.
 - Accessory: `NSViewController & NSPrintPanelAccessorizing` через
   `printPanel.addAccessoryController(_:)` (не deprecated
   `accessoryView`): два чекбокса, `localizedSummaryItems()` (обязателен),
@@ -345,10 +402,14 @@ mac-среза.
 
 ## 5. Этапы и гейты
 
-### M0 — проба (mac, `~/bred4-probes/print-mac`, вне git; план —
-`plan_print_probe_mac_2026-12-03.md`, результаты —
+### M0 — проба (mac, `~/bred4-probes/print-mac`, вне git) — СДЕЛАНО 03.12
+
+План — `plan_print_probe_mac_2026-12-03.md`, результаты —
 `print_probe_mac_2026-12-03.md`, handoff —
-`handoff_print_probe_mac_2026-12-03.md`)
+`handoff_print_probe_mac_2026-12-03.md`. Вердикт: **M0 закрыт, GO на
+M2/M3 с правками**; геометрия imageable, `NSPrintInfo` операции,
+preview/Page Setup/диапазоны/N-up/PDF подтверждены. Исходные вопросы
+ниже — история пробы.
 
 1. **Preview и порядок вызовов**: сколько раз и когда зовутся
    `knowsPageRange`/`rectForPage`/`draw` при открытой панели; смена
@@ -387,17 +448,38 @@ M0 можно вести параллельно с M1 (разные машины
 (58/58); отдельный коммит (win не ломается). Трим хвостовых страниц —
 только после решения §9.1.
 
-### M2 — painter + метрики (mac)
+### M2 — painter + метрики (mac) + core warm-up — СДЕЛАНО 03.12
 
-`CoreTextGrid`, `PrintPainter`, `PrintGeometry` (s=4, safe-конверсия);
-`mac_vmem`; headless-тесты. Гейт: `./build.sh Debug`,
-`ctest --test-dir build/Debug -LE perf`; `test_render_mac` без изменений;
-strict perf — **в этом гейте** (рефакторинг RowPainter).
+1. **Core (Q6):** `brd_print_page_spans` прогревает lex-state клона до
+   последней строки страницы через `brd_lex_scan_to` (чанки; только если
+   scan pending и не failed). Тест `test_brd_print`: дальняя страница с
+   продолжением блочного комментария запрошена первой → спаны есть;
+   повторный запрос — те же спаны.
+2. **`CoreTextGrid`**: выделение из `RowPainter`, параметры `cellBase` +
+   `compCellOffset`, сброс `textMatrix`/`textPosition` перед
+   `CTFontDrawGlyphs`; `RowPainter` делегирует, экран без изменений.
+3. **`PrintGeometry`**: imageable-локальные единицы s=4, safe-конверсия,
+   пересечение imageable с бумагой, degenerate fallback.
+4. **`PrintPainter`**: строки из layout, `win_edit_glyphs_build`, спаны по
+   абсолютному `row.start_byte + byteOff`, footer 6 pt, pure black/B&W,
+   `originX = 0`, `cellBase = row.start_cell`.
+5. **`mac_vmem.{h,c}`** (production VMemOps из `tests/posix_vmem.c`);
+   app-цель и bridging — на него, `posix_vmem` остаётся тестам.
+6. **`test_print_mac` (painter-часть)**: геометрия/пагинация, пиксели
+   footer/ink, mono/color, continuation-row print ≡ screen, дальняя
+   страница, пустой doc.
+
+Гейт 03.12: `./build.sh Debug`, `ctest -LE perf` 61/61,
+`test_brd_print` 22/22, strict perf зелёный; `test_render_mac` без
+правок. `CoreTextGrid`, `PrintGeometry`, `PrintPainter`, `mac_vmem`,
+`test_print_mac` — в дереве.
 
 ### M3 — frontend и UI (mac)
 
-`PrintView` (stripe), `PrintController` (async sheet, RAII), accessory,
-меню, `SettingsStore`, e2e PDF-тест. Гейт: сборка +
+`PrintView` (stripe, frame `imgW × imgH·N`), `PrintController`
+(operation-first, `operation.printInfo`, async sheet, RAII,
+`abort()`-хук), `Page Setup…` (`NSPageLayout`), accessory, меню,
+`SettingsStore`, e2e PDF-тест без `NSApplication`. Гейт: сборка +
 `test_print_mac` + ручная PDF-проба.
 
 ### M4 — диапазоны и края (mac)
@@ -427,19 +509,24 @@ TIMEOUT 120. Плюс **e2e-PDF** (единственный тест, трога
 `printInfo.dictionary()[NSPrintJobSavingURL] = url`, `run()`; читать
 PDFKit (`PDFDocument`).
 
-1. **Геометрия**: A4/Letter/landscape → columns/rows; min-clamp; safe
-   conversion на 0/NaN/inf; footer-полоса резервируется при
-   `page_numbers = false` (page_count не меняется); вырожденный imageable →
-   полный лист.
+1. **Геометрия**: imageable-локальная модель (origin 0,0, не paper);
+   A4/Letter/landscape → columns/rows; imageable больше бумаги пересекается;
+   min-clamp; safe conversion на 0/NaN/inf; footer-полоса резервируется
+   при `page_numbers = false` (page_count не меняется); вырожденный
+   imageable → полный лист.
 2. **Пагинация**: пустой doc = 0; одна строка = 1; `"a\n"` = 2 ряда;
    граница `k·rpp` + EOL (§3.9); wrap-строка на N рядов; мега-строка на
    много страниц.
 3. **Painter, пиксели** (в рамках одной машины, smoothing зафиксирован;
-   сравнение позиций/счётчиков, не побайтовое): ink в ожидаемых полосах,
-   белый фон, footer on/off, right-aligned.
+   сравнение позиций/счётчиков, не побайтовое): ink в ожидаемых полосах
+   (origin = верхний левый угол imageable), белый фон, footer on/off,
+   right-aligned по `imgW`, baseline с зазором 6 pt; continuation-row
+   печати совпадает с экранной строкой (позиции кластеров с точностью до
+   `originX`).
 4. **Mono/color**: JSON с lex; color — цвет **комментария** (первый слот
    палитры, `style − 2`); mono — только ink, spans не собираются; после
-   relayout из клона цвет сохраняется.
+   relayout из клона цвет сохраняется; дальняя страница с продолжением
+   блочного комментария, запрошенная первой, окрашена (Q6).
 5. **Снапшот**: layout создан, doc мутирован → страница та же (baseline);
    версия mismatch логируется, печать снапшота.
 6. **Смена геометрии**: A4↔Letter → разные page_count; LRU(3)
@@ -483,6 +570,12 @@ PDFKit (`PDFDocument`).
 | Риск | Мера |
 |---|---|
 | Preview зовёт draw до OK | layout-кэш LRU(3) от клона; M0 трассирует вызовы |
+| Paper-полоса вместо imageable | `rectForPage`/frame/columns/rows строго `imgW×imgH`; тест геометрии |
+| Копия `NSPrintInfo` у view | один источник `operation.printInfo`; view получает операцию |
+| Wrap-строка печати уезжает вправо | `cellBase = row.start_cell` в `CoreTextGrid`; тест print≡screen |
+| Глифы после `CTLineDraw` уезжают | сброс `textMatrix`/`textPosition` перед `CTFontDrawGlyphs` |
+| Дальняя страница без цвета | core-прогрев `brd_lex_scan_to` в `brd_print_page_spans`; тест far-page-first |
+| Footer не на месте | imageable-локальный baseline `footerGap + descent`, right `imgW` |
 | `runOperationModalForWindow` асинхронен | RAII `PrintJob`, teardown только в didRun/deinit |
 | Margins/centering/scale сдвигают rect | margins=0, centering off, `.clip`; M0 CTM |
 | y-up vs win y-down | `minY/maxY`, формулы выведены заново; тест геометрии |
@@ -503,15 +596,22 @@ PDFKit (`PDFDocument`).
 2. **Page Setup…** — **добавить** (`NSPageLayout`): в print panel
    paper/orientation/scale отсутствуют (проба Dummy_PDF_Printer),
    без Page Setup эти контролы недоступны; win-паритет требует их.
-3. **`Print Selection`** — выключен.
+3. **`Print Selection`** — `options.remove(.showsPrintSelection)` не
+   скрывает радио (проба); принимаем как ограничение панели, печать
+   выделения не поддерживаем (`.selectionOnly` игнорируется, печатается
+   весь документ).
 4. **Шрифт печати** — Menlo + `fontPt` (зависит от зума, как win);
    отдельная настройка «print font» — позже.
 5. **B&W**: ink и footer — чистый чёрный (`CGColor(gray: 0)`), синтаксис
    отключён; цветные эмодзи остаются цветными в обоих режимах
    (ограничение CoreText/Apple Color Emoji) — принять или решать
-   моно-фолбэком позже.
-6. **Scaling панели** — оставить; не влияет на пагинацию (осознанно).
-7. **CLI-печать** — вне среза.
+   моно-фолбэком позже. Метка «Black & white text», default on.
+6. **Scaling панели** — оставить; Page Setup Scale применяется к CTM, на
+   пагинацию не влияет (осознанно); Destination Paper Size — только
+   вывод.
+7. **Q6 far-page lex** — решено: прогрев `brd_lex_scan_to` в core
+   (см. §3.5); win получает поведение автоматически.
+8. **CLI-печать** — вне среза.
 
 ## 10. Ответ на аудит 2026-12-03
 
@@ -541,3 +641,20 @@ PDFKit (`PDFDocument`).
 | `paperW/pageH` опечатка | **Исправлено** |
 | хрупкий pixel-тест | **Принято**; в пределах машины, позиции/счётчики |
 | ASan для Swift | **Уточнено**: e2e PDF + leaks; `-sanitize=address` — опционально, не блокер |
+
+## 11. Ответ на M0-пробу (2026-12-03)
+
+| Находка M0 | Решение |
+|---|---|
+| CTM ставит view (0,0) в imageable, полоса с бумагу клипует | **Принято**: §3.2–§3.4 переписаны на imageable-локальные единицы |
+| `op.printInfo !== info`; view должен читать операцию | **Принято**: operation-first, `operation.printInfo` — единственный источник |
+| Page Setup даёт paper/orientation/scale, панель — нет | **Принято**: `File → Page Setup…` (`NSPageLayout`) в срезе |
+| Page range: `pageRange` readonly, выбор в `printInfo.dictionary()` | **Принято**: §3.4/тесты на PDF-страницы и footer |
+| N-up draw страниц 1–5 без нового `knowsPageRange` | **Принято**: stripe-модель сохраняется |
+| Scale to Fit = destination-масштаб, page count не меняет | **Принято**: §3.3/§9.6 |
+| Дальняя страница первой — 0 comment-спанов | **Принято**: core-прогрев `brd_lex_scan_to` (§3.5), тест far-page-first |
+| `cellBase` в сигнатуре отсутствует | **Принято**: `cellBase` + `compCellOffset` раздельно |
+| textMatrix после `CTLineDraw` не сброшен | **Принято**: сброс перед `CTFontDrawGlyphs` |
+| Scaling Page Setup применяется к CTM, пагинация не меняется | **Принято**: документировано, контент может клипаться |
+| B&W/Page numbers accessory live-preview работает | **Принято**: `NSPrintPanelAccessorizing` + KVO |
+| Q6 win-паритет | **Уточнено**: чинится в core, win получает автоматически |

@@ -10,6 +10,10 @@
  * the lex kind + 1 the painter expects.
  */
 
+/* Rows a single warm-up call may lex; the loop below repeats it until the
+ * page's last line is covered, so the cost is O(prefix) once per snapshot. */
+#define BRD_PRINT_LEX_WARM_BUDGET 65536u
+
 typedef struct {
     BrdPrintSpanStyle *v;
     uint32_t n, cap;
@@ -37,6 +41,30 @@ static bool push_span(SpanBuf *b, const BrdLexSpan *s, int line)
     return true;
 }
 
+/* The tier-B slice lexer cannot recover cross-line state beyond its 2048
+ * row window, so a page requested out of order would paint plain. Walk the
+ * clone's tier-A scan up to the page's last line; the snapshot is
+ * immutable, so this happens at most once per page prefix. */
+static void warm_lex_to_page(BrdPrintLayout *l, BrdDoc *doc, uint64_t page)
+{
+    if (brd_lex_scan_failed(doc) || !brd_lex_scan_pending(doc))
+        return;
+
+    const BrdPrintGeom g = brd_print_layout_geom(l);
+    BrdWrapRow row;
+    int target = -1;
+    for (uint32_t n = g.rows_per_page; n > 0; --n) {
+        if (brd_print_row_at(l, page, n - 1, &row)) {
+            target = row.line;
+            break;
+        }
+    }
+    if (target < 0)
+        return;
+    while (!brd_lex_scan_to(doc, target, BRD_PRINT_LEX_WARM_BUDGET))
+        ;
+}
+
 BrdPrintSpansResult brd_print_page_spans(BrdPrintLayout *l, uint64_t page,
                                          BrdPrintSpanStyle **out_spans,
                                          uint32_t *out_count)
@@ -51,6 +79,8 @@ BrdPrintSpansResult brd_print_page_spans(BrdPrintLayout *l, uint64_t page,
     BrdDoc *doc = brd_print_layout_doc(l);
     if (!doc || !doc->lex)
         return BRD_PRINT_SPANS_NO_LEXER;
+
+    warm_lex_to_page(l, doc, page);
 
     SpanBuf buf = { NULL, 0, 0 };
     int whole_line = -1;   /* the short line lexed as [0, line_len) */

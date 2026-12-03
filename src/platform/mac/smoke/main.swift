@@ -1,7 +1,7 @@
 import Bred4Core
 import AppKit
 
-let pool = flo_pool_create(4, posix_vmem_ops())
+let pool = flo_pool_create(4, mac_vmem_ops())
 assert(pool != nil)
 
 let doc = brd_doc_new(pool)

@@ -439,3 +439,33 @@ win-проверка после core-фикса.
 обновляется по решению автора). Core-фикс Q7 — в `src/core/brd_print.c` +
 `test_brd_print/RelayoutKeepsSourceVersion` (21/21). Отчёт/аудит/proba
 лежат в `docs/notes/`; ссылки в плане §M0.
+
+## 2026-12-03 — mac-печать M2: CoreTextGrid, PrintPainter, far-page lex
+
+**План.** `plan_print_mac_2026-12-03.md` переведён в ред. 3 по итогам
+M0-пробы: §3.2–§3.5 переписаны на imageable-локальную геометрию
+(`origin 0,0`, frame/`rectForPage` = `imgW×imgH·N`, footer 6 pt),
+`NSPrintInfo` операции — единственный источник геометрии, Page Setup,
+`pageRange` readonly, `CoreTextGrid` с `cellBase`/`compCellOffset` и
+сбросом `textMatrix`; Q6 решён в пользу прогрева lex-state.
+
+**M2 (сделано).** Core `brd_print_page_spans` прогревает tier-A scan
+клона до последней строки страницы (`brd_lex_scan_to` чанками 64 КиБ,
+O(prefix) один раз на снапшот); тест `FarPageFirstSeesBlockComment`
+(страница 250 первой) и `test_brd_print` 22/22. `CoreTextGrid` выделен
+из `RowPainter` (экран делегирует, `test_render_mac` без изменений);
+`PrintGeometry` (единицы s=4, пересечение imageable с бумагой, safe-
+конверсия, degenerate fallback); `PrintPainter` (layout-строки через
+`win_edit_glyphs_build`, спаны по абсолютному `row.start_byte+byteOff`,
+footer `N / M`, mono pure black); production `mac_vmem.{h,c}` (app и
+smoke), `posix_vmem` остался тестам; `test_print_mac` — геометрия,
+пагинация, пиксели footer/ink, continuation-row, mono/color, far-page,
+версия снапшота.
+
+**Гейт.** `./build.sh Debug`; `ctest -LE perf` 61/61; strict perf
+зелёный; `test_hermetic` чист (тест без `NSApplication`).
+
+**Дальше.** M3: `PrintView`/`PrintController` (operation-first,
+async sheet, RAII, `abort()`), Page Setup, accessory, SettingsStore,
+e2e PDF без `NSApplication`; затем M4–M6 и win-прогон
+`test_print_win32`/`gate.bat` после core-фикса.

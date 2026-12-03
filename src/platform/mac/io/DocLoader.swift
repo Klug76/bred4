@@ -71,7 +71,7 @@ enum DocLoader {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
 
-        let pool = flo_pool_create(512, posix_vmem_ops())
+        let pool = flo_pool_create(512, mac_vmem_ops())
         guard let pool = pool else {
             brd_file_close(file)
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))
@@ -89,7 +89,7 @@ enum DocLoader {
     /* New, unsaved document: the pool exists so editing works from the
      * first keystroke; no BrdFile until the first save (M9.3). */
     static func createEmpty(disk: MacFileStat = .inaccessible) -> Loaded? {
-        guard let pool = flo_pool_create(512, posix_vmem_ops()) else { return nil }
+        guard let pool = flo_pool_create(512, mac_vmem_ops()) else { return nil }
         guard let doc = brd_doc_new(pool) else {
             flo_pool_destroy(pool)
             return nil
