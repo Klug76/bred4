@@ -506,6 +506,66 @@ SSH_KEYWORDS = {
     "any": K_CONST, "none": K_CONST, "all": K_CONST, "force": K_CONST,
 }
 
+SV_TYPES = {
+    "bit", "byte", "chandle", "event", "int", "integer", "interconnect",
+    "logic", "longint", "real", "realtime", "reg", "shortint", "shortreal",
+    "string", "struct", "time", "union", "var", "void", "enum", "typedef",
+    "wire", "tri", "tri0", "tri1", "triand", "trior", "trireg", "wand",
+    "wor", "supply0", "supply1", "uwire", "signed", "unsigned", "packed",
+    "automatic", "static", "const", "virtual", "pure", "extern", "local",
+    "protected", "rand", "randc", "genvar",
+}
+
+SV_KEYWORDS = {k: K_KEYWORD for k in """
+accept_on alias always always_comb always_ff always_latch and assert
+assign assume before begin bind bins binsof break buf bufif0 bufif1 case
+casex casez cell checker class clocking cmos config constraint context
+continue cover covergroup coverpoint cross deassign default defparam
+design disable dist do edge else end endcase endchecker endclass
+endclocking endconfig endfunction endgenerate endgroup endinterface
+endmodule endpackage endprimitive endprogram endproperty endspecify
+endsequence endtable endtask eventually expect export extends final
+first_match for force foreach forever fork function generate global highz0
+highz1 if iff ifnone ignore_bins illegal_bins implements implies import
+incdir include initial inout input inside instance interface intersect
+join join_any join_none large let liblist library localparam
+macromodule matches medium modport module nand negedge nettype new
+nexttime nmos nor noshowcancelled not notif0 notif1 or output package
+parameter pmos posedge primitive priority program property pulldown
+pullup pull0 pull1 pulsestyle_ondetect pulsestyle_onevent randcase
+randsequence rcmos ref reject_on release repeat restrict return rnmos
+rpmos rtran rtranif0 rtranif1 s_always s_eventually s_nexttime s_until
+s_until_with scalared sequence showcancelled small solve specify
+specparam strong strong0 strong1 super sync_accept_on sync_reject_on
+table tagged task this throughout timeprecision timeunit tran tranif0
+tranif1 type unique unique0 until until_with untyped use vectored wait
+wait_order weak weak0 weak1 while wildcard with within xnor xor
+""".split()}
+SV_KEYWORDS.update({k: K_TYPE for k in SV_TYPES})
+SV_KEYWORDS.update({"null": K_CONST, "this": K_CONST, "super": K_CONST,
+                    "true": K_CONST, "false": K_CONST})
+
+TCL_KEYWORDS = {k: K_KEYWORD for k in """
+if then else elseif for foreach while switch case default break continue
+return proc namespace try catch finally throw error uplevel upvar global
+variable set unset incr expr eval source package interp trace after vwait
+update bind
+""".split()}
+TCL_KEYWORDS.update({k: K_FUNCTION for k in """
+lappend lindex linsert list llength lrange lreplace lsearch lsort lset
+dict array string regexp regsub format scan open close read gets puts
+file glob exec clock info split join concat append subst binary encoding
+fconfigure socket exit
+""".split()})
+
+SURFER_KEYWORDS = {
+    "Signed": K_CONST, "Unsigned": K_CONST, "Decimal": K_CONST,
+    "Analog": K_CONST, "Step": K_CONST, "Interpolated": K_CONST,
+    "Hexadecimal": K_CONST, "Binary": K_CONST, "Octal": K_CONST,
+    "ASCII": K_CONST, "Edge": K_CONST, "Scroll": K_CONST,
+    "on": K_CONST, "off": K_CONST, "true": K_CONST, "false": K_CONST,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -692,6 +752,21 @@ LANGS = [
         "name": "SSH", "kind": LANG_CONF, "flags": F_ICASE,
         "line_comments": ["#"], "block": None,
         "quotes": "\"", "keywords": SSH_KEYWORDS,
+    },
+    {
+        "name": "SYSTEMVERILOG", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": "\"", "keywords": SV_KEYWORDS,
+    },
+    {
+        "name": "TCL", "kind": LANG_SH, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": "\"", "keywords": TCL_KEYWORDS,
+    },
+    {
+        "name": "SURFER", "kind": LANG_CONF, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": "\"", "keywords": SURFER_KEYWORDS,
     },
 ]
 

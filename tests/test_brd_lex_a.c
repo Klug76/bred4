@@ -1575,6 +1575,8 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_GIT_REBASE, "git_rebase" },
     { BRD_LANG_DOCKER, "docker" },
     { BRD_LANG_MAKE, "make" },
+    { BRD_LANG_SYSTEMVERILOG, "systemverilog" },
+    { BRD_LANG_TCL, "tcl" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1880,6 +1882,24 @@ UTEST(lex_a_golden, make)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_MAKE, "make", &st);
     gold_report("make", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+UTEST(lex_a_golden, systemverilog)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_SYSTEMVERILOG, "systemverilog", &st);
+    gold_report("systemverilog", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+UTEST(lex_a_golden, tcl)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_TCL, "tcl", &st);
+    gold_report("tcl", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
 }

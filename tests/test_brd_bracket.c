@@ -427,4 +427,79 @@ UTEST_F(BracketFixture, template_close_backward)
     EXPECT_EQ(8u, m.col1);
 }
 
+UTEST_F(BracketFixture, sv_keyword_blocks)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "module m;\nbegin\nend\nendmodule\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdBracketMatch m = match(doc, 0, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(3, m.row1);
+    EXPECT_EQ(0u, m.col1);
+    EXPECT_EQ(9u, (unsigned)m.len1);
+
+    m = match(doc, 1, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(1, m.row0);
+    EXPECT_EQ(2, m.row1);
+    EXPECT_EQ(0u, m.col1);
+    EXPECT_EQ(3u, (unsigned)m.len1);
+
+    m = match(doc, 3, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(0u, m.col0);
+
+    /* Caret inside `endmodule` still belongs to the closing literal. */
+    m = match(doc, 3, 3, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(0u, m.col0);
+}
+
+UTEST_F(BracketFixture, sv_keyword_word_boundaries)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "module_x;\nmodule m;\nendmodule\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    /* `module` inside `module_x` is not an opening keyword. */
+    BrdBracketMatch m = match(doc, 0, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_NONE, m.kind);
+
+    m = match(doc, 1, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(2, m.row1);
+}
+
+UTEST_F(BracketFixture, sv_keyword_boundaries)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "function f;\nendfunction\nfork\njoin_any\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdBracketMatch m = match(doc, 0, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(1, m.row1);
+    EXPECT_EQ(0u, m.col1);
+    EXPECT_EQ(11u, (unsigned)m.len1);
+
+    /* Caret inside `endfunction` belongs to the closing literal. */
+    m = match(doc, 1, 3, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(0u, m.col0);
+
+    m = match(doc, 2, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(3, m.row1);
+    EXPECT_EQ(8u, (unsigned)m.len1);
+
+    m = match(doc, 3, 0, BRD_LANG_SYSTEMVERILOG);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(2, m.row0);
+}
+
 UTEST_MAIN();

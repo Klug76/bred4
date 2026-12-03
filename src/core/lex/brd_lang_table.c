@@ -171,6 +171,19 @@ static const char *const s_ssh_files[] = { "ssh_config", "sshd_config", NULL };
 static const char *const s_ssh_paths[] = { "/etc/ssh/", "/.ssh/", NULL };
 static const BrdLangAutoPair s_ssh_auto[] = { { "\"", "\"", 1, 1, 3 } };
 
+static const char *const s_systemverilog_ext[] = { "sv", "svh", "v", "vh", NULL };
+static const BrdLangBracketPair s_systemverilog_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "module", "endmodule", 6, 9, 2 }, { "macromodule", "endmodule", 11, 9, 2 }, { "begin", "end", 5, 3, 2 }, { "case", "endcase", 4, 7, 2 }, { "casex", "endcase", 5, 7, 2 }, { "casez", "endcase", 5, 7, 2 }, { "randcase", "endcase", 8, 7, 2 }, { "checker", "endchecker", 7, 10, 2 }, { "class", "endclass", 5, 8, 2 }, { "clocking", "endclocking", 8, 11, 2 }, { "config", "endconfig", 6, 9, 2 }, { "covergroup", "endgroup", 10, 8, 2 }, { "fork", "join", 4, 4, 2 }, { "fork", "join_any", 4, 8, 2 }, { "fork", "join_none", 4, 9, 2 }, { "function", "endfunction", 8, 11, 2 }, { "generate", "endgenerate", 8, 11, 2 }, { "interface", "endinterface", 9, 12, 2 }, { "package", "endpackage", 7, 10, 2 }, { "primitive", "endprimitive", 9, 12, 2 }, { "program", "endprogram", 7, 10, 2 }, { "property", "endproperty", 8, 11, 2 }, { "specify", "endspecify", 7, 10, 2 }, { "sequence", "endsequence", 8, 11, 2 }, { "table", "endtable", 5, 8, 2 }, { "task", "endtask", 4, 7, 2 } };
+static const BrdLangAutoPair s_systemverilog_auto[] = { { "(", ")", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 } };
+
+static const char *const s_tcl_ext[] = { "tcl", "tk", "tm", NULL };
+static const char *const s_tcl_first[] = { "#!/usr/bin/env tclsh", "#!/usr/bin/tclsh", "#!/bin/tclsh", "#!/usr/bin/env wish", "#!/usr/bin/wish", NULL };
+static const BrdLangBracketPair s_tcl_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_tcl_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 } };
+
+static const char *const s_surfer_ext[] = { "sucl", "scr", NULL };
+static const char *const s_surfer_head[] = { "variable_add ", "scope_select ", "item_focus ", "load_file ", "run_command_file ", NULL };
+static const BrdLangAutoPair s_surfer_auto[] = { { "\"", "\"", 1, 1, 0 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, NULL, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
@@ -209,24 +222,27 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_SAMBA, "samba", "Samba", NULL, s_samba_files, s_samba_paths, NULL, NULL, s_samba_brackets, 1, s_samba_auto, 1 },
     { BRD_LANG_SYSTEMD, "systemd", "systemd", s_systemd_ext, s_systemd_files, s_systemd_paths, NULL, NULL, s_systemd_brackets, 1, s_systemd_auto, 1 },
     { BRD_LANG_SSH, "ssh", "SSH Config", NULL, s_ssh_files, s_ssh_paths, NULL, NULL, NULL, 0, s_ssh_auto, 1 },
+    { BRD_LANG_SYSTEMVERILOG, "systemverilog", "SystemVerilog", s_systemverilog_ext, NULL, NULL, NULL, NULL, s_systemverilog_brackets, 29, s_systemverilog_auto, 4 },
+    { BRD_LANG_TCL, "tcl", "Tcl", s_tcl_ext, NULL, NULL, s_tcl_first, NULL, s_tcl_brackets, 3, s_tcl_auto, 4 },
+    { BRD_LANG_SURFER, "surfer", "Surfer Script", s_surfer_ext, NULL, NULL, NULL, s_surfer_head, NULL, 0, s_surfer_auto, 1 },
 };
 
 const size_t brd_lang_entry_count =
     sizeof(brd_lang_entries) / sizeof(brd_lang_entries[0]);
 
-static const uint8_t s_group_programming[] = { BRD_LANG_CPP, BRD_LANG_CS, BRD_LANG_JS, BRD_LANG_TS, BRD_LANG_SWIFT, BRD_LANG_HAXE, BRD_LANG_AS3 };
-static const uint8_t s_group_scripting[] = { BRD_LANG_PYTHON, BRD_LANG_PHP, BRD_LANG_PS, BRD_LANG_SH, BRD_LANG_BAT };
+static const uint8_t s_group_programming[] = { BRD_LANG_CPP, BRD_LANG_CS, BRD_LANG_JS, BRD_LANG_TS, BRD_LANG_SWIFT, BRD_LANG_HAXE, BRD_LANG_AS3, BRD_LANG_SYSTEMVERILOG };
+static const uint8_t s_group_scripting[] = { BRD_LANG_PYTHON, BRD_LANG_PHP, BRD_LANG_PS, BRD_LANG_SH, BRD_LANG_BAT, BRD_LANG_TCL };
 static const uint8_t s_group_web[] = { BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_CSS, BRD_LANG_MD };
-static const uint8_t s_group_data[] = { BRD_LANG_JSON, BRD_LANG_YAML, BRD_LANG_INI, BRD_LANG_CSV, BRD_LANG_SCSV, BRD_LANG_TSV, BRD_LANG_REG };
+static const uint8_t s_group_data[] = { BRD_LANG_JSON, BRD_LANG_YAML, BRD_LANG_INI, BRD_LANG_CSV, BRD_LANG_SCSV, BRD_LANG_TSV, BRD_LANG_REG, BRD_LANG_SURFER };
 static const uint8_t s_group_build[] = { BRD_LANG_CMAKE, BRD_LANG_MAKE, BRD_LANG_DOCKER, BRD_LANG_WINSCP, BRD_LANG_NGINX, BRD_LANG_APACHE, BRD_LANG_SAMBA, BRD_LANG_SYSTEMD, BRD_LANG_SSH };
 static const uint8_t s_group_shaders[] = { BRD_LANG_HLSL, BRD_LANG_SHADERLAB };
 static const uint8_t s_group_vcs[] = { BRD_LANG_DIFF, BRD_LANG_GIT_COMMIT, BRD_LANG_GIT_REBASE };
 
 const BrdLangGroupEntry brd_lang_groups[] = {
-    { "programming", "Programming", s_group_programming, 7 },
-    { "scripting", "Scripting", s_group_scripting, 5 },
+    { "programming", "Programming", s_group_programming, 8 },
+    { "scripting", "Scripting", s_group_scripting, 6 },
     { "web", "Web & Markup", s_group_web, 4 },
-    { "data", "Data & Config", s_group_data, 7 },
+    { "data", "Data & Config", s_group_data, 8 },
     { "build", "Build & Ops", s_group_build, 9 },
     { "shaders", "Shaders", s_group_shaders, 2 },
     { "vcs", "Diffs & VCS", s_group_vcs, 3 },

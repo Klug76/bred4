@@ -90,6 +90,9 @@ LANGS = [
      "text.git-rebase"),
     ("docker", "docker", "docker.tmLanguage.json", "source.dockerfile"),
     ("make", "make", "make.tmLanguage.json", "source.makefile"),
+    ("systemverilog", "systemverilog", "systemverilog.tmLanguage.json",
+     "source.systemverilog"),
+    ("tcl", "tcl", "tcl.tmLanguage.json", "source.tcl"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref

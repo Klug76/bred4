@@ -39,3 +39,6 @@ extern const BrdLexTable brd_lex_table_apache;
 extern const BrdLexTable brd_lex_table_samba;
 extern const BrdLexTable brd_lex_table_systemd;
 extern const BrdLexTable brd_lex_table_ssh;
+extern const BrdLexTable brd_lex_table_systemverilog;
+extern const BrdLexTable brd_lex_table_tcl;
+extern const BrdLexTable brd_lex_table_surfer;

@@ -283,6 +283,15 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_INI, brd_lang_from_path("mynginx/site.conf"));
     EXPECT_EQ(BRD_LANG_HTML, brd_lang_from_path("/etc/nginx/html/index.html"));
     EXPECT_EQ(BRD_LANG_CSV, brd_lang_from_path("/etc/nginx/x.csv"));
+    EXPECT_EQ(BRD_LANG_SYSTEMVERILOG, brd_lang_from_path("x.sv"));
+    EXPECT_EQ(BRD_LANG_SYSTEMVERILOG, brd_lang_from_path("x.SVH"));
+    EXPECT_EQ(BRD_LANG_SYSTEMVERILOG, brd_lang_from_path("x.v"));
+    EXPECT_EQ(BRD_LANG_SYSTEMVERILOG, brd_lang_from_path("dir/x.vh"));
+    EXPECT_EQ(BRD_LANG_TCL, brd_lang_from_path("x.tcl"));
+    EXPECT_EQ(BRD_LANG_TCL, brd_lang_from_path("x.TK"));
+    EXPECT_EQ(BRD_LANG_TCL, brd_lang_from_path("x.tm"));
+    EXPECT_EQ(BRD_LANG_SURFER, brd_lang_from_path("x.sucl"));
+    EXPECT_EQ(BRD_LANG_SURFER, brd_lang_from_path("surfer.scr"));
     EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
@@ -340,6 +349,10 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Samba", brd_lang_display_name(BRD_LANG_SAMBA));
     EXPECT_STREQ("systemd", brd_lang_display_name(BRD_LANG_SYSTEMD));
     EXPECT_STREQ("SSH Config", brd_lang_display_name(BRD_LANG_SSH));
+    EXPECT_STREQ("SystemVerilog",
+                 brd_lang_display_name(BRD_LANG_SYSTEMVERILOG));
+    EXPECT_STREQ("Tcl", brd_lang_display_name(BRD_LANG_TCL));
+    EXPECT_STREQ("Surfer Script", brd_lang_display_name(BRD_LANG_SURFER));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -439,6 +452,11 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/ksh", 10));
     EXPECT_EQ(BRD_LANG_DIFF, brd_lang_sniff("diff --git a/x b/x", 17));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_sniff("#!/usr/bin/make -f", 18));
+    EXPECT_EQ(BRD_LANG_TCL, brd_lang_sniff("#!/usr/bin/env tclsh", 21));
+    EXPECT_EQ(BRD_LANG_TCL, brd_lang_sniff("#!/usr/bin/tclsh", 17));
+    EXPECT_EQ(BRD_LANG_TCL, brd_lang_sniff("#!/bin/tclsh", 13));
+    EXPECT_EQ(BRD_LANG_SURFER, brd_lang_sniff("variable_add tb.sig\n", 20));
+    EXPECT_EQ(BRD_LANG_SURFER, brd_lang_sniff("item_focus a\n", 13));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -923,6 +941,9 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_SAMBA, "[global]\nworkgroup = WORKGROUP\n" },
         { BRD_LANG_SYSTEMD, "[Service]\nExecStart=/bin/true\n" },
         { BRD_LANG_SSH, "Host *\n    User git\n" },
+        { BRD_LANG_SYSTEMVERILOG, "module m;\n  logic a;\nendmodule\n" },
+        { BRD_LANG_TCL, "set x 1\nputs $x\n" },
+        { BRD_LANG_SURFER, "variable_add tb.sig\nitem_focus a\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -1053,6 +1074,73 @@ UTEST_F(LexFixture, docker_variable_b_tier)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 9));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 15));
+}
+
+UTEST_F(LexFixture, systemverilog_b_tier)
+{
+    static char line[33010];
+    const char head[] = "module m; // note ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_SYSTEMVERILOG));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 10));
+}
+
+UTEST_F(LexFixture, tcl_b_tier)
+{
+    static char line[33010];
+    const char head[] = "set x 1 $v # note ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_TCL));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 8));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 11));
+}
+
+UTEST_F(LexFixture, surfer_commands)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "variable_add tb.sig\n"
+        "item_set_format Signed\n"
+        "# note\n",
+        BRD_LANG_SURFER));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_row(doc, 1, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 16));
+
+    n = lex_row(doc, 2, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
 }
 
 UTEST_F(LexFixture, reg_kinds)

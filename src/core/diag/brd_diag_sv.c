@@ -1,0 +1,539 @@
+#include "brd_diag_internal.h"
+#include <string.h>
+
+/*
+ * brd_diag_sv.c — structural SystemVerilog diagnostics: bracket and block
+ * keyword balance, block comments and strings. Preprocessor lines and
+ * escaped identifiers are skipped; declarations are not parsed.
+ */
+
+#define SV_CKPT_HDR 24
+#define SV_CKPT_OPEN_MAX 80
+#define SV_DEPTH_MAX 256
+
+typedef enum {
+    SV_NORMAL = 0,
+    SV_LINE_COMMENT,
+    SV_BLOCK_COMMENT,
+    SV_BLOCK_STAR,
+    SV_STRING,
+    SV_STRING_ESC,
+    SV_ESCAPED_ID,
+} SvPhase;
+
+typedef enum {
+    SV_BLOCK_MODULE = 0,
+    SV_BLOCK_MACROMODULE,
+    SV_BLOCK_BEGIN,
+    SV_BLOCK_CASE,
+    SV_BLOCK_CASEX,
+    SV_BLOCK_CASEZ,
+    SV_BLOCK_RANDCASE,
+    SV_BLOCK_GENERATE,
+    SV_BLOCK_FORK,
+} SvBlockOpen;
+
+typedef struct {
+    uint32_t row;
+    uint32_t off;
+    uint8_t  kind;      /* 0 = bracket, 1 = block */
+    uint8_t  open;      /* bracket char or SvBlockOpen */
+    uint16_t pad;
+} SvFrame;
+
+typedef struct {
+    uint8_t  phase;
+    uint8_t  quote;
+    uint8_t  pp_skip;
+    uint8_t  pp_cont;
+    uint8_t  pp_check;
+    uint8_t  pending_slash;
+    uint8_t  ident_active;
+    uint8_t  ident_overflow;
+    uint8_t  ident_len;
+    uint8_t  ident_buf[16];
+    uint32_t ident_row, ident_off;
+    uint32_t comment_row, comment_off;
+    uint32_t quote_row, quote_off;
+    int      depth;
+    SvFrame  stack[SV_DEPTH_MAX];
+} SvState;
+
+static SvState *sv_state(BrdDiag *d)
+{
+    return (SvState *)d->state;
+}
+
+static bool is_space(uint8_t c)
+{
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f'
+        || c == '\v';
+}
+
+static bool ident_start(uint8_t c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool ident_char(uint8_t c)
+{
+    return ident_start(c) || (c >= '0' && c <= '9') || c == '$';
+}
+
+static bool tok_eq(const uint8_t *p, uint32_t n, const char *lit)
+{
+    size_t len = strlen(lit);
+    return n == len && memcmp(p, lit, len) == 0;
+}
+
+static int block_open_id(const uint8_t *p, uint32_t n)
+{
+    if (tok_eq(p, n, "module")) return SV_BLOCK_MODULE;
+    if (tok_eq(p, n, "macromodule")) return SV_BLOCK_MACROMODULE;
+    if (tok_eq(p, n, "begin")) return SV_BLOCK_BEGIN;
+    if (tok_eq(p, n, "case")) return SV_BLOCK_CASE;
+    if (tok_eq(p, n, "casex")) return SV_BLOCK_CASEX;
+    if (tok_eq(p, n, "casez")) return SV_BLOCK_CASEZ;
+    if (tok_eq(p, n, "randcase")) return SV_BLOCK_RANDCASE;
+    if (tok_eq(p, n, "generate")) return SV_BLOCK_GENERATE;
+    if (tok_eq(p, n, "fork")) return SV_BLOCK_FORK;
+    return -1;
+}
+
+static bool block_close_matches(uint8_t open, const uint8_t *p, uint32_t n)
+{
+    switch (open) {
+    case SV_BLOCK_MODULE:
+    case SV_BLOCK_MACROMODULE:
+        return tok_eq(p, n, "endmodule");
+    case SV_BLOCK_BEGIN:
+        return tok_eq(p, n, "end");
+    case SV_BLOCK_CASE:
+    case SV_BLOCK_CASEX:
+    case SV_BLOCK_CASEZ:
+    case SV_BLOCK_RANDCASE:
+        return tok_eq(p, n, "endcase");
+    case SV_BLOCK_GENERATE:
+        return tok_eq(p, n, "endgenerate");
+    case SV_BLOCK_FORK:
+        return tok_eq(p, n, "join") || tok_eq(p, n, "join_any")
+            || tok_eq(p, n, "join_none");
+    default:
+        return false;
+    }
+}
+
+static bool block_is_close(const uint8_t *p, uint32_t n)
+{
+    return tok_eq(p, n, "endmodule") || tok_eq(p, n, "end")
+        || tok_eq(p, n, "endcase") || tok_eq(p, n, "endgenerate")
+        || tok_eq(p, n, "join") || tok_eq(p, n, "join_any")
+        || tok_eq(p, n, "join_none");
+}
+
+static uint8_t block_open_len(uint8_t open)
+{
+    switch (open) {
+    case SV_BLOCK_MODULE: return 6;
+    case SV_BLOCK_MACROMODULE: return 11;
+    case SV_BLOCK_BEGIN: return 5;
+    case SV_BLOCK_CASE: return 4;
+    case SV_BLOCK_CASEX: return 5;
+    case SV_BLOCK_CASEZ: return 5;
+    case SV_BLOCK_RANDCASE: return 8;
+    case SV_BLOCK_GENERATE: return 8;
+    case SV_BLOCK_FORK: return 4;
+    default: return 1;
+    }
+}
+
+static uint8_t bracket_close(uint8_t open)
+{
+    if (open == '(') return ')';
+    if (open == '[') return ']';
+    if (open == '{') return '}';
+    return 0;
+}
+
+static void sv_init(BrdDiag *d)
+{
+    SvState *s = sv_state(d);
+    memset(s, 0, sizeof(*s));
+    s->pp_check = 1;
+}
+
+static void push_frame(SvState *s, int kind, int open, int row, uint32_t off,
+                       bool emit, BrdDiag *d)
+{
+    if (s->depth >= SV_DEPTH_MAX) {
+        if (emit)
+            brd_diag_add(d, (uint32_t)row, off, off + 1,
+                         BRD_DIAG_SV_NESTING_TOO_DEEP);
+        return;
+    }
+    SvFrame *f = &s->stack[s->depth++];
+    f->row = (uint32_t)row;
+    f->off = off;
+    f->kind = (uint8_t)kind;
+    f->open = (uint8_t)open;
+    f->pad = 0;
+}
+
+static void handle_close(SvState *s, uint8_t c, int row, uint32_t off,
+                         bool emit, BrdDiag *d)
+{
+    if (s->depth > 0) {
+        SvFrame *top = &s->stack[s->depth - 1];
+        if (top->kind == 0 && bracket_close(top->open) == c) {
+            s->depth--;
+            return;
+        }
+    }
+    if (emit)
+        brd_diag_add(d, (uint32_t)row, off, off + 1,
+                     BRD_DIAG_SV_STRAY_CLOSE);
+}
+
+static void handle_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
+                         uint32_t off, bool emit, BrdDiag *d)
+{
+    int open = block_open_id(p, n);
+    if (open >= 0) {
+        push_frame(s, 1, open, row, off, emit, d);
+        return;
+    }
+    if (!block_is_close(p, n)) return;
+    if (s->depth > 0) {
+        SvFrame *top = &s->stack[s->depth - 1];
+        if (top->kind == 1 && block_close_matches(top->open, p, n)) {
+            s->depth--;
+            return;
+        }
+    }
+    if (emit) {
+        uint16_t code = BRD_DIAG_SV_UNEXPECTED_BLOCK_END;
+        if (s->depth > 0 && s->stack[s->depth - 1].kind == 1)
+            code = BRD_DIAG_SV_MISMATCHED_BLOCK_END;
+        brd_diag_add(d, (uint32_t)row, off, off + n, code);
+    }
+}
+
+static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
+                    uint32_t len, bool emit)
+{
+    SvState *s = sv_state(d);
+    uint32_t i = 0;
+
+    if (s->pp_skip) return;
+
+    if (s->pending_slash) {
+        s->pending_slash = 0;
+        s->pp_check = 0;
+        if (len > 0) {
+            if (p[0] == '/') {
+                s->phase = SV_LINE_COMMENT;
+                return;
+            }
+            if (p[0] == '*') {
+                s->phase = SV_BLOCK_COMMENT;
+                s->comment_row = (uint32_t)row;
+                s->comment_off = off > 0 ? off - 1 : 0;
+                i = 1;
+            }
+        }
+    }
+
+    if (s->pp_check && s->phase == SV_NORMAL) {
+        uint32_t j = i;
+        while (j < len && is_space(p[j])) j++;
+        if (j == len) return;
+        if (p[j] == '`') {
+            s->pp_skip = 1;
+            s->pp_check = 0;
+            return;
+        }
+        s->pp_check = 0;
+        i = j;
+    }
+
+    while (i < len) {
+        uint8_t c = p[i];
+        if (s->ident_active) {
+            while (i < len && ident_char(p[i])) {
+                if (!s->ident_overflow) {
+                    if (s->ident_len < sizeof(s->ident_buf) - 1)
+                        s->ident_buf[s->ident_len++] = p[i];
+                    else
+                        s->ident_overflow = 1;
+                }
+                i++;
+            }
+            if (i == len) return;
+            if (!s->ident_overflow)
+                handle_ident(s, s->ident_buf, s->ident_len,
+                             (int)s->ident_row, s->ident_off, emit, d);
+            s->ident_active = 0;
+            continue;
+        }
+        switch (s->phase) {
+        case SV_LINE_COMMENT:
+            return;
+        case SV_BLOCK_COMMENT:
+            if (c == '*') s->phase = SV_BLOCK_STAR;
+            i++;
+            continue;
+        case SV_BLOCK_STAR:
+            if (c == '/') s->phase = SV_NORMAL;
+            else if (c != '*') s->phase = SV_BLOCK_COMMENT;
+            i++;
+            continue;
+        case SV_STRING:
+            if (c == '\\') s->phase = SV_STRING_ESC;
+            else if (c == '"') s->phase = SV_NORMAL;
+            else if (c == '\r' || c == '\n') {
+                if (emit)
+                    brd_diag_add(d, s->quote_row, s->quote_off,
+                                 s->quote_off + 1,
+                                 BRD_DIAG_SV_UNTERMINATED_STRING);
+                s->phase = SV_NORMAL;
+            }
+            i++;
+            continue;
+        case SV_STRING_ESC:
+            s->phase = SV_STRING;
+            i++;
+            continue;
+        case SV_ESCAPED_ID:
+            if (is_space(c)) s->phase = SV_NORMAL;
+            i++;
+            continue;
+        default:
+            break;
+        }
+
+        if (is_space(c)) {
+            i++;
+            continue;
+        }
+        if (c == '/') {
+            if (i + 1 < len) {
+                if (p[i + 1] == '/') {
+                    s->phase = SV_LINE_COMMENT;
+                    return;
+                }
+                if (p[i + 1] == '*') {
+                    s->phase = SV_BLOCK_COMMENT;
+                    s->comment_row = (uint32_t)row;
+                    s->comment_off = off + i;
+                    i += 2;
+                    continue;
+                }
+            } else {
+                s->pending_slash = 1;
+                return;
+            }
+        }
+        if (c == '"') {
+            s->phase = SV_STRING;
+            s->quote = c;
+            s->quote_row = (uint32_t)row;
+            s->quote_off = off + i;
+            i++;
+            continue;
+        }
+        if (c == '\\') {
+            s->phase = SV_ESCAPED_ID;
+            i++;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            push_frame(s, 0, c, row, off + i, emit, d);
+            i++;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            handle_close(s, c, row, off + i, emit, d);
+            i++;
+            continue;
+        }
+        if (ident_start(c)) {
+            s->ident_active = 1;
+            s->ident_overflow = 0;
+            s->ident_len = 0;
+            s->ident_row = (uint32_t)row;
+            s->ident_off = off + i;
+            continue;
+        }
+        i++;
+    }
+}
+
+static void sv_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
+{
+    SvState *s = sv_state(d);
+    if (s->ident_active) {
+        if (!s->ident_overflow)
+            handle_ident(s, s->ident_buf, s->ident_len,
+                         (int)s->ident_row, s->ident_off, emit, d);
+        s->ident_active = 0;
+    }
+    s->pending_slash = 0;
+
+    if (s->phase == SV_LINE_COMMENT || s->phase == SV_ESCAPED_ID)
+        s->phase = SV_NORMAL;
+    else if (s->phase == SV_STRING_ESC)
+        s->phase = SV_STRING;
+    else if (s->phase == SV_STRING) {
+        if (emit)
+            brd_diag_add(d, s->quote_row, s->quote_off, s->quote_off + 1,
+                         BRD_DIAG_SV_UNTERMINATED_STRING);
+        s->phase = SV_NORMAL;
+    }
+    s->pp_check = s->phase == SV_NORMAL;
+
+    if (s->pp_skip) {
+        BrdLineBytes lb = brd_doc_line_bytes(d->doc, row);
+        uint32_t last = lb.len < len ? lb.len : len;
+        while (last > 0 && is_space(lb.ptr[last - 1])) last--;
+        s->pp_cont = last > 0 && lb.ptr[last - 1] == '\\';
+        s->pp_skip = s->pp_cont;
+    } else {
+        s->pp_cont = 0;
+    }
+}
+
+static void add_eof_span(BrdDiag *d, uint32_t row, uint32_t start,
+                         uint32_t end, uint16_t code, bool emit)
+{
+    if (!emit) return;
+    if (end < start) end = start;
+    brd_diag_add_ex(d, row, start, end, code, BRD_DIAG_SPAN_EOF);
+}
+
+static void sv_eof(BrdDiag *d, int row, uint32_t col, bool emit)
+{
+    (void)row;
+    (void)col;
+    SvState *s = sv_state(d);
+    if (s->phase == SV_BLOCK_COMMENT || s->phase == SV_BLOCK_STAR)
+        add_eof_span(d, s->comment_row, s->comment_off,
+                     s->comment_off + 2, BRD_DIAG_SV_UNTERMINATED_COMMENT,
+                     emit);
+    if (s->phase == SV_STRING || s->phase == SV_STRING_ESC)
+        add_eof_span(d, s->quote_row, s->quote_off, s->quote_off + 1,
+                     BRD_DIAG_SV_UNTERMINATED_STRING, emit);
+
+    for (int i = 0; i < s->depth && i < SV_DEPTH_MAX; i++) {
+        const SvFrame *f = &s->stack[i];
+        uint16_t code = f->kind == 0 ? BRD_DIAG_SV_UNCLOSED_BRACKET
+                                     : BRD_DIAG_SV_UNCLOSED_BLOCK;
+        uint8_t n = f->kind == 0 ? 1 : block_open_len(f->open);
+        add_eof_span(d, f->row, f->off, f->off + n, code, emit);
+    }
+}
+
+static void wr32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static bool sv_state_clean(const BrdDiag *d)
+{
+    const SvState *s = (const SvState *)d->state;
+    return s->depth <= SV_CKPT_OPEN_MAX && !s->ident_active
+        && !s->pending_slash;
+}
+
+static uint16_t sv_state_save(const BrdDiag *d, uint8_t *out)
+{
+    const SvState *s = (const SvState *)d->state;
+    out[0] = s->phase;
+    out[1] = s->quote;
+    out[2] = s->pp_skip;
+    out[3] = s->pp_cont;
+    out[4] = (uint8_t)(s->depth & 0xFF);
+    out[5] = (uint8_t)((s->depth >> 8) & 0xFF);
+    out[6] = s->pp_check;
+    out[7] = 0;
+    wr32(out + 8, s->comment_row);
+    wr32(out + 12, s->comment_off);
+    wr32(out + 16, s->quote_row);
+    wr32(out + 20, s->quote_off);
+    uint32_t n = SV_CKPT_HDR;
+    uint8_t stored = 0;
+    for (int i = 0; i < s->depth && i < SV_CKPT_OPEN_MAX; i++) {
+        if (n + 12 > BRD_DIAG_CKPT_BLOB_MAX) break;
+        wr32(out + n, s->stack[i].row);
+        wr32(out + n + 4, s->stack[i].off);
+        out[n + 8] = s->stack[i].kind;
+        out[n + 9] = s->stack[i].open;
+        out[n + 10] = 0;
+        out[n + 11] = 0;
+        n += 12;
+        stored++;
+    }
+    out[7] = stored;
+    return (uint16_t)n;
+}
+
+static void sv_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
+                             int row, uint32_t off)
+{
+    SvState *s = sv_state(d);
+    sv_init(d);
+    if (!blob || len < SV_CKPT_HDR) return;
+    s->phase = blob[0] <= SV_ESCAPED_ID ? blob[0] : SV_NORMAL;
+    s->quote = blob[1];
+    s->pp_skip = blob[2];
+    s->pp_cont = blob[3];
+    s->pp_check = blob[6];
+    s->depth = (int)((uint16_t)blob[4] | ((uint16_t)blob[5] << 8));
+    s->comment_row = rd32(blob + 8);
+    s->comment_off = rd32(blob + 12);
+    s->quote_row = rd32(blob + 16);
+    s->quote_off = rd32(blob + 20);
+    if (s->depth > SV_DEPTH_MAX) s->depth = SV_DEPTH_MAX;
+    int stored = blob[7];
+    uint16_t p = SV_CKPT_HDR;
+    for (int i = 0; i < s->depth; i++) {
+        SvFrame *f = &s->stack[i];
+        if (i < stored && p + 12 <= len && p + 12 <= BRD_DIAG_CKPT_BLOB_MAX) {
+            f->row = rd32(blob + p);
+            f->off = rd32(blob + p + 4);
+            f->kind = blob[p + 8];
+            f->open = blob[p + 9];
+            p += 12;
+        } else {
+            f->row = (uint32_t)row;
+            f->off = off;
+            f->kind = 0;
+            f->open = '(';
+        }
+        f->pad = 0;
+    }
+}
+
+static const BrdDiagImpl k_sv_impl = {
+    .state_size = sizeof(SvState),
+    .init = sv_init,
+    .scan = sv_scan,
+    .row_end = sv_row_end,
+    .eof = sv_eof,
+    .state_clean = sv_state_clean,
+    .state_save = sv_state_save,
+    .state_restore = sv_state_restore,
+};
+
+const BrdDiagImpl *brd_diag_systemverilog_impl(void)
+{
+    return &k_sv_impl;
+}

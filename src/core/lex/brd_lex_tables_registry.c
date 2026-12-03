@@ -40,4 +40,7 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_SAMBA] = &brd_lex_table_samba,
     [BRD_LANG_SYSTEMD] = &brd_lex_table_systemd,
     [BRD_LANG_SSH] = &brd_lex_table_ssh,
+    [BRD_LANG_SYSTEMVERILOG] = &brd_lex_table_systemverilog,
+    [BRD_LANG_TCL] = &brd_lex_table_tcl,
+    [BRD_LANG_SURFER] = &brd_lex_table_surfer,
 };

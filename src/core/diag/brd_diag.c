@@ -479,6 +479,8 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
     case BRD_DIAG_XML: return brd_diag_xml_impl();
     case BRD_DIAG_CSS: return brd_diag_css_impl();
     case BRD_DIAG_CSV: return brd_diag_csv_impl();
+    case BRD_DIAG_SYSTEMVERILOG: return brd_diag_systemverilog_impl();
+    case BRD_DIAG_TCL: return brd_diag_tcl_impl();
     default: return NULL;
     }
 }
@@ -681,6 +683,28 @@ const char *brd_diag_message(uint16_t code)
         return "Field count differs from the previous records";
     case BRD_DIAG_CSV_UNCLOSED_QUOTE:
         return "Unclosed quoted field";
+    case BRD_DIAG_SV_UNTERMINATED_COMMENT:
+        return "Unterminated comment";
+    case BRD_DIAG_SV_UNTERMINATED_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_SV_STRAY_CLOSE:
+        return "Unexpected closing bracket";
+    case BRD_DIAG_SV_UNCLOSED_BRACKET:
+        return "Unclosed bracket";
+    case BRD_DIAG_SV_UNEXPECTED_BLOCK_END:
+        return "Unexpected block end";
+    case BRD_DIAG_SV_MISMATCHED_BLOCK_END:
+        return "Mismatched block end";
+    case BRD_DIAG_SV_UNCLOSED_BLOCK:
+        return "Unclosed block";
+    case BRD_DIAG_SV_NESTING_TOO_DEEP:
+        return "Nesting is too deep";
+    case BRD_DIAG_TCL_UNCLOSED_BRACE:
+        return "Unclosed brace";
+    case BRD_DIAG_TCL_UNCLOSED_BRACKET:
+        return "Unclosed bracket";
+    case BRD_DIAG_TCL_UNTERMINATED_STRING:
+        return "Unterminated string";
     default:
         return "Error";
     }

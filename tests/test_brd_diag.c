@@ -2079,4 +2079,183 @@ UTEST_F(DiagFixture, acceptance_assets)
     ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_EXPECT_KEY));
 }
 
+UTEST_F(DiagFixture, sv_valid)
+{
+    const char *text =
+        "`define WIDTH 8\n"
+        "module top;\n"
+        "  logic [`WIDTH-1:0] a;\n"
+        "  logic \\begin ;\n"
+        "  initial begin\n"
+        "    fork\n"
+        "      #1 $display(\"a=%0d\", a);\n"
+        "    join\n"
+        "  end\n"
+        "  generate\n"
+        "    if (1) begin : g\n"
+        "      assign a = '0;\n"
+        "    end\n"
+        "  endgenerate\n"
+        "  case (a)\n"
+        "    0: a = 0;\n"
+        "    default: a = 1;\n"
+        "  endcase\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ((uint32_t)utest_fixture->doc->line_count,
+              brd_diag_valid_to(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, sv_errors)
+{
+    const char *text =
+        "}\n"
+        "begin\n"
+        "endcase\n"
+        "end\n"
+        "module m;\n"
+        "  x = (1;\n"
+        "endmodule\n"
+        "\"unterminated\n"
+        "/* open\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(7u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_SV_STRAY_CLOSE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISMATCHED_BLOCK_END));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_UNEXPECTED_BLOCK_END));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_UNTERMINATED_STRING));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_UNTERMINATED_COMMENT));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_SV_UNCLOSED_BLOCK));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_SV_UNCLOSED_BRACKET));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 0, BRD_DIAG_SV_STRAY_CLOSE));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2,
+                           BRD_DIAG_SV_MISMATCHED_BLOCK_END));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 7,
+                           BRD_DIAG_SV_UNTERMINATED_STRING));
+}
+
+UTEST_F(DiagFixture, sv_budget_deterministic)
+{
+    const char *text =
+        "module m;\n"
+        "  initial begin\n"
+        "    fork\n"
+        "      $display(\"x\");\n"
+        "  end\n"
+        "  x = (1;\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, tcl_valid)
+{
+    const char *text =
+        "#!/usr/bin/env tclsh\n"
+        "namespace eval demo {\n"
+        "    variable count 0\n"
+        "}\n"
+        "proc bump {name {step 1}} {\n"
+        "    upvar 1 $name value\n"
+        "    incr value $step\n"
+        "    return $value\n"
+        "}\n"
+        "set all_signals [list]\n"
+        "lappend all_signals tb.bus\\[7:0\\]\n"
+        "foreach sig $all_signals {\n"
+        "    puts \"signal: $sig\"\n"
+        "}\n"
+        "if {[llength $all_signals] > 2} {\n"
+        "    puts many\n"
+        "} else {\n"
+        "    puts \"x [string length tb.clk]\"\n"
+        "}\n"
+        "switch -- $sig {\n"
+        "    0 { puts zero }\n"
+        "    default { puts many }\n"
+        "}\n"
+        "# comment with { and [\n"
+        "set pattern {^tb\\.[a-z0-9_]+$}\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_TCL, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, tcl_errors)
+{
+    const char *text =
+        "set a {one {two} three}\n"
+        "set d \"open [\n"
+        "list {x\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_TCL, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(3u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_TCL_UNCLOSED_BRACE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_TCL_UNCLOSED_BRACKET));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_TCL_UNTERMINATED_STRING));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_TCL_UNTERMINATED_STRING));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_TCL_UNCLOSED_BRACKET));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2,
+                           BRD_DIAG_TCL_UNCLOSED_BRACE));
+}
+
+UTEST_F(DiagFixture, tcl_escapes_and_comments)
+{
+    const char *text =
+        "# { [ \" ignored in a comment\n"
+        "set x tb.bus\\[7:0\\]\n"
+        "set y \"a [list b] c\"\n"
+        "set z {a \\} b}\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_TCL, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, tcl_budget_deterministic)
+{
+    const char *text =
+        "set a {x}\n"
+        "set b [list one two]\n"
+        "puts \"a [string length $a]\"\n"
+        "set c {\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_TCL, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_TCL, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
 UTEST_MAIN();
