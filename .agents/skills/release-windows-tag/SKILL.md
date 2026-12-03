@@ -1,0 +1,212 @@
+---
+name: release-windows-tag
+description: Cut a new Bred4 Windows release tag. Use when the user asks to publish a release, bump the release version, create or push a version tag, or update the GitHub release notes. Covers the version source, release notes, Debug/ReleaseStatic gates, annotated tag, CI verification, and the memo log.
+---
+
+# Release a Bred4 Windows build
+
+Project: `E:/cpp/work/bred4`. Platform: Windows, Git Bash. `gh` is authenticated.
+The release workflow builds `ReleaseStatic` and publishes one Windows asset.
+`macos-release.yml` runs on the same tag but only uploads an Actions artifact.
+There is no `CHANGELOG.md`: release notes live in the GitHub Release body and
+the memo log.
+
+## Checklist
+
+- [ ] Preflight: clean tree, `main == origin/main`, tag does not exist
+- [ ] Bump `CMakeLists.txt` and update version-bearing docs
+- [ ] Update the release body in `.github/workflows/release.yml`
+- [ ] Run `gate.bat release`, then `build.bat ReleaseStatic` + `test.bat full ReleaseStatic`
+- [ ] Check `VersionInfo` of `build/ReleaseStatic/bred4.exe`
+- [ ] Commit and push `main`
+- [ ] Create and push annotated tag `vX.Y.Z`
+- [ ] Verify the GitHub Release, asset and `VersionInfo`
+- [ ] Append the release entry to `memo/log-windows.md`
+
+## 1. Preflight
+
+Run from the repository root:
+
+```sh
+git status --short
+git rev-parse HEAD main origin/main
+git tag -l vX.Y.Z
+git log --oneline vPREV..HEAD
+```
+
+- The tree must be clean. If not, stop and report.
+- `main` and `origin/main` must be the same commit.
+- The tag must not exist.
+- Confirm the expected fixes/features are in `vPREV..HEAD`.
+
+## 2. Choose the version
+
+The only version source is `CMakeLists.txt` line 9:
+
+```cmake
+project(bred4 VERSION X.Y.Z LANGUAGES C CXX)
+```
+
+The release workflow's tag guard fails if the tag version differs from this
+value. Use a patch bump for fixes (`0.2.x`) and a minor bump for new features
+(`0.3.0`); any `0.x` release is published as a prerelease.
+
+## 3. Update version-bearing files
+
+- `CMakeLists.txt` — the version above. RC/`VERSIONINFO`, window title, About
+  dialog and the macOS bundle derive from it.
+- `.github/ISSUE_TEMPLATE/beta_feedback.yml` — the example/placeholder version.
+- `memo/facts-windows.md` — the "Версия и релиз" fact.
+- `README.md` / `README_RU.md` — only if they contain a version-specific
+  string. The hero image alt text should stay version-agnostic (`Bred4 beta`).
+- Do not touch `res/app.manifest` (`1.0.0.0` is a static manifest identity).
+
+## 4. Release notes
+
+The body is inline in `.github/workflows/release.yml` (the `Publish release`
+step). Keep it in English and keep the operational boilerplate: Windows 7 SP1+,
+self-contained exe, printing requirements, beta-format warning and the Issues
+link. Use the `${{ steps.version.outputs.version }}` placeholder, not a literal
+version.
+
+Current shape:
+
+```text
+Bred4 <version> — beta update.
+
+A from-scratch Windows text editor: a custom monospace grid,
+large-file editing, syntax highlighting, search and replace,
+dark theme, split view and crash recovery.
+
+**In this build**
+- <new features / fixes>
+
+**Requirements:** Windows 7 SP1 or later, 64-bit. The exe is
+self-contained: the C/C++ runtime is linked in, so no Visual C++
+Redistributable is required.
+
+**Printing** (Ctrl+P) requires Windows 10 version 1803 or later;
+on Windows 7 the Print commands are disabled.
+
+This is a beta: the settings, MRU and recovery formats may change
+between builds. Please report issues at
+https://github.com/Klug76/bred4/issues
+```
+
+Do not add a screenshot by default. The template intentionally has none; add
+one only if the user explicitly asks for it in that release.
+
+## 5. Local gates
+
+Run from the repository root:
+
+```sh
+MSYS_NO_PATHCONV=1 cmd /c gate.bat release
+MSYS_NO_PATHCONV=1 cmd /c build.bat ReleaseStatic
+MSYS_NO_PATHCONV=1 cmd /c test.bat full ReleaseStatic
+```
+
+`gate.bat release` covers the Debug gate plus a `Release` build/tests. It does
+**not** build `ReleaseStatic`; the second pair is required because the published
+asset is `ReleaseStatic`.
+
+Inspect the shipped exe without launching it:
+
+```sh
+powershell -NoProfile -Command "(Get-Item 'E:\cpp\work\bred4\build\ReleaseStatic\bred4.exe').VersionInfo | Format-List FileVersion,ProductVersion,FileDescription"
+```
+
+Expect the new version in FileVersion/ProductVersion and
+`Bred4 text editor` in FileDescription. Do not launch `bred4.exe` without
+explicit permission.
+
+## 6. Commit and tag
+
+Project policy: commit and push without asking; do not discuss the commit in
+the chat.
+
+```sh
+git add -A
+git commit -m "Release X.Y.Z: <short summary>"
+git push
+git tag -a vX.Y.Z -m "Bred4 X.Y.Z - <short summary>"
+git push origin vX.Y.Z
+```
+
+The tag must point at the commit that contains the `CMakeLists.txt` bump.
+Pushing the tag triggers the Windows and macOS release workflows.
+
+## 7. Verify CI and the release
+
+```sh
+gh run list --limit 8
+gh run watch <windows-run-id> --exit-status
+gh run watch <macos-run-id> --exit-status
+gh release view vX.Y.Z --json tagName,name,isPrerelease,assets
+gh release view vX.Y.Z --json body --jq .body
+```
+
+Expected: the Windows run succeeds (tag guard, `ReleaseStatic`, core/policy
+tests); the release title is `Bred4 X.Y.Z`, prerelease is true for `0.x`, and
+there is exactly one asset `bred4-X.Y.Z-windows-x64.exe`. The macOS run
+succeeds and exposes an Actions artifact named `bred4-X.Y.Z-macos`; it is not
+attached to the release.
+
+Download the asset to a temp directory and verify `VersionInfo` again:
+
+```sh
+TMPDIR="C:/Users/admin/AppData/Local/Temp/bred4-X.Y.Z"
+mkdir -p "$TMPDIR"
+gh release download vX.Y.Z --pattern "bred4-X.Y.Z-windows-x64.exe" --dir "$TMPDIR"
+powershell -NoProfile -Command "(Get-Item '$TMPDIR/bred4-X.Y.Z-windows-x64.exe').VersionInfo | Format-List FileVersion,ProductVersion,FileDescription"
+```
+
+If the body has a typo, fix it with `gh release edit vX.Y.Z --notes-file <file>`;
+do not rebuild or move the tag for a text fix.
+
+## 8. Memo log
+
+Append an entry to `memo/log-windows.md`:
+
+```text
+## YYYY-MM-DD — Релиз X.Y.Z: <short summary>
+
+**Что вошло**: ...
+**Release notes**: ...
+**Проверки**: gate results, ReleaseStatic, VersionInfo.
+**CI и публикация**: Windows run id/status, release URL, asset name/size,
+VersionInfo of the downloaded asset; macOS run id and artifact.
+**Осталось**: ...
+```
+
+Draft the entry with Write into a temp file, then append with one command:
+
+```sh
+cat "<tmp>" >> E:/cpp/work/bred4/memo/log-windows.md
+```
+
+Commit and push the memo entry.
+
+## Pitfalls
+
+- `gate.bat release` builds `Release`, not `ReleaseStatic`; run both gates.
+- The tag guard only checks `CMakeLists.txt`, not README or the workflow body.
+- The release body is inline YAML; keep the indentation and the version
+  placeholder intact.
+- Do not enable auto-generated release notes; the body is curated.
+- Do not add the screenshot by default; it duplicates the README hero.
+- Do not create or rewrite published tags, and never force-push a tag. If CI
+  fails before the release is published, stop and ask before deleting the tag;
+  if the release is already published, ship a follow-up instead.
+- `macos-release.yml` cannot publish release assets (`contents: read`); its
+  artifact is expected and not a failure.
+- There is no `CHANGELOG.md`; do not add one as part of a release.
+
+## Definition of done
+
+- `vX.Y.Z` exists, points at the version-bump commit and is pushed.
+- The Windows workflow succeeded and the GitHub Release has the expected title,
+  body, prerelease flag and one asset.
+- The downloaded asset reports the new version.
+- macOS produced its Actions artifact.
+- The release entry is in `memo/log-windows.md`.
