@@ -1,7 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_edit_renderer.h"
 #include "core/diag/brd_diag.h"
-#include "brd_glyphs.h"
+#include "core/brd_glyphs.h"
 #include "win_edit_fonts.h"
 #include "win_theme.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
