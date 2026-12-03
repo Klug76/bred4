@@ -486,3 +486,9 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: Windows-workflow `Release` (47190669895) — success за 2m42s (tag-guard версии прошёл, `ReleaseStatic` собран, core/policy-тесты зелёные); скачанный с релиза exe — FileVersion/ProductVersion 0.2.0, FileDescription «Bred4 text editor». macOS-run (47190669762) стоит в очереди и публикует только Actions-артефакт — в релизе macOS-файлов нет; Linux по тегу не запускался.
 
 **Осталось**: прогон автором 0.2.0 на Win7 VM и раздача тестерам.
+
+## 2026-12-04 — Витрина репозитория под бету
+
+**Сделано**: у репозитория задано описание («A from-scratch Windows text editor — a Notepad replacement. Windows 7+, one self-contained exe, no telemetry»), homepage на страницу релизов и topics `text-editor, notepad, win32, direct2d, windows, windows-7, c, desktop-app, syntax-highlighting, unicode`; включены Discussions (`has_discussions=true`). Добавлены `.github/ISSUE_TEMPLATE/beta_feedback.yml` (форма: версия Bred4, версия Windows, область, шаги, лог/скриншоты, чек-лист) и `config.yml` со ссылками на Discussions и последний релиз; в README/README_RU в Status добавлены ссылки на Issues/Discussions. Коммит `ee102a2`, запушен.
+
+**Осталось**: hero-скриншот и GIF от автора — сохранить как `docs/images/bred4-beta.gif` (GIF: 800 px, 12–15 fps, 8–12 с, ≤8 МБ) и PNG-скриншот; после появления файлов добавить изображение в начало README. В заголовке окна на скриншоте не должно быть локального пути (`e:\cpp\work\bred4\...`) — лучше открыть нейтральный файл вроде `C:\Users\Public\demo.cpp`.
