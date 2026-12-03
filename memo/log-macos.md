@@ -565,3 +565,25 @@ alert «No pages … selected» и `run() == false`; в автотест не в
 Q10), тёмная тема, Split, ⌘Q/Close/Reload при открытой панели,
 Scaling 150 %. `docs/PLAN.md` M8.5 и `ARCHITECTURE §13` обновлены —
 mac-слайс M2–M6 сделан.
+
+## 2026-12-03 — M7: glyph-policy builder перенесён в core (F6)
+
+**План/аудит.** `plan_glyphs_core_2026-12-03.md` +
+`audit_plan_glyphs_core_2026-12-03.md`: файл — чистый C поверх
+`brd_cluster`/`brd_sesc`/`brd_invis`, платформенных заголовков нет;
+20 call sites, CMake-цели `bred4_glyphs`/`bred4_glyphs_test` не
+переименовываются.
+
+**Реализовано.** `git mv src/platform/win32/render/win_edit_glyphs.{h,c}
+→ src/core/brd_glyphs.{h,c}`; `win_edit_glyphs_build` →
+`brd_glyphs_build`; `BrdDisplayCluster` не менялся. Обновлены win-render/
+win-painter/win_print tests, mac bridging/RowSource/PrintPainter,
+`test_render_glyphs`/`test_render_mac`, CMake source path;
+`ARCHITECTURE §13/§6` и долг F6 в mac-плане обновлены. Исторические
+строки `test_edit_replay_data.c` и archive не тронуты.
+
+**Гейт.** `./build.sh Debug` + `ctest -LE perf` 61/61 + strict perf;
+`./build.sh DebugAsan` + `ctest -LE perf` 49/49; `test_render_glyphs`
+5/5, `test_render_mac`, `test_print_mac` зелёные. Windows-гейт
+(`test_render_glyphs`/`test_print_win32`/`test.bat fast`/`gate.bat`) —
+на win-машине после мержа.

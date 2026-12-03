@@ -396,9 +396,10 @@ struct PrintPageGeometry {
 | `CMakeLists.txt` | core-исходник, mac app/test sources, новый тест |
 | `docs/PLAN.md`, `docs/ARCHITECTURE.md` §13 | ссылка/статус |
 
-Долг вне среза (зафиксировать): `win_edit_glyphs.c` лежит в
-`win32/render/`, хотя нейтрален — кандидат на перенос в общий слой после
-mac-среза.
+Долг F6 закрыт 03.12: `win_edit_glyphs.{h,c}` перенесён в
+`src/core/brd_glyphs.{h,c}` (`brd_glyphs_build`), общий для win-рендера,
+win-печати и mac; win-гейт — на Windows после мержа
+(`plan_glyphs_core_2026-12-03.md`).
 
 ## 5. Этапы и гейты
 

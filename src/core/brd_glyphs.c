@@ -1,4 +1,4 @@
-#include "win_edit_glyphs.h"
+#include "brd_glyphs.h"
 #include "core/brd_grid.h"
 #include "core/brd_invis.h"
 #include "core/brd_sesc.h"
@@ -20,7 +20,7 @@ static uint32_t cp_u16_units(uint32_t cp)
     return cp >= 0x10000u ? 2u : 1u;
 }
 
-uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
+uint32_t brd_glyphs_build(const uint8_t *text, uint32_t len,
                                int tab_size, uint32_t cell_col,
                                bool show_invis,
                                uint16_t *out16, uint32_t out16_cap,

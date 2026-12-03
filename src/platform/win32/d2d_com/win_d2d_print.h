@@ -15,7 +15,7 @@ extern "C" {
 #include "core/brd_print.h"
 #include "core/brd_print_spans.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
-#include "platform/win32/render/win_edit_glyphs.h"
+#include "core/brd_glyphs.h"
 
 #ifdef __cplusplus
 }
@@ -31,7 +31,7 @@ extern "C" {
  * The single C++ TU is the only print file that includes D2D 1.1, WIC
  * and DocumentTarget headers; it is compiled with per-TU Win10 defines
  * like win_d2d_wrap.cpp. Pages are recorded as D2D command lists through
- * the shared grid glyph renderer (win_edit_glyphs + brd_dw_draw_grid_
+ * the shared grid glyph renderer (brd_glyphs + brd_dw_draw_grid_
  * text), so print and screen share one glyph source. The print frontend
  * (win_print.cpp, slice 3) drives this API from print-job callbacks.
  *
@@ -159,7 +159,7 @@ bool    brd_print_mem_target_cancelled(IUnknown *target);
 /* Diagnostic seam (tests): the exact row build the body painter uses —
  * display text + display clusters for index of page, style spans
  * applied. 0 past the end; 0 return also means the out buffers were
- * too small (same contract as win_edit_glyphs_build). */
+ * too small (same contract as brd_glyphs_build). */
 uint32_t brd_print_build_row(BrdPrintLayout *l, uint64_t page, uint32_t index,
                              const BrdPrintSpanStyle *spans, uint32_t span_count,
                              uint16_t *out16, uint32_t out16_cap,

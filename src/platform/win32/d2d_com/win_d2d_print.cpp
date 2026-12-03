@@ -241,7 +241,7 @@ static uint32_t build_row_slice(BrdPrintLayout *l, const BrdWrapRow *row,
     const uint32_t off = row->start_byte;
     const uint32_t len = row->end_byte - off;
     const BrdPrintGeom geom = brd_print_layout_geom(l);
-    uint32_t n = win_edit_glyphs_build(lb.ptr + off, len, (int)geom.tab_size,
+    uint32_t n = brd_glyphs_build(lb.ptr + off, len, (int)geom.tab_size,
                                        row->start_cell, false,
                                        out16, out16_cap, out, max);
     if (n == 0)
@@ -451,7 +451,7 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
 
             m->u16.assign((size_t)slice_len + 16u, 0);
             m->cl.assign((size_t)slice_len, BrdDisplayCluster());
-            uint32_t n = win_edit_glyphs_build(
+            uint32_t n = brd_glyphs_build(
                 lb.ptr + row.start_byte, slice_len, (int)geom.tab_size,
                 row.start_cell, false,
                 m->u16.data(), (uint32_t)m->u16.size(),

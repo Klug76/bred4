@@ -27,7 +27,7 @@ typedef struct {
  * tab_size is the tab stop width, cell_col the cell coordinate of the
  * range start. The substitutions are one UTF-16 unit each. Returns the
  * cluster count, or 0 when out16/out capacity is too small. */
-uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
+uint32_t brd_glyphs_build(const uint8_t *text, uint32_t len,
                                int tab_size, uint32_t cell_col,
                                bool show_invis,
                                uint16_t *out16, uint32_t out16_cap,

@@ -25,7 +25,7 @@
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "core/diag/brd_diag.h"
-#include "platform/win32/render/win_edit_glyphs.h"
+#include "core/brd_glyphs.h"
 #include "platform/mac/mac_vmem.h"
 
 /* tests/posix_vmem.c — test-only VMemOps (mac_vmem_ops is production). */

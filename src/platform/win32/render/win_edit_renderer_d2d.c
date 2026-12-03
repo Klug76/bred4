@@ -1,7 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_edit_renderer.h"
 #include "core/diag/brd_diag.h"
-#include "win_edit_glyphs.h"
+#include "brd_glyphs.h"
 #include "win_edit_fonts.h"
 #include "win_theme.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
@@ -875,7 +875,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
             || !grow((void **)&c->segs, &c->seg_cap, n_cl, sizeof(RowSegment)))
             return NULL;
 
-        uint32_t n = win_edit_glyphs_build(
+        uint32_t n = brd_glyphs_build(
             lb.ptr + off, len, view->doc->tab_size,
             d->clusters[lo].first_cell, c->invis,
             c->u16, c->u16_cap, c->slice_cl, n_cl);

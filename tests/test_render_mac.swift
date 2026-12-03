@@ -88,7 +88,7 @@ struct TestRenderMac {
                               0xF0, 0x9F, 0x9A, 0x80]
         var u16 = [UniChar](repeating: 0, count: 32)
         var cls = [BrdDisplayCluster](repeating: BrdDisplayCluster(), count: 32)
-        let count = win_edit_glyphs_build(bytes, UInt32(bytes.count), 4, 0, true,
+        let count = brd_glyphs_build(bytes, UInt32(bytes.count), 4, 0, true,
                                           &u16, UInt32(u16.count), &cls, UInt32(cls.count))
         MacTest.expectEq(count, UInt32(7), "glyph build cluster count")
         let want: [UniChar] = [0x61, 0xB7, 0x62, 0x2192, 0x4F60, 0xD7,
