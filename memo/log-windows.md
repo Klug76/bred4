@@ -460,3 +460,11 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: `build.bat Debug` + `test.bat fast` 58/58; `build.bat ReleaseStatic` + `test.bat full ReleaseStatic` 59/59 (включая slow); `build.bat Release` + `test.bat fast Release` 58/58; Release-импорты msvcp140 теперь содержат `_Mtx_init_in_situ`/`_Cnd_init_in_situ`; `test_render_win32` 69/69 и `test_print_win32` 15/15 в Release с app-local msvcp140 14.16; `dumpbin /dependents` ReleaseStatic — без msvcp/vcruntime/api-ms-win, импорт-аудит Win8+/Win10+-API чист (`GetTickCount64` — Vista+).
 
 **Осталось**: прогон на Win7-VM за автором — `build\ReleaseStatic\bred4.exe` (+ `assets\`) должен запуститься без краха; альтернатива — `build\Release\bred4.exe` с уже установленным старым redist.
+
+## 2026-12-03 — Win7 принята, релиз отдаёт один self-contained ассет
+
+**Приёмка**: автор проверил `ReleaseStatic` на Win7 SP1 — приложение работает, `flo exit: 0` (0 leaks). Значит static CRT из тулсета 14.51 на Win7 живой, отдельный старый тулсет не нужен.
+
+**Релиз**: вопрос «как тестеру понять, что для Win7 нужен именно этот файл» решён отменой выбора — `release.yml` теперь собирает `ReleaseStatic` (multi-config VS-генератор, `ReleaseStatic` добавлен в `CMAKE_CONFIGURATION_TYPES`) и публикует единственный Windows-ассет `bred4-<version>-windows-x64.exe`; тесты в workflow идут с `-C ReleaseStatic`. Тело релиза начинается строкой «Windows 7 SP1 and later; no Visual C++ Redistributable is needed» (при `generate_release_notes: true` GitHub дописывает авто-заметки после него). Версия берётся из тега (`v*` → без `v`) или из `workflow_dispatch`-входа, как в `macos-release.yml`. В README/README_RU добавлен раздел «Download/Загрузка» с требованиями.
+
+**Проверки**: `cmake -G "Visual Studio 18 2026" -A x64` + `--config ReleaseStatic --target bred4` — собирается (`build\vs\ReleaseStatic\bred4.exe`), т.е. CI-путь MSBuild валиден; локальные Debug/Release/ReleaseStatic наборы зелёные (58/58, 58/58, 59/59).

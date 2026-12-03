@@ -49,6 +49,13 @@ Early development, pre-beta. Persisted file formats (`settings.ini`,
 `find.ini`, `mru.ini`, recovery containers) are not stable yet and may change
 without migration.
 
+## Download
+
+Windows builds are published on the releases page as
+`bred4-<version>-windows-x64.exe` — a single self-contained exe. The C/C++
+runtime is linked in, so it runs on **Windows 7 SP1 and later** without the
+Visual C++ Redistributable.
+
 ## Building
 
 Requires Visual Studio 2026 (VS 18) with the C++ workload and its bundled
