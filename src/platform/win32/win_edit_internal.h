@@ -80,6 +80,7 @@ typedef struct {
     bool    preview_saved_crosshair;
     bool    preview_saved_invisibles;
     bool    show_line_numbers;          /* window-wide display option     */
+    bool    focus_reveal;               /* caret was on screen at focus loss */
     int     pane;                       /* index set by win_main (log)   */
     POINT   last_cursor;
     int     autoscroll_dir;
@@ -179,6 +180,7 @@ int col_of_cell(EditState *st, int row, int32_t cell);
 float cell_of_client_x(EditState *st, float client_x);
 void ensure_caret_visible(EditState *st);
 bool caret_in_viewport(EditState *st);
+bool caret_row_in_viewport(EditState *st);
 void restart_blink(EditState *st);
 void restart_seal_timer(EditState *st);
 void log_focus(const char *what, HWND other);

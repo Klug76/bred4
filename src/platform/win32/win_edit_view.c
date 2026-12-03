@@ -328,6 +328,18 @@ bool caret_in_viewport(EditState *st)
     return brd_edit_caret_in_viewport(&st->core, &vp);
 }
 
+/* Vertical band only: the max-cells publish may need to restore a caret
+ * whose column was clamped, whatever the horizontal offset is. */
+bool caret_row_in_viewport(EditState *st)
+{
+    BrdView *v = &st->core.view;
+    if (!v->doc || !st->renderer) return false;
+    BrdEditViewport vp = win_edit_viewport(st);
+    int64_t vr = wrap_on(st) ? (int64_t)wrap_caret_visual(st)
+                             : (int64_t)v->caret_row;
+    return vr >= v->v_scroll && vr < (int64_t)v->v_scroll + vp.rows;
+}
+
 void ensure_caret_visible(EditState *st)
 {
     BrdView *v = &st->core.view;

@@ -240,12 +240,13 @@ void win_edit_set_line_numbers(HWND edit, bool on)
     if (!st || st->show_line_numbers == on) return;
     st->show_line_numbers = on;
     if (st->preview) return;
-    if (st->renderer) st->vt->set_gutter(st->renderer, on);
     if (!st->core.view.doc) return;
+    bool reveal = caret_in_viewport(st);
+    if (st->renderer) st->vt->set_gutter(st->renderer, on);
 
     wrap_sync_layout(st);
     clamp_scroll(st);
-    if (st->core.focused) ensure_caret_visible(st);
+    if (st->core.focused && reveal) ensure_caret_visible(st);
     update_scrollbar(st);
     scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
@@ -476,12 +477,13 @@ void win_edit_set_dpi(HWND edit, UINT dpi)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->renderer) return;
+    bool reveal = caret_in_viewport(st);
     st->vt->set_dpi(st->renderer, dpi);
     wrap_sync_layout(st);
     clamp_scroll(st);
     /* grown metrics can park a focused caret outside the viewport
      * (last visible row, deep h) — reveal it like the scan publish */
-    if (st->core.focused) ensure_caret_visible(st);
+    if (st->core.focused && reveal) ensure_caret_visible(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
 }
@@ -504,6 +506,7 @@ void win_edit_set_tab_size(HWND edit, int tab_size)
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->core.view.doc) return;
     BrdView *v = &st->core.view;
+    bool reveal = caret_in_viewport(st);
     brd_doc_set_tab_size(v->doc, tab_size);
     if (v->sel_mode == BRD_SEL_BLOCK && v->caret_cell >= 0) {
         int col = col_of_cell(st, v->caret_row, v->caret_cell);
@@ -526,7 +529,7 @@ void win_edit_set_tab_size(HWND edit, int tab_size)
     if (wrap_on(st)) wrap_sync_layout(st);
     clamp_scroll(st);
     update_scrollbar(st);
-    if (st->core.focused) ensure_caret_visible(st);
+    if (st->core.focused && reveal) ensure_caret_visible(st);
     InvalidateRect(edit, NULL, FALSE);
 }
 

@@ -62,6 +62,7 @@ void win_edit_state_init(EditState *st)
     env.clip_get = win_edit_clip_get;
     env.clip_set = win_edit_clip_set;
     brd_edit_state_init(&st->core, NULL, &env);
+    st->focus_reveal = true;
     /* win defaults: focus and bracket highlight arrive from WM_SETFOCUS
      * and the settings dialog, not from the state init */
     brd_edit_set_focus(&st->core, false);

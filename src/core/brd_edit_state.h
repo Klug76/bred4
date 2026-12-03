@@ -412,7 +412,8 @@ int brd_edit_snap_col(BrdEditState *st, const BrdEditViewport *vp,
 void brd_edit_set_clip_eol(BrdEditState *st, BrdEol eol);
 
 /* Virtual space toggle: turning it off drops the past-EOL cell back to
- * the byte caret, then the scroll clamps (reveal only when focused). */
+ * the byte caret, then the scroll clamps (reveal only for a focused pane
+ * whose caret was on screen). */
 void brd_edit_set_vspace(BrdEditState *st, bool on,
                          const BrdEditViewport *vp);
 

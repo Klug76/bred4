@@ -3030,6 +3030,27 @@ UTEST(EditState, VspaceOffResetsVirtualCaret)
     es_close(&e);
 }
 
+UTEST(EditState, VspaceToggleKeepsOffscreenCaretParked)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    brd_edit_set_focus(&e.st, true);
+    brd_edit_scroll_to_rows(&e.st, 5, vp_std());
+    ES_EXPECT(e.st.view.v_scroll == 5);
+
+    brd_edit_set_vspace(&e.st, true, vp_std());
+    ES_EXPECT(e.st.view.vspace);
+    ES_EXPECT(e.st.view.v_scroll == 5);
+
+    brd_edit_set_vspace(&e.st, false, vp_std());
+    ES_EXPECT(!e.st.view.vspace);
+    ES_EXPECT(e.st.view.v_scroll == 5);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, FocusGatesBracketCache)
 {
     es_fail = 0;

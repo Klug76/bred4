@@ -925,11 +925,12 @@ void brd_edit_set_vspace(BrdEditState *st, bool on,
     if (!st || !st->view.doc) return;
     BrdView *v = &st->view;
     if (v->vspace == on) return;
+    bool caret_visible = vp ? brd_edit_caret_in_viewport(st, vp) : false;
     v->vspace = on;
     if (!on && v->caret_cell >= 0 && v->sel_mode != BRD_SEL_BLOCK)
         brd_edit_set_caret(st, v->caret_row, v->caret_col, true);
     if (vp) clamp_scroll(st, vp);
-    if (st->focused && vp) ensure_caret_visible(st, vp);
+    if (st->focused && vp && caret_visible) ensure_caret_visible(st, vp);
 }
 
 void brd_edit_set_focus(BrdEditState *st, bool focused)
