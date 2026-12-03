@@ -75,13 +75,21 @@ jobs:
           prerelease: ${{ startsWith(steps.version.outputs.version, '0.') }}
           files: bred4-${{ steps.version.outputs.version }}-windows-x64.exe
           body: |
-            Bred4 ${{ steps.version.outputs.version }} — first public beta.
+            Bred4 ${{ steps.version.outputs.version }} — beta update.
 
             ![Bred4 screenshot](https://raw.githubusercontent.com/Klug76/bred4/main/docs/images/bred4-beta.png)
 
             A from-scratch Windows text editor: a custom monospace grid,
             large-file editing, syntax highlighting, search and replace,
             dark theme, split view and crash recovery.
+
+            **In this build**
+            - Added SystemVerilog/Verilog, Tcl and Surfer Script syntax
+              highlighting, plus structural SystemVerilog/Tcl diagnostics.
+            - Fixed the caret jumping back to an off-screen position after
+              closing a dialog or returning focus; wrap/line-number toggles,
+              DPI and tab-size changes and background scan publication now
+              keep the parked caret in place.
 
             **Requirements:** Windows 7 SP1 or later, 64-bit. The exe is
             self-contained: the C/C++ runtime is linked in, so no Visual C++
