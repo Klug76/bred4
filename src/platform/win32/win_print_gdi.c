@@ -125,7 +125,7 @@ WCHAR *win_print_gdi_job_name_new(const WCHAR *doc_name)
 
 /* The DC of an installed printer with its default DEVMODE; NULL when
  * the printer cannot be opened or has no driver. */
-static HDC printer_dc(const WCHAR *printer)
+HDC win_print_gdi_printer_dc(const WCHAR *printer)
 {
     HANDLE hprinter = NULL;
     if (!OpenPrinterW((LPWSTR)printer, &hprinter, NULL)) {
@@ -233,7 +233,7 @@ bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
 {
     if (!doc || !colors || !style || !printer || !printer[0]) return false;
 
-    HDC hdc = printer_dc(printer);
+    HDC hdc = win_print_gdi_printer_dc(printer);
     bool ok = false;
     if (hdc) {
         ok = direct_on_dc(hdc, doc, doc_name, colors, font_px, style,

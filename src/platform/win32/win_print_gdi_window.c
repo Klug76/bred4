@@ -1,4 +1,5 @@
 #include "win_print_gdi.h"
+#include "win_chrome.h"
 #include "win_log.h"
 #include "win_toast.h"
 #include "dlg_ids.h"
@@ -54,8 +55,10 @@ static void update_ui(PrintSession *s)
     WCHAR label[64];
     swprintf(label, 64, L"of %llu", (unsigned long long)count);
     SetDlgItemTextW(s->dlg, IDC_PRINT_TOTAL, label);
+    EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_FIRST), !busy && s->page > 1);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_PREV), !busy && s->page > 1);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_NEXT), !busy && s->page < count);
+    EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_LAST), !busy && s->page < count);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_PAGE), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_BW), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_NUMS), !busy);
@@ -95,7 +98,11 @@ static void paint_preview(PrintSession *s, HWND hwnd)
     HDC hdc = BeginPaint(hwnd, &ps);
     RECT rc;
     GetClientRect(hwnd, &rc);
-    HBRUSH bg = CreateSolidBrush(RGB(110, 110, 110));
+    /* the mat around the sheet follows the chrome; the sheet is paper */
+    const COLORREF mat = win_chrome_is_dark()
+        ? win_chrome_colors()->background
+        : RGB(110, 110, 110);
+    HBRUSH bg = CreateSolidBrush(mat);
     FillRect(hdc, &rc, bg);
     DeleteObject(bg);
 
@@ -323,6 +330,10 @@ static void print_command(PrintSession *s)
 
     const HRESULT hr = PrintDlgExW(&pd);
     s->in_dialog = false;
+    win_log(WIN_LOG_DEBUG,
+            "print: gdi: PrintDlgEx hr=0x%08lX action=%lu hdc=%d flags=0x%lx",
+            (unsigned long)hr, (unsigned long)pd.dwResultAction,
+            pd.hDC ? 1 : 0, (unsigned long)pd.Flags);
     if (FAILED(hr)) {
         win_log(WIN_LOG_ERROR, "print: gdi: PrintDlgEx hr=0x%08lX",
                 (unsigned long)hr);
@@ -439,11 +450,18 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_INITDIALOG:
         SetWindowLongPtrW(dlg, DWLP_USER, lp);
+        win_chrome_theme_window(dlg);
         return FALSE;   /* the system sets the first tab stop */
 
     case WM_COMMAND:
         if (!s) return FALSE;
         switch (LOWORD(wp)) {
+        case IDC_PRINT_FIRST:
+            show_page(s, 1);
+            return TRUE;
+        case IDC_PRINT_LAST:
+            show_page(s, brd_print_page_count(s->layout));
+            return TRUE;
         case IDC_PRINT_PREV:
             show_page(s, s->page - 1);
             return TRUE;
@@ -467,6 +485,8 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
             }
             return FALSE;
         case IDOK:
+            win_log(WIN_LOG_DEBUG, "print: gdi: IDOK, active=%d",
+                    s->job_active ? 1 : 0);
             if (s->job_active) {
                 InterlockedExchange(&s->cancel, 1);
                 EnableWindow(GetDlgItem(dlg, IDOK), FALSE);
@@ -498,11 +518,30 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         session_teardown(s);
         return FALSE;
+
+    case WM_SETTINGCHANGE:
+        win_chrome_theme_window(dlg);
+        InvalidateRect(dlg, NULL, TRUE);
+        return FALSE;
     }
     return FALSE;
 }
 
 /* ── entry points ──────────────────────────────────────────────────── */
+
+/* Measures the setup on dc and logs the geometry it found. */
+static bool setup_from(PrintSession *s, HDC dc, uint32_t tab, const char *how)
+{
+    const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab,
+                                                 &s->setup);
+    if (ok)
+        win_log(WIN_LOG_INFO,
+                "print: gdi: %s: dpi %dx%d, sheet %dx%d, area %dx%d", how,
+                s->setup.page.dpi_x, s->setup.page.dpi_y,
+                s->setup.page.phys_w, s->setup.page.phys_h,
+                s->setup.page.area_w, s->setup.page.area_h);
+    return ok;
+}
 
 /* The default printer's page as the print dialog would leave it; the
  * nominal A4 page with a memory-DC cell when no printer answers. */
@@ -513,7 +552,8 @@ static bool measure_default(PrintSession *s, uint32_t tab)
     pd.lStructSize = sizeof pd;
     pd.Flags = PD_RETURNDEFAULT;
     pd.nStartPage = START_PAGE_GENERAL;
-    if (SUCCEEDED(PrintDlgExW(&pd)) && pd.hDevMode && pd.hDevNames) {
+    const HRESULT hr = PrintDlgExW(&pd);
+    if (SUCCEEDED(hr) && pd.hDevMode && pd.hDevNames) {
         const DEVNAMES *dn = (const DEVNAMES *)GlobalLock(pd.hDevNames);
         const DEVMODEW *dm = (const DEVMODEW *)GlobalLock(pd.hDevMode);
         HDC dc = dn && dm
@@ -524,22 +564,45 @@ static bool measure_default(PrintSession *s, uint32_t tab)
         if (dm) GlobalUnlock(pd.hDevMode);
         bool ok = false;
         if (dc) {
-            ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab, &s->setup);
+            ok = setup_from(s, dc, tab, "default printer (DEVMODE)");
             DeleteDC(dc);
-            if (ok)
-                win_log(WIN_LOG_INFO,
-                        "print: gdi: default printer page: dpi %dx%d, "
-                        "sheet %dx%d, area %dx%d",
-                        s->setup.page.dpi_x, s->setup.page.dpi_y,
-                        s->setup.page.phys_w, s->setup.page.phys_h,
-                        s->setup.page.area_w, s->setup.page.area_h);
+        } else {
+            win_log(WIN_LOG_WARN,
+                    "print: gdi: CreateDC for the default printer failed "
+                    "(err %lu)",
+                    (unsigned long)GetLastError());
         }
         GlobalFree(pd.hDevMode);
         GlobalFree(pd.hDevNames);
         if (ok) return true;
+    } else {
+        win_log(WIN_LOG_WARN,
+                "print: gdi: PD_RETURNDEFAULT hr=0x%08lX devmode=%d "
+                "devnames=%d",
+                (unsigned long)hr, pd.hDevMode ? 1 : 0,
+                pd.hDevNames ? 1 : 0);
+        if (pd.hDevMode) GlobalFree(pd.hDevMode);
+        if (pd.hDevNames) GlobalFree(pd.hDevNames);
     }
-    win_log(WIN_LOG_WARN,
-            "print: gdi: no default printer, the nominal page is shown");
+
+    /* the default printer by name: the chain of the direct path */
+    WCHAR name[256];
+    DWORD size = (DWORD)ARRAYSIZE(name);
+    if (GetDefaultPrinterW(name, &size)) {
+        HDC dc = win_print_gdi_printer_dc(name);
+        if (dc) {
+            win_log(WIN_LOG_INFO, "print: gdi: default printer %ls", name);
+            const bool ok = setup_from(s, dc, tab, "default printer (name)");
+            DeleteDC(dc);
+            if (ok) return true;
+        }
+    } else {
+        win_log(WIN_LOG_WARN,
+                "print: gdi: no default printer name (err %lu)",
+                (unsigned long)GetLastError());
+    }
+
+    win_log(WIN_LOG_WARN, "print: gdi: the nominal page is shown");
     WinGdiPageGeom geom;
     win_gdi_geom_default(&geom);
     HDC dc = CreateCompatibleDC(NULL);
@@ -648,6 +711,8 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     }
     update_ui(s);
     ShowWindow(s->dlg, SW_SHOW);
+    SetForegroundWindow(s->dlg);
+    SetFocus(GetDlgItem(s->dlg, IDC_PRINT_PAGE));
     win_log(WIN_LOG_INFO,
             "print: gdi: session of %llu pages, cell %dx%d, area %dx%d",
             (unsigned long long)brd_print_page_count(s->layout),
