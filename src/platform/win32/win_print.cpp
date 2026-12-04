@@ -1393,7 +1393,7 @@ static bool register_ctl_class(HINSTANCE inst)
 
 /* ── gate ───────────────────────────────────────────────────────────── */
 
-bool win_print_available(void)
+bool win_print_winrt_available(void)
 {
     static int state = -1;   /* -1 unknown, 0 no, 1 yes */
     if (state >= 0)
@@ -1449,14 +1449,14 @@ bool win_print_available(void)
 
 /* ── session start ──────────────────────────────────────────────────── */
 
-bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                     const BrdPrintColors *colors, float font_px,
                     const BrdPrintStyle *style,
                     void (*style_changed)(void *ud, const BrdPrintStyle *s),
                     void *ud)
 {
     if (!owner || !doc || !colors || !style) return false;
-    if (!win_print_available()) {
+    if (!win_print_winrt_available()) {
         win_log(WIN_LOG_INFO, "print: unavailable, print session skipped");
         return false;
     }
@@ -1624,7 +1624,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     return true;
 }
 
-void win_print_session_abort(void)
+void win_print_winrt_session_abort(void)
 {
     std::shared_ptr<PrintJobContext> sess = s_sess;
     if (sess)
@@ -1633,7 +1633,7 @@ void win_print_session_abort(void)
 
 /* ── direct print (CLI, no flyout) ──────────────────────────────────── */
 
-bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
+bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
                       const BrdPrintColors *colors, float font_px,
                       const BrdPrintStyle *style, const WCHAR *printer,
                       const WCHAR *out_path, const BrdPrintPageRange *range)
