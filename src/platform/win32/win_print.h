@@ -17,22 +17,17 @@ extern "C" {
 #endif
 
 /*
- * win_print.h — WinRT print UI frontend (system flyout), pure C ABI.
+ * win_print.h — print entry points, pure C ABI.
  *
- * The only C++ TU owning WinRT headers is win_print.cpp (per-TU Win10
- * defines, like win_d2d_print.cpp). Every combase entry point is
- * resolved at runtime (no api-ms-win-core-winrt-* static imports), so
- * Win7 keeps loading the exe and the print menu items just grey out.
- *
- * Threading: the frontend implements the print threading contract
- * (docs/notes/design_print_threading_2026-12-01.md): UI control plane,
- * pool callbacks read only the job context (shared_ptr copy on entry),
- * the document is snapshotted before the system UI opens.
+ * win_print.c routes the public names to one backend per process: the
+ * WinRT flyout (win_print.cpp, Win10+) or the Win7 GDI backend
+ * (win_print_gdi.h).
  */
 
-/* One-shot runtime gate: combase reachable and the PrintManager factory
- * activatable. Cached after the first attempt; false on Win7 / broken
- * WinRT (the File menu greys its print items). */
+/* One-shot runtime gate of the WinRT flyout: combase reachable and the
+ * PrintManager factory activatable. Cached after the first attempt;
+ * false on Win7 / broken WinRT (the File menu greys its print items
+ * while the GDI backend cannot show a print window either). */
 bool win_print_available(void);
 
 /* Open the system print UI for `owner`; snapshots the document first on
@@ -70,6 +65,42 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                       const BrdPrintStyle *style, const WCHAR *printer,
                       const WCHAR *out_path,
                       const BrdPrintPageRange *range);
+
+/* ── backend choice ───────────────────────────────────────────────── */
+
+typedef enum { WIN_PRINT_BACKEND_WINRT = 0, WIN_PRINT_BACKEND_GDI = 1 } WinPrintBackend;
+
+/* The backend a BRED4_PRINT_BACKEND value forces: "gdi" or "winrt", any
+ * case. False for any other value: the flyout is taken then when it is
+ * available, the GDI backend otherwise. */
+bool win_print_forced_backend(const WCHAR *setting, WinPrintBackend *out);
+
+/* Tests: forget the backend chosen for the process. */
+void win_print_debug_reset_backend(void);
+
+/* ── WinRT flyout backend (win_print.cpp) ────────────────────────────
+ *
+ * The only C++ TU owning WinRT headers (per-TU Win10 defines, like
+ * win_d2d_print.cpp). Every combase entry point is resolved at runtime
+ * (no api-ms-win-core-winrt-* static imports), so Win7 keeps loading
+ * the exe. Each function has the contract of the public one; the
+ * threading contract of the flyout is spelled out in
+ * docs/notes/design_print_threading_2026-12-01.md: UI control plane,
+ * pool callbacks read only the job context (shared_ptr copy on entry),
+ * the document is snapshotted before the system UI opens. */
+
+bool win_print_winrt_available(void);
+bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+                          const BrdPrintColors *colors, float font_px,
+                          const BrdPrintStyle *style,
+                          void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                          void *ud);
+void win_print_winrt_session_abort(void);
+bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
+                            const BrdPrintColors *colors, float font_px,
+                            const BrdPrintStyle *style, const WCHAR *printer,
+                            const WCHAR *out_path,
+                            const BrdPrintPageRange *range);
 
 #ifdef __cplusplus
 }

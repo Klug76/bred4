@@ -6,6 +6,8 @@
  * formula, the brush cache, the lpDx cell grid of drawn runs, the
  * ExtTextOutW split of long runs, the page geometry and the page
  * painter; one document goes through both backends and is compared.
+ * The job loop runs on counting document calls, the dispatcher routes
+ * to counting backends.
  * Font metrics differ between Windows versions, so no absolute pixel
  * constant is asserted: a run is placed against one glyph of the same
  * canvas. Ink edges get a one pixel tolerance because ClearType fringes
@@ -23,12 +25,15 @@
 #include "core/brd_glyphs.h"
 #include "core/lex/brd_lex.h"
 #include "platform/win32/win_gdi_page.h"
+#include "platform/win32/win_print.h"
+#include "platform/win32/win_print_gdi.h"
 #include "test_vmem.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 /* ── 32bpp top-down DIB as a drawing surface ───────────────────────── */
 
@@ -1301,6 +1306,402 @@ UTEST(Page, cross_check_d2d)
     flo_pool_destroy(pool);
     brd_print_machine_destroy(m);
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+/* ── job loop ──────────────────────────────────────────────────────── */
+
+/* The document calls of a job on counters. A zero fail_* never fails. */
+typedef struct {
+    int start_doc, start_page, end_page, end_doc, abort_doc;
+    int painted[16], painted_count;
+    int fail_start_doc, fail_start_page, fail_end_page, fail_end_doc;
+    uint64_t fail_paint;         /* page whose paint fails                 */
+    uint64_t cancel_at;          /* page whose paint raises the cancel flag */
+    volatile LONG cancel;
+    WCHAR doc_name[32], output[32];
+} JobCounters;
+
+static bool job_start_doc(void *ud, const WCHAR *doc_name, const WCHAR *output)
+{
+    JobCounters *c = (JobCounters *)ud;
+    c->start_doc++;
+    swprintf(c->doc_name, 32, L"%ls", doc_name ? doc_name : L"(null)");
+    swprintf(c->output, 32, L"%ls", output ? output : L"(null)");
+    return c->fail_start_doc == 0;
+}
+
+static bool job_start_page(void *ud)
+{
+    JobCounters *c = (JobCounters *)ud;
+    c->start_page++;
+    return c->fail_start_page != c->start_page;
+}
+
+static bool job_paint(void *ud, uint64_t page)
+{
+    JobCounters *c = (JobCounters *)ud;
+    c->painted[c->painted_count < 16 ? c->painted_count : 15] = (int)page;
+    c->painted_count++;
+    if (c->cancel_at == page)
+        InterlockedExchange(&c->cancel, 1);
+    return c->fail_paint != page;
+}
+
+static bool job_end_page(void *ud)
+{
+    JobCounters *c = (JobCounters *)ud;
+    c->end_page++;
+    return c->fail_end_page != c->end_page;
+}
+
+static bool job_end_doc(void *ud)
+{
+    JobCounters *c = (JobCounters *)ud;
+    c->end_doc++;
+    return c->fail_end_doc == 0;
+}
+
+static void job_abort_doc(void *ud)
+{
+    ((JobCounters *)ud)->abort_doc++;
+}
+
+static WinPrintJob job_of(JobCounters *c)
+{
+    static const WinPrintJobOps ops = { job_start_doc, job_start_page,
+                                        job_end_page, job_end_doc,
+                                        job_abort_doc };
+    WinPrintJob job = { &ops, c, job_paint, c, &c->cancel };
+    return job;
+}
+
+static int job_run(WinPrintJob *job, uint64_t first, uint64_t last)
+{
+    return (int)win_print_job_run(job, L"name", L"out.pdf", first, last);
+}
+
+UTEST(Job, success_closes_the_document)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_DONE, job_run(&job, 2, 5));
+    ASSERT_EQ(1, c.start_doc);
+    ASSERT_EQ(4, c.start_page);
+    ASSERT_EQ(4, c.end_page);
+    ASSERT_EQ(1, c.end_doc);
+    ASSERT_EQ(0, c.abort_doc);
+    ASSERT_EQ(4, c.painted_count);          /* only the requested pages */
+    ASSERT_EQ(2, c.painted[0]);
+    ASSERT_EQ(3, c.painted[1]);
+    ASSERT_EQ(4, c.painted[2]);
+    ASSERT_EQ(5, c.painted[3]);
+    ASSERT_TRUE(wcscmp(c.doc_name, L"name") == 0);
+    ASSERT_TRUE(wcscmp(c.output, L"out.pdf") == 0);
+}
+
+/* The flag raised while page 2 prints: page 2 is finished, page 3 never
+ * starts, the document is aborted instead of closed. */
+UTEST(Job, cancel_between_pages_aborts_once)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.cancel_at = 2;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_CANCELED, job_run(&job, 1, 5));
+    ASSERT_EQ(1, c.abort_doc);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(2, c.start_page);
+    ASSERT_EQ(2, c.end_page);
+    ASSERT_EQ(2, c.painted_count);
+    ASSERT_EQ(1, c.painted[0]);
+    ASSERT_EQ(2, c.painted[1]);
+}
+
+UTEST(Job, cancel_before_the_first_page_aborts_once)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.cancel = 1;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_CANCELED, job_run(&job, 1, 3));
+    ASSERT_EQ(1, c.start_doc);              /* started, so it is aborted */
+    ASSERT_EQ(1, c.abort_doc);
+    ASSERT_EQ(0, c.start_page);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(0, c.painted_count);
+}
+
+UTEST(Job, failed_page_call_aborts_once)
+{
+    JobCounters c;
+    WinPrintJob job = job_of(&c);
+
+    memset(&c, 0, sizeof c);                /* the third StartPage fails */
+    c.fail_start_page = 3;
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 1, 5));
+    ASSERT_EQ(1, c.abort_doc);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(3, c.start_page);
+    ASSERT_EQ(2, c.end_page);
+    ASSERT_EQ(2, c.painted_count);          /* the page never started is not painted */
+
+    memset(&c, 0, sizeof c);                /* the fourth EndPage fails */
+    c.fail_end_page = 4;
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 1, 5));
+    ASSERT_EQ(1, c.abort_doc);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(4, c.end_page);
+    ASSERT_EQ(4, c.painted_count);
+
+    memset(&c, 0, sizeof c);                /* painting page 3 fails */
+    c.fail_paint = 3;
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 1, 5));
+    ASSERT_EQ(1, c.abort_doc);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(3, c.start_page);
+    ASSERT_EQ(2, c.end_page);               /* a failed page is not ended */
+}
+
+UTEST(Job, failed_end_doc_aborts_once)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.fail_end_doc = 1;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 1, 2));
+    ASSERT_EQ(2, c.end_page);
+    ASSERT_EQ(1, c.end_doc);
+    ASSERT_EQ(1, c.abort_doc);
+}
+
+UTEST(Job, failed_start_doc_calls_nothing_else)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.fail_start_doc = 1;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 1, 3));
+    ASSERT_EQ(1, c.start_doc);
+    ASSERT_EQ(0, c.abort_doc);              /* nothing to abort */
+    ASSERT_EQ(0, c.start_page);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(0, c.painted_count);
+}
+
+/* The spooler fails the calls of a job its abort proc has stopped. */
+UTEST(Job, failure_under_cancel_reads_as_canceled)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.cancel_at = 2;
+    c.fail_end_page = 2;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_CANCELED, job_run(&job, 1, 5));
+    ASSERT_EQ(1, c.abort_doc);
+    ASSERT_EQ(0, c.end_doc);
+}
+
+UTEST(Job, bad_arguments_call_nothing)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(NULL, 1, 3));
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 0, 3));   /* page 0 */
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&job, 4, 3));   /* empty range */
+
+    WinPrintJobOps ops = { NULL, NULL, NULL, NULL, NULL };
+    WinPrintJob broken = job;
+    broken.ops = &ops;
+    for (int i = 0; i < 5; i++) {           /* each document call missing */
+        ops = *job.ops;
+        if (i == 0) ops.start_doc = NULL;
+        if (i == 1) ops.start_page = NULL;
+        if (i == 2) ops.end_page = NULL;
+        if (i == 3) ops.end_doc = NULL;
+        if (i == 4) ops.abort_doc = NULL;
+        ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&broken, 1, 3));
+    }
+    broken = job;
+    broken.paint_page = NULL;
+    ASSERT_EQ((int)WIN_PRINT_JOB_FAILED, job_run(&broken, 1, 3));
+
+    ASSERT_EQ(0, c.start_doc);
+    ASSERT_EQ(0, c.abort_doc);
+    ASSERT_EQ(0, c.painted_count);
+}
+
+/* ── dispatcher ────────────────────────────────────────────────────── */
+
+/* The backends behind win_print.c, on counters: nothing is printed. */
+static int g_winrt_calls, g_gdi_calls, g_winrt_gate;
+static const WCHAR *g_winrt_printer, *g_gdi_printer;
+
+bool win_print_winrt_available(void)
+{
+    g_winrt_calls++;
+    return g_winrt_gate != 0;
+}
+
+bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+                          const BrdPrintColors *colors, float font_px,
+                          const BrdPrintStyle *style,
+                          void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                          void *ud)
+{
+    (void)owner; (void)doc; (void)doc_name; (void)colors; (void)font_px;
+    (void)style; (void)style_changed; (void)ud;
+    g_winrt_calls++;
+    return true;
+}
+
+void win_print_winrt_session_abort(void)
+{
+    g_winrt_calls++;
+}
+
+bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
+                            const BrdPrintColors *colors, float font_px,
+                            const BrdPrintStyle *style, const WCHAR *printer,
+                            const WCHAR *out_path,
+                            const BrdPrintPageRange *range)
+{
+    (void)doc; (void)doc_name; (void)colors; (void)font_px; (void)style;
+    (void)out_path; (void)range;
+    g_winrt_calls++;
+    g_winrt_printer = printer;
+    return true;
+}
+
+bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+                        const BrdPrintColors *colors, float font_px,
+                        const BrdPrintStyle *style,
+                        void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                        void *ud)
+{
+    (void)owner; (void)doc; (void)doc_name; (void)colors; (void)font_px;
+    (void)style; (void)style_changed; (void)ud;
+    g_gdi_calls++;
+    return true;
+}
+
+void win_print_gdi_session_abort(void)
+{
+    g_gdi_calls++;
+}
+
+bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
+                          const BrdPrintColors *colors, float font_px,
+                          const BrdPrintStyle *style, const WCHAR *printer,
+                          const WCHAR *out_path,
+                          const BrdPrintPageRange *range)
+{
+    (void)doc; (void)doc_name; (void)colors; (void)font_px; (void)style;
+    (void)out_path; (void)range;
+    g_gdi_calls++;
+    g_gdi_printer = printer;
+    return true;
+}
+
+/* The public names once each: show, direct, abort. */
+static void dispatch_all(const WCHAR *printer)
+{
+    win_print_show(NULL, NULL, NULL, NULL, 0.0f, NULL, NULL, NULL);
+    win_print_direct(NULL, NULL, NULL, 0.0f, NULL, printer, NULL, NULL);
+    win_print_session_abort();
+}
+
+/* Sets the override, forgets the chosen backend, zeroes the counters. */
+static bool dispatch_reset(const WCHAR *setting, int winrt_gate)
+{
+    if (!SetEnvironmentVariableW(L"BRED4_PRINT_BACKEND", setting))
+        return false;
+    win_print_debug_reset_backend();
+    g_winrt_calls = g_gdi_calls = 0;
+    g_winrt_printer = g_gdi_printer = NULL;
+    g_winrt_gate = winrt_gate;
+    return true;
+}
+
+UTEST(Dispatch, forced_backend_reads_the_setting)
+{
+    WinPrintBackend b = WIN_PRINT_BACKEND_WINRT;
+    ASSERT_TRUE(win_print_forced_backend(L"gdi", &b));
+    ASSERT_EQ((int)WIN_PRINT_BACKEND_GDI, (int)b);
+    ASSERT_TRUE(win_print_forced_backend(L"GDI", &b));        /* any case */
+    ASSERT_EQ((int)WIN_PRINT_BACKEND_GDI, (int)b);
+    ASSERT_TRUE(win_print_forced_backend(L"WinRt", &b));
+    ASSERT_EQ((int)WIN_PRINT_BACKEND_WINRT, (int)b);
+    ASSERT_FALSE(win_print_forced_backend(NULL, &b));
+    ASSERT_FALSE(win_print_forced_backend(L"", &b));
+    ASSERT_FALSE(win_print_forced_backend(L"auto", &b));
+    ASSERT_FALSE(win_print_forced_backend(L"gdi2", &b));
+    ASSERT_FALSE(win_print_forced_backend(L"gdi", NULL));
+}
+
+/* Calls per backend: show, direct, abort; winrt also counts the gate. */
+UTEST(Dispatch, gdi_override_routes_the_public_names)
+{
+    ASSERT_TRUE(dispatch_reset(L"gdi", 1));
+    ASSERT_FALSE(win_print_available());       /* no GDI print window yet */
+    ASSERT_EQ(0, g_winrt_calls);               /* the forced backend leaves the flyout untouched */
+
+    dispatch_all(L"printer gdi");
+    ASSERT_EQ(3, g_gdi_calls);
+    ASSERT_EQ(1, g_winrt_calls);               /* the idle flyout is told to abort too */
+    ASSERT_TRUE(g_gdi_printer != NULL && wcscmp(g_gdi_printer, L"printer gdi") == 0);
+    ASSERT_TRUE(g_winrt_printer == NULL);
+}
+
+UTEST(Dispatch, winrt_override_routes_the_public_names)
+{
+    ASSERT_TRUE(dispatch_reset(L"winrt", 0));  /* forced, though the gate says no */
+    ASSERT_EQ(0, g_winrt_calls);               /* the choice itself asks nothing */
+    ASSERT_FALSE(win_print_available());
+    ASSERT_EQ(1, g_winrt_calls);               /* the gate, once */
+
+    dispatch_all(L"printer winrt");
+    ASSERT_EQ(4, g_winrt_calls);
+    ASSERT_EQ(1, g_gdi_calls);                 /* the idle GDI session is told to abort */
+    ASSERT_TRUE(g_winrt_printer != NULL && wcscmp(g_winrt_printer, L"printer winrt") == 0);
+    ASSERT_TRUE(g_gdi_printer == NULL);
+}
+
+UTEST(Dispatch, without_a_setting_the_flyout_is_taken_when_available)
+{
+    ASSERT_TRUE(dispatch_reset(NULL, 1));
+    ASSERT_TRUE(win_print_available());
+    ASSERT_EQ(2, g_winrt_calls);               /* the choice and the gate each asked once */
+
+    dispatch_all(L"p");
+    ASSERT_EQ(5, g_winrt_calls);
+    ASSERT_EQ(1, g_gdi_calls);
+    ASSERT_TRUE(g_winrt_printer != NULL && wcscmp(g_winrt_printer, L"p") == 0);
+}
+
+UTEST(Dispatch, without_the_flyout_the_gdi_backend_is_taken)
+{
+    ASSERT_TRUE(dispatch_reset(L"auto", 0));   /* an unknown value is no override */
+    ASSERT_FALSE(win_print_available());
+    ASSERT_EQ(1, g_winrt_calls);               /* the gate said no */
+
+    dispatch_all(L"p");
+    ASSERT_EQ(3, g_gdi_calls);
+    ASSERT_EQ(2, g_winrt_calls);
+    ASSERT_TRUE(g_gdi_printer != NULL && wcscmp(g_gdi_printer, L"p") == 0);
+}
+
+UTEST(Dispatch, the_choice_is_made_once)
+{
+    ASSERT_TRUE(dispatch_reset(L"gdi", 1));
+    dispatch_all(L"p");
+    SetEnvironmentVariableW(L"BRED4_PRINT_BACKEND", L"winrt");
+    dispatch_all(L"p");
+    ASSERT_EQ(6, g_gdi_calls);                 /* a later change does not re-choose */
+    ASSERT_EQ(2, g_winrt_calls);               /* only the aborts */
+    SetEnvironmentVariableW(L"BRED4_PRINT_BACKEND", NULL);
+    win_print_debug_reset_backend();
 }
 
 UTEST_MAIN();

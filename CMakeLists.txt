@@ -566,17 +566,20 @@ target_include_directories(bred4_print_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_objs)
 
 add_library(bred4_print_fe_objs OBJECT
+  src/platform/win32/win_print.c
   src/platform/win32/win_print.cpp)
 target_include_directories(bred4_print_fe_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_fe_objs)
 
-# Win7 print backend (GDI): canvas, page painter, session and its
-# window. Compiled with the base Win7 defines and without Direct2D or
-# WinRT headers, so the backend keeps loading on Windows 7
-# (tests/check_print_gdi_policy.cmake).
+# Win7 print backend (GDI): canvas, page painter and the job loop, all
+# free of windows, toasts and printers, so tests link the library as is.
+# The session (win_print_gdi.c, the print window) is compiled into the
+# app directly. Base Win7 defines and no Direct2D or WinRT headers keep
+# the backend loading on Windows 7 (tests/check_print_gdi_policy.cmake).
 add_library(bred4_print_gdi_objs OBJECT
   src/platform/win32/win_gdi_canvas.c
-  src/platform/win32/win_gdi_page.c)
+  src/platform/win32/win_gdi_page.c
+  src/platform/win32/win_print_gdi_job.c)
 target_include_directories(bred4_print_gdi_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_gdi_objs)
 
@@ -672,10 +675,12 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dlg_settings.c
   src/platform/win32/win_dlg_goto.c
   src/platform/win32/win_vmem.c
+  src/platform/win32/win_print_gdi.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_print_objs>
   $<TARGET_OBJECTS:bred4_print_fe_objs>
+  $<TARGET_OBJECTS:bred4_print_gdi_objs>
   $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_objs>
   $<TARGET_OBJECTS:bred4_log_objs>
@@ -943,10 +948,12 @@ add_test(NAME test_print_win32 COMMAND test_print_win32)
 set_tests_properties(test_print_win32 PROPERTIES
   TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
-# Win7 GDI print backend: the text sanitizer, the canvas and the page
-# painter on memory DCs over DIB sections, no windows or printers. The
-# D2D print machine is linked for the cross-check of one document.
-add_executable(test_print_gdi_win32 tests/test_print_gdi_win32.c ${VMEM_SRC}
+# Win7 GDI print backend: the text sanitizer, the canvas, the page
+# painter and the job loop on memory DCs over DIB sections, no windows
+# or printers; the dispatcher routes to counting backends. The D2D
+# print machine is linked for the cross-check of one document.
+add_executable(test_print_gdi_win32 tests/test_print_gdi_win32.c
+  src/platform/win32/win_print.c ${VMEM_SRC}
   $<TARGET_OBJECTS:bred4_print_gdi_objs>
   $<TARGET_OBJECTS:bred4_print_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
