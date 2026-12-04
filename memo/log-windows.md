@@ -586,3 +586,10 @@ CreatePrintControl оставлены для триажа.
 **Фикс**: режим `emoji-boxes` (по умолчанию) — non-BMP → BMP `□` U+25A1 (2 клетки), ZWJ/VS/combining выбрасываются; raw переключается клавишей `B`; в лог добавлен `emoji_boxes`, в заголовок/подпись — режим. `probe3.xps` (2 стр., 216 КБ, `emoji_boxes=1`, range 1-2, portrait color) открывается, non-BMP ранов 0, emoji — квадратики; BMP `✅❌⚠☢` остаются. Пользователь подтвердил: `probe2_noemoji.xps` и `probe2_consolas.xps` открываются, `probe3.xps` — нормально.
 
 **Итог**: для Win7 принимаем квадратики; встроенный emoji-шрифт — backlog; raw emoji на Win7 оставлен только для диагностики. Landscape/mono/range на Win7 проверены пользователем.
+## 2026-12-04 — Второй Win7: A4, 23 страницы, emoji-boxes
+
+**Что проверено**: вторая Win7, Release-проба, XPS Document Writer, A4 (4961x7016), 23 страницы, `emoji_boxes=1`, `result=1`; `probe.log` и `rrrr.xps` в `win7_report/4/`.
+
+**Результат**: XPS 329 КБ; страница 1 — 13,8 КБ, non-BMP ранов 0, открывается и рендерится с квадратиками U+25A1; страница 2 — 36 фонов `#969696`, чёрная рамка, красные риски; CJK/рамка/цвета корректны. Шрифты те же 8: Consolas 4 стиля, Microsoft Sans Serif, PMingLiU, Gulim, MS UI Gothic. Natural advance L06/L12/L18 = 1940/2114/1878 (первая Win7: 1992/2126/1947; Win11: 2285/2267/1724) — межмашинная разница, сетка стабильна.
+
+**Вывод**: fallback `emoji-boxes` воспроизводится на второй Win7; GDI-бэкенд печатает A4/Letter, portrait/landscape, mono/color, range и CJK. Осталось: реальные принтеры, cancel/copies, 32-bit.
