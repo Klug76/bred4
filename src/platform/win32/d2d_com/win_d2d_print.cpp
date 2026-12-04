@@ -65,7 +65,6 @@ struct BrdPrintMachine {
     std::vector<uint16_t>       u16;
     std::vector<BrdDisplayCluster> cl;
     std::vector<BrdGlyphCluster>   draw_cl;
-    std::vector<BrdPrintSpanStyle> row_spans;
 };
 
 BrdPrintMachine *brd_print_machine_create(void)
@@ -190,80 +189,7 @@ int brd_print_machine_set_font(BrdPrintMachine *m, float font_px,
     return 1;
 }
 
-/* ── row build (shared by paint and the test seam) ──────────────────── */
-
-static void apply_span_styles(BrdDisplayCluster *cl, uint32_t n,
-                              uint32_t slice_start_byte, int row_line,
-                              const BrdPrintSpanStyle *spans,
-                              uint32_t span_count,
-                              std::vector<BrdPrintSpanStyle> &scratch)
-{
-    for (uint32_t c = 0; c < n; c++)
-        cl[c].style = 0;
-    if (!spans || !span_count)
-        return;
-    /* Spans carry their clone line; a page mixes lines, so the row only
-     * sees its own (or unscoped) spans before the binary search below. */
-    scratch.clear();
-    for (uint32_t s = 0; s < span_count; s++) {
-        if (spans[s].line < 0 || spans[s].line == row_line)
-            scratch.push_back(spans[s]);
-    }
-    if (scratch.empty())
-        return;
-    const BrdPrintSpanStyle *sub = scratch.data();
-    const uint32_t sub_count = (uint32_t)scratch.size();
-    for (uint32_t s = 0; s < sub_count; s++) {
-        const uint32_t span_end = sub[s].byte_off + sub[s].byte_len;
-        uint32_t lo = 0, hi = n;
-        while (lo < hi) {
-            uint32_t mid = lo + (hi - lo) / 2;
-            if (slice_start_byte + cl[mid].byte_off < sub[s].byte_off)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        for (uint32_t i = lo;
-             i < n && slice_start_byte + cl[i].byte_off < span_end; i++)
-            cl[i].style = sub[s].style;
-    }
-}
-
-static uint32_t build_row_slice(BrdPrintLayout *l, const BrdWrapRow *row,
-                                const BrdPrintSpanStyle *spans,
-                                uint32_t span_count,
-                                uint16_t *out16, uint32_t out16_cap,
-                                BrdDisplayCluster *out, uint32_t max)
-{
-    BrdLineBytes lb = brd_print_layout_line_bytes(l, row->line);
-    if (!lb.ptr || row->end_byte < row->start_byte || row->end_byte > lb.len)
-        return 0;
-    const uint32_t off = row->start_byte;
-    const uint32_t len = row->end_byte - off;
-    const BrdPrintGeom geom = brd_print_layout_geom(l);
-    uint32_t n = brd_glyphs_build(lb.ptr + off, len, (int)geom.tab_size,
-                                       row->start_cell, false,
-                                       out16, out16_cap, out, max);
-    if (n == 0)
-        return 0;
-    if (spans && span_count) {
-        std::vector<BrdPrintSpanStyle> scratch;
-        apply_span_styles(out, n, off, row->line, spans, span_count, scratch);
-    }
-    return n;
-}
-
-uint32_t brd_print_build_row(BrdPrintLayout *l, uint64_t page, uint32_t index,
-                             const BrdPrintSpanStyle *spans, uint32_t span_count,
-                             uint16_t *out16, uint32_t out16_cap,
-                             BrdDisplayCluster *out, uint32_t max)
-{
-    if (!l) return 0;
-    BrdWrapRow row;
-    if (!brd_print_row_at(l, page, index, &row)) return 0;
-    return build_row_slice(l, &row, spans, span_count,
-                           out16, out16_cap, out, max);
-}
+/* ── page paint ────────────────────────────────────────────────────── */
 
 /* The deriv all_simple rule (brd_grid.c push_entry), mirrored onto
  * display clusters: kind NORMAL, one cell, first codepoint < 0x1100. */
@@ -435,25 +361,20 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
         brd_d2d_target_begin_draw(rt);
         brd_d2d_target_fill_rect(rt, 0.0f, 0.0f, p->page_w, p->page_h,
                                  br.white);
-        const BrdPrintGeom geom = brd_print_layout_geom(l);
         for (uint32_t index = 0; ; index++) {
             BrdWrapRow row;
             if (!brd_print_row_at(l, page, index, &row))
                 break;   /* strict bounds: rpp and the ceil remainder  */
 
-            BrdLineBytes lb = brd_print_layout_line_bytes(l, row.line);
-            const uint32_t slice_len =
-                (row.end_byte < row.start_byte || lb.ptr == NULL
-                 || row.end_byte > lb.len)
-                    ? 0 : row.end_byte - row.start_byte;
+            const uint32_t slice_len = row.end_byte < row.start_byte
+                ? 0 : row.end_byte - row.start_byte;
             if (!slice_len)
                 continue;   /* an empty line paints nothing            */
 
             m->u16.assign((size_t)slice_len + 16u, 0);
             m->cl.assign((size_t)slice_len, BrdDisplayCluster());
-            uint32_t n = brd_glyphs_build(
-                lb.ptr + row.start_byte, slice_len, (int)geom.tab_size,
-                row.start_cell, false,
+            const uint32_t n = brd_print_row_clusters(
+                l, page, index, p->spans, p->span_count,
                 m->u16.data(), (uint32_t)m->u16.size(),
                 m->cl.data(), (uint32_t)m->cl.size());
             if (n == 0) {
@@ -462,10 +383,6 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
                         (unsigned long long)page, index);
                 continue;
             }
-            if (p->spans && p->span_count)
-                apply_span_styles(m->cl.data(), n, row.start_byte,
-                                  (int)row.line, p->spans, p->span_count,
-                                  m->row_spans);
             hr = draw_body_row(m, rt, p, index, row.start_cell, n,
                                br.ink, br.dim, syn_arg, syn_count);
             if (FAILED(hr)) {

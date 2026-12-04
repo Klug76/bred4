@@ -506,12 +506,17 @@ if(Python3_Interpreter_FOUND)
 endif()
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
-# conversion. Plain C with core headers; no Win32 or DirectWrite.
-add_library(bred4_glyphs STATIC src/core/brd_glyphs.c)
+# conversion, print row clusters. Plain C with core headers; no Win32 or
+# DirectWrite.
+add_library(bred4_glyphs STATIC
+  src/core/brd_glyphs.c
+  src/core/brd_print_row.c)
 target_link_libraries(bred4_glyphs PUBLIC bred4_core)
 bred4_warnings_as_errors(bred4_glyphs)
 
-add_library(bred4_glyphs_test STATIC src/core/brd_glyphs.c)
+add_library(bred4_glyphs_test STATIC
+  src/core/brd_glyphs.c
+  src/core/brd_print_row.c)
 target_link_libraries(bred4_glyphs_test PUBLIC bred4_core_test)
 bred4_warnings_as_errors(bred4_glyphs_test)
 
@@ -755,6 +760,7 @@ bred4_add_test(test_flo_pool)
   bred4_add_test(test_brd_codepages)
   bred4_add_test(test_brd_detect)
   bred4_add_test(test_brd_print)
+  target_link_libraries(test_brd_print PRIVATE bred4_glyphs_test)
 target_compile_definitions(test_brd_detect PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_ini)

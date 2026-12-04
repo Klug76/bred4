@@ -7,7 +7,9 @@
  * content), snapshot isolation from later source edits, the
  * cancel/progress hooks and the argument contracts. Empty content is
  * decided by the sum of non-EOL line bytes, so EOL-only documents do
- * not print.
+ * not print. Row clusters (brd_print_row) are checked against the
+ * screen-side glyph builder and with lex/synthetic spans; the page fit
+ * (brd_print_geom_fit) pins floor, footer reserve and the minimum.
  */
 
 #if defined(_WIN32)
@@ -18,10 +20,13 @@
 #include "core/flo_pool.h"
 #include "core/brd_print.h"
 #include "core/brd_print_spans.h"
+#include "core/brd_print_row.h"
+#include "core/brd_glyphs.h"
 #include "core/brd_doc.h"
 #include "core/brd_wrap.h"
 #include "core/lex/brd_lex.h"
 #include "test_vmem.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -795,6 +800,306 @@ UTEST_F(PrintFixture, FarPageFirstSeesBlockComment)
 
     brd_print_layout_destroy(l);
     close_doc(doc);
+}
+
+/* ── row clusters (brd_print_row) ──────────────────────────────────── */
+
+/* Every printed row equals the screen-side builder over the same slice:
+ * cluster count, UTF-16 text and all cluster fields. The buffers are
+ * zeroed first so the whole-struct compare sees equal padding (release
+ * builds reuse stack garbage between the calls). */
+UTEST_F(PrintFixture, RowClustersMatchGlyphsBuild)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+        "alpha beta gamma\ttab\n"
+        "\xE4\xBD\xA0\xE5\xA5\xBD wide cjk\n"
+        "cyrillic \xD1\x82\xD0\xB5\xD0\xBA\xD1\x81\xD1\x82 row\n"
+        "escape \xC3\xA9 tail\n"
+        "0123456789012345678901234567890123456789\n"
+        "last\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {24, 4, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+
+    const BrdPrintGeom geom = brd_print_layout_geom(l);
+    ASSERT_EQ(24u, geom.columns);
+    ASSERT_EQ(4u, geom.rows_per_page);
+    ASSERT_EQ(4u, geom.tab_size);
+    ASSERT_EQ((uint64_t)8, brd_print_layout_rows(l));   /* 7 + empty */
+    ASSERT_EQ((uint64_t)2, brd_print_page_count(l));
+
+    uint32_t built = 0;
+    for (uint64_t page = 1; page <= brd_print_page_count(l); page++) {
+        for (uint32_t index = 0; index < geom.rows_per_page; index++) {
+            BrdWrapRow row;
+            if (!brd_print_row_at(l, page, index, &row)) continue;
+            BrdLineBytes lb = brd_print_layout_line_bytes(l, row.line);
+            if (lb.len == 0) continue;   /* the trailing empty line    */
+            ASSERT_TRUE(lb.ptr != NULL);
+            ASSERT_TRUE(row.end_byte >= row.start_byte);
+            ASSERT_TRUE(row.end_byte <= lb.len);
+            const uint32_t len = row.end_byte - row.start_byte;
+            if (len == 0) continue;
+
+            uint16_t u16_ref[128], u16_out[128];
+            BrdDisplayCluster cl_ref[64], cl_out[64];
+            memset(cl_ref, 0, sizeof cl_ref);
+            memset(cl_out, 0, sizeof cl_out);
+            const uint32_t n_ref = brd_print_row_clusters(
+                l, page, index, NULL, 0, u16_ref, 128, cl_ref, 64);
+            const uint32_t n_out = brd_glyphs_build(
+                lb.ptr + row.start_byte, len, (int)geom.tab_size,
+                row.start_cell, false, u16_out, 128, cl_out, 64);
+            ASSERT_EQ(n_out, n_ref);
+            ASSERT_TRUE(n_ref > 0);
+            const uint32_t u16_len =
+                cl_ref[n_ref - 1].u16_off + cl_ref[n_ref - 1].u16_len;
+            ASSERT_EQ(0, memcmp(u16_ref, u16_out,
+                                sizeof u16_ref[0] * (size_t)u16_len));
+            ASSERT_EQ(0, memcmp(cl_ref, cl_out,
+                                sizeof cl_ref[0] * (size_t)n_ref));
+
+            /* the cluster walk keeps monotone absolute cell columns */
+            for (uint32_t i = 0; i + 1 < n_ref; i++)
+                ASSERT_EQ(cl_ref[i].first_cell + cl_ref[i].cells,
+                          cl_ref[i + 1].first_cell);
+            built++;
+        }
+    }
+    /* five one-row lines, the wrapped 40-column line (two rows); the
+     * trailing empty line has no slice */
+    ASSERT_EQ(7u, built);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* Past the end and a NULL layout read as 0. So does the trailing empty
+ * line, which is a row without a slice (brd_print_row_at tells the
+ * cases apart), and a UTF-16 buffer that is too small. */
+UTEST_F(PrintFixture, RowClustersStrictBounds)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "l1\nl2\nl3\nl4\nl5\nl6\nl7\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    /* the trailing EOL makes an eighth, empty line: it still wraps
+     * into one printed row */
+    ASSERT_EQ((uint64_t)8, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)3, brd_print_page_count(l));
+
+    uint16_t u16[64];
+    BrdDisplayCluster cl[64];
+    ASSERT_EQ(2u, brd_print_row_clusters(l, 3, 0, NULL, 0, u16, 64, cl, 64));
+    ASSERT_EQ((uint16_t)'l', u16[0]);
+    ASSERT_EQ((uint16_t)'7', u16[1]);
+
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 3, 1, &row));
+    ASSERT_EQ(7, row.line);
+    ASSERT_EQ(row.start_byte, row.end_byte);
+    ASSERT_EQ(0u, brd_print_row_clusters(l, 3, 1, NULL, 0, u16, 64, cl, 64));
+
+    ASSERT_FALSE(brd_print_row_at(l, 3, 2, &row));
+    ASSERT_EQ(0u, brd_print_row_clusters(l, 3, 2, NULL, 0, u16, 64, cl, 64));
+    ASSERT_EQ(0u, brd_print_row_clusters(l, 4, 0, NULL, 0, u16, 64, cl, 64));
+    ASSERT_EQ(0u, brd_print_row_clusters(l, 0, 0, NULL, 0, u16, 64, cl, 64));
+    ASSERT_EQ(0u, brd_print_row_clusters(NULL, 1, 0, NULL, 0, u16, 64, cl, 64));
+    ASSERT_EQ(0u, brd_print_row_clusters(l, 1, 0, NULL, 0, u16, 1, cl, 64));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+UTEST_F(PrintFixture, RowClustersEscapeDimPolicy)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "abc\xFF" "def\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 2, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    uint16_t u16[64];
+    BrdDisplayCluster cl[64];
+    const uint32_t n = brd_print_row_clusters(l, 1, 0, NULL, 0,
+                                              u16, 64, cl, 64);
+    ASSERT_EQ(7u, n);
+    uint32_t esc = UINT32_MAX;
+    for (uint32_t i = 0; i < n; i++)
+        if (cl[i].kind == BRD_CLUSTER_ESCAPE) { esc = i; break; }
+    ASSERT_EQ(3u, esc);
+    ASSERT_EQ(1u, (unsigned)cl[esc].dim);
+    ASSERT_EQ(0x00D7, (int)u16[cl[esc].u16_off]);
+    ASSERT_EQ(1u, (unsigned)cl[esc].cells);
+    ASSERT_EQ(3u, cl[esc].first_cell);   /* after "abc" */
+    ASSERT_EQ(3u, cl[esc].byte_off);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* A cluster takes the style of the last span holding its first byte.
+ * A span with a line applies to that clone line only, a negative line
+ * to every row; a row built without spans resets every style. */
+UTEST_F(PrintFixture, RowClustersApplySpanStyles)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "abcdef ghij\nsecond line\nthird\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+
+    const BrdPrintSpanStyle spans[] = {
+        {  0, 3, 2,  0, { 0, 0 } },   /* abc                 */
+        {  3, 4, 3,  0, { 0, 0 } },   /* "def "              */
+        {  2, 2, 4,  0, { 0, 0 } },   /* cd, over both above */
+        {  0, 6, 5,  1, { 0, 0 } },   /* "second", line 1    */
+        {  6, 5, 7, -1, { 0, 0 } },   /* bytes 6..10, any line */
+    };
+    const uint8_t want[3][11] = {
+        { 2, 2, 4, 4, 3, 3, 7, 7, 7, 7, 7 },
+        { 5, 5, 5, 5, 5, 5, 7, 7, 7, 7, 7 },
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    };
+    const uint32_t lens[3] = { 11, 11, 5 };
+    uint16_t u16[64];
+    BrdDisplayCluster cl[64];
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint32_t n = brd_print_row_clusters(
+            l, 1, i, spans, (uint32_t)(sizeof spans / sizeof spans[0]),
+            u16, 64, cl, 64);
+        ASSERT_EQ(lens[i], n);
+        for (uint32_t k = 0; k < n; k++) {
+            ASSERT_EQ(k, cl[k].byte_off);   /* ASCII: a byte a cluster */
+            ASSERT_EQ(want[i][k], cl[k].style);
+        }
+    }
+    const uint32_t n = brd_print_row_clusters(l, 1, 0, NULL, 0,
+                                              u16, 64, cl, 64);
+    ASSERT_EQ(11u, n);
+    for (uint32_t k = 0; k < n; k++)
+        ASSERT_EQ(0u, (unsigned)cl[k].style);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+
+    /* A span that starts before the row's slice still covers it: the
+     * wrapped tail of a line reads the whole-line span. */
+    BrdDoc *wide = doc_from_text(utest_fixture->pool, "abcdefgh");
+    ASSERT_TRUE(wide != NULL);
+    BrdPrintGeom wg = {6, 4, 4};
+    BrdPrintLayout *wl = make_layout(wide, &wg, NULL);
+    ASSERT_TRUE(wl != NULL);
+    ASSERT_EQ((uint64_t)2, brd_print_layout_rows(wl));
+    const BrdPrintSpanStyle whole = { 0, 8, 9, 0, { 0, 0 } };
+    for (uint32_t i = 0; i < 2; i++) {
+        BrdWrapRow row;
+        ASSERT_TRUE(brd_print_row_at(wl, 1, i, &row));
+        const uint32_t w = brd_print_row_clusters(wl, 1, i, &whole, 1,
+                                                  u16, 64, cl, 64);
+        ASSERT_EQ(row.end_byte - row.start_byte, w);
+        for (uint32_t k = 0; k < w; k++) {
+            ASSERT_EQ(9u, (unsigned)cl[k].style);
+            ASSERT_EQ(row.start_cell + k, cl[k].first_cell);
+        }
+    }
+    brd_print_layout_destroy(wl);
+    close_doc(wide);
+}
+
+/* The lex spans of a page style the row through the same call. */
+UTEST_F(PrintFixture, RowClustersTakeLexSpans)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "int a = 42; // k\nplain text\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
+    BrdPrintGeom g = {40, 4, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+
+    BrdPrintSpanStyle *spans = NULL;
+    uint32_t count = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(l, 1, &spans, &count));
+    ASSERT_TRUE(spans != NULL && count > 0);
+
+    uint16_t u16[64];
+    BrdDisplayCluster cl[64];
+    const uint32_t n = brd_print_row_clusters(l, 1, 0, spans, count,
+                                              u16, 64, cl, 64);
+    ASSERT_EQ(16u, n);          /* "int a = 42; // k" */
+    ASSERT_TRUE(cl[0].style >= 1 && cl[0].style != 2);   /* keyword    */
+    ASSERT_EQ(2u, (unsigned)cl[12].style);   /* "// k": comment kind+1 */
+    ASSERT_EQ(2u, (unsigned)cl[15].style);
+    free(spans);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* ── page fit (brd_print_geom_fit) ─────────────────────────────────── */
+
+UTEST(PrintGeomFit, IntegerUnitsFloorAndReserveFooter)
+{
+    /* Letter at 600 dpi, cell 46 px, line 97 px, 8 DIP footer gap at
+     * 600 dpi: 111 columns would need 5106 px; 67 rows would need the
+     * footer band (floor(6503 / 97) without it). */
+    const BrdPrintGeom g = brd_print_geom_fit(5100.0, 6600.0, 46.0, 97.0,
+                                              50.0, 4u);
+    ASSERT_EQ(110u, g.columns);
+    ASSERT_EQ(66u, g.rows_per_page);
+    ASSERT_EQ(4u, g.tab_size);
+
+    /* the band is the caller's line_h + footer_gap: 45 px hold three
+     * body rows under a 10 px line + 5 px footer, not four */
+    const BrdPrintGeom band = brd_print_geom_fit(100.0, 45.0, 10.0, 10.0,
+                                                 5.0, 4u);
+    ASSERT_EQ(10u, band.columns);
+    ASSERT_EQ(3u, band.rows_per_page);
+
+    /* exact multiples stay exact */
+    const BrdPrintGeom exact = brd_print_geom_fit(4600.0, 970.0, 46.0,
+                                                  97.0, 0.0, 1u);
+    ASSERT_EQ(100u, exact.columns);
+    ASSERT_EQ(9u, exact.rows_per_page);
+}
+
+UTEST(PrintGeomFit, FractionalUnits)
+{
+    /* A4 imageable in DIPs (793.7 x 1122.5), cell 8.25, line 22.5, the
+     * 8 DIP footer gap of the D2D path */
+    const BrdPrintGeom g = brd_print_geom_fit(793.7, 1122.5, 8.25, 22.5,
+                                              8.0, 4u);
+    ASSERT_EQ(96u, g.columns);        /* 96.206 */
+    ASSERT_EQ(48u, g.rows_per_page);  /* 1092 / 22.5 = 48.53 */
+}
+
+UTEST(PrintGeomFit, MinimumOneAndCap)
+{
+    /* below one unit, empty, negative, zero unit (infinite quotient)
+     * and NaN all read as one column and one row */
+    const double bad[][5] = {
+        {   5.0,    5.0, 46.0, 97.0, 50.0 },
+        {   0.0,    0.0, 46.0, 97.0, 50.0 },
+        { -100.0, -100.0, 46.0, 97.0, 50.0 },
+        { 5100.0, 6600.0,  0.0,  0.0, 50.0 },
+        {   NAN,    NAN,  46.0, 97.0, 50.0 },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        const BrdPrintGeom g = brd_print_geom_fit(bad[i][0], bad[i][1],
+                                                  bad[i][2], bad[i][3],
+                                                  bad[i][4], 4u);
+        ASSERT_EQ(1u, g.columns);
+        ASSERT_EQ(1u, g.rows_per_page);
+    }
+    /* a page below line_h + footer_gap still gets its one row */
+    const BrdPrintGeom short_page = brd_print_geom_fit(5100.0, 100.0,
+                                                       46.0, 97.0, 50.0, 4u);
+    ASSERT_EQ(110u, short_page.columns);
+    ASSERT_EQ(1u, short_page.rows_per_page);
+
+    const BrdPrintGeom huge = brd_print_geom_fit(4e9, 4e9, 1.0, 1.0, 0.0, 4u);
+    ASSERT_EQ(BRD_PRINT_FIT_MAX, huge.columns);
+    ASSERT_EQ(BRD_PRINT_FIT_MAX, huge.rows_per_page);
 }
 
 UTEST_MAIN();

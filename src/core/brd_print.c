@@ -2,6 +2,7 @@
 #include "brd_snapshot.h"
 #include "brd_file.h"
 #include "lex/brd_lex.h"
+#include <math.h>
 #include <stdlib.h>
 
 /*
@@ -218,6 +219,25 @@ bool brd_print_resolve_range(uint64_t page_count,
     *first = f;
     *last = l;
     return true;
+}
+
+static uint32_t fit_cells(double span, double unit)
+{
+    const double q = span / unit;
+    if (!isfinite(q) || q < 1.0)
+        return 1;
+    return q > (double)BRD_PRINT_FIT_MAX ? BRD_PRINT_FIT_MAX : (uint32_t)q;
+}
+
+BrdPrintGeom brd_print_geom_fit(double img_w, double img_h, double cell_w,
+                                double line_h, double footer_gap,
+                                uint32_t tab_size)
+{
+    BrdPrintGeom g;
+    g.columns = fit_cells(img_w, cell_w);
+    g.rows_per_page = fit_cells(img_h - line_h - footer_gap, line_h);
+    g.tab_size = tab_size;
+    return g;
 }
 
 bool brd_print_row_at(BrdPrintLayout *l, uint64_t page,
