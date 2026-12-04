@@ -56,8 +56,9 @@ Feedback and bug reports: [Issues](../../issues) and [Discussions](../../discuss
 Windows builds are published on the releases page as
 `bred4-<version>-windows-x64.exe` — a single self-contained exe. The C/C++
 runtime is linked in, so it runs on **Windows 7 SP1 and later** without the
-Visual C++ Redistributable. Printing (Ctrl+P) requires Windows 10 version
-1803 or later; on Windows 7 the Print commands are disabled.
+Visual C++ Redistributable. Printing (Ctrl+P) uses the system print UI on
+Windows 10 version 1803 and later; on Windows 7 a built-in print window
+with the classic print dialog takes over (no color emoji there).
 
 ## Building
 

@@ -24,10 +24,11 @@ extern "C" {
  * (win_print_gdi.h).
  */
 
-/* One-shot runtime gate of the WinRT flyout: combase reachable and the
- * PrintManager factory activatable. Cached after the first attempt;
- * false on Win7 / broken WinRT (the File menu greys its print items
- * while the GDI backend cannot show a print window either). */
+/* Whether the chosen backend can print: the GDI backend always, the
+ * WinRT flyout through its one-shot runtime gate (combase reachable,
+ * the PrintManager factory activatable; cached after the first
+ * attempt). False on Win7 with the WinRT override — the File menu
+ * greys its print items then. */
 bool win_print_available(void);
 
 /* Open the system print UI for `owner`; snapshots the document first on
@@ -77,6 +78,12 @@ bool win_print_forced_backend(const WCHAR *setting, WinPrintBackend *out);
 
 /* Tests: forget the backend chosen for the process. */
 void win_print_debug_reset_backend(void);
+
+/* Lets the print window (the GDI backend) consume Tab/Enter/Esc and the
+ * page keys before the main loop translates the message; call it
+ * before win_find_dialog_message. False when the window does not own
+ * the focus. */
+bool win_print_dialog_message(MSG *msg);
 
 /* ── WinRT flyout backend (win_print.cpp) ────────────────────────────
  *

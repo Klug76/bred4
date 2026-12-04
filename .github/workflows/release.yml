@@ -93,8 +93,9 @@ jobs:
             self-contained: the C/C++ runtime is linked in, so no Visual C++
             Redistributable is required.
 
-            **Printing** (Ctrl+P) requires Windows 10 version 1803 or later;
-            on Windows 7 the Print commands are disabled.
+            **Printing** (Ctrl+P) uses the system print UI on Windows 10
+            version 1803 and later; on Windows 7 a built-in print window
+            with the classic print dialog takes over (no color emoji there).
 
             This is a beta: the settings, MRU and recovery formats may change
             between builds. Please report issues at

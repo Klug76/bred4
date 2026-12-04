@@ -1092,7 +1092,7 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 - **Win32-frontend** — печатный TU с per-TU Win10-дефайнами
   (`_WIN32_WINNT=0x0A00`/`NTDDI_WIN10_RS2`) по образцу `win_d2d_wrap.cpp`;
   WinRT-импорты через `api-ms-win-core-winrt-*`, задержка не тянет combase
-  на старте; рантайм-гейт: Win7/нет фабрики → пункты печати неактивны.
+  на старте; рантайм-гейт: нет фабрики → пункты печати неактивны.
   Цепочка: `IPrintManagerInterop::GetForWindow` → `ShowPrintUIForWindowAsync`
   (`IAsyncOperation<bool>`) → source (`IPrintDocumentSource` +
   `IPrintDocumentPageSource` + `IPrintPreviewPageCollection`) → preview
@@ -1127,8 +1127,17 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   персистентен (`settings.ini [print]`); A4-default: сохранённый выбор >
   системный UI > A4.
 - Не в v1: печать выделения, номера строк, пользовательские поля/Page
-  Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь (только
-  аварийный fallback в backlog), Win7-печать, tty (libcups — backlog).
+  Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь Win10+
+  (GDI — только бэкенд Win7), tty (libcups — backlog).
+- Win7 GDI-бэкенд (СДЕЛАНО 04.12, `handoff_print_win7_gdi_plan_2026-12-04.md`):
+  диспетчер `win_print.c` за прежними `win_print_*` (выбор раз на процесс,
+  `BRED4_PRINT_BACKEND` форсирует); `win_print.cpp` — `win_print_winrt_*`;
+  `win_print_gdi*.c` — цикл задания с ops-швом (`AbortDoc`-политика),
+  прямой CLI-путь (`DOCINFO.lpszOutput`) и окно печати (немодальное
+  `IDD_PRINT`: превью страницы, навигация, флажки, `PrintDlgExW` владельцем
+  главного окна, задание в рабочем потоке, `SetAbortProc`, join на UI-потоке);
+  `win_gdi_canvas`/`win_gdi_page` — `ExtTextOutW`+`lpDx` клеточная сетка,
+  чистое GDI (policy-гейт `print_gdi_policy`).
 - mac (СДЕЛАНО 03.12): Swift/AppKit slice — `NSPrintOperation`/
   `NSPrintPanel`/`NSPageLayout`, `PrintJob` (base-клон + LRU(2)),
   `PrintView` (imageable-страйпы), `PrintController` (operation-first,

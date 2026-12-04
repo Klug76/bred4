@@ -676,6 +676,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dlg_goto.c
   src/platform/win32/win_vmem.c
   src/platform/win32/win_print_gdi.c
+  src/platform/win32/win_print_gdi_window.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_print_objs>

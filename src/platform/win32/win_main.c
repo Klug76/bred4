@@ -1905,6 +1905,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     while ((got = GetMessageW(&msg, NULL, 0, 0)) > 0) {
         if (g_accel && TranslateAcceleratorW(g_main, g_accel, &msg))
             continue;
+        if (win_print_dialog_message(&msg))
+            continue;
         if (win_find_dialog_message(&msg))
             continue;
         TranslateMessage(&msg);

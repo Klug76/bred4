@@ -678,8 +678,12 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
 command list поверх общего D2D row/glyph engine, без второго
 layout/glyph-кода) → WinRT-frontend (печатный TU с per-TU Win10-дефайнами
 по образцу `win_d2d_wrap.cpp`; `IPrintManagerInterop` по окну; рантайм-гейт:
-Win7/нет фабрики → пункты печати неактивны, загрузка exe не страдает —
-импорты WinRT идут через `api-ms-win-core-winrt-*`).
+нет фабрики → пункты печати неактивны, загрузка exe не страдает —
+импорты WinRT идут через `api-ms-win-core-winrt-*`). Win7 (М8.6, СДЕЛАНО
+2026-12-04): второй бэкенд `win_print_gdi*` на GDI — своё окно печати
+(IDD_PRINT + превью) и классический `PrintDlgExW`, общий core-снапшот;
+диспетчер `win_print.c` выбирает бэкенд раз на процесс (`BRED4_PRINT_BACKEND`
+форсирует) — публичные `win_print_*` не меняются.
 
 **Срез 1 — СДЕЛАНО 2026-12-01.** `src/core/brd_print.{h,c}` + 
 `tests/test_brd_print.c` (11 кейсов, fast/ctest 56/56). Контракт:
@@ -736,7 +740,8 @@ Threading-контракт — `design_print_threading_2026-12-01.md` §5:
 (WinRT-frontend, per-TU Win10-дефайны; 5 функций combase резолвятся
 через `GetProcAddress` — в exe ни одного api-ms-win-core-winrt-*/
 combase/runtimeobject-импорта, Win7 грузится как раньше, пункт печати
-серый из `win_print_available()`); `win_print_spans.{h,c}` (pure C:
+серый из `win_print_available()` только там, где нет ни WinRT, ни GDI-бэкенда
+(с М8.6 Win7 печатает через GDI); `win_print_spans.{h,c}` (pure C:
 lex-спаны клона, whole-line ≤32K раз на страницу + per-slice мега-строки,
 scoping `BrdPrintSpanStyle.line`, painter фильтрует per-row —
 page-массив без scoping смешивал одинаковые line-relative байты разных
