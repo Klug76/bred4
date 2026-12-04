@@ -118,7 +118,7 @@ enum PrintPainter {
 
     /* Span coordinates are line-relative; the builder's byte_off is
      * relative to the printed row slice, so compare absolute positions
-     * (win apply_span_styles does the same). */
+     * (brd_print_apply_span_styles in core does the same). */
     private static func applyStyles(spans: UnsafeMutablePointer<BrdPrintSpanStyle>,
                                     count: UInt32, line: Int32,
                                     rowStartByte: UInt32,

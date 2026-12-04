@@ -48,28 +48,21 @@ struct PrintPageGeometry {
         imgH = h * s
     }
 
-    var columns: UInt32 { Self.cells(imgW / cellW) }
+    var columns: UInt32 { brdGeom(tabSize: 1).columns }
 
-    var rowsPerPage: UInt32 {
-        Self.cells((imgH - lineH - footerGap) / lineH)
-    }
+    var rowsPerPage: UInt32 { brdGeom(tabSize: 1).rows_per_page }
 
+    /* brd_print_geom_fit floors in double and keeps the corrupt-printInfo
+     * clamp (at least one cell, BRD_PRINT_FIT_MAX at most). */
     func brdGeom(tabSize: UInt32) -> BrdPrintGeom {
-        BrdPrintGeom(columns: columns, rows_per_page: rowsPerPage,
-                     tab_size: max(1, tabSize))
+        brd_print_geom_fit(Double(imgW), Double(imgH), Double(cellW),
+                           Double(lineH), Double(footerGap),
+                           max(1, tabSize))
     }
 
     var description: String {
         String(format: "img %.1fx%.1fpt paper %.0fx%.0fpt columns %u rows %u",
                imgW / Self.units, imgH / Self.units, paperW, paperH,
                columns, rowsPerPage)
-    }
-
-    /* Swift traps on NaN/inf/negative UInt32 casts; the grid needs at
-     * least one cell, and the clamp keeps a corrupt printInfo bounded. */
-    private static func cells(_ units: CGFloat) -> UInt32 {
-        guard units.isFinite, units > 0 else { return 1 }
-        let n = min(units.rounded(.down), 1_000_000)
-        return n < 1 ? 1 : UInt32(n)
     }
 }
