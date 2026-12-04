@@ -593,3 +593,8 @@ CreatePrintControl оставлены для триажа.
 **Результат**: XPS 329 КБ; страница 1 — 13,8 КБ, non-BMP ранов 0, открывается и рендерится с квадратиками U+25A1; страница 2 — 36 фонов `#969696`, чёрная рамка, красные риски; CJK/рамка/цвета корректны. Шрифты те же 8: Consolas 4 стиля, Microsoft Sans Serif, PMingLiU, Gulim, MS UI Gothic. Natural advance L06/L12/L18 = 1940/2114/1878 (первая Win7: 1992/2126/1947; Win11: 2285/2267/1724) — межмашинная разница, сетка стабильна.
 
 **Вывод**: fallback `emoji-boxes` воспроизводится на второй Win7; GDI-бэкенд печатает A4/Letter, portrait/landscape, mono/color, range и CJK. Осталось: реальные принтеры, cancel/copies, 32-bit.
+## 2026-12-04 — Handoff Win7 GDI-печати
+
+**Что сделано**: написан `docs/notes/handoff_win7_gdi_print_2026-12-04.md` — вход в следующий слайс после закрытия пробы `print_probe3`. Зафиксированы: решение (Win7 — GDI на printer HDC, Win10+ — текущий D2D/`ID2D1PrintControl`, XPS OM не нужен), доказанные результаты (метрики 46x97, сетка без дрейфа, Letter/A4, portrait/landscape, color/mono, range; XPS 302/329 КБ; PDF 282 КБ), обязательные находки (`DC_BRUSH` запрещён, non-BMP ломает XPS Viewer → BMP `□` U+25A1, emoji-шрифт раздувает спул, natural advance зависит от OS/машины), текущие точки подключения (`win_print_available`, `print_flow`, `cli_print_direct`, `file_menu_update_state`), целевые модули (`win_gdi_canvas`, `win_gdi_page`, `win_print_gdi`), порядок работ, тесты и открытые вопросы.
+
+**Решение автора**: тестов через пробу достаточно; приёмка на реальных принтерах/32-bit остаётся в production-слайсе, не блокирует интеграцию. Emoji на Win7 — квадратики; встроенный шрифт — backlog.
