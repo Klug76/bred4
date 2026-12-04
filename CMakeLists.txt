@@ -570,6 +570,15 @@ add_library(bred4_print_fe_objs OBJECT
 target_include_directories(bred4_print_fe_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_fe_objs)
 
+# Win7 print backend (GDI): canvas, page painter, session and its
+# window. Compiled with the base Win7 defines and without Direct2D or
+# WinRT headers, so the backend keeps loading on Windows 7
+# (tests/check_print_gdi_policy.cmake).
+add_library(bred4_print_gdi_objs OBJECT
+  src/platform/win32/win_gdi_canvas.c)
+target_include_directories(bred4_print_gdi_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_print_gdi_objs)
+
 # Chrome palette shared by the app and the custom-painted test targets.
 add_library(bred4_chrome_objs OBJECT src/platform/win32/win_chrome.c)
 target_include_directories(bred4_chrome_objs PUBLIC src)
@@ -933,6 +942,17 @@ add_test(NAME test_print_win32 COMMAND test_print_win32)
 set_tests_properties(test_print_win32 PROPERTIES
   TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
+# Win7 GDI print backend: the text sanitizer and the canvas on memory
+# DCs over DIB sections, no windows or printers.
+add_executable(test_print_gdi_win32 tests/test_print_gdi_win32.c
+  $<TARGET_OBJECTS:bred4_print_gdi_objs>)
+target_include_directories(test_print_gdi_win32 PRIVATE src)
+target_link_libraries(test_print_gdi_win32 PRIVATE gdi32 user32)
+bred4_warnings_as_errors(test_print_gdi_win32)
+add_test(NAME test_print_gdi_win32 COMMAND test_print_gdi_win32)
+set_tests_properties(test_print_gdi_win32 PROPERTIES
+  TIMEOUT 120 LABELS "fast;win32")
+
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_statusbar.c
@@ -1156,6 +1176,14 @@ add_test(NAME fs_policy
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
 set_tests_properties(fs_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+
+# Win7 print backend policy: no stock DC brush/pen and no Direct2D or
+# WinRT in the GDI print modules (they must keep loading on Windows 7).
+add_test(NAME print_gdi_policy
+         COMMAND ${CMAKE_COMMAND}
+                 -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_print_gdi_policy.cmake)
+set_tests_properties(print_gdi_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
 if (BRED4_MAC_SWIFT)
   # The same policy for the mac Swift layer: reads, writes and the file
