@@ -3,19 +3,31 @@
  *
  * Memory DCs over small DIB sections: no windows, printers, focus or
  * user settings. Checks pin the text sanitizer, the canvas cell
- * formula, the brush cache, the lpDx cell grid of drawn runs and the
- * ExtTextOutW split of long runs. Font metrics differ between Windows
- * versions, so no absolute pixel constant is asserted: a run is placed
- * against one glyph of the same canvas. Ink edges get a one pixel
- * tolerance because ClearType fringes follow the pixel phase.
+ * formula, the brush cache, the lpDx cell grid of drawn runs, the
+ * ExtTextOutW split of long runs, the page geometry and the page
+ * painter; one document goes through both backends and is compared.
+ * Font metrics differ between Windows versions, so no absolute pixel
+ * constant is asserted: a run is placed against one glyph of the same
+ * canvas. Ink edges get a one pixel tolerance because ClearType fringes
+ * follow the pixel phase.
  */
 
 #include <windows.h>
 #include "utest.h"
-#include "platform/win32/win_gdi_canvas.h"
+#include "core/flo_pool.h"
+#include "core/brd_file.h"
+#include "core/brd_doc.h"
+#include "core/brd_print.h"
+#include "core/brd_print_spans.h"
+#include "core/brd_wrap.h"
+#include "core/brd_glyphs.h"
+#include "core/lex/brd_lex.h"
+#include "platform/win32/win_gdi_page.h"
+#include "test_vmem.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ── 32bpp top-down DIB as a drawing surface ───────────────────────── */
@@ -645,6 +657,650 @@ UTEST(Canvas, gdi_objects_returned)
     printf("gdi canvas: process GDI objects %lu -> %lu\n",
            (unsigned long)before, (unsigned long)after);
     LIVE_ZERO();
+}
+
+/* ── page geometry ─────────────────────────────────────────────────── */
+
+UTEST(Geom, FromCapsAppliesTheProbeRules)
+{
+    /* a PDF writer: the whole sheet is printable, no margins */
+    WinGdiPageGeom caps = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
+    WinGdiPageGeom g;
+    ASSERT_TRUE(win_gdi_geom_from_caps(&caps, &g));
+    ASSERT_EQ(600, g.dpi_x);
+    ASSERT_EQ(5100, g.area_w);
+    ASSERT_EQ(5100, g.phys_w);
+    ASSERT_EQ(0, g.off_x);
+
+    /* a negative offset reads as none */
+    caps.off_x = -20;
+    caps.off_y = -5;
+    ASSERT_TRUE(win_gdi_geom_from_caps(&caps, &g));
+    ASSERT_EQ(0, g.off_x);
+    ASSERT_EQ(0, g.off_y);
+    ASSERT_EQ(5100, g.phys_w);
+
+    /* an unknown sheet is the printable area plus both margins */
+    WinGdiPageGeom unknown = { 600, 600, 0, -1, 100, 80, 4761, 6816 };
+    ASSERT_TRUE(win_gdi_geom_from_caps(&unknown, &g));
+    ASSERT_EQ(4961, g.phys_w);
+    ASSERT_EQ(6976, g.phys_h);
+
+    /* a sheet too small for its printable area grows to hold it */
+    WinGdiPageGeom tight = { 600, 600, 4000, 5000, 100, 80, 4761, 6816 };
+    ASSERT_TRUE(win_gdi_geom_from_caps(&tight, &g));
+    ASSERT_EQ(4861, g.phys_w);
+    ASSERT_EQ(6896, g.phys_h);
+
+    /* in place: the caps become the geometry */
+    WinGdiPageGeom alias = { 600, 600, -1, 0, -3, 40, 1000, 2000 };
+    ASSERT_TRUE(win_gdi_geom_from_caps(&alias, &alias));
+    ASSERT_EQ(1000, alias.phys_w);
+    ASSERT_EQ(2080, alias.phys_h);
+    ASSERT_EQ(0, alias.off_x);
+}
+
+UTEST(Geom, InvalidCapsAreRejectedAndLeftAlone)
+{
+    WinGdiPageGeom g = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    WinGdiPageGeom bad = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
+    bad.dpi_x = 0;
+    ASSERT_FALSE(win_gdi_geom_from_caps(&bad, &g));
+    bad.dpi_x = 600;
+    bad.area_h = 0;
+    ASSERT_FALSE(win_gdi_geom_from_caps(&bad, &g));
+    ASSERT_FALSE(win_gdi_geom_from_caps(NULL, &g));
+    ASSERT_FALSE(win_gdi_geom_from_caps(&bad, NULL));
+    ASSERT_EQ(8, g.area_h);                     /* untouched */
+    ASSERT_FALSE(win_gdi_geom_from_hdc(NULL, &g));
+}
+
+UTEST(Geom, PortraitAndLandscapeSheets)
+{
+    WinGdiPageGeom a4 = { 600, 600, 4961, 7016, 100, 100, 4761, 6816 };
+    WinGdiPageGeom letter = { 600, 600, 6600, 5100, 0, 0, 6600, 5100 };
+    WinGdiPageGeom g;
+    ASSERT_TRUE(win_gdi_geom_from_caps(&a4, &g));
+    ASSERT_TRUE(g.area_h > g.area_w);
+    ASSERT_TRUE(g.phys_w >= g.area_w + g.off_x);
+    ASSERT_TRUE(g.phys_h >= g.area_h + g.off_y);
+    ASSERT_TRUE(win_gdi_geom_from_caps(&letter, &g));
+    ASSERT_TRUE(g.area_w > g.area_h);
+
+    WinGdiPageGeom d;
+    win_gdi_geom_default(&d);
+    ASSERT_EQ(600, d.dpi_x);
+    ASSERT_TRUE(d.area_h > d.area_w);
+    ASSERT_TRUE(win_gdi_geom_from_caps(&d, &g));
+    ASSERT_EQ(d.area_w, g.area_w);      /* the default is normalized already */
+    ASSERT_EQ(d.phys_h, g.phys_h);
+}
+
+/* A memory DC reports its device: the screen metrics, whatever bitmap
+ * is selected. The wrapper reads them raw and normalizes like
+ * win_gdi_geom_from_caps. */
+UTEST(Geom, FromHdcReadsTheDeviceCaps)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    ASSERT_TRUE(hdc != NULL);
+    WinGdiPageGeom g = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    ASSERT_TRUE(win_gdi_geom_from_hdc(hdc, &g));
+    ASSERT_EQ(GetDeviceCaps(hdc, LOGPIXELSX), g.dpi_x);
+    ASSERT_EQ(GetDeviceCaps(hdc, LOGPIXELSY), g.dpi_y);
+    ASSERT_EQ(GetDeviceCaps(hdc, HORZRES), g.area_w);
+    ASSERT_EQ(GetDeviceCaps(hdc, VERTRES), g.area_h);
+    ASSERT_TRUE(g.off_x >= 0 && g.off_y >= 0);
+    ASSERT_TRUE(g.phys_w >= g.area_w && g.phys_h >= g.area_h);
+    ASSERT_FALSE(win_gdi_geom_from_hdc(NULL, &g));
+    DeleteDC(hdc);
+}
+
+UTEST(Geom, SetupFitsGridAndReservesTheFooter)
+{
+    /* Letter at 600 dpi with the cell of the print probe, 46 x 97 */
+    const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
+    const WinGdiCell cell = { 46, 97, 76 };
+    WinGdiPageSetup s;
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, &s));
+    ASSERT_EQ(50, s.footer_gap);          /* 8 DIP at 600 dpi */
+    ASSERT_EQ(110u, s.grid.columns);      /* the probe's grid */
+    ASSERT_EQ(66u, s.grid.rows_per_page);
+    ASSERT_EQ(4u, s.grid.tab_size);
+    ASSERT_EQ(46, s.cell.cell_w);
+    ASSERT_EQ(76, s.cell.ascent);
+    ASSERT_EQ(5100, s.page.area_w);
+    /* the body, its footer line and the gap fit; one row more does not */
+    const int body = (int)s.grid.rows_per_page * cell.line_h;
+    ASSERT_TRUE(body + cell.line_h + s.footer_gap <= page.area_h);
+    ASSERT_TRUE(body + cell.line_h + s.footer_gap + cell.line_h
+                > page.area_h);
+}
+
+UTEST(Geom, SetupRejectsUnusableInput)
+{
+    const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
+    const WinGdiCell cell = { 46, 97, 76 };
+    WinGdiPageSetup s;
+    ASSERT_FALSE(win_gdi_page_setup(&page, cell, 0u, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&page, (WinGdiCell){ 0, 97, 76 }, 4u, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 0, 76 }, 4u, &s));
+    ASSERT_FALSE(win_gdi_page_setup(NULL, cell, 4u, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&page, cell, 4u, NULL));
+    WinGdiPageGeom bad = page;
+    bad.area_w = 0;
+    ASSERT_FALSE(win_gdi_page_setup(&bad, cell, 4u, &s));
+}
+
+/* The geometry key after the print dialog: only what the printer or the
+ * font cell decides asks for a new layout. */
+UTEST(Geom, KeyChangedOnlyByPrinterOrCell)
+{
+    const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
+    const WinGdiCell cell = { 46, 97, 76 };
+    WinGdiPageSetup a, b;
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, &a));
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, &b));
+    ASSERT_FALSE(win_gdi_page_setup_changed(&a, &b));   /* the same printer */
+    ASSERT_FALSE(win_gdi_page_setup_changed(&a, &a));
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 8u, &b));
+    ASSERT_FALSE(win_gdi_page_setup_changed(&a, &b));   /* the tab size is the document's */
+
+    WinGdiPageGeom other = page;
+    other.dpi_y = 300;                                  /* another resolution */
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
+    other = page;
+    other.area_w -= 1;                                  /* another printable area */
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
+    other = page;
+    other.phys_w += 1;                                  /* another sheet */
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
+    other = page;
+    other.off_x = 12;                                   /* another margin */
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 98, 76 }, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));    /* another line height */
+    ASSERT_TRUE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 97, 75 }, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));    /* another ascent */
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, NULL));
+    ASSERT_FALSE(win_gdi_page_setup_changed(NULL, NULL));
+}
+
+/* ── page painter ──────────────────────────────────────────────────── */
+
+static BrdDoc *doc_from_text(FloPool *pool, const char *text)
+{
+    const size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, (uint32_t)len, BRD_ENC_UTF8);
+    if (!file) return NULL;   /* from_mem_enc frees buf on failure */
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) {
+        brd_file_close(file);
+        return NULL;
+    }
+    return doc;
+}
+
+static void close_doc(BrdDoc *doc)
+{
+    if (!doc) return;
+    brd_file_close(doc->file);
+    doc->file = NULL;
+    brd_doc_close(doc);
+}
+
+static BrdPrintColors page_colors(void)
+{
+    BrdPrintColors c;
+    c.ink = (BrdColor){ 0.0f, 0.0f, 0.0f, 1.0f };
+    c.dim = (BrdColor){ 0.5f, 0.5f, 0.5f, 1.0f };
+    c.footer = (BrdColor){ 0.0f, 0.0f, 0.0f, 1.0f };
+    c.syntax = NULL;
+    c.syntax_count = 0;
+    return c;
+}
+
+typedef struct PageFx {
+    Dib dib;
+    WinGdiCanvas *canvas;
+    WinGdiPagePainter *painter;
+    FloPool *pool;
+    BrdDoc *doc;
+    BrdPrintLayout *layout;
+    WinGdiPageSetup setup;
+    BrdPrintColors colors;
+} PageFx;
+
+static bool measure_cell(WinGdiCell *cell, int *dpi)
+{
+    Dib d;
+    if (!dib_open(&d, 64, 64)) return false;
+    WinGdiCanvas *c = font_canvas(&d);
+    *dpi = GetDeviceCaps(d.hdc, LOGPIXELSY);
+    if (c) *cell = win_gdi_canvas_cell(c);
+    win_gdi_canvas_destroy(c);
+    dib_close(&d);
+    return c != NULL && *dpi > 0 && cell->cell_w > 0 && cell->line_h > 0;
+}
+
+/* A page of w x h device units on a DIB, a layout of the document on
+ * it. The lexer lang is attached to the document before the layout. */
+static bool page_open_px(PageFx *f, int w, int h, const char *text,
+                         BrdLang lang)
+{
+    memset(f, 0, sizeof *f);
+    f->pool = flo_pool_create(4, test_vmem_ops());
+    f->painter = win_gdi_page_painter_create();
+    if (!f->pool || !f->painter) return false;
+    f->doc = doc_from_text(f->pool, text);
+    if (!f->doc) return false;
+    if (lang != BRD_LANG_NONE
+        && brd_lex_attach_ex(f->doc, lang) != BRD_LEX_ATTACH_OK)
+        return false;
+    if (!dib_open(&f->dib, w, h)) return false;
+    f->canvas = font_canvas(&f->dib);
+    if (!f->canvas) return false;
+    const int dpi = GetDeviceCaps(f->dib.hdc, LOGPIXELSY);
+    const WinGdiPageGeom page = { dpi, dpi, w, h, 0, 0, w, h };
+    if (dpi <= 0
+        || !win_gdi_page_setup(&page, win_gdi_canvas_cell(f->canvas), 4u,
+                               &f->setup))
+        return false;
+    f->layout = brd_print_layout_create(f->doc, &f->setup.grid, NULL,
+                                        test_vmem_ops());
+    if (!f->layout) return false;
+    f->colors = page_colors();
+    return true;
+}
+
+/* A page of `columns` cells by `rows` body lines plus the footer band. */
+static bool page_open(PageFx *f, int columns, int rows, const char *text,
+                      BrdLang lang)
+{
+    WinGdiCell cell = { 0, 0, 0 };
+    int dpi = 0;
+    if (!measure_cell(&cell, &dpi)) return false;
+    const int h = (rows + 1) * cell.line_h + (dpi * 8 + 48) / 96;
+    if (!page_open_px(f, columns * cell.cell_w, h, text, lang))
+        return false;
+    return f->setup.cell.cell_w == cell.cell_w
+        && f->setup.cell.line_h == cell.line_h;
+}
+
+static bool paint_page(PageFx *f, uint64_t page, bool mono, bool numbers,
+                       const BrdPrintSpanStyle *spans, uint32_t count)
+{
+    BrdPrintStyle style = { mono, numbers };
+    return win_gdi_page_paint(f->painter, f->canvas, f->layout, page,
+                              &f->setup, &style, &f->colors, spans, count);
+}
+
+/* The ASSERTs need the test scope, hence a macro. */
+#define PAGE_CLOSE(f)                                                        \
+    do {                                                                     \
+        brd_print_layout_destroy((f)->layout);                               \
+        win_gdi_canvas_destroy((f)->canvas);                                 \
+        win_gdi_page_painter_destroy((f)->painter);                          \
+        if ((f)->dib.hdc) dib_close(&(f)->dib);                              \
+        close_doc((f)->doc);                                                 \
+        if ((f)->pool) {                                                     \
+            size_t live_ = 0, bytes_ = 0;                                    \
+            flo_live_state((f)->pool, &live_, &bytes_);                      \
+            ASSERT_EQ(0u, (unsigned)live_);                                  \
+            ASSERT_EQ(0u, (unsigned)bytes_);                                 \
+            flo_pool_destroy((f)->pool);                                     \
+        }                                                                    \
+        LIVE_ZERO();                                                         \
+    } while (0)
+
+/* Pixels of rows [y0, y0 + height) that differ from a snapshot of the
+ * same bitmap. */
+static uint32_t diff_pixels(const Dib *d, const uint8_t *snap, int y0,
+                            int height)
+{
+    uint32_t n = 0;
+    for (int y = y0; y < y0 + height; y++) {
+        const uint8_t *a = d->px + (size_t)y * (size_t)d->w * 4u;
+        const uint8_t *b = snap + (size_t)y * (size_t)d->w * 4u;
+        for (int x = 0; x < d->w; x++)
+            if (a[x * 4] != b[x * 4] || a[x * 4 + 1] != b[x * 4 + 1]
+                || a[x * 4 + 2] != b[x * 4 + 2])
+                n++;
+    }
+    return n;
+}
+
+UTEST_F_SETUP(PageFx)
+{
+    LIVE_ZERO();
+    ASSERT_TRUE(page_open(utest_fixture, 34, 6, "alpha\nbravo\n\ncharlie\ndelta",
+                          BRD_LANG_NONE));
+}
+
+UTEST_F_TEARDOWN(PageFx)
+{
+    PAGE_CLOSE(utest_fixture);
+}
+
+/* Ink lies exactly on the rows that hold text, inside their line bands
+ * and their cells; an empty line leaves its band blank. */
+UTEST_F(PageFx, ink_bands_follow_layout_rows)
+{
+    PageFx *f = utest_fixture;
+    const WinGdiCell cell = f->setup.cell;
+    const BrdPrintGeom grid = brd_print_layout_geom(f->layout);
+    ASSERT_EQ(34u, grid.columns);
+    ASSERT_EQ(6u, grid.rows_per_page);
+    ASSERT_TRUE(paint_page(f, 1, true, false, NULL, 0));
+    uint32_t inked = 0;
+    for (uint32_t index = 0; index < grid.rows_per_page; index++) {
+        BrdWrapRow row;
+        const bool have = brd_print_row_at(f->layout, 1, index, &row)
+            && row.end_byte > row.start_byte;
+        const int top = (int)index * cell.line_h;
+        const Box b = ink_box(&f->dib, 0, top, f->dib.w, top + cell.line_h);
+        if (!have) {
+            ASSERT_EQ(0u, b.count);           /* the empty lines */
+            continue;
+        }
+        ASSERT_TRUE(b.count > 0);
+        ASSERT_TRUE(b.x0 < cell.cell_w);      /* the row starts at the origin */
+        ASSERT_TRUE(b.x1 <= (int)(row.end_cell - row.start_cell) * cell.cell_w);
+        inked++;
+    }
+    ASSERT_EQ(4u, inked);                     /* alpha bravo charlie delta */
+    const Box below = ink_box(&f->dib, 0, 5 * cell.line_h, f->dib.w, f->dib.h);
+    ASSERT_EQ(0u, below.count);               /* no page numbers in this paint */
+}
+
+/* The footer "N / M" sits in the last line band, right aligned, only
+ * when page numbers are on; the body never reaches it. */
+UTEST(Page, footer_right_aligned_and_optional)
+{
+    LIVE_ZERO();
+    char text[256];
+    size_t off = 0;
+    for (int i = 0; i < 40; i++)
+        off += (size_t)snprintf(text + off, sizeof text - off, "r%02d\n", i);
+    PageFx f;
+    ASSERT_TRUE(page_open(&f, 20, 3, text, BRD_LANG_NONE));   /* three rows a page */
+    const WinGdiCell cell = f.setup.cell;
+    const int cw = cell.cell_w, lh = cell.line_h;
+    const int area_w = f.setup.page.area_w, area_h = f.setup.page.area_h;
+    const uint64_t pages = brd_print_page_count(f.layout);
+    ASSERT_EQ(3u, f.setup.grid.rows_per_page);
+    ASSERT_EQ(14u, (unsigned)pages);
+    const int foot_top = area_h - lh;
+
+    for (uint64_t page = 1; page <= pages; page++) {
+        /* "N / 14": the digits of N, space, slash, space, then 14 */
+        const uint32_t units = (page >= 10 ? 2u : 1u) + 5u;
+        const int start = area_w - (int)units * cw;
+
+        dib_clear(&f.dib);
+        ASSERT_TRUE(paint_page(&f, page, true, false, NULL, 0));
+        /* no page numbers: everything under the body stays blank */
+        ASSERT_TRUE(ink_box(&f.dib, 0, 0, f.dib.w, 3 * lh).count > 0);
+        ASSERT_EQ(0u, ink_box(&f.dib, 0, 3 * lh, f.dib.w, f.dib.h).count);
+
+        dib_clear(&f.dib);
+        ASSERT_TRUE(paint_page(&f, page, true, true, NULL, 0));
+        const Box body = ink_box(&f.dib, 0, 0, f.dib.w, 3 * lh);
+        const Box gap = ink_box(&f.dib, 0, 3 * lh, f.dib.w, foot_top);
+        const Box foot = ink_box(&f.dib, 0, foot_top, f.dib.w, f.dib.h);
+        ASSERT_TRUE(body.count > 0);
+        ASSERT_EQ(0u, gap.count);             /* the body never reaches the footer */
+        ASSERT_TRUE(foot.count > 0);
+        ASSERT_TRUE(foot.y0 >= foot_top);
+        ASSERT_TRUE(foot.x1 <= area_w);       /* ends at the right edge */
+        ASSERT_TRUE(foot.x1 > area_w - cw);
+        ASSERT_TRUE(within(foot.x0, start, cw));
+    }
+    PAGE_CLOSE(&f);
+}
+
+/* Monochrome is the color mode with the syntax palette folded into ink;
+ * a dim cluster takes the dim color in both modes. Images are compared
+ * pixel by pixel, so antialiasing does not matter. */
+UTEST(Page, monochrome_drops_syntax_and_keeps_dim)
+{
+    LIVE_ZERO();
+    PageFx f;
+    ASSERT_TRUE(page_open(&f, 40, 4, "int a = 42; // k\nabc\xFF" "def\n",
+                          BRD_LANG_CS));
+    const int w = f.dib.w, h = f.dib.h, lh = f.setup.cell.line_h;
+    BrdPrintSpanStyle *spans = NULL;
+    uint32_t count = 0;
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
+              (int)brd_print_page_spans(f.layout, 1, &spans, &count));
+    ASSERT_TRUE(spans != NULL && count > 0);
+
+    BrdColor syn[2];
+    syn[0] = (BrdColor){ 0.86f, 0.04f, 0.08f, 1.0f };      /* comment */
+    syn[1] = (BrdColor){ 0.0f, 0.0f, 0.86f, 1.0f };
+    f.colors.syntax = syn;
+    f.colors.syntax_count = 2;
+
+    const size_t bytes = (size_t)w * (size_t)h * 4u;
+    uint8_t *color_img = (uint8_t *)malloc(bytes);
+    uint8_t *mono_img = (uint8_t *)malloc(bytes);
+    ASSERT_TRUE(color_img != NULL && mono_img != NULL);
+
+    dib_clear(&f.dib);
+    ASSERT_TRUE(paint_page(&f, 1, false, false, spans, count));
+    memcpy(color_img, f.dib.px, bytes);
+    dib_clear(&f.dib);
+    ASSERT_TRUE(paint_page(&f, 1, true, false, spans, count));
+    memcpy(mono_img, f.dib.px, bytes);
+    ASSERT_TRUE(ink_box(&f.dib, 0, 0, w, h).count > 0);
+    ASSERT_TRUE(diff_pixels(&f.dib, color_img, 0, h) > 0);  /* syntax got its color */
+
+    BrdColor ink_syn[2];
+    ink_syn[0] = f.colors.ink;
+    ink_syn[1] = f.colors.ink;
+    f.colors.syntax = ink_syn;
+    dib_clear(&f.dib);
+    ASSERT_TRUE(paint_page(&f, 1, false, false, spans, count));
+    ASSERT_EQ(0u, diff_pixels(&f.dib, mono_img, 0, h));     /* the same picture */
+
+    f.colors.dim = syn[0];                                   /* the escape is dim */
+    dib_clear(&f.dib);
+    ASSERT_TRUE(paint_page(&f, 1, true, false, spans, count));
+    ASSERT_TRUE(diff_pixels(&f.dib, mono_img, lh, lh) > 0);
+    ASSERT_EQ(0u, diff_pixels(&f.dib, mono_img, 0, lh));
+    ASSERT_EQ(0u, diff_pixels(&f.dib, mono_img, 2 * lh, h - 2 * lh));
+
+    free(color_img);
+    free(mono_img);
+    free(spans);
+    PAGE_CLOSE(&f);
+}
+
+/* A wrapped row starts at the origin again and keeps inside its cells;
+ * a tab is a blank run of its width. */
+UTEST(Page, wrapped_rows_start_at_the_origin_and_tabs_are_blank)
+{
+    LIVE_ZERO();
+    PageFx f;
+    ASSERT_TRUE(page_open(&f, 34, 5,
+                          "0123456789012345678901234567890123456789\na\tb\n",
+                          BRD_LANG_NONE));
+    const WinGdiCell cell = f.setup.cell;
+    const int cw = cell.cell_w, lh = cell.line_h;
+    ASSERT_TRUE(paint_page(&f, 1, true, false, NULL, 0));
+
+    const Box second = ink_box(&f.dib, 0, lh, f.dib.w, 2 * lh);
+    ASSERT_TRUE(second.count > 0);
+    ASSERT_TRUE(second.x0 < cw);                 /* at the origin, not at cell 34 */
+    ASSERT_TRUE(second.x1 <= 6 * cw + 1);        /* the wrapped "456789" */
+
+    ASSERT_TRUE(ink_box(&f.dib, 0, 2 * lh, cw, 3 * lh).count > 0);              /* a */
+    ASSERT_EQ(0u, ink_box(&f.dib, cw + 1, 2 * lh, 4 * cw - 1, 3 * lh).count);  /* the tab */
+    ASSERT_TRUE(ink_box(&f.dib, 4 * cw - 1, 2 * lh, 5 * cw, 3 * lh).count > 0); /* b */
+    PAGE_CLOSE(&f);
+}
+
+/* A non-BMP cluster keeps its cells and prints the sanitizer's box. */
+UTEST(Page, non_bmp_cluster_prints_a_box_in_its_cells)
+{
+    LIVE_ZERO();
+    PageFx f;
+    ASSERT_TRUE(page_open(&f, 20, 3, "ab\xF0\x9F\x9A\x80" "cd\n", BRD_LANG_NONE));
+    const int cw = f.setup.cell.cell_w, lh = f.setup.cell.line_h;
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(f.layout, 1, 0, &row));
+    ASSERT_EQ(6u, row.end_cell);                /* the rocket takes two cells */
+    ASSERT_TRUE(paint_page(&f, 1, true, false, NULL, 0));
+    const Box r = ink_box(&f.dib, 0, 0, f.dib.w, lh);
+    ASSERT_TRUE(r.count > 0);
+    ASSERT_TRUE(within(r.x1, 6 * cw, 2));       /* ink ends after "cd" */
+    ASSERT_TRUE(ink_box(&f.dib, 2 * cw, 0, 4 * cw, lh).count > 0);   /* the box */
+    PAGE_CLOSE(&f);
+}
+
+UTEST_F(PageFx, invalid_pages_and_foreign_cells_are_refused)
+{
+    PageFx *f = utest_fixture;
+    const uint64_t pages = brd_print_page_count(f->layout);
+    ASSERT_FALSE(paint_page(f, 0, true, true, NULL, 0));
+    ASSERT_FALSE(paint_page(f, pages + 1, true, true, NULL, 0));
+    ASSERT_EQ(0u, ink_box(&f->dib, 0, 0, f->dib.w, f->dib.h).count);
+    f->setup.cell.cell_w += 1;                  /* not the canvas cell any more */
+    ASSERT_FALSE(paint_page(f, 1, true, true, NULL, 0));
+    ASSERT_EQ(0u, ink_box(&f->dib, 0, 0, f->dib.w, f->dib.h).count);
+}
+
+/* The cross-check document: a 16 unit line, six lines of 163 digits, a
+ * 21 unit line. The layout wraps at word ends, so every long line is
+ * one word: on a grid of at least 82 columns it is cut into two rows
+ * and the page starts with 14 inked rows. */
+#define CROSS_UNIT40 "0123456789012345678901234567890123456789"
+#define CROSS_LONG_BODY CROSS_UNIT40 CROSS_UNIT40 CROSS_UNIT40 CROSS_UNIT40
+enum {
+    kCrossHead = sizeof("alpha beta gamma") - 1,
+    kCrossLong = 3 + sizeof(CROSS_LONG_BODY) - 1,
+    kCrossTail = sizeof("last line of the page") - 1,
+    kCrossRows = 14
+};
+
+/* Units of row `index` of the cross-check document on a grid. */
+static int cross_row_units(int index, uint32_t columns)
+{
+    if (index == 0) return kCrossHead;
+    if (index == kCrossRows - 1) return kCrossTail;
+    return index % 2 == 1 ? (int)columns : kCrossLong - (int)columns;
+}
+
+/* One document through both backends: the D2D page in DIPs and the GDI
+ * page of the same size in pixels (96 dpi). The font engines round the
+ * cell their own way, so the grids differ; the picture in cells must
+ * not: every row is inked in its own line band, starts at the printable
+ * origin, ends where its cells end, and nothing follows. Skips when no
+ * D2D machine is available. */
+UTEST(Page, cross_check_d2d)
+{
+    LIVE_ZERO();
+    enum { kMargin = 50, kImgW = 694, kImgH = 1023 };
+    char text[2048];
+    size_t off = (size_t)snprintf(text, sizeof text, "alpha beta gamma\n");
+    for (int i = 0; i < 6; i++)
+        off += (size_t)snprintf(text + off, sizeof text - off,
+                                "%03d" CROSS_LONG_BODY "\n", i);
+    snprintf(text + off, sizeof text - off, "last line of the page\n");
+
+    const HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED
+                                      | COINIT_DISABLE_OLE1DDE);
+    BrdPrintMachine *m = brd_print_machine_create();
+    if (!m) {
+        printf("D2D machine unavailable: Page.cross_check_d2d skipped\n");
+        if (SUCCEEDED(co)) CoUninitialize();
+        return;
+    }
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = doc_from_text(pool, text);
+    ASSERT_TRUE(pool != NULL && doc != NULL);
+    float cw2 = 0.0f, lh2 = 0.0f, asc2 = 0.0f;
+    ASSERT_TRUE(brd_print_machine_set_font(m, 40.0f / 3.0f, &cw2, &lh2, &asc2));
+
+    /* A4 in DIPs with 50 DIP margins, as the D2D path pages */
+    const BrdPrintGeom g2 = brd_print_geom_fit(693.7, 1022.5, cw2, lh2,
+                                               8.0, 4u);
+    BrdPrintLayout *l2 = brd_print_layout_create(doc, &g2, NULL,
+                                                 test_vmem_ops());
+    ASSERT_TRUE(l2 != NULL);
+
+    BrdPrintPage p;
+    memset(&p, 0, sizeof p);
+    p.img_l = 50.0f;
+    p.img_t = 50.0f;
+    p.img_r = 50.0f + 693.7f;
+    p.img_b = 50.0f + 1022.5f;
+    p.page_w = 794.0f;
+    p.page_h = 1123.0f;
+    p.style = (BrdPrintStyle){ true, false };
+    p.colors = page_colors();
+    BrdDCmdList *cmd = NULL;
+    ASSERT_EQ((HRESULT)S_OK, brd_print_machine_paint_page(m, l2, 1, &p, &cmd));
+    BrdPrintBitmap bmp;
+    memset(&bmp, 0, sizeof bmp);
+    ASSERT_EQ((HRESULT)S_OK,
+              brd_print_machine_replay_page(m, cmd, p.page_w, p.page_h, 1,
+                                            &bmp));
+    ASSERT_TRUE(bmp.data != NULL);
+    ASSERT_EQ(bmp.w * 4u, bmp.stride);
+    Dib view = { NULL, NULL, NULL, bmp.data, (int)bmp.w, (int)bmp.h };
+
+    PageFx f;
+    ASSERT_TRUE(page_open_px(&f, kImgW, kImgH, text, BRD_LANG_NONE));
+    ASSERT_TRUE(paint_page(&f, 1, true, false, NULL, 0));
+    const WinGdiCell cell = f.setup.cell;
+    const BrdPrintGeom g1 = f.setup.grid;
+    ASSERT_TRUE(g1.columns > kCrossLong / 2 && g1.columns < kCrossLong);
+    ASSERT_TRUE(g2.columns > kCrossLong / 2 && g2.columns < kCrossLong);
+    ASSERT_LE(kCrossRows, (int)g1.rows_per_page);
+    ASSERT_LE(kCrossRows, (int)g2.rows_per_page);
+
+    for (int index = 0; index < kCrossRows; index++) {
+        const int top1 = index * cell.line_h;
+        const int top2 = (int)(index * lh2);
+        const Box a = ink_box(&f.dib, 0, top1, f.dib.w, top1 + cell.line_h);
+        const Box b = ink_box(&view, kMargin, kMargin + top2,
+                              kMargin + kImgW, kMargin + top2 + (int)lh2);
+        ASSERT_TRUE(a.count > 0 && b.count > 0);       /* the row is inked */
+        ASSERT_LE(a.x0, 2);                            /* at the origin */
+        ASSERT_LE(b.x0 - kMargin, 2);
+        const int units1 = cross_row_units(index, g1.columns);
+        const int units2 = cross_row_units(index, g2.columns);
+        ASSERT_TRUE(within(a.x1, units1 * cell.cell_w, 2));
+        ASSERT_TRUE(within(b.x1 - kMargin, (int)(units2 * cw2), 3));
+        ASSERT_LE(abs((a.y0 - top1) - (b.y0 - kMargin - top2)), 2);
+    }
+    /* nothing else on the page */
+    ASSERT_EQ(0u, ink_box(&f.dib, 0, kCrossRows * cell.line_h, f.dib.w,
+                          f.dib.h).count);
+    ASSERT_EQ(0u, ink_box(&view, kMargin, kMargin + (int)(kCrossRows * lh2),
+                          kMargin + kImgW, kMargin + kImgH).count);
+    printf("cross-check: D2D cell %.2fx%.2f grid %ux%u; GDI cell %dx%d grid "
+           "%ux%u\n", cw2, lh2, (unsigned)g2.columns,
+           (unsigned)g2.rows_per_page, cell.cell_w, cell.line_h,
+           (unsigned)g1.columns, (unsigned)g1.rows_per_page);
+
+    PAGE_CLOSE(&f);
+    brd_print_bitmap_free(&bmp);
+    brd_print_page_release(cmd);
+    brd_print_layout_destroy(l2);
+    close_doc(doc);
+    flo_pool_destroy(pool);
+    brd_print_machine_destroy(m);
+    if (SUCCEEDED(co)) CoUninitialize();
 }
 
 UTEST_MAIN();

@@ -575,7 +575,8 @@ bred4_warnings_as_errors(bred4_print_fe_objs)
 # WinRT headers, so the backend keeps loading on Windows 7
 # (tests/check_print_gdi_policy.cmake).
 add_library(bred4_print_gdi_objs OBJECT
-  src/platform/win32/win_gdi_canvas.c)
+  src/platform/win32/win_gdi_canvas.c
+  src/platform/win32/win_gdi_page.c)
 target_include_directories(bred4_print_gdi_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_gdi_objs)
 
@@ -942,13 +943,20 @@ add_test(NAME test_print_win32 COMMAND test_print_win32)
 set_tests_properties(test_print_win32 PROPERTIES
   TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
-# Win7 GDI print backend: the text sanitizer and the canvas on memory
-# DCs over DIB sections, no windows or printers.
-add_executable(test_print_gdi_win32 tests/test_print_gdi_win32.c
-  $<TARGET_OBJECTS:bred4_print_gdi_objs>)
+# Win7 GDI print backend: the text sanitizer, the canvas and the page
+# painter on memory DCs over DIB sections, no windows or printers. The
+# D2D print machine is linked for the cross-check of one document.
+add_executable(test_print_gdi_win32 tests/test_print_gdi_win32.c ${VMEM_SRC}
+  $<TARGET_OBJECTS:bred4_print_gdi_objs>
+  $<TARGET_OBJECTS:bred4_print_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>)
 target_include_directories(test_print_gdi_win32 PRIVATE src)
-target_link_libraries(test_print_gdi_win32 PRIVATE gdi32 user32)
+target_link_libraries(test_print_gdi_win32 PRIVATE
+  bred4_core_test bred4_glyphs_test gdi32 user32
+  d2d1 dwrite d3d11 dxgi dxguid windowscodecs ole32 uuid)
 bred4_warnings_as_errors(test_print_gdi_win32)
+target_compile_definitions(test_print_gdi_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_print_gdi_win32 COMMAND test_print_gdi_win32)
 set_tests_properties(test_print_gdi_win32 PROPERTIES
   TIMEOUT 120 LABELS "fast;win32")
