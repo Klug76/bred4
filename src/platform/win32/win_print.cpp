@@ -494,12 +494,9 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
 {
     const float img_w = dims.r - dims.l;
     const float img_h = dims.b - dims.t;
-    BrdPrintGeom g;
-    const float cols = floorf(img_w / ctx->cell_w);
-    g.columns = cols >= 1.0f ? (uint32_t)cols : 1u;
-    const float rows = floorf((img_h - ctx->line_h - 8.0f) / ctx->line_h);
-    g.rows_per_page = rows >= 1.0f ? (uint32_t)rows : 1u;
-    g.tab_size = ctx->tab_size;
+    const BrdPrintGeom g = brd_print_geom_fit(img_w, img_h, ctx->cell_w,
+                                              ctx->line_h, 8.0f,
+                                              ctx->tab_size);
 
     HookState hook = { ctx.get() };
     QueryPerformanceCounter(&hook.t0);
