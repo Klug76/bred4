@@ -80,6 +80,10 @@ void win_print_gdi_dc_ops(WinPrintJobOps *ops);
 bool win_print_gdi_dc_start_doc(HDC hdc, const WCHAR *doc_name,
                                 const WCHAR *output);
 
+/* The DC of an installed printer with its default DEVMODE; NULL when
+ * the printer cannot be opened or has no driver. */
+HDC win_print_gdi_printer_dc(const WCHAR *printer);
+
 /* ── pieces both print paths share ─────────────────────────────────── */
 
 /* The font size in points times ten: 96 DIP are an inch. */

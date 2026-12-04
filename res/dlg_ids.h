@@ -69,3 +69,5 @@
 #define IDC_PRINT_NEXT     2185
 #define IDC_PRINT_BW       2186
 #define IDC_PRINT_NUMS     2187
+#define IDC_PRINT_FIRST    2188
+#define IDC_PRINT_LAST     2189
