@@ -577,3 +577,12 @@ CreatePrintControl оставлены для триажа.
 **Emoji**: GDI подставил Microsoft Sans Serif; в его cmap нет ни одного codepoint из L06/L12/L18, все `Indices` = glyph 0 (`.notdef`) → на бумаге тофу. XPS `UnicodeString` сохраняет кластеры, но визуально это боксы; Segoe UI Emoji на Win7 отсутствует. Natural advance кластеров: L06 1992, L12 2126, L18 1947 (Win11: 2285/2267/1724), сетка 2576/2300/2254 та же — раскладку нельзя строить на natural-метриках.
 
 **Вывод**: GDI-бэкенд на Win7 печатает обычный цветной моноширинный текст, рамку, сетку и CJK корректно; emoji требуют отдельного пути (встроенный emoji-шрифт + shaping/raster, либо осознанная замена/тофу). Спул XPS с emoji-тофу мал, но при встраивании большого emoji-шрифта XPS, как и PDF, вкладывает файл целиком — ожидаем рост на несколько МБ. Осталось: реальные лазерный/струйный принтеры, landscape/mono/range/cancel/copies на Win7, 32-bit.
+## 2026-12-04 — Win7 XPS Viewer: non-BMP ломал page 1, fallback emoji-boxes
+
+**Симптом**: `probe2.xps` (landscape/mono/range 1-2) на Win7 — страница 1 «This page cannot be displayed», страница 2 открывается.
+
+**Диагноз**: оригинал не загружается и WPF-загрузчиком XPS; варианты `probe2_noemoji.xps` (удалены Glyphs с codepoint >0xFFFF) и `probe2_consolas.xps` (только Consolas) загружаются и рендерятся. Значит, страницу ломают non-BMP emoji-раны GDI; CJK/рамка/цвета валидны. В probe2 на странице 1 emoji шли в Microsoft Sans Serif с `Indices` glyph 0, и XPS Viewer падал на non-BMP.
+
+**Фикс**: режим `emoji-boxes` (по умолчанию) — non-BMP → BMP `□` U+25A1 (2 клетки), ZWJ/VS/combining выбрасываются; raw переключается клавишей `B`; в лог добавлен `emoji_boxes`, в заголовок/подпись — режим. `probe3.xps` (2 стр., 216 КБ, `emoji_boxes=1`, range 1-2, portrait color) открывается, non-BMP ранов 0, emoji — квадратики; BMP `✅❌⚠☢` остаются. Пользователь подтвердил: `probe2_noemoji.xps` и `probe2_consolas.xps` открываются, `probe3.xps` — нормально.
+
+**Итог**: для Win7 принимаем квадратики; встроенный emoji-шрифт — backlog; raw emoji на Win7 оставлен только для диагностики. Landscape/mono/range на Win7 проверены пользователем.
