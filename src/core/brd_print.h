@@ -88,6 +88,19 @@ bool brd_print_resolve_range(uint64_t page_count,
                              const BrdPrintPageRange *req,
                              uint64_t *first, uint64_t *last);
 
+/* Upper bound of the columns/rows brd_print_geom_fit may report. */
+#define BRD_PRINT_FIT_MAX 1000000u
+
+/* Page fit in the caller's units (D2D: DIPs, GDI: printer pixels):
+ * columns = floor(img_w / cell_w), rows_per_page = floor((img_h - line_h
+ * - footer_gap) / line_h) — the footer band line_h + footer_gap stays
+ * reserved without page numbers too. Both are clamped to [1,
+ * BRD_PRINT_FIT_MAX]; a non-finite quotient or one below a single unit
+ * gives 1. tab_size is stored as given. */
+BrdPrintGeom brd_print_geom_fit(double img_w, double img_h, double cell_w,
+                                double line_h, double footer_gap,
+                                uint32_t tab_size);
+
 /* page is 1-based, index < rows_per_page; false past the end (the last
  * page holds only ceil-remainder rows). */
 bool     brd_print_row_at(BrdPrintLayout *l, uint64_t page,

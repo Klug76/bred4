@@ -4,10 +4,10 @@
  * Real D2D/D3D11/DWrite without windows or dialogs: pages are recorded
  * as command lists through the shared glyph engine (brd_glyphs +
  * brd_dw_draw_grid_text), jobs run against the in-memory package
- * target. Checks pin the row build identity with the screen-side
- * builder, the page/footer/pixel smoke, mono vs color ink and the
- * begin/add/close/cancel job contract. Skips (exit 77) when no print
- * device stack is available.
+ * target. Checks pin the page/footer/pixel smoke, mono vs color ink
+ * and the begin/add/close/cancel job contract; the row build is covered
+ * by test_brd_print (brd_print_row_clusters). Skips (exit 77) when no
+ * print device stack is available.
  */
 
 #include <windows.h>
@@ -19,7 +19,6 @@
 #include "core/brd_wrap.h"
 #include "core/lex/brd_lex.h"
 #include "platform/win32/d2d_com/win_d2d_print.h"
-#include "core/brd_glyphs.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
 #include <dxgi.h>
@@ -196,131 +195,6 @@ UTEST(print, metrics_after_set_font)
     ASSERT_TRUE(cw > 0.0f);
     ASSERT_TRUE(lh >= cw);
     ASSERT_TRUE(asc > 0.0f && asc <= lh);
-}
-
-UTEST(print, build_row_matches_glyphs_build)
-{
-    if (!ensure_machine()) return;
-    FloPool *pool = flo_pool_create(4, test_vmem_ops());
-    BrdDoc *doc = doc_from_text(pool,
-        "alpha beta gamma\ttab\n"
-        "\xE4\xBD\xA0\xE5\xA5\xBD wide cjk\n"
-        "cyrillic \xD1\x82\xD0\xB5\xD0\xBA\xD1\x81\xD1\x82 row\n"
-        "escape \xC3\xA9 tail\n"
-        "last\n");
-    ASSERT_TRUE(doc != NULL);
-    BrdPrintLayout *l = layout_of(doc, 24, 4);
-    ASSERT_TRUE(l != NULL);
-
-    const BrdPrintGeom geom = brd_print_layout_geom(l);
-    ASSERT_EQ(24u, (unsigned)geom.columns);
-    ASSERT_EQ(4u, (unsigned)geom.rows_per_page);
-    ASSERT_EQ(4u, (unsigned)geom.tab_size);
-
-    const uint64_t pages = brd_print_page_count(l);
-    ASSERT_TRUE(pages >= 1);
-    for (uint64_t page = 1; page <= pages; page++) {
-        for (uint32_t index = 0; index < geom.rows_per_page; index++) {
-            BrdWrapRow row;
-            if (!brd_print_row_at(l, page, index, &row)) continue;
-
-            BrdLineBytes lb = brd_print_layout_line_bytes(l, row.line);
-            if (lb.len == 0) continue;   /* empty line row: no paint */
-            ASSERT_TRUE(lb.ptr != NULL);
-            ASSERT_TRUE(row.end_byte >= row.start_byte);
-            ASSERT_TRUE(row.end_byte <= lb.len);
-            const uint32_t len = row.end_byte - row.start_byte;
-            if (len == 0) continue;
-
-            uint16_t u16_ref[288], u16_out[288];
-            BrdDisplayCluster cl_ref[256], cl_out[256];
-            /* the byte comparison below covers the whole struct: zero
-             * the stack buffers so the padding bytes compare equal
-             * (release builds reuse stack garbage between the calls) */
-            memset(cl_ref, 0, sizeof cl_ref);
-            memset(cl_out, 0, sizeof cl_out);
-            const uint32_t n_ref = brd_print_build_row(
-                l, page, index, NULL, 0, u16_ref, 288, cl_ref, 256);
-            const uint32_t n_out = brd_glyphs_build(
-                lb.ptr + row.start_byte, len, (int)geom.tab_size,
-                row.start_cell, false, u16_out, 288, cl_out, 256);
-            ASSERT_EQ_MSG(n_out, n_ref, "cluster count mismatch");
-            if (n_ref == 0) continue;
-            ASSERT_EQ(0, memcmp(u16_ref, u16_out,
-                                sizeof(u16_ref[0]) * (size_t)n_ref));
-            ASSERT_EQ(0, memcmp(cl_ref, cl_out, sizeof(cl_ref[0])));
-
-            /* the cluster walk keeps monotone absolute cell columns */
-            for (uint32_t i = 0; i + 1 < n_ref; i++)
-                ASSERT_EQ(cl_ref[i].first_cell + cl_ref[i].cells,
-                          cl_ref[i + 1].first_cell);
-        }
-    }
-    brd_print_layout_destroy(l);
-    close_doc(doc);
-    POOL_LEAK_CHECK(pool, "build_row_matches_glyphs_build");
-}
-
-UTEST(print, build_row_strict_bounds)
-{
-    if (!ensure_machine()) return;
-    FloPool *pool = flo_pool_create(4, test_vmem_ops());
-    BrdDoc *doc = doc_from_text(pool, "l1\nl2\nl3\nl4\nl5\nl6\nl7\n");
-    ASSERT_TRUE(doc != NULL);
-    BrdPrintLayout *l = layout_of(doc, 40, 3);
-    ASSERT_TRUE(l != NULL);
-    /* the trailing EOL makes an eighth, empty line: it still wraps
-     * into one printed row (slice-1 empty-content rule only zeroes a
-     * document whose EVERY line is empty) */
-    ASSERT_EQ((uint64_t)8, brd_print_layout_rows(l));
-    ASSERT_EQ((uint64_t)3, brd_print_page_count(l));
-
-    uint16_t u16[64];
-    BrdDisplayCluster cl[64];
-    ASSERT_TRUE(brd_print_build_row(l, 3, 0, NULL, 0, u16, 64, cl, 64) > 0);
-    ASSERT_EQ(0u, brd_print_build_row(l, 3, 1, NULL, 0, u16, 64, cl, 64));
-    ASSERT_EQ(0u, brd_print_build_row(l, 4, 0, NULL, 0, u16, 64, cl, 64));
-    ASSERT_EQ(0u, brd_print_build_row(l, 0, 0, NULL, 0, u16, 64, cl, 64));
-
-    /* the last document line is page 3 row 0; its slice ends at the
-     * line length through the accessor */
-    BrdWrapRow row;
-    ASSERT_TRUE(brd_print_row_at(l, 3, 0, &row));
-    ASSERT_EQ(6, row.line);
-    BrdLineBytes lb = brd_print_layout_line_bytes(l, row.line);
-    ASSERT_TRUE(lb.ptr != NULL);
-    ASSERT_EQ(2u, lb.len);
-    ASSERT_EQ(0, memcmp(lb.ptr, "l7", 2));
-    ASSERT_EQ(row.end_byte, lb.len);
-
-    brd_print_layout_destroy(l);
-    close_doc(doc);
-    POOL_LEAK_CHECK(pool, "build_row_strict_bounds");
-}
-
-UTEST(print, escape_dim_policy)
-{
-    if (!ensure_machine()) return;
-    FloPool *pool = flo_pool_create(4, test_vmem_ops());
-    BrdDoc *doc = doc_from_text(pool, "abc\xFF" "def\n");
-    ASSERT_TRUE(doc != NULL);
-    BrdPrintLayout *l = layout_of(doc, 40, 2);
-    ASSERT_TRUE(l != NULL);
-    uint16_t u16[64];
-    BrdDisplayCluster cl[64];
-    const uint32_t n = brd_print_build_row(l, 1, 0, NULL, 0, u16, 64, cl, 64);
-    ASSERT_TRUE(n >= 2);
-    uint32_t esc = UINT32_MAX;
-    for (uint32_t i = 0; i < n; i++)
-        if (cl[i].kind == BRD_CLUSTER_ESCAPE) { esc = i; break; }
-    ASSERT_TRUE(esc != UINT32_MAX);
-    ASSERT_EQ(1u, (unsigned)cl[esc].dim);
-    ASSERT_EQ(0x00D7, (int)u16[cl[esc].u16_off]);
-    ASSERT_EQ(1u, (unsigned)cl[esc].cells);
-    ASSERT_EQ(3u, (unsigned)cl[esc].first_cell);   /* after "abc" */
-    brd_print_layout_destroy(l);
-    close_doc(doc);
-    POOL_LEAK_CHECK(pool, "escape_dim_policy");
 }
 
 UTEST(print, paint_page_smoke)
@@ -673,11 +547,6 @@ UTEST(print, invalid_args_null)
               brd_print_machine_paint_page(g_m, l, 0, &p, &page));
     ASSERT_EQ((HRESULT)E_INVALIDARG,
               brd_print_machine_paint_page(g_m, l, 99, &p, &page));
-
-    uint16_t u16[16];
-    BrdDisplayCluster cl[16];
-    ASSERT_EQ(0u, brd_print_build_row(NULL, 1, 0, NULL, 0, u16, 16, cl, 16));
-    ASSERT_EQ(0u, brd_print_build_row(l, 2, 0, NULL, 0, u16, 16, cl, 16));
 
     ASSERT_EQ((HRESULT)E_POINTER, brd_print_mem_target_create(NULL));
     ASSERT_EQ((HRESULT)E_POINTER, brd_print_mem_target_data(NULL, NULL, NULL));

@@ -14,6 +14,7 @@ extern "C" {
 #endif
 #include "core/brd_print.h"
 #include "core/brd_print_spans.h"
+#include "core/brd_print_row.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "core/brd_glyphs.h"
 
@@ -51,11 +52,11 @@ typedef struct {
     int             syntax_count;
 } BrdPrintColors;
 
-/* Page setup in DIPs (96/inch; A4 = 793.7x1122.5). The frontend derives
- * the print geometry from the font metrics: columns = img_w/cell_w,
- * rows_per_page = body_h/line_h where body_h stops line_h + 8 DIP
- * before img_b (the footer band is reserved even when page_numbers is
- * off). The page keeps an immutable copy of the style and colors. */
+/* Page setup in DIPs (96/inch; A4 = 793.7x1122.5). The frontend fits the
+ * grid with brd_print_geom_fit over the imageable rect, line_h + 8 DIP
+ * of it staying free for the footer band (reserved even when
+ * page_numbers is off). The page keeps an immutable copy of the style
+ * and colors. */
 typedef struct {
     float page_w, page_h;
     float img_l, img_t, img_r, img_b;
@@ -155,15 +156,6 @@ HRESULT brd_print_mem_target_create(IUnknown **out);
 HRESULT brd_print_mem_target_data(IUnknown *target,
                                   const uint8_t **out_bytes, size_t *out_len);
 bool    brd_print_mem_target_cancelled(IUnknown *target);
-
-/* Diagnostic seam (tests): the exact row build the body painter uses —
- * display text + display clusters for index of page, style spans
- * applied. 0 past the end; 0 return also means the out buffers were
- * too small (same contract as brd_glyphs_build). */
-uint32_t brd_print_build_row(BrdPrintLayout *l, uint64_t page, uint32_t index,
-                             const BrdPrintSpanStyle *spans, uint32_t span_count,
-                             uint16_t *out16, uint32_t out16_cap,
-                             BrdDisplayCluster *out, uint32_t max);
 
 #ifdef __cplusplus
 }
