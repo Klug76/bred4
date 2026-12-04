@@ -1586,6 +1586,13 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     return true;
 }
 
+bool win_print_gdi_dialog_message(MSG *msg)
+{
+    (void)msg;
+    g_gdi_calls++;
+    return true;
+}
+
 void win_print_gdi_session_abort(void)
 {
     g_gdi_calls++;
@@ -1604,11 +1611,14 @@ bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
     return true;
 }
 
-/* The public names once each: show, direct, abort. */
+/* The public names once each: show, direct, abort, dialog message. */
 static void dispatch_all(const WCHAR *printer)
 {
+    MSG msg;
+    memset(&msg, 0, sizeof msg);
     win_print_show(NULL, NULL, NULL, NULL, 0.0f, NULL, NULL, NULL);
     win_print_direct(NULL, NULL, NULL, 0.0f, NULL, printer, NULL, NULL);
+    win_print_dialog_message(&msg);
     win_print_session_abort();
 }
 
@@ -1644,11 +1654,11 @@ UTEST(Dispatch, forced_backend_reads_the_setting)
 UTEST(Dispatch, gdi_override_routes_the_public_names)
 {
     ASSERT_TRUE(dispatch_reset(L"gdi", 1));
-    ASSERT_FALSE(win_print_available());       /* no GDI print window yet */
+    ASSERT_TRUE(win_print_available());        /* the GDI backend always */
     ASSERT_EQ(0, g_winrt_calls);               /* the forced backend leaves the flyout untouched */
 
     dispatch_all(L"printer gdi");
-    ASSERT_EQ(3, g_gdi_calls);
+    ASSERT_EQ(4, g_gdi_calls);                 /* show, direct, dialog message, abort */
     ASSERT_EQ(1, g_winrt_calls);               /* the idle flyout is told to abort too */
     ASSERT_TRUE(g_gdi_printer != NULL && wcscmp(g_gdi_printer, L"printer gdi") == 0);
     ASSERT_TRUE(g_winrt_printer == NULL);
@@ -1662,7 +1672,7 @@ UTEST(Dispatch, winrt_override_routes_the_public_names)
     ASSERT_EQ(1, g_winrt_calls);               /* the gate, once */
 
     dispatch_all(L"printer winrt");
-    ASSERT_EQ(4, g_winrt_calls);
+    ASSERT_EQ(4, g_winrt_calls);               /* show, direct, abort; the dialog message is WinRT's no */
     ASSERT_EQ(1, g_gdi_calls);                 /* the idle GDI session is told to abort */
     ASSERT_TRUE(g_winrt_printer != NULL && wcscmp(g_winrt_printer, L"printer winrt") == 0);
     ASSERT_TRUE(g_gdi_printer == NULL);
@@ -1683,11 +1693,11 @@ UTEST(Dispatch, without_a_setting_the_flyout_is_taken_when_available)
 UTEST(Dispatch, without_the_flyout_the_gdi_backend_is_taken)
 {
     ASSERT_TRUE(dispatch_reset(L"auto", 0));   /* an unknown value is no override */
-    ASSERT_FALSE(win_print_available());
-    ASSERT_EQ(1, g_winrt_calls);               /* the gate said no */
+    ASSERT_TRUE(win_print_available());        /* the GDI backend needs no gate */
+    ASSERT_EQ(1, g_winrt_calls);               /* the gate said no at the choice */
 
     dispatch_all(L"p");
-    ASSERT_EQ(3, g_gdi_calls);
+    ASSERT_EQ(4, g_gdi_calls);
     ASSERT_EQ(2, g_winrt_calls);
     ASSERT_TRUE(g_gdi_printer != NULL && wcscmp(g_gdi_printer, L"p") == 0);
 }
@@ -1698,7 +1708,7 @@ UTEST(Dispatch, the_choice_is_made_once)
     dispatch_all(L"p");
     SetEnvironmentVariableW(L"BRED4_PRINT_BACKEND", L"winrt");
     dispatch_all(L"p");
-    ASSERT_EQ(6, g_gdi_calls);                 /* a later change does not re-choose */
+    ASSERT_EQ(8, g_gdi_calls);                 /* a later change does not re-choose */
     ASSERT_EQ(2, g_winrt_calls);               /* only the aborts */
     SetEnvironmentVariableW(L"BRED4_PRINT_BACKEND", NULL);
     win_print_debug_reset_backend();

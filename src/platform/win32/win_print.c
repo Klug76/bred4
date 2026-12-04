@@ -48,9 +48,15 @@ void win_print_debug_reset_backend(void)
 
 bool win_print_available(void)
 {
-    /* The GDI backend has no print window yet. */
-    return backend() == WIN_PRINT_BACKEND_WINRT
-        && win_print_winrt_available();
+    /* The GDI backend is compiled in and shows its own window. */
+    return backend() == WIN_PRINT_BACKEND_GDI || win_print_winrt_available();
+}
+
+bool win_print_dialog_message(MSG *msg)
+{
+    if (backend() == WIN_PRINT_BACKEND_GDI)
+        return win_print_gdi_dialog_message(msg);
+    return false;
 }
 
 bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,

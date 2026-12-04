@@ -1,6 +1,4 @@
 #include "win_print_gdi.h"
-#include "win_gdi_canvas.h"
-#include "win_gdi_page.h"
 #include "win_file_io.h"
 #include "win_log.h"
 #include "win_toast.h"
@@ -9,31 +7,29 @@
 #include <stdlib.h>
 #include <wchar.h>
 
-/* ── page setup and layout ─────────────────────────────────────────── */
+/* ── pieces both print paths share ─────────────────────────────────── */
 
-/* The font size in points times ten: 96 DIP are an inch. */
-static int pt_x10(float font_px)
+int win_print_gdi_pt_x10(float font_px)
 {
     return font_px > 0.0f ? (int)floorf(font_px * 7.5f + 0.5f) : 0;
 }
 
-static uint32_t tab_size_of(const BrdDoc *doc)
+uint32_t win_print_gdi_tab_size(const BrdDoc *doc)
 {
-    return doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
+    return doc && doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
 }
 
-/* The font cell is measured on hdc itself: only the DC the pages are
- * printed on has the metrics they are printed with. */
-static bool setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
-                           WinGdiPageSetup *setup)
+bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
+                                  WinGdiPageSetup *setup)
 {
+    if (!hdc || !setup || font_px <= 0.0f) return false;
     WinGdiPageGeom geom;
     WinGdiCanvas *canvas = win_gdi_canvas_create(hdc, NULL);
-    bool ok = canvas && win_gdi_canvas_set_font(canvas, pt_x10(font_px), NULL);
-    if (ok)
-        ok = win_gdi_geom_from_hdc(hdc, &geom)
-             && win_gdi_page_setup(&geom, win_gdi_canvas_cell(canvas),
-                                   tab_size, setup);
+    const bool ok = canvas
+        && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(font_px), NULL)
+        && win_gdi_geom_from_hdc(hdc, &geom)
+        && win_gdi_page_setup(&geom, win_gdi_canvas_cell(canvas), tab_size,
+                              setup);
     win_gdi_canvas_destroy(canvas);
     return ok;
 }
@@ -66,8 +62,9 @@ static void layout_progress(void *ud, uint64_t rows)
     }
 }
 
-static BrdPrintLayout *layout_open(BrdDoc *doc,
-                                   const WinGdiPageSetup *setup)
+/* The layout of the document for the setup, with progress reporting. */
+BrdPrintLayout *win_print_gdi_layout_open(BrdDoc *doc,
+                                          const WinGdiPageSetup *setup)
 {
     LayoutHook hook;
     QueryPerformanceCounter(&hook.t0);
@@ -79,33 +76,24 @@ static BrdPrintLayout *layout_open(BrdDoc *doc,
                                    win_vmem_ops());
 }
 
-/* ── painting and document calls of a job ──────────────────────────── */
-
-typedef struct {
-    WinGdiCanvas *canvas;
-    WinGdiPagePainter *painter;
-    BrdPrintLayout *layout;
-    const WinGdiPageSetup *setup;
-    const BrdPrintStyle *style;
-    const BrdPrintColors *colors;
-} GdiPainter;
-
-static bool paint_page(void *ud, uint64_t page)
+bool win_print_gdi_paint_page(WinGdiCanvas *canvas, WinGdiPagePainter *painter,
+                              BrdPrintLayout *layout, uint64_t page,
+                              const WinGdiPageSetup *setup,
+                              const BrdPrintStyle *style,
+                              const BrdPrintColors *colors)
 {
-    GdiPainter *gp = (GdiPainter *)ud;
     BrdPrintSpanStyle *spans = NULL;
     uint32_t span_count = 0;
-    if (brd_print_page_spans(gp->layout, page, &spans, &span_count)
+    if (brd_print_page_spans(layout, page, &spans, &span_count)
         == BRD_PRINT_SPANS_ERROR) {
-        win_log(WIN_LOG_ERROR, "print: gdi: spans page %llu",
+        win_log(WIN_LOG_ERROR, "print: gdi: spans page %llu failed",
                 (unsigned long long)page);
         spans = NULL;
         span_count = 0;
     }
-    win_gdi_canvas_begin_page(gp->canvas);
-    const bool ok = win_gdi_page_paint(gp->painter, gp->canvas, gp->layout,
-                                       page, gp->setup, gp->style,
-                                       gp->colors, spans, span_count);
+    win_gdi_canvas_begin_page(canvas);
+    const bool ok = win_gdi_page_paint(painter, canvas, layout, page, setup,
+                                       style, colors, spans, span_count);
     free(spans);
     if (!ok)
         win_log(WIN_LOG_ERROR, "print: gdi: paint page %llu failed",
@@ -113,52 +101,24 @@ static bool paint_page(void *ud, uint64_t page)
     return ok;
 }
 
-static bool op_start_doc(void *ud, const WCHAR *doc_name, const WCHAR *output)
+bool win_print_gdi_paint_thunk(void *ud, uint64_t page)
 {
-    DOCINFOW di;
-    memset(&di, 0, sizeof di);
-    di.cbSize = sizeof di;
-    di.lpszDocName = doc_name;
-    di.lpszOutput = output && output[0] ? output : NULL;
-    if (StartDocW((HDC)ud, &di) > 0)
-        return true;
-    win_log(WIN_LOG_ERROR, "print: gdi: StartDoc failed (err %lu)",
-            (unsigned long)GetLastError());
-    return false;
+    const WinPrintGdiPaint *x = (const WinPrintGdiPaint *)ud;
+    return win_print_gdi_paint_page(x->canvas, x->painter, x->layout, page,
+                                    x->setup, x->style, x->colors);
 }
 
-static bool op_start_page(void *ud)
+/* "Bred4 - " and the file name part of the title. */
+WCHAR *win_print_gdi_job_name_new(const WCHAR *doc_name)
 {
-    if (StartPage((HDC)ud) > 0)
-        return true;
-    win_log(WIN_LOG_ERROR, "print: gdi: StartPage failed (err %lu)",
-            (unsigned long)GetLastError());
-    return false;
-}
-
-static bool op_end_page(void *ud)
-{
-    if (EndPage((HDC)ud) > 0)
-        return true;
-    win_log(WIN_LOG_ERROR, "print: gdi: EndPage failed (err %lu)",
-            (unsigned long)GetLastError());
-    return false;
-}
-
-static bool op_end_doc(void *ud)
-{
-    if (EndDoc((HDC)ud) > 0)
-        return true;
-    win_log(WIN_LOG_ERROR, "print: gdi: EndDoc failed (err %lu)",
-            (unsigned long)GetLastError());
-    return false;
-}
-
-static void op_abort_doc(void *ud)
-{
-    if (AbortDoc((HDC)ud) <= 0)
-        win_log(WIN_LOG_WARN, "print: gdi: AbortDoc failed (err %lu)",
-                (unsigned long)GetLastError());
+    const WCHAR *last = doc_name ? doc_name : L"";
+    for (const WCHAR *p = doc_name; p && *p; p++)
+        if (*p == L'\\' || *p == L'/')
+            last = p + 1;
+    WCHAR *name = (WCHAR *)malloc((wcslen(last) + 16) * sizeof(WCHAR));
+    if (name)
+        swprintf(name, wcslen(last) + 16, L"Bred4 - %ls", last);
+    return name;
 }
 
 /* ── direct ────────────────────────────────────────────────────────── */
@@ -188,19 +148,6 @@ static HDC printer_dc(const WCHAR *printer)
     return hdc;
 }
 
-/* "Bred4 - " and the file name part of the title. */
-static WCHAR *job_name_new(const WCHAR *doc_name)
-{
-    const WCHAR *last = doc_name ? doc_name : L"";
-    for (const WCHAR *p = doc_name; p && *p; p++)
-        if (*p == L'\\' || *p == L'/')
-            last = p + 1;
-    WCHAR *name = (WCHAR *)malloc((wcslen(last) + 16) * sizeof(WCHAR));
-    if (name)
-        swprintf(name, wcslen(last) + 16, L"Bred4 - %ls", last);
-    return name;
-}
-
 static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
                          const BrdPrintColors *colors, float font_px,
                          const BrdPrintStyle *style, const WCHAR *out_path,
@@ -212,24 +159,24 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
     WinGdiCanvas *canvas = NULL;
     WinGdiPagePainter *painter = NULL;
     WCHAR *job_name = NULL;
-    uint64_t count = 0, first_page = 1, last_page = 0;
     WinPrintJobResult result = WIN_PRINT_JOB_FAILED;
 
-    if (!setup_from_hdc(hdc, font_px, tab_size_of(doc), &setup)) {
+    if (!win_print_gdi_setup_from_hdc(hdc, font_px,
+                                      win_print_gdi_tab_size(doc), &setup)) {
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
         goto done;
     }
-    layout = layout_open(doc, &setup);
+    layout = win_print_gdi_layout_open(doc, &setup);
     if (!layout) {
         win_toast_show(L"Print layout failed.");
         goto done;
     }
-    count = brd_print_page_count(layout);
+    const uint64_t count = brd_print_page_count(layout);
     if (count == 0) {
         win_toast_show(L"Nothing to print.");
         goto done;
     }
-    last_page = count;
+    uint64_t first_page = 1, last_page = count;
     if (!brd_print_resolve_range(count, range, &first_page, &last_page)) {
         win_toast_show(L"Nothing to print for the page range.");
         win_log(WIN_LOG_WARN, "print: page range %u-%u empty (%llu pages)",
@@ -240,17 +187,20 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
 
     canvas = win_gdi_canvas_create(hdc, NULL);
     painter = win_gdi_page_painter_create();
-    job_name = job_name_new(doc_name);
+    job_name = win_print_gdi_job_name_new(doc_name);
     if (!canvas || !painter || !job_name
-        || !win_gdi_canvas_set_font(canvas, pt_x10(font_px), NULL)) {
+        || !win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(font_px),
+                                    NULL)) {
         win_log(WIN_LOG_ERROR, "print: gdi: job resources failed");
         goto done;
     }
     {
-        GdiPainter gp = { canvas, painter, layout, &setup, style, colors };
-        const WinPrintJobOps ops = { op_start_doc, op_start_page,
-                                     op_end_page, op_end_doc, op_abort_doc };
-        const WinPrintJob job = { &ops, hdc, paint_page, &gp, NULL };
+        WinPrintGdiPaint paint = { canvas, painter, layout, &setup,
+                                   style, colors };
+        WinPrintJobOps ops;
+        win_print_gdi_dc_ops(&ops);
+        WinPrintJob job = { &ops, hdc, win_print_gdi_paint_thunk,
+                            &paint, NULL };
         result = win_print_job_run(&job, job_name, out_path, first_page,
                                    last_page);
         if (result != WIN_PRINT_JOB_DONE)
@@ -295,26 +245,4 @@ bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
     win_log(WIN_LOG_INFO, "print: gdi direct %ls -> %ls ok=%d", printer,
             out_path && out_path[0] ? out_path : L"(printer)", ok ? 1 : 0);
     return ok;
-}
-
-bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                        const BrdPrintColors *colors, float font_px,
-                        const BrdPrintStyle *style,
-                        void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                        void *ud)
-{
-    (void)doc;
-    (void)doc_name;
-    (void)colors;
-    (void)font_px;
-    (void)style;
-    (void)style_changed;
-    (void)ud;
-    (void)owner;
-    win_log(WIN_LOG_INFO, "print: gdi: the print window is not built yet");
-    return false;
-}
-
-void win_print_gdi_session_abort(void)
-{
 }

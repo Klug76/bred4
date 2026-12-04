@@ -9,14 +9,16 @@ extern "C" {
 #endif
 #include "core/brd_doc.h"
 #include "core/brd_print.h"
-#include "platform/win32/d2d_com/win_d2d_print.h"   /* BrdPrintColors */
+/* BrdPrintColors, the canvas, the page setup and painter: one set of
+ * print types for both backends. */
+#include "platform/win32/win_gdi_page.h"
 
 /*
  * win_print_gdi.h — Win7 print backend on GDI: the job loop shared by
- * the CLI direct print and the print window's worker, and the session
- * entry points the dispatcher (win_print.c) routes to. Each
- * win_print_gdi_* function has the contract of the public win_print_*
- * function in win_print.h.
+ * the CLI direct print and the print window's worker, the pieces both
+ * paths share, and the session entry points the dispatcher
+ * (win_print.c) routes to. Each win_print_gdi_* function has the
+ * contract of the public win_print_* function in win_print.h.
  */
 
 bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
@@ -30,6 +32,10 @@ bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
                           const BrdPrintStyle *style, const WCHAR *printer,
                           const WCHAR *out_path,
                           const BrdPrintPageRange *range);
+/* The print window's keyboard: the page keys, then Tab/Enter/Esc
+ * through IsDialogMessageW. False when the window does not own the
+ * focus. */
+bool win_print_gdi_dialog_message(MSG *msg);
 
 /* ── job loop ─────────────────────────────────────────────────────── */
 
@@ -67,6 +73,54 @@ WinPrintJobResult win_print_job_run(const WinPrintJob *job,
                                     const WCHAR *doc_name,
                                     const WCHAR *output,
                                     uint64_t first_page, uint64_t last_page);
+
+/* The document calls on a printer DC: StartDocW, StartPage, EndPage,
+ * EndDoc, AbortDoc, each failure logged; ops_ud is the HDC. */
+void win_print_gdi_dc_ops(WinPrintJobOps *ops);
+bool win_print_gdi_dc_start_doc(HDC hdc, const WCHAR *doc_name,
+                                const WCHAR *output);
+
+/* ── pieces both print paths share ─────────────────────────────────── */
+
+/* The font size in points times ten: 96 DIP are an inch. */
+int win_print_gdi_pt_x10(float font_px);
+
+/* The document tab size, at least 1. */
+uint32_t win_print_gdi_tab_size(const BrdDoc *doc);
+
+/* The printable-area setup measured on hdc itself: only the DC the
+ * pages print on has the metrics they print with. */
+bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
+                                  WinGdiPageSetup *setup);
+
+/* The layout of the document for the setup, with progress reporting. */
+BrdPrintLayout *win_print_gdi_layout_open(BrdDoc *doc,
+                                          const WinGdiPageSetup *setup);
+
+/* Paints page (1-based): fetches the lex spans of the page, begins the
+ * page and paints it through the canvas, whose cell must be the
+ * setup's. */
+bool win_print_gdi_paint_page(WinGdiCanvas *canvas, WinGdiPagePainter *painter,
+                              BrdPrintLayout *layout, uint64_t page,
+                              const WinGdiPageSetup *setup,
+                              const BrdPrintStyle *style,
+                              const BrdPrintColors *colors);
+
+/* The arguments of win_print_gdi_paint_page as a job paint_page. */
+typedef struct {
+    WinGdiCanvas *canvas;
+    WinGdiPagePainter *painter;
+    BrdPrintLayout *layout;
+    const WinGdiPageSetup *setup;
+    const BrdPrintStyle *style;
+    const BrdPrintColors *colors;
+} WinPrintGdiPaint;
+
+bool win_print_gdi_paint_thunk(void *ud, uint64_t page);
+
+/* "Bred4 - " plus the file name part of the title; malloc'd, NULL when
+ * out of memory. */
+WCHAR *win_print_gdi_job_name_new(const WCHAR *doc_name);
 
 #ifdef __cplusplus
 }

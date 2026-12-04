@@ -60,3 +60,12 @@
 #define IDD_GOTO_LINE      2170
 #define IDC_GOTO_LABEL     2171
 #define IDC_GOTO_EDIT      2172
+
+#define IDD_PRINT          2180
+#define IDC_PRINT_PREVIEW  2181
+#define IDC_PRINT_PREV     2182
+#define IDC_PRINT_PAGE     2183
+#define IDC_PRINT_TOTAL    2184
+#define IDC_PRINT_NEXT     2185
+#define IDC_PRINT_BW       2186
+#define IDC_PRINT_NUMS     2187
