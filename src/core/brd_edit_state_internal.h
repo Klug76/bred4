@@ -24,3 +24,34 @@ void es_wrap_measure_viewport(BrdEditState *st,
                               const BrdEditViewport *vp);
 void es_wrap_anchor_clear(BrdEditState *st);
 void es_wrap_anchor_reseat(BrdEditState *st);
+
+BrdOpSelSnap es_sel_snap_of(const BrdEditState *st);
+void es_notify_doc_changed(BrdEditState *st, const BrdEditInfo *ei);
+void es_block_set_active(BrdEditState *st, int row, int32_t cell);
+bool es_block_is_axis(const BrdEditState *st);
+bool es_block_axis_insert(BrdEditState *st, const uint8_t *payload,
+                          uint32_t len, uint64_t now_us,
+                          const BrdEditViewport *vp);
+bool es_block_axis_enter(BrdEditState *st, uint64_t now_us,
+                         const BrdEditViewport *vp);
+bool es_block_axis_backspace(BrdEditState *st, uint64_t now_us,
+                             const BrdEditViewport *vp);
+bool es_block_axis_delete(BrdEditState *st, uint64_t now_us,
+                          const BrdEditViewport *vp);
+bool es_block_replace(BrdEditState *st, const uint8_t *payload, uint32_t len,
+                      uint64_t now_us, const BrdEditViewport *vp);
+bool es_block_delete(BrdEditState *st, uint64_t now_us,
+                     const BrdEditViewport *vp);
+bool es_block_tab(BrdEditState *st, bool outdent, uint64_t now_us,
+                  const BrdEditViewport *vp);
+bool es_block_collapse_to_cell(BrdEditState *st, int32_t cell,
+                               uint64_t now_us, const BrdEditViewport *vp);
+bool es_block_move(BrdEditState *st, BrdEditMove cmd, bool extend,
+                   uint64_t now_us, const BrdEditViewport *vp);
+bool es_block_copy_text(BrdEditState *st, uint8_t **out, uint32_t *out_len);
+bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
+                         const uint32_t *row_lens, int nrows,
+                         bool force_full, uint64_t now_us,
+                         const BrdEditViewport *vp);
+uint32_t es_paste_cells_from(uint32_t start_cell, const uint8_t *p,
+                             uint32_t len, int tab_size);
