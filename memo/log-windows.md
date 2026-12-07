@@ -125,3 +125,14 @@
 **Находка.** Проверка реального `lspost.cfile` через `bench_lex --dump` показала, что `10` внутри имени `keywordbyi10fmt` красится как `NUMBER`: после команды `save` сканер шёл по строке посимвольно и не потреблял идентификатор целиком.
 
 **Фикс.** `scan_deck` теперь потребляет буквенный/подчёркивающий токен целиком и не ищет числа внутри него; числа остаются отдельными токенами (`save keywordbyi10fmt 0` → `0` в конце — NUMBER). Добавлен тест `deck_ident_numbers`; `test_brd_lex` **54/54**, `gate.bat` — Debug **63/63** + perf **3/3**. Строка статуса плана обновлена. Коммит — `2409e65`.
+## 2026-12-07 — LaTeX: план A-тира
+
+**Что изучено.** Грамматика `jlelong/vscode-latex-basics` (MIT, commit `6bab82bd…`): `LaTeX.tmLanguage.json` (197 414 Б) и `TeX.tmLanguage.json` (16 906 Б); `text.tex.latex` включает `text.tex`, вложенные minted/lstlisting подтягивают уже вендоренные Python/Shell/JS/TS/CSS/HTML/XML/YAML. Upstream `package.json`: `.tex/.ltx/.ctx` → LaTeX, `.sty/.cls/.bbx/.cbx` → TeX, `.dtx` → DocTeX, `.bib` → BibTeX.
+
+**Пробы.** A-генератор собрал LaTeX из temp-копии: comp **537 989** / raw **2 375 440**, states 999, rules 22 879, progs 4 338, ins 120 816, 4.1 с; skip: `#arithmetic_dollar` 40 (давний shell-пропуск), `#tags` 2, `begin-no-end` 5. Oracle-скрипт на этой машине снял пробный дамп (VS Code resources в версионной подпапке `661626d0e7`, `BRED4_VSCODE_APP`). Побочный эффект: markdown-грамматика (`markdown.tmLanguage.json:1913`) включает `text.tex.latex`; после вендоринга md-блоб вырастет примерно на 538 КБ comp / 2,37 МБ raw, md-golden не должен измениться (в фикстуре нет ```tex).
+
+**Решения (автор).** Один язык `latex` (display `LaTeX`) на `.tex/.ltx/.ctx/.sty/.cls/.bbx/.cbx`, группа `web` после `md`; только A-тир, B-таблица — минимальный фолбэк (`%`-комментарий, `LANG_PLAIN`). BibTeX/DocTeX и `cpp-grammar-bailout` (523 КБ, C++ в minted) вне v1. Диагностики LaTeX нет. Пары скобок — курированный набор из upstream (`\left`/`\right`, `\langle`, `\lvert`), auto-close с `not_in=comment`; `% !tex`/`\documentclass` — sniff.
+
+**План.** `docs/notes/plan_latex_2026-12-07.md`: реестр/enum/генерация; вендоринг (manifest + third_party); A-блоб + `blob_for` + CMake; B-таблица; синтетический корпус `tests/assets/lex_a/src/corpus/latex.tex` с oracle/golden (стартовые пороги 99/98); тесты реестра, структурный, golden, B-fallback, скобки; перегенерация md-блоба; доки (42→43, A 30→31, B 42→43) и memo. Оценка ≈1,5–2 рабочих дня.
+
+**Статус.** Код не менялся; это план. Следующий шаг — аудит плана, реализация после явного go. Гейты: `build.bat Debug`, `test.bat fast/full`, `gate.bat`, `gen_* --check`; Release и запуск `bred4.exe` — по разрешению.
