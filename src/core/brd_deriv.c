@@ -9,6 +9,7 @@ BrdDeriv *brd_deriv_new(BrdDoc *doc)
     if (!d) return NULL;
     d->version  = doc->content_version;
     d->tab_size = doc->tab_size;
+    doc->deriv_bytes += sizeof *d;
     return d;
 }
 
@@ -32,19 +33,43 @@ void brd_deriv_destroy(BrdDeriv *d)
     free(d);
 }
 
+size_t brd_deriv_bytes(const BrdDeriv *d)
+{
+    if (!d) return 0;
+    return sizeof *d
+         + (size_t)d->cap * sizeof(BrdCmapEntry)
+         + (size_t)d->mark_cap * sizeof(BrdGridMark);
+}
+
 /* ── eviction ──────────────────────────────────────────────────────── */
 
 static uint32_t evict_watermark_rows;   /* 0 = BRD_DERIV_WATERMARK_ROWS */
+static uint64_t evict_budget_bytes;     /* 0 = BRD_DERIV_BYTES_MAX      */
 
 void brd_deriv_debug_set_watermark(uint32_t rows)
 {
     evict_watermark_rows = rows;
 }
 
+void brd_deriv_debug_set_byte_budget(uint64_t bytes)
+{
+    evict_budget_bytes = bytes;
+}
+
 static uint32_t evict_limit(void)
 {
     return evict_watermark_rows ? evict_watermark_rows
                                 : BRD_DERIV_WATERMARK_ROWS;
+}
+
+static uint64_t evict_byte_limit(void)
+{
+    return evict_budget_bytes ? evict_budget_bytes : BRD_DERIV_BYTES_MAX;
+}
+
+uint64_t brd_doc_deriv_bytes(const BrdDoc *doc)
+{
+    return doc ? doc->deriv_bytes : 0;
 }
 
 static bool evict_keeps(const BrdDerivBand *bands, int band_count, int row)
@@ -61,16 +86,19 @@ int brd_doc_deriv_evict(BrdDoc *doc, const BrdDerivBand *bands,
 {
     if (!doc || max_rows <= 0 || doc->line_count <= 0) return 0;
     int limit = (int)evict_limit();
-    if (doc->deriv_count <= limit) return 0;
+    uint64_t byte_limit = evict_byte_limit();
+    if (doc->deriv_count <= limit && doc->deriv_bytes <= byte_limit) return 0;
     if (doc->deriv_evict_row >= doc->line_count) doc->deriv_evict_row = 0;
 
     int evicted = 0, looked = 0;
-    while (looked < max_rows && doc->deriv_count > limit) {
+    while (looked < max_rows
+           && (doc->deriv_count > limit || doc->deriv_bytes > byte_limit)) {
         int row = doc->deriv_evict_row;
         BrdLine *line = brd_doc_line(doc, row);
         if (line->deriv && !evict_keeps(bands, band_count, row)
             && brd_doc_line_len(doc, row) <= BRD_DERIV_EVICT_MAX_BYTES) {
             doc->deriv_count--;
+            doc->deriv_bytes -= brd_deriv_bytes(line->deriv);
             brd_deriv_destroy(line->deriv);
             line->deriv = NULL;
             evicted++;
@@ -81,7 +109,8 @@ int brd_doc_deriv_evict(BrdDoc *doc, const BrdDerivBand *bands,
     return evicted;
 }
 
-void brd_deriv_mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte)
+void brd_deriv_mark_record(BrdDoc *doc, BrdDeriv *d,
+                           uint32_t cell, uint32_t byte)
 {
     if (cell == 0) return;
     if (d->mark_count
@@ -97,6 +126,8 @@ void brd_deriv_mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte)
                            (size_t)cap * sizeof *m, NULL);
             return;
         }
+        if (doc)
+            doc->deriv_bytes += (uint64_t)(cap - d->mark_cap) * sizeof *m;
         d->marks    = m;
         d->mark_cap = cap;
     }
@@ -108,8 +139,8 @@ void brd_deriv_mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte)
 bool brd_cluster_walk(const BrdLineBytes *lb,
                       uint32_t seed_byte, uint32_t seed_cell,
                       uint32_t target_byte, uint32_t max_clusters,
-                      int tab_size, BrdDeriv *marks, BrdClusterHit *out,
-                      uint32_t *out_walked)
+                      int tab_size, BrdDoc *doc, BrdDeriv *marks,
+                      BrdClusterHit *out, uint32_t *out_walked)
 {
     if (out_walked) *out_walked = 0;
     if (!lb || !out || !lb->ptr) return false;
@@ -131,7 +162,7 @@ bool brd_cluster_walk(const BrdLineBytes *lb,
         walked++;
         if (out_walked) *out_walked = walked;
         if (walked > max_clusters) return false;
-        if (marks) brd_deriv_mark_record(marks, cell, off);
+        if (marks) brd_deriv_mark_record(doc, marks, cell, off);
         if (off > target_byte) {
             out->byte     = step_byte;
             out->byte_len = c.byte_len;

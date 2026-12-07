@@ -347,7 +347,10 @@ void touch_active_line(BrdLine *line)
 
 static void free_deriv(BrdDoc *doc, BrdLine *line)
 {
-    if (line->deriv) doc->deriv_count--;
+    if (line->deriv) {
+        doc->deriv_count--;
+        doc->deriv_bytes -= brd_deriv_bytes(line->deriv);
+    }
     brd_deriv_destroy(line->deriv);
     line->deriv = NULL;
 }
@@ -1481,7 +1484,7 @@ uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
     BrdClusterHit hit;
     uint32_t walked = 0;
     if (!brd_cluster_walk(&lb, off, cell, col, UINT32_MAX, doc->tab_size,
-                          NULL, &hit, &walked)) {
+                          doc, NULL, &hit, &walked)) {
         brd_grid_debug_note_snap(0, walked);
         return 0;
     }

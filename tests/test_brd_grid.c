@@ -30,6 +30,7 @@ UTEST_F_SETUP(GridFixture)
 UTEST_F_TEARDOWN(GridFixture)
 {
     brd_deriv_debug_set_watermark(0);
+    brd_deriv_debug_set_byte_budget(0);
     (void)utest_result;
     brd_doc_close(utest_fixture->doc);
     flo_pool_destroy(utest_fixture->pool);
@@ -282,6 +283,161 @@ UTEST_F(GridFixture, evict_then_edit_rebuilds_correct_map)
     ASSERT_EQ(0u, off);
     ASSERT_EQ(3u, len);
     ASSERT_EQ(3u, brd_grid_line_cells(doc, 100));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+/* ── byte budget ───────────────────────────────────────────────────── */
+
+/* `rows` lines of `len` 'x' bytes: whole-line maps (len stays under
+ * BRD_GRID_LINE_LIMIT), so every settled row costs the same. */
+static BrdDoc *long_rows_doc(struct GridFixture *fx, int rows, size_t len,
+                             BrdFile **out_file)
+{
+    size_t total = (size_t)rows * len + (size_t)rows;
+    char *buf = (char *)malloc(total + 1);
+    if (!buf) {
+        *out_file = NULL;
+        return NULL;
+    }
+    char *p = buf;
+    for (int r = 0; r < rows; r++) {
+        memset(p, 'x', len);
+        p += len;
+        if (r + 1 < rows) *p++ = '\n';
+    }
+    *p = 0;
+    BrdDoc *doc = doc_from_text(fx, buf, out_file);
+    free(buf);
+    return doc;
+}
+
+static uint64_t sum_deriv_bytes(BrdDoc *doc)
+{
+    uint64_t sum = 0;
+    for (int r = 0; r < doc->line_count; r++) {
+        BrdLine *line = brd_doc_line(doc, r);
+        if (line->deriv) sum += brd_deriv_bytes(line->deriv);
+    }
+    return sum;
+}
+
+/* The counter is the exact sizeof sum of the live maps; an edit clears
+ * the entries but keeps the capacity, so the bytes do not move. */
+UTEST_F(GridFixture, deriv_bytes_counts_live_maps)
+{
+    BrdFile *file = NULL;
+    BrdDoc *doc = long_rows_doc(utest_fixture, 200, 2000, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(200, doc->line_count);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == 0);
+
+    paint_rows(doc, 200);
+    ASSERT_EQ(200, doc->deriv_count);
+    BrdDeriv *first = brd_doc_line(doc, 0)->deriv;
+    ASSERT_TRUE(first != NULL);
+    uint64_t per = brd_deriv_bytes(first);
+    ASSERT_TRUE(per > 2000u * sizeof(BrdCmapEntry));
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == per * (uint64_t)doc->line_count);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == sum_deriv_bytes(doc));
+
+    uint64_t before = brd_doc_deriv_bytes(doc);
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"X", 1, &ei, &nr, &nc);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == before);
+
+    /* dropping a line releases its map and its bytes */
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 0, 1, 0, &ei));
+    ASSERT_EQ(199, doc->line_count);
+    ASSERT_EQ(199, doc->deriv_count);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == before - per);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == sum_deriv_bytes(doc));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+/* Over the byte budget the sweep evicts every deriv outside the visible
+ * band even though the row watermark is far from reached; the kept band
+ * fits under the cap, so the counter lands below it. */
+UTEST_F(GridFixture, deriv_byte_budget_evicts_far_rows)
+{
+    BrdFile *file = NULL;
+    BrdDoc *doc = long_rows_doc(utest_fixture, 600, 2000, &file);
+    ASSERT_TRUE(doc != NULL);
+    paint_rows(doc, 600);
+    ASSERT_EQ(600, doc->deriv_count);
+
+    uint64_t per = brd_deriv_bytes(brd_doc_line(doc, 0)->deriv);
+    /* exactly the band's own bytes: the sweep can reach the cap only by
+     * freeing every row outside the band */
+    uint64_t budget = (uint64_t)(BRD_DERIV_EVICT_MARGIN + 1) * per;
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) > budget);
+    brd_deriv_debug_set_byte_budget(budget);
+
+    BrdDerivBand band = { 0, 0 };
+    int evicted = brd_doc_deriv_evict(doc, &band, 1, 100000);
+    ASSERT_EQ(600 - (BRD_DERIV_EVICT_MARGIN + 1), evicted);
+    ASSERT_EQ(BRD_DERIV_EVICT_MARGIN + 1, doc->deriv_count);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) <= budget);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == sum_deriv_bytes(doc));
+    ASSERT_TRUE(brd_doc_line(doc, 0)->deriv != NULL);
+    ASSERT_TRUE(brd_doc_line(doc, BRD_DERIV_EVICT_MARGIN)->deriv != NULL);
+    ASSERT_TRUE(brd_doc_line(doc, BRD_DERIV_EVICT_MARGIN + 1)->deriv == NULL);
+    ASSERT_TRUE(brd_doc_line(doc, 599)->deriv == NULL);
+
+    /* an evicted row rebuilds lazily and the counter follows */
+    BrdDeriv *d = brd_grid_ensure_map_whole(doc, 599);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->whole);
+    ASSERT_EQ(BRD_DERIV_EVICT_MARGIN + 2, doc->deriv_count);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == sum_deriv_bytes(doc));
+
+    /* releasing everything zeroes the counter */
+    brd_deriv_debug_set_byte_budget(1);
+    (void)brd_doc_deriv_evict(doc, NULL, 0, 100000);
+    ASSERT_EQ(0, doc->deriv_count);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == 0);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+/* Rows over BRD_DERIV_EVICT_MAX_BYTES keep their windowed maps, so a
+ * document made of long lines can stay above the byte budget after a
+ * full sweep: accepted, their per-row cost is bounded by the window. */
+UTEST_F(GridFixture, deriv_byte_budget_surrenders_on_long_lines)
+{
+    static char big[BRD_DERIV_EVICT_MAX_BYTES + 2];
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = 0;
+
+    char *text = rows_blob(300);
+    size_t n = strlen(text);
+    char *tail = (char *)realloc(text, n + strlen(big) + 2);
+    ASSERT_TRUE(tail != NULL);
+    text = tail;
+    text[n] = '\n';
+    memcpy(text + n + 1, big, strlen(big) + 1);
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(301, doc->line_count);
+    paint_rows(doc, 301);
+
+    brd_deriv_debug_set_byte_budget(1024);
+    (void)brd_doc_deriv_evict(doc, NULL, 0, 301);
+
+    ASSERT_EQ(1, doc->deriv_count);
+    ASSERT_TRUE(brd_doc_line(doc, 300)->deriv != NULL);
+    for (int r = 0; r < 300; r++)
+        ASSERT_TRUE(brd_doc_line(doc, r)->deriv == NULL);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) > 1024);
+    ASSERT_TRUE(brd_doc_deriv_bytes(doc) == sum_deriv_bytes(doc));
 
     brd_doc_close(doc);
     brd_file_close(file);

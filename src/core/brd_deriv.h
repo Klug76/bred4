@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include "brd_doc.h"
 
 /*
@@ -27,6 +28,11 @@
 /* Live derivs below this never evict: settled maps are tens of MB at
  * worst and the sweep would only churn rebuilds. */
 #define BRD_DERIV_WATERMARK_ROWS 16384
+/* Byte cap of the live derivs of one document. The row watermark alone
+ * cannot bound them (16k long lines are gigabytes), so the sweep also
+ * runs while deriv_bytes is above this and frees the same rows: the
+ * caches degrade to lazy rebuilds, they never fail. */
+#define BRD_DERIV_BYTES_MAX (64u * 1024u * 1024u)
 
 typedef struct {
     uint32_t byte_off;
@@ -75,9 +81,14 @@ BrdDeriv *brd_deriv_ensure(BrdDoc *doc, int row, uint32_t len);
 
 void brd_deriv_destroy(BrdDeriv *d);
 
+/* sizeof sum of one deriv: the struct plus its entry and landmark
+ * arrays (by capacity — a cleared map keeps its memory). */
+size_t brd_deriv_bytes(const BrdDeriv *d);
+
 /* Adds a landmark at a cluster boundary unless the previous one is
- * closer than half the mark spacing. */
-void brd_deriv_mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte);
+ * closer than half the mark spacing. `doc` receives the growth. */
+void brd_deriv_mark_record(BrdDoc *doc, BrdDeriv *d,
+                           uint32_t cell, uint32_t byte);
 
 /* Record a known cluster boundary (byte offset of a cluster start and
  * its absolute cell). A long line without BrdDeriv gets a minimal one;
@@ -113,13 +124,22 @@ typedef struct {
 /* Frees the derivs of rows outside every band (plus margin) whose rebuild
  * is a cheap line walk (length <= BRD_DERIV_EVICT_MAX_BYTES). A fresh map
  * is rebuilt lazily by the next ensure call. No-op while the live deriv
- * count is below the watermark; examines at most max_rows rows per call,
- * resuming where the previous call stopped. Returns the rows evicted. */
+ * count is below the watermark AND their bytes are below the budget;
+ * examines at most max_rows rows per call, resuming where the previous
+ * call stopped. Rows over BRD_DERIV_EVICT_MAX_BYTES are skipped, so the
+ * byte budget is a best effort on a document built of long lines.
+ * Returns the rows evicted. */
 int brd_doc_deriv_evict(BrdDoc *doc, const BrdDerivBand *bands,
                         int band_count, int max_rows);
 
 /* Test seam: override the watermark row count (0 restores the default). */
 void brd_deriv_debug_set_watermark(uint32_t rows);
+
+/* Test seam: override the byte budget (0 restores BRD_DERIV_BYTES_MAX). */
+void brd_deriv_debug_set_byte_budget(uint64_t bytes);
+
+/* Bytes held by the live derivs of the document (see deriv_bytes). */
+uint64_t brd_doc_deriv_bytes(const BrdDoc *doc);
 
 /* One cluster step destination: `byte_len == 0` means the target was
  * already a boundary and (byte, cell) is that position. */
@@ -139,8 +159,8 @@ typedef struct {
 bool brd_cluster_walk(const BrdLineBytes *lb,
                       uint32_t seed_byte, uint32_t seed_cell,
                       uint32_t target_byte, uint32_t max_clusters,
-                      int tab_size, BrdDeriv *marks, BrdClusterHit *out,
-                      uint32_t *out_walked);
+                      int tab_size, BrdDoc *doc, BrdDeriv *marks,
+                      BrdClusterHit *out, uint32_t *out_walked);
 
 /* Nearest verified seed at or before col: checkpoint, then a landmark of
  * the current content version; (0,0) when neither is usable. */

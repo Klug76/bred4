@@ -1286,7 +1286,7 @@ bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
 
     BrdClusterHit hit;
     if (!brd_cluster_walk(&lb, off, cell, byte, UINT32_MAX, w->tab_size,
-                          NULL, &hit, NULL))
+                          doc, NULL, &hit, NULL))
         return false;
     *out_cell = hit.cell;
     return true;

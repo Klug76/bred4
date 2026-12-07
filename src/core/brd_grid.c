@@ -57,7 +57,7 @@ static void mark_seed(BrdDeriv *d, uint32_t target_cell,
 
 /* ── map build ───────────────────────────────────────────────────────── */
 
-static bool deriv_push(BrdDeriv *d, const BrdCmapEntry *e)
+static bool deriv_push(BrdDoc *doc, BrdDeriv *d, const BrdCmapEntry *e)
 {
     if (d->count == d->cap) {
         uint32_t cap = d->cap ? d->cap * 2 : 256;
@@ -68,6 +68,7 @@ static bool deriv_push(BrdDeriv *d, const BrdCmapEntry *e)
                            (size_t)cap * sizeof *p, NULL);
             return false;
         }
+        doc->deriv_bytes += (uint64_t)(cap - d->cap) * sizeof *p;
         d->clusters = p;
         d->cap      = cap;
     }
@@ -75,7 +76,7 @@ static bool deriv_push(BrdDeriv *d, const BrdCmapEntry *e)
     return true;
 }
 
-static bool push_entry(BrdDeriv *d, uint32_t off, uint32_t cell,
+static bool push_entry(BrdDoc *doc, BrdDeriv *d, uint32_t off, uint32_t cell,
                        const BrdCluster *c, uint32_t base_cp)
 {
     BrdCmapEntry e;
@@ -87,7 +88,7 @@ static bool push_entry(BrdDeriv *d, uint32_t off, uint32_t cell,
     e.pad        = 0;
     if (c->kind != BRD_CLUSTER_NORMAL || c->cells != 1 || base_cp >= 0x1100u)
         d->all_simple = false;
-    if (!deriv_push(d, &e)) {
+    if (!deriv_push(doc, d, &e)) {
         d->tab_size = 0;   /* never matches: force a full rebuild */
         return false;
     }
@@ -157,7 +158,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
            && brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, cell, &c)) {
         g_walk.rebuild_clusters++;
         if (from_zero) g_walk.rebuild_clusters_from_zero++;
-        brd_deriv_mark_record(d, cell, off);
+        brd_deriv_mark_record(doc, d, cell, off);
         uint32_t end_cell = cell + c.cells;
         if (!build_whole && end_cell <= win_first) {
             off  += c.byte_len;
@@ -165,7 +166,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
             continue;
         }
         uint32_t cp = brd_sesc_cp_at(lb.ptr + off, lb.len - off);
-        if (!push_entry(d, off, cell, &c, cp)) return false;
+        if (!push_entry(doc, d, off, cell, &c, cp)) return false;
         off  += c.byte_len;
         cell  = end_cell;
         if (!build_whole && cell >= win_last) break;
@@ -345,7 +346,7 @@ bool brd_grid_line_cells_bounded(BrdDoc *doc, int row, uint32_t max_clusters,
     BrdClusterHit hit;
     uint32_t walked = 0;
     if (!brd_cluster_walk(&lb, byte, cell, lb.len, max_clusters,
-                          doc->tab_size, map, &hit, &walked))
+                          doc->tab_size, doc, map, &hit, &walked))
         return false;
 
     uint32_t total = hit.cell;
@@ -409,7 +410,7 @@ static bool cell_of_col_impl(BrdDoc *doc, int row, uint32_t col,
     BrdClusterHit hit;
     uint32_t walked = 0;
     bool ok = brd_cluster_walk(&lb, byte, cell, col, budget, doc->tab_size,
-                               map, &hit, &walked);
+                               doc, map, &hit, &walked);
     g_walk.cell_of_col_clusters += walked;
     if (from_zero) g_walk.cell_of_col_clusters_cold += walked;
     if (!ok) return false;
