@@ -731,3 +731,10 @@ strict perf.
 **P3.** Нет `_Static_assert` на размеры `BrdLine`/`BrdOpSelSnap`/`BrdEditInfo`; find-hit/total не проверяют `doc_id` (в отличие от count-кэша); `brd_edit_text` даёт разную undo-гранулярность платформам; процессные глобалы `brd_width_set_ambiwidth`/`brd_lex_set_doc_max`; расхождения документации; нет UBSan/fuzz/soak, CI-триггеры выключены, Release-приложение без debug-инвариантов.
 
 **Что хорошо.** Ядро остаётся чистым C17, заголовочный граф ацикличен, codec/пул/модель строк/wrap/undo зрелые, тестовая база сильная (63 ctest, 173 кейса `test_edit_state`, replay-корпус 54 тыс. строк), OOM-атомарность doc и range/series-путей, подробные контракты в заголовках.
+## 2026-12-07 — план фиксов core по аудиту
+
+**Что сделано.** Составлен план `docs/notes/plan_core_fixes_2026-12-07.md` по отчёту `docs/notes/audit_core_2026-12-07.md`. Фазы: A — P1 (guard результата Replace All, бюджет роста документа, trim undo по пулу), B — дешёвые P2 (TTY viewport, pool-guard/const для `BrdLineBytes`, атомики `g_doc_id`/grammar-кэша, find `doc_id`, static asserts, `layout_cells`), C — структурные (разрез `brd_edit_state.c`, тег `BrdEditInfo`, TTY/win на core-жесты, подструктуры `BrdDoc`), D — гейты/гигиена (policy-тест слоёв, UBSan, soak, документация). Оценки: A ~1,5 недели, B 2–3 дня, C 7–10 дней.
+
+**Открытые решения.** D1 — предел `BRD_MAX_DOC_BYTES` (256 МиБ внутренних байт с проверкой, что загрузки не блокируются; иначе 384 МиБ). D2 — trim режет только целые группы и не переходит saved-baseline; без save режет свободно, при `saved_pos == 0` не режет; после trim, где saved стал базой, новые группы не режутся до следующего save. Без фиксации D1/D2 фазы A2/A3 не начинать.
+
+**Порядок.** A0 (замеры D1/D2) → A1 overflow → A2 бюджет → A3 trim → A4 гейт; B можно параллельно; C — после A (меньше конфликтов); D — в конце. Win32-часть проверяется на Windows-машине, Release — только по указанию автора.
