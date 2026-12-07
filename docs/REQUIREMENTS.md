@@ -67,8 +67,9 @@ V8 (12.11, `first_mask`/nullable/`min_len`) — md 10 МиБ Debug 29.87→10.78
 `sample.cpp` 516→434 мс; V9/V2-fin (13.11, fence-family + path-sensitive
 `first_mask`) — md 4.77–5.53 с, `sample.cpp` 412–423 мс.
 Диагностика: JSON/JSONC/JSONL (+schema), HTML/XML, CSS, CSV/SCSV/TSV,
-SystemVerilog, Tcl; Batch/CMD (блоки, `for`/`if`, метки) и Registry
-(заголовок, секции, типы) — с 07.12.
+SystemVerilog, Tcl; Batch/CMD (блоки, `for`/`if`, метки), Registry
+(заголовок, секции, типы), INI/Samba/systemd, nginx, Apache и SSH config —
+с 07.12.
 
 ## Layout и рендер (архитектурные запреты)
 

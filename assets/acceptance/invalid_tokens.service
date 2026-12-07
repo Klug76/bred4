@@ -1,0 +1,4 @@
+[Service
+ExecStart=/bin/true
+ExecStart without equals
+Environment="unterminated

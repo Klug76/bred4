@@ -116,6 +116,10 @@ const BrdDiagImpl *brd_diag_systemverilog_impl(void);
 const BrdDiagImpl *brd_diag_tcl_impl(void);
 const BrdDiagImpl *brd_diag_bat_impl(void);
 const BrdDiagImpl *brd_diag_reg_impl(void);
+const BrdDiagImpl *brd_diag_ini_impl(void);
+const BrdDiagImpl *brd_diag_nginx_impl(void);
+const BrdDiagImpl *brd_diag_apache_impl(void);
+const BrdDiagImpl *brd_diag_ssh_impl(void);
 
 /* Test seam: tag_kind() relies on the alphabetical order of k_tags. */
 bool brd_diag_markup_tags_sorted(void);

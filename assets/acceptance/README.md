@@ -82,6 +82,11 @@ do not modify the repository. Test executables are built into `build/` (Debug),
   errors are asserted in `tests/test_brd_diag.c`.
 - `valid.reg` / `invalid_tokens.reg` — Registry probes: unclosed string,
   missing `=`, bad type, short/long DWORD, odd hex data, unclosed section.
+- `invalid_tokens.ini` / `invalid_tokens.service` — INI/systemd probes:
+  unclosed section, key without `=`, unterminated value quote, trailing
+  continuation. Nginx/Apache/SSH diagnostics use the valid samples in
+  `assets/lex/build/` for manual checks; error cases are in
+  `tests/test_brd_diag.c`.
 
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.

@@ -285,6 +285,10 @@ set(BRED4_CORE_SOURCES
   src/core/diag/brd_diag_tcl.c
   src/core/diag/brd_diag_bat.c
   src/core/diag/brd_diag_reg.c
+  src/core/diag/brd_diag_ini.c
+  src/core/diag/brd_diag_nginx.c
+  src/core/diag/brd_diag_apache.c
+  src/core/diag/brd_diag_ssh.c
   src/core/diag/brd_json_dom.c
   src/core/diag/brd_schema.c
   src/core/diag/brd_schema_data.c

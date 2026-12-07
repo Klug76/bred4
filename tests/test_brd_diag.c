@@ -2047,6 +2047,10 @@ UTEST_F(DiagFixture, acceptance_assets)
         { "valid.reg", BRD_DIAG_REG, 0, 0 },
         { "invalid_tokens.reg", BRD_DIAG_REG, 6,
           BRD_DIAG_REG_UNCLOSED_STRING },
+        { "invalid_tokens.ini", BRD_DIAG_INI, 4,
+          BRD_DIAG_INI_UNCLOSED_SECTION },
+        { "invalid_tokens.service", BRD_DIAG_INI, 3,
+          BRD_DIAG_INI_UNCLOSED_SECTION },
     };
     for (size_t i = 0; i < sizeof(mcases) / sizeof(mcases[0]); i++) {
         char *mtext = read_asset(mcases[i].name);
@@ -2505,6 +2509,141 @@ UTEST_F(DiagFixture, reg_budget_deterministic)
     ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
     free(s1);
     free(s2);
+}
+
+UTEST_F(DiagFixture, ini_valid_and_errors)
+{
+    const char *valid =
+        "root = true\n"
+        "[core]\n"
+        "\trepositoryformatversion = 0\n"
+        "[remote \"origin\"]\n"
+        "\turl = https://example.com/x\n"
+        "\tkey = one \\\n"
+        "\t two\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_INI, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *bad =
+        "[unclosed\n"
+        "key without value\n"
+        "key=\"unterminated\n"
+        "key = value \\\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, bad, BRD_DIAG_INI, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_INI_UNCLOSED_SECTION));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_INI_INVALID_LINE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_INI_UNTERMINATED_STRING));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_INI_CONTINUATION_EOF));
+}
+
+UTEST_F(DiagFixture, nginx_valid_and_errors)
+{
+    const char *valid =
+        "worker_processes 1;\n"
+        "events {\n"
+        "}\n"
+        "http {\n"
+        "    server {\n"
+        "        listen 80;\n"
+        "        server_name example.com;\n"
+        "        location / {\n"
+        "            root /var/www;\n"
+        "        }\n"
+        "    }\n"
+        "}\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_NGINX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *bad =
+        "server {\n"
+        "  listen 80\n"
+        "}\n"
+        "}\n"
+        "http {\n"
+        "  server_name \"unterminated;\n"
+        "worker_processes 1\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, bad, BRD_DIAG_NGINX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_NGINX_MISSING_SEMICOLON));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_NGINX_STRAY_CLOSE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_NGINX_UNTERMINATED_STRING));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_NGINX_UNCLOSED_BLOCK));
+}
+
+UTEST_F(DiagFixture, apache_valid_and_errors)
+{
+    const char *valid =
+        "<VirtualHost *:80>\n"
+        "    ServerName example.com\n"
+        "    <Directory \"/var/www\">\n"
+        "        Require all granted\n"
+        "    </Directory>\n"
+        "</VirtualHost>\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_APACHE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *bad =
+        "</VirtualHost>\n"
+        "<VirtualHost *:80>\n"
+        "<Directory \"/var/www\">\n"
+        "</VirtualHost>\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, bad, BRD_DIAG_APACHE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_APACHE_STRAY_CLOSE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_APACHE_MISMATCHED_TAG));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_APACHE_UNCLOSED_TAG));
+}
+
+UTEST_F(DiagFixture, ssh_valid_and_errors)
+{
+    const char *valid =
+        "Host example\n"
+        "    HostName example.com\n"
+        "    User demo\n"
+        "Match host example.com\n"
+        "    Port 2222\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_SSH, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *bad =
+        "Host\n"
+        "Match\n"
+        "HostName \"unterminated\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, bad, BRD_DIAG_SSH, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(2, count_code(utest_fixture->doc, BRD_DIAG_SSH_EMPTY_BLOCK));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SSH_UNTERMINATED_STRING));
+}
+
+UTEST(diag, lang_mapping)
+{
+    EXPECT_EQ(BRD_DIAG_JSON, brd_diag_lang_for(BRD_LANG_JSON));
+    EXPECT_EQ(BRD_DIAG_CSV, brd_diag_lang_for(BRD_LANG_SCSV));
+    EXPECT_EQ(BRD_DIAG_BAT, brd_diag_lang_for(BRD_LANG_BAT));
+    EXPECT_EQ(BRD_DIAG_REG, brd_diag_lang_for(BRD_LANG_REG));
+    EXPECT_EQ(BRD_DIAG_INI, brd_diag_lang_for(BRD_LANG_INI));
+    EXPECT_EQ(BRD_DIAG_INI, brd_diag_lang_for(BRD_LANG_SAMBA));
+    EXPECT_EQ(BRD_DIAG_INI, brd_diag_lang_for(BRD_LANG_SYSTEMD));
+    EXPECT_EQ(BRD_DIAG_NGINX, brd_diag_lang_for(BRD_LANG_NGINX));
+    EXPECT_EQ(BRD_DIAG_APACHE, brd_diag_lang_for(BRD_LANG_APACHE));
+    EXPECT_EQ(BRD_DIAG_SSH, brd_diag_lang_for(BRD_LANG_SSH));
+    EXPECT_EQ(BRD_DIAG_NONE, brd_diag_lang_for(BRD_LANG_CPP));
 }
 
 UTEST_MAIN();

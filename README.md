@@ -37,9 +37,9 @@ with a PerMonitorV2 manifest for high-DPI setups.
   Git, Docker, Makefile, Surfer Script, nginx, Apache, Samba, systemd and
   ssh/sshd configs.
 - **Diagnostics** — JSON/JSONC/JSONL (including JSON Schema), HTML/XML, CSS,
-  CSV/TSV, Batch/CMD, Windows Registry, and structural SystemVerilog/Tcl
-  balance checks with red squiggles, gutter markers, tooltips and F8
-  navigation.
+  CSV/TSV, Batch/CMD, Windows Registry, INI/Samba/systemd, nginx/Apache/SSH
+  config, and structural SystemVerilog/Tcl balance checks with red squiggles,
+  gutter markers, tooltips and F8 navigation.
 - **Encodings** — UTF-8, UTF-16 LE/BE, windows-1251, KOI8-R, OEM-866; BOM and
   heuristic detection, per-extension hints, byte-preserving round-trips for
   undecodable input.

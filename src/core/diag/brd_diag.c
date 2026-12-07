@@ -481,8 +481,12 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
     case BRD_DIAG_CSV: return brd_diag_csv_impl();
     case BRD_DIAG_SYSTEMVERILOG: return brd_diag_systemverilog_impl();
     case BRD_DIAG_TCL: return brd_diag_tcl_impl();
-    case BRD_DIAG_BAT: return brd_diag_bat_impl();
-    case BRD_DIAG_REG: return brd_diag_reg_impl();
+    case BRD_DIAG_BAT:   return brd_diag_bat_impl();
+    case BRD_DIAG_REG:   return brd_diag_reg_impl();
+    case BRD_DIAG_INI:   return brd_diag_ini_impl();
+    case BRD_DIAG_NGINX: return brd_diag_nginx_impl();
+    case BRD_DIAG_APACHE: return brd_diag_apache_impl();
+    case BRD_DIAG_SSH:   return brd_diag_ssh_impl();
     default: return NULL;
     }
 }
@@ -506,6 +510,12 @@ BrdDiagLang brd_diag_lang_for(BrdLang lang)
     case BRD_LANG_TCL: return BRD_DIAG_TCL;
     case BRD_LANG_BAT: return BRD_DIAG_BAT;
     case BRD_LANG_REG: return BRD_DIAG_REG;
+    case BRD_LANG_INI:
+    case BRD_LANG_SAMBA:
+    case BRD_LANG_SYSTEMD: return BRD_DIAG_INI;
+    case BRD_LANG_NGINX: return BRD_DIAG_NGINX;
+    case BRD_LANG_APACHE: return BRD_DIAG_APACHE;
+    case BRD_LANG_SSH: return BRD_DIAG_SSH;
     default: return BRD_DIAG_NONE;
     }
 }
@@ -757,6 +767,32 @@ const char *brd_diag_message(uint16_t code)
         return "Unterminated string";
     case BRD_DIAG_REG_CONTINUATION_EOF:
         return "Continuation at end of file";
+    case BRD_DIAG_INI_UNCLOSED_SECTION:
+        return "Unclosed section name";
+    case BRD_DIAG_INI_INVALID_LINE:
+        return "Expected 'key=value'";
+    case BRD_DIAG_INI_UNTERMINATED_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_INI_CONTINUATION_EOF:
+        return "Continuation at end of file";
+    case BRD_DIAG_NGINX_UNCLOSED_BLOCK:
+        return "Unclosed block";
+    case BRD_DIAG_NGINX_STRAY_CLOSE:
+        return "Unexpected '}'";
+    case BRD_DIAG_NGINX_UNTERMINATED_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_NGINX_MISSING_SEMICOLON:
+        return "Directive is missing ';'";
+    case BRD_DIAG_APACHE_UNCLOSED_TAG:
+        return "Unclosed tag";
+    case BRD_DIAG_APACHE_MISMATCHED_TAG:
+        return "Mismatched closing tag";
+    case BRD_DIAG_APACHE_STRAY_CLOSE:
+        return "Unexpected closing tag";
+    case BRD_DIAG_SSH_EMPTY_BLOCK:
+        return "HOST/MATCH without a pattern";
+    case BRD_DIAG_SSH_UNTERMINATED_STRING:
+        return "Unterminated string";
     default:
         return "Error";
     }

@@ -243,9 +243,10 @@ UTF-16, `hex(b)` — QWORD; без декодирования), строка в 
 ## 11. Статус (2026-12-07)
 
 Аудит — `docs/notes/audit_plan_diag_manual_2026-12-07.md`; F1–F7 внесены
-в план (§3.2, §3.3, §4, §8). **D1 (BAT/CMD) и D2 (Registry) реализованы:**
-`brd_diag_bat.c` / `brd_diag_reg.c`, `brd_diag_lang_for` в core, коды и
-сообщения, мэппинги win/mac/tty, тесты `test_brd_diag` (93/93), сессионные
-тесты `.bat`/`.reg`, acceptance-файлы `valid.bat`/`invalid_tokens.bat` и
-`valid.reg`/`invalid_tokens.reg`. Golden/подсветка не менялись; `gate.bat`
-— **64/64** + perf **3/3**. Release и ручная GUI-приёмка не запускались.
+в план (§3.2, §3.3, §4, §8). **D1 (BAT/CMD), D2 (Registry) и D3 (INI/nginx/
+Apache/SSH) реализованы:** `brd_diag_bat.c`, `brd_diag_reg.c`,
+`brd_diag_ini.c`, `brd_diag_nginx.c`, `brd_diag_apache.c`, `brd_diag_ssh.c`,
+`brd_diag_lang_for` в core, коды и сообщения, тесты `test_brd_diag`
+(97/97), acceptance-файлы `.bat`/`.reg`/`.ini`/`.service`. Golden/подсветка
+не менялись; `gate.bat` — Debug **64/64** + perf **3/3** (D1/D2), D3
+прогоняется тем же гейтом. Release и ручная GUI-приёмка не запускались.

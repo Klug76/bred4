@@ -879,7 +879,11 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   пропускаются); Tcl — braced words, command substitutions и quoted words;
   Batch/CMD — блоки `if/else/for`, `for %i`/`do`, `if` без команды и
   `goto`/`call :label` по меткам (файловый EOF-проход); Registry —
-  заголовок, секции, `name=value`, типы `dword:`/`hex:`/`hex(N):`.
+  заголовок, секции, `name=value`, типы `dword:`/`hex:`/`hex(N):`;
+  INI/Samba/systemd — секции, `key=value`, кавычки и `\`-продолжение;
+  nginx — баланс `{}`, кавычки и директивы без `;`; Apache — баланс
+  `<VirtualHost>`/`<Directory>`/`<IfModule>`; SSH config — `Host`/`Match`
+  без шаблона и незакрытые кавычки.
   Per-type `[diagnostics]`
   (`Highlight errors`, `Show error tooltips`) решает
   `win_main.diag_policy_apply`; выключение — detach пасса. Чанк скана 16 КиБ,
