@@ -6,10 +6,16 @@
 
 #include "core/flo_pool.h"
 #include "test_vmem.h"
+#include <stdlib.h>
 #include <string.h>
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    /* Keep abort() from raising the WER crash dialog: the checker only
+     * needs the exit code and the pool's stderr message. */
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+#endif
     if (argc < 2) return 2;
     FloPool *pool = flo_pool_create(4, test_vmem_ops());
     if (!pool) return 2;
