@@ -191,6 +191,11 @@ static const char *const s_lsprepost_ext[] = { "cfile", NULL };
 static const char *const s_lsprepost_head[] = { "$# ls-prepost command file", NULL };
 static const BrdLangAutoPair s_lsprepost_auto[] = { { "\"", "\"", 1, 1, 0 } };
 
+static const char *const s_latex_ext[] = { "tex", "ltx", "ctx", "sty", "cls", "bbx", "cbx", NULL };
+static const char *const s_latex_head[] = { "\\documentclass", "\\usepackage", "\\begin{document}", "\\ProvidesPackage", "\\ProvidesClass", "\\NeedsTeXFormat", "% !tex", "%!tex", NULL };
+static const BrdLangBracketPair s_latex_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\\left(", "\\right)", 6, 7, 0 }, { "\\left[", "\\right]", 6, 7, 0 }, { "\\left\\{", "\\right\\}", 7, 8, 0 }, { "\\langle", "\\rangle", 7, 7, 0 }, { "\\left|", "\\right|", 6, 7, 0 }, { "\\lvert", "\\rvert", 6, 6, 0 }, { "\\lVert", "\\rVert", 6, 6, 0 } };
+static const BrdLangAutoPair s_latex_auto[] = { { "{", "}", 1, 1, 2 }, { "[", "]", 1, 1, 2 }, { "(", ")", 1, 1, 2 }, { "\\left(", "\\right)", 6, 7, 2 }, { "\\left[", "\\right]", 6, 7, 2 }, { "\\left\\{", "\\right\\}", 7, 8, 2 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, NULL, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
@@ -234,6 +239,7 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_SURFER, "surfer", "Surfer Script", s_surfer_ext, NULL, NULL, NULL, s_surfer_head, NULL, 0, s_surfer_auto, 1 },
     { BRD_LANG_LSDYNA, "lsdyna", "LS-DYNA", s_lsdyna_ext, NULL, NULL, NULL, s_lsdyna_head, NULL, 0, NULL, 0 },
     { BRD_LANG_LSPREPOST, "lsprepost", "LS-PrePost", s_lsprepost_ext, NULL, NULL, NULL, s_lsprepost_head, NULL, 0, s_lsprepost_auto, 1 },
+    { BRD_LANG_LATEX, "latex", "LaTeX", s_latex_ext, NULL, NULL, NULL, s_latex_head, s_latex_brackets, 10, s_latex_auto, 6 },
 };
 
 const size_t brd_lang_entry_count =
@@ -241,7 +247,7 @@ const size_t brd_lang_entry_count =
 
 static const uint8_t s_group_programming[] = { BRD_LANG_CPP, BRD_LANG_CS, BRD_LANG_JS, BRD_LANG_TS, BRD_LANG_SWIFT, BRD_LANG_HAXE, BRD_LANG_AS3, BRD_LANG_SYSTEMVERILOG };
 static const uint8_t s_group_scripting[] = { BRD_LANG_PYTHON, BRD_LANG_PHP, BRD_LANG_PS, BRD_LANG_SH, BRD_LANG_BAT, BRD_LANG_TCL };
-static const uint8_t s_group_web[] = { BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_CSS, BRD_LANG_MD };
+static const uint8_t s_group_web[] = { BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_CSS, BRD_LANG_MD, BRD_LANG_LATEX };
 static const uint8_t s_group_data[] = { BRD_LANG_JSON, BRD_LANG_YAML, BRD_LANG_INI, BRD_LANG_CSV, BRD_LANG_SCSV, BRD_LANG_TSV, BRD_LANG_REG, BRD_LANG_SURFER };
 static const uint8_t s_group_cad[] = { BRD_LANG_LSDYNA, BRD_LANG_LSPREPOST };
 static const uint8_t s_group_build[] = { BRD_LANG_CMAKE, BRD_LANG_MAKE, BRD_LANG_DOCKER, BRD_LANG_WINSCP, BRD_LANG_NGINX, BRD_LANG_APACHE, BRD_LANG_SAMBA, BRD_LANG_SYSTEMD, BRD_LANG_SSH };
@@ -251,7 +257,7 @@ static const uint8_t s_group_vcs[] = { BRD_LANG_DIFF, BRD_LANG_GIT_COMMIT, BRD_L
 const BrdLangGroupEntry brd_lang_groups[] = {
     { "programming", "Programming", s_group_programming, 8 },
     { "scripting", "Scripting", s_group_scripting, 6 },
-    { "web", "Web & Markup", s_group_web, 4 },
+    { "web", "Web & Markup", s_group_web, 5 },
     { "data", "Data & Config", s_group_data, 8 },
     { "cad", "CAD & CAE", s_group_cad, 2 },
     { "build", "Build & Ops", s_group_build, 9 },

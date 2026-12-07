@@ -502,4 +502,26 @@ UTEST_F(BracketFixture, sv_keyword_boundaries)
     EXPECT_EQ(2, m.row0);
 }
 
+UTEST_F(BracketFixture, latex_left_right)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "\\left( x \\right)\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    /* Caret right after `\left(`: the col-1 lookup must match the
+     * multi-byte literal, not the bare `(`. */
+    BrdBracketMatch m = match(doc, 0, 6, BRD_LANG_LATEX);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(6u, (unsigned)m.len0);
+    EXPECT_EQ(0, m.row1);
+    EXPECT_EQ(9u, m.col1);
+    EXPECT_EQ(7u, (unsigned)m.len1);
+
+    m = match(doc, 0, 9, BRD_LANG_LATEX);    /* on the closing literal */
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(9u, m.col1);
+}
+
 UTEST_MAIN();

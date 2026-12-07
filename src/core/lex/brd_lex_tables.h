@@ -44,3 +44,4 @@ extern const BrdLexTable brd_lex_table_tcl;
 extern const BrdLexTable brd_lex_table_surfer;
 extern const BrdLexTable brd_lex_table_lsdyna;
 extern const BrdLexTable brd_lex_table_lsprepost;
+extern const BrdLexTable brd_lex_table_latex;

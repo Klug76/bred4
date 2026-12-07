@@ -1037,6 +1037,31 @@ UTEST(lex_a_flat, bol_after_first_line)
     brd_lex_vm_free(vm);
 }
 
+UTEST(lex_a_flat, latex_environment_body_plain)
+{
+    const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_LATEX);
+    ASSERT_TRUE(g != NULL);
+    BrdLexVm *vm = brd_lex_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    const char *text =
+        "\\begin{itemize}\n"
+        "  plain text\n"
+        "\\end{itemize}\n";
+    BrdLexVmSpan spans[256];
+    bool overflow = false;
+    int n = brd_lex_vm_text_flat(vm, (const uint8_t *)text,
+                                (uint32_t)strlen(text), spans, 256,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 1));      /* begin */
+    uint32_t end_cmd = (uint32_t)(strstr(text, "\\end") - text);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, end_cmd + 1));
+    uint32_t plain = (uint32_t)(strstr(text, "plain text") - text);
+    EXPECT_EQ(0, kind_at(spans, n, plain));
+    brd_lex_vm_free(vm);
+}
+
 UTEST(lex_a_flat, nested_html)
 {
     const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_HTML);
@@ -1577,6 +1602,7 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_MAKE, "make" },
     { BRD_LANG_SYSTEMVERILOG, "systemverilog" },
     { BRD_LANG_TCL, "tcl" },
+    { BRD_LANG_LATEX, "latex" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1900,6 +1926,15 @@ UTEST(lex_a_golden, tcl)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_TCL, "tcl", &st);
     gold_report("tcl", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+UTEST(lex_a_golden, latex)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_LATEX, "latex", &st);
+    gold_report("latex", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
 }

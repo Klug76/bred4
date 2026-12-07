@@ -239,6 +239,7 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_surfer.c
   src/core/lex/types/brd_lex_tables_lsdyna.c
   src/core/lex/types/brd_lex_tables_lsprepost.c
+  src/core/lex/types/brd_lex_tables_latex.c
   src/core/lex/brd_lex_vm_blob.c
   src/core/lex/brd_lex_inflate.c
   src/core/lex/miniz/miniz_tinfl.c
@@ -272,6 +273,7 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_vm_blob_make.c
   src/core/lex/types/brd_lex_vm_blob_systemverilog.c
   src/core/lex/types/brd_lex_vm_blob_tcl.c
+  src/core/lex/types/brd_lex_vm_blob_latex.c
   src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
   src/core/diag/brd_diag.c

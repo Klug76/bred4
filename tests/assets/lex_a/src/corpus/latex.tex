@@ -1,0 +1,60 @@
+% !TEX TS-program = xelatex
+% Synthetic LaTeX sample for highlighting tests.
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,hyperref}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\vect}[1]{\mathbf{#1}}
+\title{A Synthetic Document}
+\author{Example Author}
+\begin{document}
+\maketitle
+\section{Introduction}\label{sec:intro}
+Text with a 100\% literal, an escape \& and \LaTeX{} commands.
+See Section~\ref{sec:intro} and \cite{sample2026}.
+Inline math $a^2 + b^2 = c^2$ and $\left( x \right)$.
+Display math:
+\[
+  \int_0^1 x\,dx = \frac{1}{2}
+\]
+\begin{equation}
+  E = mc^2 \label{eq:energy}
+\end{equation}
+\begin{align}
+  a &= b + c \\
+  d &= e - f
+\end{align}
+\begin{itemize}
+  \item First item
+  \item Second item with \textbf{bold text}
+\end{itemize}
+\begin{enumerate}
+  \item One
+  \item Two
+\end{enumerate}
+\begin{figure}
+  \begin{center}
+    Placeholder graphic
+  \end{center}
+  \caption{A figure caption}
+\end{figure}
+\begin{tabular}{ll}
+  Name & Value \\
+  Alpha & 1 \\
+  Beta & 2 \\
+\end{tabular}
+Verbatim: \verb|a_b % c|.
+\begin{verbatim}
+raw { braces } and % percent
+\end{verbatim}
+\begin{lstlisting}[language=Python]
+def greet(name):
+    return "Hello " + name
+\end{lstlisting}
+Unicode: naïve café — Привет.
+\url{https://example.com/a_b}
+\href{https://example.com}{Example}
+% \begin{itemize} in a comment is not an environment
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

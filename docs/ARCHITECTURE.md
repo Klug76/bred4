@@ -721,16 +721,22 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 42; A-таблицы — 30 (JSON, INI, BAT, HTML, JS, TS,
+- Языки: B-таблицы — 43; A-таблицы — 31 (JSON, INI, BAT, HTML, JS, TS,
   C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++,
   Python, Registry, CMake, Shell, Swift, Diff, Git Commit, Git Rebase,
-  Docker, Makefile, SystemVerilog, Tcl); CSV/SCSV/TSV — flat-сканер столбцов
-  в B (без VM), WinSCP — B-тир с автоопределением по первым строкам, см. §12.2.
+  Docker, Makefile, SystemVerilog, Tcl, LaTeX); CSV/SCSV/TSV — flat-сканер
+  столбцов в B (без VM), WinSCP — B-тир с автоопределением по первым строкам,
+  см. §12.2.
   nginx, Apache, Samba, systemd, ssh и Surfer Script — B-тир: CONF-сканер
   директив (nginx/Apache/ssh/Surfer) и INI-сканер с секциями/спецификаторами
   (Samba/systemd), см. §12.2. LS-DYNA и LS-PrePost — B-тир: deck-сканер
   (`*`-секции, `&param`, `$`/`c`-комментарии, `LS_DECK`), см. §12.2.
-  B — фолбэк для длинных строк/отказа A.
+  LaTeX — A-тир: грамматика `text.tex.latex` включает `text.tex` (plain TeX),
+  вложенные minted/lstlisting подхватывают Python/Shell/JS/TS/CSS/HTML/XML/
+  YAML; `source.cpp.embedded.latex` и R/Julia/Haskell/Lua/Ruby/Rust/Scala/
+  Java/gnuplot/asymptote/dot/asy остаются plain. Содержимое окружений
+  (`meta.function.environment.*`) не окрашивается (исключение в
+  `scope_class`). B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
   пропускается по `BrdFile.is_binary`.
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
@@ -951,8 +957,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   type-политики. Смена языка при Save As/Reload As пересчитывается (Save As с
   новым расширением заново запускает автоопределение); `lang` переживает
   перезапуск (MRU v2, recovery v4; старые версии отвергаются).
-- UI: View → Syntax (Auto/Off/42 языка; меню Win32 — 64 слота,
-  занято 42), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/43 языка; меню Win32 — 64 слота,
+  занято 43), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка + Diagnostics); подпись типа — `.txt @ CMake`
@@ -1008,13 +1014,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   проверяет style-коды в `BrdGlyphPos`. Прототип B (`lex_probe1/b_runtime`):
   Release 240–1161 МБ/с, Debug 82–479, кадр ≤24 мкс, approx 0.024–0.090 мс;
   согласие с oracle 80–99%.
-- Golden (30 A-языков, 32 фикстуры; 67/67 кейсов): cpp 99.44/98.4, c_sample
-  76.22/96.2 (свойство грамматик C vs C++, не движка), MD 100/94.8 (bash-fence
+- Golden (31 A-языков, 33 фикстуры; 69/69 кейсов): cpp 99.44/98.4, c_sample
+  76.22/96.2 (свойство грамматик C vs C++, не движка), MD 100/93.9 (bash-fence
   теперь красится `source.shell`, oracle — markup), PHP 100/99.6, Python
   99.12/99.7, Shell 99.35/98.1, Swift 98.40/97.7, Git Commit 99.01/100,
   Git Rebase 98.64/100 (наш движок применяет shell-include внутри
   match-captures, vscode-textmate — нет), Docker/Make/Diff 100/100,
-  Registry/CMake 100/100, остальные 100/100.
+  Registry/CMake 100/100, LaTeX 99.71/98.1, остальные 100/100.
   Пороги и отчёт — `lex_a_golden.md`.
 - CSV/SCSV/TSV — B-тесты: цикл классов на 12+ столбцах, кавычки/`""`,
   десятичная запятая, срезы с переносом `csv_col` (`tests/test_brd_lex.c`,

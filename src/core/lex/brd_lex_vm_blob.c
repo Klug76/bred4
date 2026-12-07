@@ -63,6 +63,7 @@ extern const BrdLexVmBlob brd_lex_vm_blob_docker;
 extern const BrdLexVmBlob brd_lex_vm_blob_make;
 extern const BrdLexVmBlob brd_lex_vm_blob_systemverilog;
 extern const BrdLexVmBlob brd_lex_vm_blob_tcl;
+extern const BrdLexVmBlob brd_lex_vm_blob_latex;
 
 #define BLOB_MAGIC 0x31584C42u
 #define BLOB_VERSION 3u
@@ -427,6 +428,7 @@ static const BrdLexVmBlob *default_blob(BrdLang lang)
     case BRD_LANG_MAKE:  return &brd_lex_vm_blob_make;
     case BRD_LANG_SYSTEMVERILOG: return &brd_lex_vm_blob_systemverilog;
     case BRD_LANG_TCL:   return &brd_lex_vm_blob_tcl;
+    case BRD_LANG_LATEX: return &brd_lex_vm_blob_latex;
     default:            return NULL;
     }
 }

@@ -50,18 +50,19 @@ Markdown-списки/emphasis и C#-tuple-паттерны могут подс�
 C/C++ — сделано 2026-11-11 (волна 2, A/B-язык `cpp`); Python — M7.7
 (2026-11-12, B+A).
 
-**Статус (2026-12-07):** ярус B — 42 языка (добавлены Nginx, Apache, Samba,
+**Статус (2026-12-07):** ярус B — 43 языка (добавлены Nginx, Apache, Samba,
 systemd, SSH Config — CONF/INI-сканеры без VM; SystemVerilog, Tcl и Surfer
 Script — 04.12, Surfer на CONF-сканере; LS-DYNA и LS-PrePost — 07.12,
-deck-сканер без VM); ярус A (TextMate/Pike-VM) — 30 языков,
+deck-сканер без VM; LaTeX — 07.12, A-тир); ярус A (TextMate/Pike-VM) — 31 язык,
 включая TS/C#/PowerShell (A7.7, 07.11), C/C++ (волна 2, 11.11), Python (M7.7,
 12.11), Registry и CMake (14.11), Shell и Swift (19.11), Diff, Git
-Commit/Rebase, Docker и Makefile (20.11), SystemVerilog и Tcl (04.12). CSV/SCSV/TSV
+Commit/Rebase, Docker и Makefile (20.11), SystemVerilog и Tcl (04.12),
+LaTeX (07.12). CSV/SCSV/TSV
 обслуживает flat-сканер столбцов в B (без VM, число столбцов не ограничено;
 диалект `.csv` выбирается по первой строке). WinSCP — B-тир с автоопределением
 по первым строкам. T7.1 (скобки с
 учётом строк/комментариев) и пары из `language-configuration` — сделаны (A7.5).
-Golden: 30 фикстур (reg/cmake 100/100); VM-perf V4/V5 (11–12.11) ускорили подсветку в ~2 раза на cpp;
+Golden: 33 фикстуры (reg/cmake 100/100, LaTeX 99.71/98.1); VM-perf V4/V5 (11–12.11) ускорили подсветку в ~2 раза на cpp;
 V8 (12.11, `first_mask`/nullable/`min_len`) — md 10 МиБ Debug 29.87→10.78 с,
 `sample.cpp` 516→434 мс; V9/V2-fin (13.11, fence-family + path-sensitive
 `first_mask`) — md 4.77–5.53 с, `sample.cpp` 412–423 мс.

@@ -57,6 +57,7 @@ typedef enum {
     BRD_LANG_SURFER,
     BRD_LANG_LSDYNA,
     BRD_LANG_LSPREPOST,
+    BRD_LANG_LATEX,
     BRD_LANG_COUNT
 } BrdLang;
 

@@ -400,6 +400,11 @@ UTEST(lex_a_tables, tcl)
     check_grammar(utest_result, BRD_LANG_TCL, "tcl");
 }
 
+UTEST(lex_a_tables, latex)
+{
+    check_grammar(utest_result, BRD_LANG_LATEX, "latex");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

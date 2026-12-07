@@ -700,6 +700,47 @@
           "status": "ok"
         }
       ]
+    },
+    {
+      "dir": "latex",
+      "repo": "jlelong/vscode-latex-basics",
+      "requested_branch": "main",
+      "commit": "6bab82bd466f1b30f267895184e1daec353a77df",
+      "commit_date": "2026-11-28T20:18:11Z",
+      "files": [
+        {
+          "name": "LaTeX.tmLanguage.json",
+          "path": "syntaxes/LaTeX.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/jlelong/vscode-latex-basics/6bab82bd466f1b30f267895184e1daec353a77df/syntaxes/LaTeX.tmLanguage.json",
+          "bytes": 197414,
+          "sha256": "7221ab8d2cee4e0d1c6a87311f75321c9fe40eab920d35491f518057228d689d",
+          "status": "ok"
+        },
+        {
+          "name": "TeX.tmLanguage.json",
+          "path": "syntaxes/TeX.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/jlelong/vscode-latex-basics/6bab82bd466f1b30f267895184e1daec353a77df/syntaxes/TeX.tmLanguage.json",
+          "bytes": 16906,
+          "sha256": "4d42253bf1fda49a48fe5700309bff0f05321d1e3fce458e33475c0f913e79b4",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "languages/latex-language-configuration.json",
+          "url": "https://raw.githubusercontent.com/jlelong/vscode-latex-basics/6bab82bd466f1b30f267895184e1daec353a77df/languages/latex-language-configuration.json",
+          "bytes": 3360,
+          "sha256": "843492638337b0af1612843e5d9a027e18d397ce501631db8f77831c1441e518",
+          "status": "ok"
+        },
+        {
+          "name": "LICENSE.txt",
+          "path": "LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/jlelong/vscode-latex-basics/6bab82bd466f1b30f267895184e1daec353a77df/LICENSE.txt",
+          "bytes": 1045,
+          "sha256": "62b9b932cf5effd097de675f6604f05dc1fa57553ad5e25381563c0cd9a922b4",
+          "status": "ok"
+        }
+      ]
     }
   ],
   "commit_date": "2026-11-06T11:06:03Z"

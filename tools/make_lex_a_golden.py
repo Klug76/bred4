@@ -54,6 +54,7 @@ FIXTURES = [
     ("make", "make.makefile"),
     ("systemverilog", "systemverilog.sv"),
     ("tcl", "tcl.tcl"),
+    ("latex", "latex.tex"),
 ]
 
 
@@ -125,6 +126,10 @@ def scope_class(name):
         return 6
     if n.startswith("support.other.attribute"):
         return 13
+    # LaTeX wraps whole environments (itemize, tikz, ...) in
+    # meta.function.environment; that scope is structural, not a function.
+    if n.startswith("meta.function.environment"):
+        return 0
     if n.startswith(("entity.name.function", "support.function",
                      "meta.function")):
         return 7

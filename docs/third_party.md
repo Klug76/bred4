@@ -1,8 +1,8 @@
 # Сторонние компоненты и лицензии
 
-Статус: грамматики вендорены 2026-11-07…19 и 2026-12-04 (SystemVerilog,
-Tcl); состав сверен с `tools/grammars/manifest.json`, лицензии — ниже.
-Языков вне таблицы нет.
+Статус: грамматики вендорены 2026-11-07…19, 2026-12-04 (SystemVerilog,
+Tcl) и 2026-12-07 (LaTeX); состав сверен с `tools/grammars/manifest.json`,
+лицензии — ниже. Языков вне таблицы нет.
 
 ## Грамматики подсветки (`tools/grammars/<lang>/`)
 
@@ -45,6 +45,7 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | Makefile | `make/make.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 20.11 |
 | SystemVerilog | `systemverilog/systemverilog.tmLanguage.json` (+ `language-configuration.json`) | MIT (eirikpre/VSCode-SystemVerilog; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; scope patch for compiler directives |
 | Tcl | `tcl/tcl.tmLanguage.json` (+ `language-configuration.json`) | MIT (Digital-EDA/Digital-IDE; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; escaped `\[` patch |
+| LaTeX | `latex/LaTeX.tmLanguage.json` (+ `TeX.tmLanguage.json`, `language-configuration.json`) | MIT (jlelong/vscode-latex-basics, commit `6bab82bd`) | vendored 07.12; no patches |
 
 `extensions/python/syntaxes/MagicRegExp.tmLanguage.json` не вендорен: MagicPython
 на него не ссылается, а его регистрация как `source.regexp.python` подмешивается
@@ -61,6 +62,15 @@ SystemVerilog и Tcl взяты из `mshr-h/vscode-verilog-hdl-support` (MIT), 
 строки), у Tcl открывающая `[` получила negative lookbehind `(?<!\\)`, чтобы
 `\[` в именах сигналов не считалась command substitution. Правки записаны в
 `conversion` манифеста, `source_sha256` хранит исходный файл.
+
+LaTeX взят из `jlelong/vscode-latex-basics` (MIT, commit `6bab82bd`):
+`LaTeX.tmLanguage.json` включает `text.tex` из `TeX.tmLanguage.json`,
+`LICENSE.txt` продублирован в `tools/grammars/latex/`. Пары скобок и
+autoClosingPairs в `tools/langdefs.py` — курированное подмножество upstream
+`latex-language-configuration.json` (полный список ~70 пар, включая все
+`\bigl`/`\Biggl`, не переносится), файл вендорен для провенанса.
+`cpp-grammar-bailout.tmLanguage.json` (C++ в minted) и
+`markdown-latex-combined.tmLanguage.json` не вендорятся.
 
 ## Конфигурации языка (`tools/langdefs.py`)
 

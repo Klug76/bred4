@@ -322,9 +322,19 @@ Release и запуск `bred4.exe` — только по явному разр�
 
 ## 13. Статус (2026-12-07)
 
-План. Код не менялся. Пробы: грамматика LaTeX скачана в temp и успешно
-компилируется A-генератором (см. §3); oracle-скрипт на этой машине снял
-пробный дамп `text.tex.latex` (12 строк); md-блоб с LaTeX измерен (§6).
-Временные файлы — `C:\Users\admin\AppData\Local\Temp\bred4_tex_probe`,
-в репозиторий не входят. Аудит — `docs/notes/audit_plan_latex_2026-12-07.md`
-(F1–F8 и F15 внесены в план). Следующий шаг — реализация после явного go.
+Реализовано. Вендорены `LaTeX.tmLanguage.json` (197 414 Б, sha256
+`7221ab8d…`), `TeX.tmLanguage.json` (16 906 Б, `4d42253b…`),
+`language-configuration.json` (3 360 Б, `84349263…`) и `LICENSE.txt`
+(`62b9b932…`) из commit `6bab82bd…`; манифест и `third_party.md` обновлены.
+A-блоб: 537 967 comp / 2 375 440 raw; md перегенерирован с LaTeX —
+1 726 939 / 7 816 832 (Δ 68 566 / 386 016), существующие `.gold` не
+изменились. `scope_class` получил исключение для
+`meta.function.environment` в обеих копиях; добавлены тесты реестра,
+A-таблицы, прямого содержимого окружения, B-фолбэка и скобок. Golden LaTeX:
+**agree 99.71%, class 98.1%**, пороги 99/98 пройдены; `test_brd_lex_a`
+**69/69**. Гейт: Debug **63/63** + perf **3/3**; `gen_lang_table`,
+`gen_lex_tables`, `gen_lex_vm --all`, `make_lex_a_golden` — `--check` чистые.
+Perf: `bench_lex --profile` на 1 МБ `.tex` — 273.55 мс (worst row 1.61 мс);
+`--attach latex 1` — open 46.4 мс (attach 10.6), full scan 406.5 мс,
+lex-память 4.3 МБ. Release, ручная GUI-приёмка и `bred4.exe` не запускались.
+Аудит — `docs/notes/audit_plan_latex_2026-12-07.md`.

@@ -156,3 +156,16 @@
 **Win-гейт.** `build.bat Debug` под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); `gate.bat` — Debug **63/63** + perf **3/3**; `test_brd_doc` 141, `test_brd_gap` 22, `test_brd_history` 49, `test_brd_search` 47. Release и DebugAsan не запускались (нет указания).
 
 **Найденная утечка (test-only).** Первый полный прогон `test_brd_doc` давал дамп на 765 блоков CRT: хелпер `fresh_doc` в `tests/test_brd_doc.c` создавал `BrdFile` и не закрывал его после `brd_doc_close`; 10 OOM-тестов (`Oom*`/`PoolOom*`) давали по 3 блока на файл (структура 48 Б, `line_index` 3072 Б, текст). Исправлено: `fresh_doc` возвращает `FreshDoc {doc,file}`, новый `fresh_doc_close` закрывает doc, затем файл; все ранние выходы трёх sweep-хелперов переведены на него. После правки `test_brd_doc` 141/141 без дампа, повторный `gate.bat` — Debug 63/63 + perf 3/3.
+## 2026-12-07 — LaTeX: A-тир (реализация)
+
+**Вендоринг.** `tools/grammars/latex/`: `LaTeX.tmLanguage.json` (197 414 Б), `TeX.tmLanguage.json` (16 906 Б), `language-configuration.json` (3 360 Б), `LICENSE.txt`; источник — `jlelong/vscode-latex-basics` commit `6bab82bd…`, MIT. Манифест (`external`) и `docs/third_party.md` обновлены, sha256 записаны.
+
+**Реестр/B.** `tools/langdefs.py`: `latex` на `.tex/.ltx/.ctx/.sty/.cls/.bbx/.cbx`, группа `web` после `md`, `head` `\documentclass`/`\usepackage`/`\begin{document}`/`\Provides*`/`\NeedsTeXFormat`/`% !tex`/`%!tex`; скобки — курированный набор upstream (`\left`/`\right`, `\langle`, `\lvert`); auto-close с `not_in=comment`. `BRD_LANG_LATEX` добавлен в `brd_lang.h`; `brd_lang_table` перегенерирован. B-таблица — `LANG_PLAIN` с `%`-комментарием (`lexdefs.py`, `gen_lex_tables.py`), реестр/заголовок перегенерированы. B-таблиц 42 → 43, языков 43, группа web 5.
+
+**A-тир.** `gen_lex_vm.py`: `LANGS` + `scope_class` ранний 0 для `meta.function.environment` (иначе тело `itemize`/`tikz` красилось FUNCTION); та же правка в `make_lex_a_golden.py`. Блоб `brd_lex_vm_blob_latex.c`: **537 967 comp / 2 375 440 raw**, 999 states, 22 879 rules, attach ~10.6 мс, lex-память 4.3 МБ. md-блоб перегенерирован с LaTeX: **1 726 939 / 7 816 832** (Δ 68 566 / 386 016), `fence=4/248` не изменился, существующие `.gold` не изменились. CMake/`blob_for`/`brd_lex_vm_blob.c` обновлены.
+
+**Тесты.** Реестр (`lang_from_path`, display `LaTeX`, sniff `% !TEX`/`%!TEX`, smoke), `latex_b_tier` на мега-строке, структурный `lex_a_tables.latex`, `lex_a_flat.latex_environment_body_plain`, скобки `\left(`/`\right)`, golden `latex` (корпус `tests/assets/lex_a/src/corpus/latex.tex`, oracle снят VS Code, `.gold` 61 строка). Golden: **agree 99.71%, class 98.1%** (порог 99/98), `test_brd_lex_a` **69/69**.
+
+**Образцы/доки.** `assets/lex/web/sample.tex`; `assets/README`, `tests/assets/lex_a/README` (oracle 35→36), README/README_RU (42→43), ARCHITECTURE (§12.1/§12.5/§12.7), PLAN M7.6, REQUIREMENTS, memo facts-common (31 язык, ~4.5 МиБ).
+
+**Гейт.** `gate.bat` — Debug **63/63** + perf **3/3**; `gen_lang_table`, `gen_lex_tables`, `gen_lex_vm --all`, `make_lex_a_golden` — `--check` чистые. Perf `bench_lex --profile` 1 МБ `.tex` — 273.55 мс (worst row 1.61 мс); `--attach latex 1` — scan 406.5 мс. Release, ручная GUI-приёмка и `bred4.exe` не запускались.

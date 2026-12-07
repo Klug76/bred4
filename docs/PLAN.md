@@ -416,12 +416,12 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14; Shell/Swift — 2026-11-19; Diff/Git/Docker/Make — 2026-11-20; SystemVerilog/Tcl/Surfer — 2026-12-04; LS-DYNA/LS-PrePost — 2026-12-07).**
-B — 42 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14; Shell/Swift — 2026-11-19; Diff/Git/Docker/Make — 2026-11-20; SystemVerilog/Tcl/Surfer — 2026-12-04; LS-DYNA/LS-PrePost — 2026-12-07; LaTeX — 2026-12-07).**
+B — 43 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
 YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python, Registry,
 CMake, WinSCP, Shell, Swift, Diff, Git Commit, Git Rebase, Docker,
 Makefile, Nginx, Apache, Samba, systemd, SSH Config, SystemVerilog, Tcl,
-Surfer Script, LS-DYNA, LS-PrePost); A — 30
+Surfer Script, LS-DYNA, LS-PrePost, LaTeX); A — 31
 (те же без CSV/SCSV/TSV/WinSCP/Surfer Script/LS-DYNA/LS-PrePost: CSV-семейство
 обслуживает flat-сканер столбцов в B, WinSCP, Surfer, LS-DYNA и LS-PrePost —
 B-тир; новые серверные конфиги — тоже B-тир). A — TextMate/Pike-VM с watermark/`pad`/
@@ -437,10 +437,10 @@ path-sensitive `first_mask` с run-skip в paragraph: md 10 МиБ Debug
 10.78→**4.77–5.53 с**, `sample.cpp` 419.6→412–423 мс, `brd_doc.c`
 571.9→545–570 мс (`docs/notes/md_fence_fastpath_2026-11-13.md`). Release
 `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37 к baseline V1; до V8).
-Golden 65/65 (30 фикстур): cpp 99.44/98.4, MD 100/94.8, PHP 100/99.6,
+Golden 69/69 (33 фикстуры): cpp 99.44/98.4, MD 100/93.9, PHP 100/99.6,
 Python 99.12/99.7, Shell 99.35/98.1, Swift 98.40/97.7, Git Commit
 99.01/100, Git Rebase 98.64/100, Docker/Make/Diff 100/100, Registry/CMake
-100/100, остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
+100/100, LaTeX 99.71/98.1, остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
 GUI/Release-приёмка по указанию автора; V6 — backlog.
 
 Определения — TextMate/VS Code грамматики (исходники в `tools/grammars/` + сгенерированные

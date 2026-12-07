@@ -1,0 +1,39 @@
+% LaTeX sample for View -> Syntax
+\documentclass[11pt]{article}
+\usepackage{amsmath}
+\usepackage{hyperref}
+
+\newcommand{\R}{\mathbb{R}}
+
+\begin{document}
+\section{Highlights}
+Comments start with \verb|%|; this line has 100\% and \& escapes.
+Commands: \textbf{bold}, \textit{italic}, \LaTeX{}, \ref{sec:math}.
+Inline math: $a^2 + b^2 = c^2$ and $\left( \frac{x}{y} \right)$.
+
+\subsection{Display math}
+\[
+  \int_0^1 x\,dx = \frac{1}{2}
+\]
+\begin{align}
+  a &= b + c \\
+  d &= e - f
+\end{align}
+
+\begin{itemize}
+  \item First item
+  \item Second item with \textbf{bold text}
+\end{itemize}
+
+\begin{verbatim}
+raw { braces } and % percent
+\end{verbatim}
+
+\begin{lstlisting}[language=Python]
+def greet(name):
+    return "Hello " + name
+\end{lstlisting}
+
+\url{https://example.com/a_b}
+\href{https://example.com}{Example link}
+\end{document}

@@ -13,7 +13,7 @@ group directories and the role directories); nothing here is a build input.
   - `programming/` — C/C++ (`sample.cpp`; the 67.5 KB performance corpus
     `bench/sample.cpp` stays in `bench/`), C#, JS/TS, Swift, Haxe, AS3;
   - `scripting/` — Python, PHP, PowerShell, Shell, Batch;
-  - `web/` — HTML, XML, CSS, Markdown;
+  - `web/` — HTML, XML, CSS, Markdown, LaTeX (`sample.tex`);
   - `data/` — JSON, YAML, INI, CSV/SCSV/TSV, Registry;
   - `cad/` — LS-DYNA (`sample.k`) and LS-PrePost (`sample.cfile`), synthetic;
   - `build/` — CMake, Makefile, Docker, WinSCP, nginx, Apache, Samba,

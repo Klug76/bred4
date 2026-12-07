@@ -668,6 +668,32 @@ LANGS = [
             ("\"", "\""),
         ],
     },
+    {
+        "id": "latex",
+        "exts": ["tex", "ltx", "ctx", "sty", "cls", "bbx", "cbx"],
+        "files": [],
+        "first": [],
+        "head": ["\\documentclass", "\\usepackage", "\\begin{document}",
+                 "\\ProvidesPackage", "\\ProvidesClass", "\\NeedsTeXFormat",
+                 "% !tex", "%!tex"],
+        "brackets": [
+            ("{", "}"), ("[", "]"), ("(", ")"),
+            ("\\left(", "\\right)"), ("\\left[", "\\right]"),
+            ("\\left\\{", "\\right\\}"), ("\\langle", "\\rangle"),
+            ("\\left|", "\\right|"), ("\\lvert", "\\rvert"),
+            ("\\lVert", "\\rVert"),
+        ],
+        # A curated subset of the upstream latex-language-configuration:
+        # the full list has ~70 pairs including all \bigl/\Biggl variants.
+        "auto": [
+            ("{", "}", ("comment",)),
+            ("[", "]", ("comment",)),
+            ("(", ")", ("comment",)),
+            ("\\left(", "\\right)", ("comment",)),
+            ("\\left[", "\\right]", ("comment",)),
+            ("\\left\\{", "\\right\\}", ("comment",)),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -713,6 +739,7 @@ DISPLAY = {
     "surfer": "Surfer Script",
     "lsdyna": "LS-DYNA",
     "lsprepost": "LS-PrePost",
+    "latex": "LaTeX",
 }
 
 # Menu grouping of the selectable languages: ordered (id, label, members).
@@ -723,7 +750,7 @@ GROUPS = [
     ("programming", "Programming",
      ["cpp", "cs", "js", "ts", "swift", "haxe", "as3", "systemverilog"]),
     ("scripting", "Scripting", ["python", "php", "ps", "sh", "bat", "tcl"]),
-    ("web", "Web & Markup", ["html", "xml", "css", "md"]),
+    ("web", "Web & Markup", ["html", "xml", "css", "md", "latex"]),
     ("data", "Data & Config",
      ["json", "yaml", "ini", "csv", "scsv", "tsv", "reg", "surfer"]),
     ("cad", "CAD & CAE", ["lsdyna", "lsprepost"]),

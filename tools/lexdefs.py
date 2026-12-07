@@ -780,6 +780,11 @@ LANGS = [
         "line_comments": [], "block": None,
         "quotes": "\"", "keywords": {},
     },
+    {
+        "name": "LATEX", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["%"], "block": None,
+        "quotes": "", "keywords": {},
+    },
 ]
 
 

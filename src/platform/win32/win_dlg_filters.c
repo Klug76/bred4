@@ -24,7 +24,7 @@ static const WCHAR *compact_group_spec(const char *id)
     static const struct { const char *id; const WCHAR *spec; } table[] = {
         { "programming", L"*.c;*.h;*.cpp;*.hpp;*.cs;*.js;*.ts;*.swift" },
         { "scripting",   L"*.py;*.php;*.ps1;*.sh;*.bat;*.cmd" },
-        { "web",         L"*.html;*.htm;*.xml;*.css;*.md;*.svg" },
+        { "web",         L"*.html;*.htm;*.xml;*.css;*.md;*.svg;*.tex" },
         { "data",        L"*.json;*.yaml;*.yml;*.ini;*.conf;*.csv;*.reg" },
         { "build",       L"*.cmake;*.mk;*.dockerfile;*.service;*.target" },
         { "shaders",     L"*.hlsl;*.hlsli;*.fx;*.shader;*.compute" },

@@ -307,6 +307,14 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_LSDYNA, brd_lang_from_path("x.dyna"));
     EXPECT_EQ(BRD_LANG_LSPREPOST, brd_lang_from_path("x.cfile"));
     EXPECT_EQ(BRD_LANG_LSPREPOST, brd_lang_from_path("x.CFILE"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.tex"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.TEX"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.ltx"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.sty"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.cls"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.bbx"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.cbx"));
+    EXPECT_EQ(BRD_LANG_LATEX, brd_lang_from_path("x.ctx"));
     EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
@@ -370,6 +378,7 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Surfer Script", brd_lang_display_name(BRD_LANG_SURFER));
     EXPECT_STREQ("LS-DYNA", brd_lang_display_name(BRD_LANG_LSDYNA));
     EXPECT_STREQ("LS-PrePost", brd_lang_display_name(BRD_LANG_LSPREPOST));
+    EXPECT_STREQ("LaTeX", brd_lang_display_name(BRD_LANG_LATEX));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -482,6 +491,18 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_LSPREPOST,
               brd_lang_sniff("$# LS-PrePost command file\n",
                              sizeof("$# LS-PrePost command file\n") - 1));
+    EXPECT_EQ(BRD_LANG_LATEX,
+              brd_lang_sniff("\\documentclass{article}\n",
+                             sizeof("\\documentclass{article}\n") - 1));
+    EXPECT_EQ(BRD_LANG_LATEX,
+              brd_lang_sniff("\\usepackage{amsmath}\n",
+                             sizeof("\\usepackage{amsmath}\n") - 1));
+    EXPECT_EQ(BRD_LANG_LATEX,
+              brd_lang_sniff("% !TEX TS-program = xelatex\n",
+                             sizeof("% !TEX TS-program = xelatex\n") - 1));
+    EXPECT_EQ(BRD_LANG_LATEX,
+              brd_lang_sniff("%!TEX root = main.tex\n",
+                             sizeof("%!TEX root = main.tex\n") - 1));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -971,6 +992,8 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_SURFER, "variable_add tb.sig\nitem_focus a\n" },
         { BRD_LANG_LSDYNA, "*KEYWORD\n*END\n" },
         { BRD_LANG_LSPREPOST, "genselect target geomobject\n" },
+        { BRD_LANG_LATEX,
+          "\\documentclass{article}\n\\begin{document}\n\\end{document}\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -1142,6 +1165,25 @@ UTEST_F(LexFixture, tcl_b_tier)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 8));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 11));
+}
+
+UTEST_F(LexFixture, latex_b_tier)
+{
+    static char line[33010];
+    const char head[] = "% note \\documentclass{article} ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_LATEX));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
 }
 
 UTEST_F(LexFixture, surfer_commands)

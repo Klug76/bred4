@@ -93,6 +93,7 @@ LANGS = [
     ("systemverilog", "systemverilog", "systemverilog.tmLanguage.json",
      "source.systemverilog"),
     ("tcl", "tcl", "tcl.tmLanguage.json", "source.tcl"),
+    ("latex", "latex", "LaTeX.tmLanguage.json", "text.tex.latex"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -203,6 +204,10 @@ def scope_class(name):
         return 6
     if n.startswith("support.other.attribute"):
         return 13
+    # LaTeX wraps whole environments (itemize, tikz, ...) in
+    # meta.function.environment; that scope is structural, not a function.
+    if n.startswith("meta.function.environment"):
+        return 0
     if n.startswith(("entity.name.function", "support.function",
                      "meta.function")):
         return 7

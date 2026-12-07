@@ -16,14 +16,14 @@
   `php.php`, `xml_small.xml`, `csv.csv`, `typescript.ts`,
   `shaderlab.shader`, `hlsl.hlsl`, `haxe.hx`, `as3.as`, `reg_small.reg`,
   `cmake_small.cmake`, `swift.swift`, `docker.dockerfile`, `make.makefile`;
-  `systemverilog.sv` и `tcl.tcl` — синтетические.
+  `systemverilog.sv`, `tcl.tcl` и `latex.tex` — синтетические.
   `csv.csv` используется
   B-тестами CSV-семейства (A-грамматики у CSV больше нет). `html_small.html` — отдельный
   самостоятельный семпл (doctype, атрибуты, comment/script/style), не копия
   `highlighting-tests/html.html`. Большие стресс-файлы
   (`json_10m.json`, `xml_10m.xml`, `ini_1m.ini`, `sample_slice.bin`) не
   вендорятся — тесты генерируют нагрузку сами.
-- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (35 файлов): текст строк
+- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (36 файлов): текст строк
   + scope-стеки. Используются только генератором golden, не тестами.
 
 ## Пересборка golden
