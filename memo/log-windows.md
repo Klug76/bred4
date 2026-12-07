@@ -261,3 +261,6 @@
 **Release.** `gate.bat release` (по указанию автора): Debug-гейт **67/67** + perf **4/4**; Release-сборка под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); Release-тесты **67/67** + perf **4/4**.
 
 **DebugAsan.** `build.bat DebugAsan` — сборка чистая; `test.bat full Asan` — **67/67**, ошибок `AddressSanitizer` нет, известный флейк `sample_minified_h_scroll_frames` не проявился. ReleaseStatic/DebugStatic и запуск `bred4.exe` не выполнялись.
+## 2026-12-08 — ReleaseStatic собран
+
+**Сборка.** `build.bat ReleaseStatic` (по указанию автора): 507 целей, smoke прошёл; `build/ReleaseStatic/bred4.exe` — 6,25 МиБ. Тесты и импорт-аудит не запускались, `bred4.exe` не открывался.
