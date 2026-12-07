@@ -708,3 +708,11 @@ strict perf.
 **Находки.** Кнопки NSAlert доступны через CUA/AX (30.11 System Events их не видел) — ветки Don't Save/Save Over/Reload from Disk теперь проверяемы. Привязка CUA `getApp` к завершившемуся приложению перезапускает его через LaunchServices — после Quit не биндиться. AX-дерево закрытого меню отдаёт устаревшие enabled-состояния (проверять по раскрытому меню).
 
 **Осталось за автором.** Реальные logout/shutdown/restart, fast user switching и реальное поведение `kAEQuitAll` при logout.
+
+## 2026-12-07 — mac Release-гейт
+
+**Сборка.** `./build.sh Release` — полная пересборка (374 цели, включая Swift), чисто, `build.sh: ok`.
+
+**Тесты.** `ctest --test-dir build/Release -LE perf` 62/62 (самый долгий `test_brd_doc_stress` 3.74 с), strict perf 1/1 (0.60 с). Итог по конфигурациям после GDI-слайса, EDA-языков и порта painter'а: Debug 62/62, Asan 50/50, Release 62/62 — все зелёные.
+
+**Артефакт.** `build/Release/bred4.app` собирается. mac-zip в GitHub release не публикуется: `macos-release.yml` кладёт его только в workflow-artifact (90 дней, нужен логин); у v0.2.1 в release один Windows-ассет. Бандл не подписан/не нотаризован — публикация потребует пометки про Gatekeeper (right-click Open). Решение по ассету — за автором.
