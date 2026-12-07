@@ -14,3 +14,12 @@
 **Найдено реализацией.** Undo-range несёт наблюдаемый точный `delta_cols` для same-line (тест `RangeUndoRedoReportsByteDelta` падал на каноническом ±1), а для multi-row — 0; поэтому producer после `brd_ei_range` сохраняет прежнюю формулу длины. Это ровно риск, отмеченный в аудите плана.
 
 **Тесты.** `BrdView.EditInfoKinds` (валидность и kind конструкторов, негативные комбинации: kind vs флаги, неизвестный kind, range_len у prefix, line_deltas у range, LEGACY), kind-ассерты в `IndentRange`, `RangeUndoRedoReportsByteDelta`, `UndoRevertsSingleInsert`, series/block replace и undo/redo. Debug `ctest -LE perf` 62/62, DebugAsan 50/50. Windows-сборка не запускалась; win-правки проверены только чтением. План/аудит — `docs/notes/{plan,audit_plan}_ei_kind_2026-12-07.md`.
+## 2026-12-07 — C3: TTY-мышь на core-жестах, win selection codec
+
+**TTY.** В `tty_keys.c` добавлен `tty_mouse_hit` (row/col/cell/affinity), клики идут через `brd_edit_click` (CLICK/EXTEND/WORD/LINE), drag — через `brd_edit_drag_to` с fallback на EXTEND, release — `brd_edit_drag_end`; `mouse_point` и `mouse_select_word` удалены. Gutter остался платформенным: `BRD_EDIT_CLICK_LINE` не двигает каретку, а gutter-click ставит её в конец строки, поэтому `mouse_select_lines` сохранён. `pane_view_copy` переведён на `brd_edit_set_wrap` + `brd_edit_copy_view_from` + копию четырёх display-флагов; ручные selection/anchor/banchor и capture/restore persist убраны.
+
+**Осознанные изменения.** Drag после двойного клика теперь расширяет по словам (`ES_DRAG_WORD`, win/mac-паритет), а не stream'ом от начала слова; тройной клик оставляет каретку на конце слова, а не в конце строки — `TtyApp.TripleClickSelectsLine` обновлён на 5 с комментарием. Новый тест `TtyApp.DoubleClickDragExtendsByWords`. Остальные mouse/split-тесты (click/drag/gutter/double/triple) зелёные без правок.
+
+**Win.** `WinSelSnap`, `snap_encode` и `sel_snap_of` удалены из `win_edit_view.c`/`win_edit_internal.h`; два вызова в `win_edit_edit.c` переведены на `brd_edit_sel_snap(&st->core, ...)`. Core-codec побайтово совпадает, undo-payload не менялся. Windows-сборка не запускалась — правка проверена чтением.
+
+**Гейты.** Debug `ctest -LE perf` 62/62, DebugAsan 50/50. План/аудит — `docs/notes/{plan,audit_plan}_c3_gestures_2026-12-07.md`. Дальше — C4 (`BrdDoc` подструктуры) и D; B3 ждёт MSVC.

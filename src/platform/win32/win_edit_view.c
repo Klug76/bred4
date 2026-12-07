@@ -480,63 +480,6 @@ void finish_caret(EditState *st)
     brd_edit_finish_caret(&st->core, &vp, win_edit_now_us(st));
 }
 
-/* ── selection helpers ─────────────────────────────────────────────── */
-
-typedef struct {
-    bool    has_sel;
-    bool    is_block;
-    int32_t sel_r0, sel_c0, sel_r1, sel_c1;  /* stream span, bytes  */
-    int32_t blk_r0, blk_c0, blk_r1, blk_c1;  /* block rect, cells   */
-    int32_t caret_row, caret_col, caret_cell;
-    uint8_t caret_affinity;
-} WinSelSnap;
-
-_Static_assert(sizeof(WinSelSnap) <= BRD_SEL_SNAP_BYTES,
-               "WinSelSnap must fit the opaque core payload");
-
-static BrdOpSelSnap snap_encode(const WinSelSnap *w)
-{
-    /* Core layout (brd_edit_state.c): byte 0 — bit0 has_sel, bit1
-     * is_block; byte 1 — caret affinity; 11 LE int32 at offset 4. */
-    BrdOpSelSnap s;
-    memset(&s, 0, sizeof s);
-    s.data[0] = (uint8_t)((w->has_sel ? 1 : 0) | (w->is_block ? 2 : 0));
-    s.data[1] = w->caret_affinity;
-    const int32_t f[11] = {
-        w->sel_r0, w->sel_c0, w->sel_r1, w->sel_c1,
-        w->blk_r0, w->blk_c0, w->blk_r1, w->blk_c1,
-        w->caret_row, w->caret_col, w->caret_cell,
-    };
-    for (int i = 0; i < 11; i++) {
-        uint32_t u = (uint32_t)f[i];
-        uint8_t *p = s.data + 4 + (size_t)i * 4;
-        p[0] = (uint8_t)u;
-        p[1] = (uint8_t)(u >> 8);
-        p[2] = (uint8_t)(u >> 16);
-        p[3] = (uint8_t)(u >> 24);
-    }
-    return s;
-}
-
-/* Snapshot of the pane's selection+caret for the undo record; taken
- * BEFORE any clear/delete along the edit path. */
-BrdOpSelSnap sel_snap_of(const EditState *st)
-{
-    const BrdView *v = &st->core.view;
-    WinSelSnap s = {0};
-    s.has_sel  = v->has_selection;
-    s.is_block = (v->sel_mode == BRD_SEL_BLOCK);
-    s.sel_r0 = v->sel_row0;  s.sel_c0 = v->sel_col0;
-    s.sel_r1 = v->sel_row1;  s.sel_c1 = v->sel_col1;
-    s.blk_r0 = v->blk_r0;    s.blk_c0 = v->blk_c0;
-    s.blk_r1 = v->blk_r1;    s.blk_c1 = v->blk_c1;
-    s.caret_row  = v->caret_row;
-    s.caret_col  = v->caret_col;
-    s.caret_cell = v->caret_cell;
-    s.caret_affinity = v->caret_affinity;
-    return snap_encode(&s);
-}
-
 /* ── wrap invalidation after an edit ────────────────────────────────── */
 
 /* The edit shifted rows and breaks: the core realigns the layout and

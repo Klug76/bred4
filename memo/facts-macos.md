@@ -402,3 +402,14 @@ ctest --test-dir build -LE perf --output-on-failure
   `visualRow(ofRow:col:)`, `debugTotalRows`, `axisEnd`/`axisHome`,
   `openReplaceGroup`, `blockAnchorRow`/`blockAnchorCell`, `ensureVisible`.
 
+
+- **TTY-мышь на core-жестах (07.12, C3):** `tty_keys.c` строит
+  `BrdEditHit` (`tty_mouse_hit`) и зовёт `brd_edit_click`
+  (CLICK/EXTEND/WORD/LINE), `brd_edit_drag_to`, `brd_edit_drag_end`;
+  `mouse_point`/`mouse_select_word` удалены. Gutter остаётся
+  платформенным: core `CLICK_LINE` не двигает каретку, а gutter-click
+  ставит её в конец строки. `pane_view_copy` — `brd_edit_set_wrap` +
+  `brd_edit_copy_view_from` + четыре display-флага. Осознанный
+  паритет: drag после двойного клика расширяет по словам; тройной
+  клик оставляет каретку на конце слова (`TripleClickSelectsLine`
+  ждёт 5).

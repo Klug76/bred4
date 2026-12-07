@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/brd_edit_state.h"
+#include "core/brd_grid.h"
 #include "core/brd_word.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
@@ -258,39 +259,19 @@ static bool any_selection(const BrdEditState *st)
             || st->view.sel_mode == BRD_SEL_BLOCK);
 }
 
-/* The new pane opens with the active view: wrap mode, display flags,
- * caret, scroll and selection. The core restore places the caret and
- * scroll; the selection corners are plain view fields. */
+/* The new pane opens with the active view: the core copy carries
+ * caret, scroll, selection and anchors; wrap mode is set first
+ * because the core keeps the destination's display flags. */
 static void pane_view_copy(BrdTtyApp *a, int from, int to)
 {
     BrdEditState *src = &a->edit[from];
     BrdEditState *dst = &a->edit[to];
     brd_edit_set_wrap(dst, src->view.wrap, &a->vp[to]);
-    BrdViewPersist p;
-    if (brd_edit_capture_persist(src, NULL, &p))
-        brd_edit_restore_persist(dst, &p, &a->vp_reveal[to]);
+    brd_edit_copy_view_from(dst, src, &a->vp_reveal[to]);
     dst->view.show_invisibles = src->view.show_invisibles;
     dst->view.show_crosshair  = src->view.show_crosshair;
     dst->view.overwrite       = src->view.overwrite;
     dst->view.vspace          = src->view.vspace;
-    if (src->view.has_selection) {
-        dst->view.sel_mode      = src->view.sel_mode;
-        dst->view.has_selection = true;
-        dst->view.sel_row0 = src->view.sel_row0;
-        dst->view.sel_col0 = src->view.sel_col0;
-        dst->view.sel_row1 = src->view.sel_row1;
-        dst->view.sel_col1 = src->view.sel_col1;
-        dst->view.blk_r0 = src->view.blk_r0;
-        dst->view.blk_c0 = src->view.blk_c0;
-        dst->view.blk_r1 = src->view.blk_r1;
-        dst->view.blk_c1 = src->view.blk_c1;
-    } else {
-        brd_view_clear_selection(&dst->view);
-    }
-    dst->anchor_row   = src->anchor_row;
-    dst->anchor_col   = src->anchor_col;
-    dst->banchor_row  = src->banchor_row;
-    dst->banchor_cell = src->banchor_cell;
 }
 
 /* Split parity (docs/keys.md): enabling gives the new pane the active
@@ -581,52 +562,49 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
 
 /* ── mouse (SGR 1006) ───────────────────────────────────────────────── */
 
-/* Left press/drag: the caret follows the clicked cell; a stream
- * selection spans from the anchor (a fresh anchor without extend). */
-/* extend_always = a drag (the press laid the anchor down); extend_if_sel
- * = shift-press (continues an existing stream selection). */
-static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
-                        bool extend_always, bool extend_if_sel)
+/* Screen point -> core hit. The logical row and byte column are
+ * authoritative; `cell` keeps the visual cell for the no-wrap vspace
+ * path. False outside the pane's text area. */
+static bool tty_mouse_hit(BrdTtyApp *a, int32_t row, int32_t col,
+                          BrdEditHit *hit)
 {
     BrdEditState *st = &a->edit[a->pane];
     BrdDoc *doc = st->view.doc;
-    if (!doc) return;
+    if (!doc) return false;
     int32_t base = TTY_MENU_BAR_ROWS
                    + (a->split && a->pane == 1 ? a->vp[0].rows + 1 : 0);
-    if (row < base || row >= base + a->vp[a->pane].rows) return;
+    if (row < base || row >= base + a->vp[a->pane].rows) return false;
     int64_t vrow = (int64_t)st->view.v_scroll + row - base;
     int32_t colv = col - tty_render_gutter_width(a);
-    if (colv < 0) return;   /* gutter clicks are not wired (registry) */
+    if (colv < 0) return false;
     int32_t cell = colv + (int32_t)st->view.h_scroll;
     int line;
-    int32_t doc_cell;
+    uint32_t byte_col;
+    int32_t hit_cell = -1;
     if (st->view.wrap) {
         int64_t last = (int64_t)brd_wrap_total_rows(st->view.wrap_state);
         if (vrow > last - 1) vrow = last - 1;
         BrdWrapRow wr;
         if (vrow < 0
             || !brd_wrap_visual_to_row(st->view.wrap_state, doc, vrow, &wr))
-            return;
+            return false;
         line = wr.line;
-        doc_cell = (int32_t)wr.start_cell + cell;
+        uint32_t doc_cell = wr.start_cell + (uint32_t)cell;
+        if (!brd_wrap_cell_col(st->view.wrap_state, doc, line, doc_cell,
+                               &byte_col))
+            byte_col = brd_grid_col_of_cell(doc, line, doc_cell);
     } else {
         if (vrow >= (int64_t)doc->line_count) vrow = doc->line_count - 1;
-        if (vrow < 0) return;
+        if (vrow < 0) return false;
         line = (int)vrow;
-        doc_cell = cell;
+        byte_col = brd_grid_col_of_cell(doc, line, (uint32_t)cell);
+        hit_cell = cell;
     }
-    bool extend_sel = extend_always
-                   || (extend_if_sel && st->view.has_selection
-                       && st->view.sel_mode == BRD_SEL_STREAM);
-    brd_edit_set_caret_cell(st, line, doc_cell, -1, true);
-    if (!extend_sel) {   /* the press lays the drag anchor down */
-        st->anchor_row = st->view.caret_row;
-        st->anchor_col = st->view.caret_col;
-    }
-    brd_view_set_stream(&st->view, st->anchor_row, st->anchor_col,
-                        st->view.caret_row, st->view.caret_col);
-    brd_edit_finish_caret(st, &a->vp_reveal[a->pane], a->now_us);
-    a->needs_paint = true;
+    hit->row = line;
+    hit->col = (int32_t)byte_col;
+    hit->cell = hit_cell;
+    hit->affinity = BRD_WRAP_AFFINITY_START;
+    return true;
 }
 
 /* Screen row → logical line of the active pane; -1 outside the text. */
@@ -678,24 +656,6 @@ static void mouse_select_lines(BrdTtyApp *a, int anchor_line, int cur_line)
     a->needs_paint = true;
 }
 
-/* The word under the caret after a double click. */
-static void mouse_select_word(BrdTtyApp *a)
-{
-    BrdEditState *st = &a->edit[a->pane];
-    BrdLineBytes lb = brd_doc_line_bytes(st->view.doc, st->view.caret_row);
-    uint32_t start = 0, end = 0;
-    brd_word_expand(lb.ptr, lb.len, (uint32_t)st->view.caret_col,
-                    &start, &end);
-    if (end <= start) return;
-    brd_edit_set_caret(st, st->view.caret_row, (int)end, true);
-    st->anchor_row = st->view.caret_row;
-    st->anchor_col = (int)start;
-    brd_view_set_stream(&st->view, st->view.caret_row, (int)start,
-                        st->view.caret_row, (int)end);
-    brd_edit_finish_caret(st, &a->vp_reveal[a->pane], a->now_us);
-    a->needs_paint = true;
-}
-
 /* Left press: gutter → whole-line selection (and a line drag), text →
  * caret + the double/triple-click chain. */
 static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -734,15 +694,20 @@ static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
 
-    mouse_point(a, ev->mouse_row, ev->mouse_col, false,
-                (ev->mods & BRD_TTY_MOD_SHIFT) != 0);
-    if (a->click_count == 2) {
-        mouse_select_word(a);
+    BrdEditHit hit;
+    if (!tty_mouse_hit(a, ev->mouse_row, ev->mouse_col, &hit)) return;
+    BrdEditClick kind = BRD_EDIT_CLICK;
+    if (ev->mods & BRD_TTY_MOD_SHIFT) {
+        kind = BRD_EDIT_CLICK_EXTEND;
+    } else if (a->click_count == 2) {
+        kind = BRD_EDIT_CLICK_WORD;
     } else if (a->click_count >= 3) {
-        int line = mouse_row_line(a, ev->mouse_row);
-        if (line >= 0) mouse_select_lines(a, line, line);
+        kind = BRD_EDIT_CLICK_LINE;
         a->click_count = 0;
     }
+    brd_edit_click(&a->edit[a->pane], kind, &hit, a->now_us,
+                   &a->vp_reveal[a->pane]);
+    a->needs_paint = true;
 }
 
 /* Pane whose text area holds the screen row; -1 for chrome rows. */
@@ -813,18 +778,31 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     case BRD_TTY_MOUSE_PRESS:
         mouse_press(a, ev);
         return;
-    case BRD_TTY_MOUSE_DRAG:
+    case BRD_TTY_MOUSE_DRAG: {
         a->click_count = 0;
         if (a->gutter_drag) {
             int line = mouse_row_line(a, ev->mouse_row);
             if (line >= 0)
                 mouse_select_lines(a, a->gutter_line, line);
         } else {
-            mouse_point(a, ev->mouse_row, ev->mouse_col, true, false);
+            BrdEditHit hit;
+            if (tty_mouse_hit(a, ev->mouse_row, ev->mouse_col, &hit)) {
+                BrdEditState *st = &a->edit[a->pane];
+                if (brd_edit_drag_active(st)) {
+                    brd_edit_drag_to(st, &hit, a->now_us,
+                                     &a->vp_reveal[a->pane]);
+                } else {
+                    brd_edit_click(st, BRD_EDIT_CLICK_EXTEND, &hit,
+                                   a->now_us, &a->vp_reveal[a->pane]);
+                }
+                a->needs_paint = true;
+            }
         }
         return;
+    }
     case BRD_TTY_MOUSE_RELEASE:
         a->gutter_drag = false;
+        brd_edit_drag_end(&a->edit[a->pane]);
         return;
     default:
         return;

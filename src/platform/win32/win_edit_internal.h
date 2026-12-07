@@ -185,7 +185,6 @@ void restart_blink(EditState *st);
 void restart_seal_timer(EditState *st);
 void log_focus(const char *what, HWND other);
 void finish_caret(EditState *st);
-BrdOpSelSnap sel_snap_of(const EditState *st);
 void wrap_note_edit(EditState *st, const BrdEditInfo *ei);
 /* Drops the rows a document edit touched from the pane's row cache. */
 void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei);

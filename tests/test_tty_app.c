@@ -3893,6 +3893,33 @@ UTEST(TtyApp, DoubleClickSelectsWord)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, DoubleClickDragExtendsByWords)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "alpha beta gamma\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;3;2M");   /* first press inside "alpha" */
+    app_feed(&a, "\x1b[<0;3;2M");   /* double click: the word run */
+    app_feed(&a, "\x1b[<32;15;2M"); /* drag into "gamma" */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(16, a.edit[0].view.sel_col1);
+    ASSERT_EQ(16, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, DoubleClickTimeoutResets)
 {
     FakeOps f;
@@ -3941,7 +3968,7 @@ UTEST(TtyApp, TripleClickSelectsLine)
     ASSERT_TRUE(a.edit[0].view.has_selection);
     ASSERT_EQ(0, a.edit[0].view.sel_col0);
     ASSERT_EQ(10, a.edit[0].view.sel_col1);
-    ASSERT_EQ(10, a.edit[0].view.caret_col);
+    ASSERT_EQ(5, a.edit[0].view.caret_col);   /* core: word end */
     ASSERT_EQ(0, a.click_count);     /* the chain restarts */
 
     tty_app_close(&a);

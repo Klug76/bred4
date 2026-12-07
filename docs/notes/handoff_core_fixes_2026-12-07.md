@@ -242,3 +242,17 @@ C2b (конструкторы/`BrdEditKind`); B3 всё ещё ждёт MSVC.
 `plan_ei_kind_2026-12-07.md`, `audit_plan_ei_kind_2026-12-07.md`.
 Debug 62/62, DebugAsan 50/50; Windows не собирался. Остались C2c
 (снятие `LEGACY`/bool-зеркал), C3, C4, D; B3 — после MSVC.
+
+## 10. Обновление 2026-12-07: C3 закрыт (TTY + win codec)
+
+TTY-мышь переведена на core-жесты: `tty_mouse_hit` даёт `BrdEditHit`,
+клики идут через `brd_edit_click` (CLICK/EXTEND/WORD/LINE), drag —
+`brd_edit_drag_to`, release — `brd_edit_drag_end`; gutter остался
+платформенным (`CLICK_LINE` не двигает каретку). `pane_view_copy` —
+`brd_edit_copy_view_from` + display-флаги. Win: `WinSelSnap`/
+`snap_encode`/`sel_snap_of` удалены, два вызова — на
+`brd_edit_sel_snap`. Осознанно изменились drag после двойного клика
+(по словам) и каретка тройного клика (конец слова, core-паритет).
+План/аудит — `plan_c3_gestures_2026-12-07.md`,
+`audit_plan_c3_gestures_2026-12-07.md`. Debug 62/62, Asan 50/50;
+Windows не собирался. Остались C4 и D (B3 — после MSVC).

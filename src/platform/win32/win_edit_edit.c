@@ -880,7 +880,8 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
         return true;
     }
 
-    BrdOpSelSnap pre = sel_snap_of(st);
+    BrdOpSelSnap pre;
+    brd_edit_sel_snap(&st->core, &pre);
     brd_doc_begin_group_range(doc, hit.row, (int)hit.col,
                               hit.row, (int)(hit.col + hit.len), true, &pre);
 
@@ -928,7 +929,8 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
      * post state so Ctrl+Y restores it */
     bool found = win_edit_find(hwnd, pattern, len, flags, false, wrap, false, out);
     if (found) {
-        BrdOpSelSnap post = sel_snap_of(st);
+        BrdOpSelSnap post;
+        brd_edit_sel_snap(&st->core, &post);
         brd_doc_group_post_sel(doc, &post);
     }
     return true;
