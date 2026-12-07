@@ -78,3 +78,16 @@ Windows-специфика: сборка/тесты, логи, recovery, инс�
 побайтово тот же (byte0 flags, byte1 affinity, 11 LE int32 с offset
 4), undo-payload не менялся. Windows-сборка проверена 07.12: гейты
 Debug/Release/Asan зелёные.
+
+**Атомики B3 (07.12)**: MSVC 14.51 в `/std:c17` требует
+`/experimental:c11atomics` для `<stdatomic.h>` (без флага
+`C1189 "C atomic support is not enabled"`); флаг добавлен в CMake в
+`if (MSVC)` только для C (`$<COMPILE_LANGUAGE:C>`), в C++ TU не
+попадает. `<threads.h>` (`mtx_t`, `call_once`, `ONCE_FLAG_INIT`)
+работает в UCRT без спецфлагов. `g_doc_id` — `_Atomic uint32_t`
+(fetch_add+1), debug-счётчики `brd_lex_vm.c` — `_Atomic`, кэш
+грамматик `brd_lex_vm_blob.c` — `once_flag`+`mtx_t`; отказ `mtx_init`
+деградирует в однопоточный путь. Тесты `test_brd_doc` +2 потоковых
+кейса (`threads.*`, пропуск при `__STDC_NO_THREADS__`); Debug/Asan
+63/63. Release и ReleaseStatic с `<threads.h>` в этом срезе не
+собирались (Release — только по указанию автора).

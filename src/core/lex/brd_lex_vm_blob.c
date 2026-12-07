@@ -1,6 +1,8 @@
 #include "core/lex/brd_lex_vm_blob.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdbool.h>
+#include <threads.h>
 #include "core/lex/brd_lex_inflate.h"
 
 /* Generated blobs (tools/gen_lex_vm.py). */
@@ -82,13 +84,46 @@ enum {
 static const BrdLexVmGrammar *g_grammar[BRD_LANG_COUNT];
 static unsigned char g_state[BRD_LANG_COUNT];
 
+/* Guards the lazy cache: the UI thread attaches a lexer while the print
+ * worker scans its layout clone. The blob provider must not call back
+ * into the cache (the lock is not recursive). */
+static once_flag g_cache_once = ONCE_FLAG_INIT;
+static mtx_t g_cache_mtx;
+static bool g_cache_locked;
+
+static void cache_init(void)
+{
+    g_cache_locked = mtx_init(&g_cache_mtx, mtx_plain) == thrd_success;
+}
+
+/* Returns true when the mutex is held; a mutex failure degrades to the
+ * old single-threaded path instead of touching an uninitialized lock. */
+static bool cache_lock(void)
+{
+    call_once(&g_cache_once, cache_init);
+    if (!g_cache_locked) return false;
+    return mtx_lock(&g_cache_mtx) == thrd_success;
+}
+
+static void cache_unlock(bool locked)
+{
+    if (locked) mtx_unlock(&g_cache_mtx);
+}
+
 /* The grammar struct sits at the start of its heap block. */
-static void free_cache(void)
+static void free_cache_locked(void)
 {
     for (size_t i = 0; i < BRD_LANG_COUNT; i++) {
         free((void *)g_grammar[i]);
         g_grammar[i] = NULL;
     }
+}
+
+static void free_cache(void)
+{
+    const bool locked = cache_lock();
+    free_cache_locked();
+    cache_unlock(locked);
 }
 
 static void register_cleanup(void)
@@ -374,14 +409,18 @@ static BrdLexVmBlobProviderFn g_provider;
 
 void brd_lex_vm_debug_set_blob_provider(BrdLexVmBlobProviderFn fn)
 {
+    const bool locked = cache_lock();
     g_provider = fn;
+    cache_unlock(locked);
 }
 
 void brd_lex_vm_debug_reset_cache(void)
 {
     /* Debug seam: drops grammar buffers, so no caller may hold them. */
-    free_cache();
+    const bool locked = cache_lock();
+    free_cache_locked();
     memset(g_state, 0, sizeof(g_state));
+    cache_unlock(locked);
 }
 #endif
 
@@ -658,20 +697,23 @@ done:
 
 const BrdLexVmGrammar *brd_lex_vm_grammar(BrdLang lang)
 {
-    const BrdLexVmBlob *blob;
     const BrdLexVmGrammar *g;
 
     if ((unsigned)lang >= (unsigned)BRD_LANG_COUNT)
         return NULL;
-    if (g_state[lang] == 1)
-        return g_grammar[lang];
-    if (g_state[lang] == 2)
-        return NULL;
-    blob = blob_for(lang);
-    g = blob ? build_grammar(blob) : NULL;
-    g_grammar[lang] = g;
-    g_state[lang] = g ? 1u : 2u;
-    if (g)
-        register_cleanup();
+    const bool locked = cache_lock();
+    if (g_state[lang] == 1) {
+        g = g_grammar[lang];
+    } else if (g_state[lang] == 2) {
+        g = NULL;
+    } else {
+        const BrdLexVmBlob *blob = blob_for(lang);
+        g = blob ? build_grammar(blob) : NULL;
+        g_grammar[lang] = g;
+        g_state[lang] = g ? 1u : 2u;
+        if (g)
+            register_cleanup();
+    }
+    cache_unlock(locked);
     return g;
 }

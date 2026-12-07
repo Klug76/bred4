@@ -1,6 +1,7 @@
 #include "brd_lex_vm.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 
 /*
  * brd_lex_vm.c — Pike VM over the generated tier-A tables (ported from
@@ -27,19 +28,27 @@
 #define TP_TAIL_NEG 32
 #define TP_LB_NEG   64
 
+/* Debug seams: lexing also runs on the print worker over the private
+ * layout clone, so the toggles and counters are atomics. */
 #if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
-static bool ws_run_off;
-static uint64_t ws_run_skips;
-#define WS_RUN_ENABLED()   (!ws_run_off)
-#define WS_RUN_NOTE_SKIP() (ws_run_skips++)
-static bool rev_off;
-static uint64_t rev_matches;
-#define REV_ENABLED()      (!rev_off)
-#define REV_NOTE_MATCH()   (rev_matches++)
-static bool fence_off;
-static uint64_t fence_hits;
-#define FENCE_ENABLED()    (!fence_off)
-#define FENCE_NOTE_HIT()   (fence_hits++)
+static _Atomic bool ws_run_off;
+static _Atomic uint64_t ws_run_skips;
+#define WS_RUN_ENABLED() \
+    (!atomic_load_explicit(&ws_run_off, memory_order_relaxed))
+#define WS_RUN_NOTE_SKIP() \
+    (atomic_fetch_add_explicit(&ws_run_skips, 1u, memory_order_relaxed))
+static _Atomic bool rev_off;
+static _Atomic uint64_t rev_matches;
+#define REV_ENABLED() \
+    (!atomic_load_explicit(&rev_off, memory_order_relaxed))
+#define REV_NOTE_MATCH() \
+    (atomic_fetch_add_explicit(&rev_matches, 1u, memory_order_relaxed))
+static _Atomic bool fence_off;
+static _Atomic uint64_t fence_hits;
+#define FENCE_ENABLED() \
+    (!atomic_load_explicit(&fence_off, memory_order_relaxed))
+#define FENCE_NOTE_HIT() \
+    (atomic_fetch_add_explicit(&fence_hits, 1u, memory_order_relaxed))
 #else
 #define WS_RUN_ENABLED()   1
 #define WS_RUN_NOTE_SKIP() ((void)0)
@@ -2378,34 +2387,34 @@ bool brd_lex_vm_debug_cap_oom(const BrdLexVm *vm)
 
 void brd_lex_vm_debug_set_ws_run(bool enabled)
 {
-    ws_run_off = !enabled;
-    ws_run_skips = 0;
+    atomic_store_explicit(&ws_run_off, !enabled, memory_order_relaxed);
+    atomic_store_explicit(&ws_run_skips, 0u, memory_order_relaxed);
 }
 
 uint64_t brd_lex_vm_debug_ws_run_skips(void)
 {
-    return ws_run_skips;
+    return atomic_load_explicit(&ws_run_skips, memory_order_relaxed);
 }
 
 void brd_lex_vm_debug_set_rev(bool enabled)
 {
-    rev_off = !enabled;
-    rev_matches = 0;
+    atomic_store_explicit(&rev_off, !enabled, memory_order_relaxed);
+    atomic_store_explicit(&rev_matches, 0u, memory_order_relaxed);
 }
 
 uint64_t brd_lex_vm_debug_rev_matches(void)
 {
-    return rev_matches;
+    return atomic_load_explicit(&rev_matches, memory_order_relaxed);
 }
 
 void brd_lex_vm_debug_set_fence(bool enabled)
 {
-    fence_off = !enabled;
-    fence_hits = 0;
+    atomic_store_explicit(&fence_off, !enabled, memory_order_relaxed);
+    atomic_store_explicit(&fence_hits, 0u, memory_order_relaxed);
 }
 
 uint64_t brd_lex_vm_debug_fence_hits(void)
 {
-    return fence_hits;
+    return atomic_load_explicit(&fence_hits, memory_order_relaxed);
 }
 #endif

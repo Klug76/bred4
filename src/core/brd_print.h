@@ -18,11 +18,17 @@
  * keeps editing freely; a content mismatch is detected on the UI thread
  * by comparing brd_print_content_version with doc->content_version.
  *
- * All functions are const after creation; the use functions must be
- * called by one thread at a time (the platform serializes print work;
- * see docs/notes/design_print_threading_2026-12-01.md). Creation and
- * destruction may run on different threads: the private pool has no
- * other users.
+ * brd_print_layout_create reads the source document, so it must run on
+ * the thread that owns it (UI/main today) or otherwise be serialized
+ * with edits. Destruction may run on another thread once the last use
+ * function returned: the private pool has no other users.
+ *
+ * Use functions (page/row counts, page spans, row clusters) are const
+ * after creation and must be called by one thread at a time; the
+ * platform serializes print work and runs them on its print worker (see
+ * docs/notes/design_print_threading_2026-12-01.md). Page spans scan the
+ * private clone with the lexer; the process-wide grammar cache is
+ * thread-safe, so the worker may lex while the UI lexes its documents.
  *
  * PORTING RULE: everything under src/core must compile without any
  * platform headers.

@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_doc.h"
@@ -833,14 +834,22 @@ bool merge_lines_at(BrdDoc *doc, int row)
 
 /* ── lifecycle ─────────────────────────────────────────────────────── */
 
-static uint32_t g_doc_id;
+/* Process-wide id counter for every BrdDoc, including print clones.
+ * Atomic so a platform that creates a clone on a worker thread cannot
+ * duplicate ids. */
+static _Atomic uint32_t g_doc_id;
+
+static uint32_t next_doc_id(void)
+{
+    return atomic_fetch_add_explicit(&g_doc_id, 1u, memory_order_relaxed) + 1u;
+}
 
 BrdDoc *brd_doc_new(FloPool *pool)
 {
     BrdDoc *doc = (BrdDoc *)brd_calloc(1, sizeof(*doc));
     if (!doc) return NULL;
 
-    doc->doc_id    = ++g_doc_id;
+    doc->doc_id    = next_doc_id();
     doc->pool      = pool;
     doc->tab_size  = BRD_TAB_SIZE;
     doc->indent_mode = BRD_INDENT_AUTO;
@@ -872,7 +881,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     BrdDoc *doc = (BrdDoc *)brd_calloc(1, sizeof(*doc));
     if (!doc) return NULL;
 
-    doc->doc_id     = ++g_doc_id;
+    doc->doc_id     = next_doc_id();
     doc->file       = file;
     doc->pool       = pool;
     doc->tab_size   = BRD_TAB_SIZE;

@@ -128,3 +128,14 @@ UBSan 52/52; seed 1–12 × 300 итераций зелёные.
 компилируется — нарушение ловит Windows-сборка. Windows-гейты после
 pull'а C1–D4: Debug и Release 63/63 (+perf 3/3), Asan 63/63; soak
 seed 1–4 × 300 и seed 7 × 300 под ASan — зелёные.
+
+**Атомики и потоки печати (07.12, B3):** `g_doc_id` и debug-счётчики
+lex VM — `_Atomic`; ленивый кэш грамматик (`g_grammar`/`g_state`) под
+`mtx_t` + `call_once` (`<threads.h>`), потому что
+`brd_print_page_spans` лексит клон на print-пуле (GDI job thread,
+WinRT `MakeDocument`). Контракт `brd_print.h`: create читает исходный
+документ → только поток-владелец или сериализация с правками;
+use-функции — одна нитка за раз; destruction — после последнего use.
+Потоковые тесты — `test_brd_doc` (`threads.DocIdsUniqueAcrossThreads`,
+`threads.LexAttachConcurrent`). Остаток — `g_walk`-счётчики
+`brd_wrap.c`/`brd_grid.c` (B3b).

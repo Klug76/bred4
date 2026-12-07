@@ -73,3 +73,15 @@
 **Гейты.** Debug `gate.bat` 63/63 + perf 3/3; `gate.bat release` — Release `/WX`-чист (только vendored C4028), 63/63 + perf 3/3; `build.bat DebugAsan` + `test.bat full Asan` 63/63 (slow stress 19,6 с, известный флейк `sample_minified_h_scroll_frames` не проявился); soak seed 1–4 × 300 итераций и seed 7 × 300 под ASan — зелёные. Windows-счётчики: 66 записей ctest = 63 блокирующих (61 fast + 2 slow) + 3 perf; метки core 36 / win32 22 / policy 5.
 
 **Осталось.** B3 (`_Atomic` под MSVC) в pull не входил; C4 отложен на mac; `bred4.exe` не запускался.
+
+## 2026-12-07 — B3: атомики и потоки печати
+
+**План и аудит.** `docs/notes/plan_b3_atomics_2026-12-07.md`, `audit_plan_b3_atomics_2026-12-07.md`. Проба MSVC 14.51: `<stdatomic.h>` в `/std:c17` падает `C1189 "C atomic support is not enabled"`; с `/experimental:c11atomics` все нужные операции (`_Atomic uint32_t/uint64_t/bool`, `fetch_add`, relaxed) компилируются под `/W4 /WX`. `<threads.h>` (`mtx_t`, `call_once`, `ONCE_FLAG_INIT`) работает без спецфлагов.
+
+**Реализация.** CMake: `/experimental:c11atomics` в MSVC-блоке только для C (genex; в C++ TU не попадает — в build.ninja 480 C-целей с флагом, C++ без него). `g_doc_id` → `_Atomic uint32_t`, `next_doc_id()` = fetch_add+1. Debug-тумблеры/счётчики `brd_lex_vm.c` → `_Atomic`, relaxed. Кэш грамматик `brd_lex_vm_blob.c`: `once_flag`+`mtx_t` из `<threads.h>`; под lock — grammar/free_cache/reset_cache/debug-provider; отказ `mtx_init` деградирует в прежний однопоточный путь. `brd_print.h` — контракт: create читает исходный документ (поток-владелец), use-функции по одной нитке, грамматический кэш потокобезопасен.
+
+**Находка аудита.** `brd_print_page_spans` реально лексит на print-пуле (GDI `job_thread`, WinRT `MakeDocument`), поэтому гонка счётчиков достижима в Debug; lookup грамматик пока идёт только на UI/main (создание раскладки маршалится), значит mutex — hardening под заявленный контракт. `g_walk`-счётчики (`brd_wrap.c`/`brd_grid.c`) оставлены как остаток B3b.
+
+**Тесты.** `test_brd_doc`: `threads.DocIdsUniqueAcrossThreads` (4 потока × 500 документов, уникальность и ненулевые id, пул на поток) и `threads.LexAttachConcurrent` (4 потока × 20 документов, JSON/CPP/BAT/MD, close→join→`brd_lex_vm_debug_reset_cache`); 8 прогонов Debug и 3 Asan без флейков; при `__STDC_NO_THREADS__` — skip.
+
+**Гейты.** Debug `gate.bat` 63/63 + perf 3/3; `build.bat DebugAsan` + `test.bat full Asan` 63/63. Release/ReleaseStatic не запускались (по указанию автора). `bred4.exe` не запускался.

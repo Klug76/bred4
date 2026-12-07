@@ -74,6 +74,10 @@ if (WIN32)
 endif()
 if (MSVC)
   add_compile_options(/W4 /utf-8)
+  # MSVC keeps the C11 atomics in <stdatomic.h> behind this switch in
+  # C17 mode; the core uses them for the doc-id counter and lex
+  # counters shared with the print worker thread.
+  add_compile_options($<$<COMPILE_LANGUAGE:C>:/experimental:c11atomics>)
   # VS 2022 17.10+ headers make std::mutex/condition_variable constexpr
   # constructible; such binaries need msvcp140.dll >= 14.40 and crash on
   # the first lock with older runtimes (Win7 ships an old redist).

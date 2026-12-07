@@ -22,10 +22,14 @@
 #include "core/brd_sesc.h"
 #include "core/brd_cluster.h"
 #include "core/lex/brd_lex.h"
+#include "core/lex/brd_lex_vm_blob.h"
 #include "core/brd_alloc.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
+#ifndef __STDC_NO_THREADS__
+#include <threads.h>
+#endif
 #ifdef _DEBUG
 #include <crtdbg.h>
 #endif
@@ -4162,6 +4166,171 @@ UTEST_F(DocFixture, BudgetRejectsWhenPoolFloorIsNear)
     ASSERT_EQ(0u, doc->content_version);
     ASSERT_EQ(0, brd_doc_history_pos(doc));
     ASSERT_TRUE(line_eq(doc, 0, ""));
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Threads: print layouts clone and lex while the UI owns its documents
+ * ══════════════════════════════════════════════════════════════════════ */
+
+#ifndef __STDC_NO_THREADS__
+#define DOC_ID_THREADS       4
+#define DOC_IDS_PER_THREAD 500
+
+typedef struct {
+    uint32_t ids[DOC_IDS_PER_THREAD];
+    int      count;
+    int      status;   /* 0 ok, 1 pool, 2 doc, 3 leaked pool blocks */
+} DocIdJob;
+
+static int doc_id_worker(void *arg)
+{
+    DocIdJob *job = (DocIdJob *)arg;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    if (!pool) {
+        job->status = 1;
+        return 1;
+    }
+    for (int i = 0; i < DOC_IDS_PER_THREAD; i++) {
+        BrdDoc *doc = brd_doc_new(pool);
+        if (!doc) {
+            job->status = 2;
+            break;
+        }
+        job->ids[job->count++] = doc->doc_id;
+        brd_doc_close(doc);
+    }
+    size_t live = 1, bytes = 1;
+    flo_live_state(pool, &live, &bytes);
+    flo_pool_destroy(pool);
+    if (job->status == 0 && (live || bytes)) job->status = 3;
+    return job->status;
+}
+
+#define LEX_THREADS          4
+#define LEX_DOCS_PER_THREAD 20
+
+typedef struct {
+    BrdLang lang;
+    const char *text;
+    int status;   /* 0 ok, 1 pool/file, 2 attach, 3 scan, 4 leaked blocks */
+} LexJob;
+
+static int lex_worker(void *arg)
+{
+    LexJob *job = (LexJob *)arg;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    if (!pool) {
+        job->status = 1;
+        return 1;
+    }
+    const size_t len = strlen(job->text);
+    for (int i = 0; i < LEX_DOCS_PER_THREAD && job->status == 0; i++) {
+        uint8_t *buf = (uint8_t *)malloc(len + 2);
+        if (!buf) {
+            job->status = 1;
+            break;
+        }
+        memcpy(buf, job->text, len);
+        buf[len] = 0;
+        buf[len + 1] = 0;
+        BrdFile *f = brd_file_from_mem(buf, len);
+        if (!f) {
+            free(buf);
+            job->status = 1;
+            break;
+        }
+        BrdDoc *doc = brd_doc_from_file(f, pool);
+        if (!doc) {
+            brd_file_close(f);
+            job->status = 1;
+            break;
+        }
+        if (brd_lex_attach_ex(doc, job->lang) != BRD_LEX_ATTACH_OK) {
+            job->status = 2;
+        } else {
+            for (int guard = 0; guard < 64 && brd_lex_scan_pending(doc);
+                 guard++) {
+                if (brd_lex_scan_to(doc, -1, 1u << 20)) break;
+                if (brd_lex_scan_failed(doc)) break;
+            }
+            if (brd_lex_scan_failed(doc) || brd_lex_scan_pending(doc))
+                job->status = 3;
+        }
+        brd_doc_close(doc);
+        brd_file_close(f);
+    }
+    size_t live = 1, bytes = 1;
+    flo_live_state(pool, &live, &bytes);
+    flo_pool_destroy(pool);
+    if (job->status == 0 && (live || bytes)) job->status = 4;
+    return job->status;
+}
+
+static const BrdLang k_lex_langs[LEX_THREADS] = {
+    BRD_LANG_JSON, BRD_LANG_CPP, BRD_LANG_BAT, BRD_LANG_MD
+};
+
+static const char *const k_lex_texts[LEX_THREADS] = {
+    "{ \"key\": [1, 2, 3] }\n",
+    "int main(void) { return 0; }\n",
+    "@echo off\nrem comment\nset X=1\n",
+    "# Title\n\nSome **bold** text.\n",
+};
+#endif
+
+UTEST(threads, DocIdsUniqueAcrossThreads)
+{
+#if defined(__STDC_NO_THREADS__)
+    return;
+#else
+    /* The id counter is process-wide: duplicates mean it is not atomic. */
+    DocIdJob jobs[DOC_ID_THREADS];
+    thrd_t th[DOC_ID_THREADS];
+    memset(jobs, 0, sizeof jobs);
+    for (int i = 0; i < DOC_ID_THREADS; i++)
+        ASSERT_EQ(thrd_success, thrd_create(&th[i], doc_id_worker, &jobs[i]));
+    for (int i = 0; i < DOC_ID_THREADS; i++) {
+        int rc = -1;
+        ASSERT_EQ(thrd_success, thrd_join(th[i], &rc));
+        ASSERT_EQ(0, jobs[i].status);
+        ASSERT_EQ(DOC_IDS_PER_THREAD, jobs[i].count);
+    }
+    for (int i = 0; i < DOC_ID_THREADS; i++) {
+        for (int j = 0; j < jobs[i].count; j++) {
+            ASSERT_NE(0u, jobs[i].ids[j]);
+            for (int k = 0; k < DOC_ID_THREADS; k++)
+                for (int l = 0; l < jobs[k].count; l++)
+                    if (i != k || j != l)
+                        ASSERT_NE(jobs[i].ids[j], jobs[k].ids[l]);
+        }
+    }
+#endif
+}
+
+UTEST(threads, LexAttachConcurrent)
+{
+#if defined(__STDC_NO_THREADS__)
+    return;
+#else
+    /* Attaching lexers from several threads fills the shared grammar
+     * cache concurrently; without the cache lock this double-builds or
+     * crashes. Documents die before the cache reset below. */
+    LexJob jobs[LEX_THREADS];
+    thrd_t th[LEX_THREADS];
+    for (int i = 0; i < LEX_THREADS; i++) {
+        jobs[i].lang = k_lex_langs[i];
+        jobs[i].text = k_lex_texts[i];
+        jobs[i].status = 0;
+    }
+    for (int i = 0; i < LEX_THREADS; i++)
+        ASSERT_EQ(thrd_success, thrd_create(&th[i], lex_worker, &jobs[i]));
+    for (int i = 0; i < LEX_THREADS; i++) {
+        int rc = -1;
+        ASSERT_EQ(thrd_success, thrd_join(th[i], &rc));
+        ASSERT_EQ(0, jobs[i].status);
+    }
+    brd_lex_vm_debug_reset_cache();
+#endif
 }
 
 UTEST_MAIN()
