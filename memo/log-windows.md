@@ -181,3 +181,10 @@
 **Release.** `gate.bat release` (по указанию автора): Debug-гейт 64/64 + perf 3/3; Release-сборка под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); Release-набор **64/64** + perf **3/3**.
 
 **DebugAsan.** `build.bat DebugAsan` — 474 цели; `test.bat full Asan` — **64/64**, ошибок `AddressSanitizer` нет, известный флейк `sample_minified_h_scroll_frames` не проявился. ReleaseStatic/DebugStatic и запуск `bred4.exe` не выполнялись.
+## 2026-12-07 — GUI-приёмка: LaTeX A-тир и негатив по тостам
+
+**Сценарий.** Debug `build/bred4.exe assets/lex/web/sample.tex` (по разрешению автора), Computer Use. Открылся файл, заголовок `sample.tex - Bred4 0.2.1`; подсветка LaTeX видна: зелёные комментарии, синие `\documentclass`/`\usepackage`/`\begin`/`\section`, математика, `\frac`.
+
+**Проверено.** Auto-детект: Alt+Enter → вкладка `Current type: .tex @ LaTeX`. Ручной путь View → Syntax → Web & Markup → LaTeX (навигация F10/стрелками) — статусбар `Syntax: LaTeX`. Скобки: каретка у `\left(` (Ln 12, Col 43) подсвечивает пару `\left(...\right)`, при отходе на два символа подсветка снимается. Правка: ввод `X` → `*` в заголовке, Undo/Save активны, тоста нет; Ctrl+Z вернул baseline (`*` исчез, Undo/Save disabled, Redo активен), тоста нет.
+
+**Выход.** `taskkill //PID` (WM_CLOSE): `flo exit: 0 live blocks, 0 bytes`, `=== bred4 exit ===`; новых ERR/OOM в `build/bred4_dbg.log` нет. `sample.tex` не изменён (undo без save). Тост при реальном отказе правки в GUI не проверить (нужен OOM/лимит документа) — покрыт `EditOomToast.*` и core-тестами; split/print/find не гонялись — вне изменений этапа.
