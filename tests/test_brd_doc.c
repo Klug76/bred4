@@ -2717,10 +2717,24 @@ UTEST(Doc, FromFileRefusesLineIndexOverPoolBudget)
 
 /* ── OOM: a failed edit leaves the document untouched ───────────────── */
 
-static BrdDoc *fresh_doc(FloPool *pool, const char *text)
+typedef struct {
+    BrdDoc  *doc;
+    BrdFile *file;
+} FreshDoc;
+
+static FreshDoc fresh_doc(FloPool *pool, const char *text)
 {
     BrdFile *f = make_file((const uint8_t *)text, strlen(text));
-    return f ? brd_doc_from_file(f, pool) : NULL;
+    FreshDoc fd = { f ? brd_doc_from_file(f, pool) : NULL, f };
+    return fd;
+}
+
+static void fresh_doc_close(FreshDoc *fd)
+{
+    brd_doc_close(fd->doc);
+    brd_file_close(fd->file);
+    fd->doc = NULL;
+    fd->file = NULL;
 }
 
 static uint8_t *serialize_doc(BrdDoc *doc, size_t *out_len)
@@ -2851,30 +2865,32 @@ static bool check_fail_atomic(FloPool *pool, const char *text,
                               const char *what, OomOp op, bool pool_seam)
 {
     OomResult refr = { false, { 0 } };
-    BrdDoc *ref = fresh_doc(pool, text);
-    if (!ref) return false;
+    FreshDoc reffd = fresh_doc(pool, text);
+    BrdDoc *ref = reffd.doc;
+    if (!ref) { fresh_doc_close(&reffd); return false; }
     op(ref, &refr);
     if (!refr.ok) {
         fprintf(stderr, "oom %s: reference op refused\n", what);
-        brd_doc_close(ref);
+        fresh_doc_close(&reffd);
         return false;
     }
     size_t exp_len = 0;
     uint8_t *expected = serialize_doc(ref, &exp_len);
     int exp_lines = ref->line_count;
     uint32_t exp_esc = ref->escape_count;
-    brd_doc_close(ref);
+    fresh_doc_close(&reffd);
     if (!expected) return false;
 
     bool ok = true, saw_fail = false, saw_apply = false;
     for (unsigned k = 1; k <= 16 && !saw_apply && ok; k++) {
-        BrdDoc *d = fresh_doc(pool, text);
+        FreshDoc fd = fresh_doc(pool, text);
+        BrdDoc *d = fd.doc;
         size_t blen = 0;
         uint8_t *before = d ? serialize_doc(d, &blen) : NULL;
         if (!d || !before) {
             fprintf(stderr, "oom %s k=%u: setup failed\n", what, k);
             free(before);
-            brd_doc_close(d);
+            fresh_doc_close(&fd);
             ok = false;
             break;
         }
@@ -2953,7 +2969,7 @@ static bool check_fail_atomic(FloPool *pool, const char *text,
         }
         free(after);
         free(before);
-        brd_doc_close(d);
+        fresh_doc_close(&fd);
     }
     if (ok && !saw_fail) {
         fprintf(stderr, "oom %s: allocation failure never happened\n", what);
@@ -2986,15 +3002,16 @@ static bool check_fail_undo(FloPool *pool, const char *text,
 {
     bool ok = true, saw_apply = false;
     for (unsigned k = 1; k <= 16 && !saw_apply && ok; k++) {
-        BrdDoc *d = fresh_doc(pool, text);
+        FreshDoc fd = fresh_doc(pool, text);
+        BrdDoc *d = fd.doc;
         OomResult r = { false, { 0 } };
-        if (!d) return false;
+        if (!d) { fresh_doc_close(&fd); return false; }
         op(d, &r);
-        if (!r.ok) { brd_doc_close(d); return false; }
+        if (!r.ok) { fresh_doc_close(&fd); return false; }
         brd_doc_undo_seal(d);
         size_t blen = 0;
         uint8_t *before = serialize_doc(d, &blen);
-        if (!before) { brd_doc_close(d); return false; }
+        if (!before) { fresh_doc_close(&fd); return false; }
 
         BrdEditInfo ei; int nr = 0, nc = 0; bool more = false;
         if (pool_seam) flo_debug_fail_at(pool, k);
@@ -3047,7 +3064,7 @@ static bool check_fail_undo(FloPool *pool, const char *text,
         }
         free(after);
         free(before);
-        brd_doc_close(d);
+        fresh_doc_close(&fd);
     }
     if (ok && !saw_apply) {
         fprintf(stderr, "oom undo %s: undo never applied\n", what);
@@ -3061,29 +3078,31 @@ static bool check_fail_redo(FloPool *pool, const char *text,
                             const char *what, OomOp op, bool pool_seam)
 {
     OomResult refr = { false, { 0 } };
-    BrdDoc *ref = fresh_doc(pool, text);
-    if (!ref) return false;
+    FreshDoc reffd = fresh_doc(pool, text);
+    BrdDoc *ref = reffd.doc;
+    if (!ref) { fresh_doc_close(&reffd); return false; }
     op(ref, &refr);
-    if (!refr.ok) { brd_doc_close(ref); return false; }
+    if (!refr.ok) { fresh_doc_close(&reffd); return false; }
     size_t exp_len = 0;
     uint8_t *expected = serialize_doc(ref, &exp_len);
-    brd_doc_close(ref);
+    fresh_doc_close(&reffd);
     if (!expected) return false;
 
     bool ok = true, saw_apply = false;
     for (unsigned k = 1; k <= 16 && !saw_apply && ok; k++) {
-        BrdDoc *d = fresh_doc(pool, text);
+        FreshDoc fd = fresh_doc(pool, text);
+        BrdDoc *d = fd.doc;
         OomResult r = { false, { 0 } };
-        if (!d) { free(expected); return false; }
+        if (!d) { free(expected); fresh_doc_close(&fd); return false; }
         op(d, &r);
         if (!r.ok || !undo_one_action(d)) {
             free(expected);
-            brd_doc_close(d);
+            fresh_doc_close(&fd);
             return false;
         }
         size_t blen = 0;
         uint8_t *before = serialize_doc(d, &blen);
-        if (!before) { free(expected); brd_doc_close(d); return false; }
+        if (!before) { free(expected); fresh_doc_close(&fd); return false; }
 
         BrdEditInfo ei; int nr = 0, nc = 0; bool more = false;
         if (pool_seam) flo_debug_fail_at(pool, k);
@@ -3125,7 +3144,7 @@ static bool check_fail_redo(FloPool *pool, const char *text,
         }
         free(after);
         free(before);
-        brd_doc_close(d);
+        fresh_doc_close(&fd);
     }
     if (ok && !saw_apply) {
         fprintf(stderr, "oom redo %s: redo never applied\n", what);

@@ -147,3 +147,12 @@
 **Правки плана.** `docs/notes/plan_latex_2026-12-07.md` §2 (`%!tex`), §3.1 (исключение окружений), §5 (классы), §6 (md Δ), §7 (прямой тест, perf), §8 (счётчики/доки), §9 (гейты), §10 (ограничения), §13 (статус). Аудит — `docs/notes/audit_plan_latex_2026-12-07.md`.
 
 **Статус.** Код не менялся; это аудит. Реализация — после явного go. Гейты: `build.bat Debug`, `test.bat fast/full`, `gate.bat`, `gen_lang_table/gen_lex_tables/gen_lex_vm/make_lex_a_golden --check`; Release и запуск `bred4.exe` — по разрешению.
+## 2026-12-07 — Pull с mac: статус fallible-pool, win-гейт и утечка тестов
+
+**Pull.** `0de9a48..68aed31` (fast-forward): только документация — §10 «Статус выполнения» в `docs/notes/plan_fallible_pool_2026-12-07.md` и уточнённая строка «Осталось» в `memo/log-macos.md`; кода в коммите нет.
+
+**Сверка статуса с кодом.** `brd_gap_reserve`, `doc_lines_reserve`/`doc_lines_shrink`, `BrdHistPlan`/`brd_history_prepare_plan` с `begin_group`, `brd_doc_begin_group*` на месте; `brd_gap_insert_bytes` — capacity-only (`brd_oom_report("api", …)` + `abort()` при недоборе), `lines_resize` остался только в комментариях тестов; `brd_doc_new`/`brd_doc_from_file` используют `flo_try_alloc` с очисткой. Заявленные в §10 mac-гарантии по коду подтверждаются.
+
+**Win-гейт.** `build.bat Debug` под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); `gate.bat` — Debug **63/63** + perf **3/3**; `test_brd_doc` 141, `test_brd_gap` 22, `test_brd_history` 49, `test_brd_search` 47. Release и DebugAsan не запускались (нет указания).
+
+**Найденная утечка (test-only).** Первый полный прогон `test_brd_doc` давал дамп на 765 блоков CRT: хелпер `fresh_doc` в `tests/test_brd_doc.c` создавал `BrdFile` и не закрывал его после `brd_doc_close`; 10 OOM-тестов (`Oom*`/`PoolOom*`) давали по 3 блока на файл (структура 48 Б, `line_index` 3072 Б, текст). Исправлено: `fresh_doc` возвращает `FreshDoc {doc,file}`, новый `fresh_doc_close` закрывает doc, затем файл; все ранние выходы трёх sweep-хелперов переведены на него. После правки `test_brd_doc` 141/141 без дампа, повторный `gate.bat` — Debug 63/63 + perf 3/3.
