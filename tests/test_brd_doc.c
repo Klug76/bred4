@@ -3184,6 +3184,10 @@ UTEST_F(DocFixture, PoolOomRangeEditsAreAtomic)
     ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
                                        "insert-block-multi",
                                        op_insert_block_multi));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "aa\nbb", "indent",
+                                       op_indent));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "\taa\n\tbb",
+                                       "outdent", op_outdent));
 }
 
 UTEST_F(DocFixture, OomRangeEditsAreAtomic)
@@ -3618,6 +3622,26 @@ static bool op_replace_spans_one(BrdDoc *doc)
     };
     BrdEditInfo ei;
     return brd_doc_replace_spans(doc, spans, 2, 0, 0, &ei);
+}
+
+static void op_series(BrdDoc *d, OomResult *r)
+{
+    r->ok = op_series_one(d);
+}
+
+static void op_replace_spans(BrdDoc *d, OomResult *r)
+{
+    r->ok = op_replace_spans_one(d);
+}
+
+UTEST_F(DocFixture, PoolOomReplaceEditsAreAtomic)
+{
+    static const char *base = "abc\r\ndef\r\nghi\r\n";
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, base,
+                                       "series", op_series));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, base,
+                                       "replace-spans",
+                                       op_replace_spans));
 }
 
 UTEST_F(DocFixture, EveryOpTypeUndoRedoRoundTrips)

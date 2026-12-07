@@ -21,6 +21,8 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
 bool doc_lines_reserve(BrdDoc *doc, int rows);
 void doc_lines_shrink(BrdDoc *doc, int rows);
 void doc_lines_resize(BrdDoc *doc, int rows);
+void doc_commit_begin(BrdDoc *doc);
+void doc_commit_end(BrdDoc *doc);
 void doc_drop_line_deriv(BrdDoc *doc, BrdLine *line);
 void doc_max_cells_rows_shift(BrdDoc *doc, int at, int delta);
 bool activate_line(BrdDoc *doc, int row);

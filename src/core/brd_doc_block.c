@@ -227,8 +227,12 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
      * run never shrinks (each replaced row keeps at least one line), so
      * forward fills right-to-left and undo left-to-right; either way the
      * destination never overtakes a row that is still a source. */
-    if (forward && (int32_t)target > old_total)
-        doc_lines_resize(doc, (int32_t)target);
+    if ((int32_t)target > old_total
+        && !doc_lines_reserve(doc, (int32_t)target)) {
+        ok = false;
+        goto cleanup_gaps;
+    }
+    doc_commit_begin(doc);
 
     if (forward) {
         int32_t src_end = old_total;
@@ -308,7 +312,7 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
     }
 
     doc->line_count = (int32_t)target;
-    if ((int32_t)target < old_total) doc_lines_resize(doc, (int32_t)target);
+    if ((int32_t)target < old_total) doc_lines_shrink(doc, (int32_t)target);
 
     for (int32_t i = (int32_t)n - 1; i >= 0; i--) {
         BlockRun *r = &runs[i];
@@ -335,6 +339,7 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
         brd_doc_touch_content_range(doc, runs[0].dst_row, last_row);
     }
     ok = true;
+    doc_commit_end(doc);
 
 cleanup_gaps:
     if (!ok) {
@@ -534,20 +539,26 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
         return false;
     }
 
-    if (!brd_history_reserve(&doc->hist, 1)) {
+    BrdHistPush push = {
+        .type = BRD_OP_REPLACE_BLOCK,
+        .row = matches[0].row, .col = (int)matches[0].col,
+        .text = payload, .text_len = (uint32_t)need,
+        .caret_rb = caret_row, .caret_cb = caret_col,
+        .caret_ra = caret_row, .caret_ca = caret_col,
+    };
+    BrdHistPlan plan;
+    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
+                                  false, &plan)) {
         free(payload);
         return false;
     }
     if (!apply_replace_block(doc, payload, (uint32_t)need, true)) {
+        brd_history_prep_abort(doc->pool, &doc->hist, &plan);
         free(payload);
         return false;
     }
 
-    brd_history_push_replace_block(doc->pool, &doc->hist,
-                                   matches[0].row, (int)matches[0].col,
-                                   payload, (uint32_t)need,
-                                   caret_row, caret_col,
-                                   caret_row, caret_col);
+    brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
     brd_history_seal(&doc->hist);
     free(payload);
 

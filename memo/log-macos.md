@@ -123,3 +123,10 @@
 **Тесты.** `test_brd_doc`: новый `PoolOomRangeEditsAreAtomic` — `flo_debug_fail_at` sweep по delete-range, delete-range-multi, insert-block и insert-block-multi; отказ → документ/скаляры/история не меняются, успех → эталон и undo. `test_brd_doc` 135/135, полный Debug `ctest -LE perf` 64/64; ASan/UBSan по `test_brd_doc` 1/1.
 
 **Состояние.** Остались replace/indent (Stage 2c), undo/redo (Stage 3) и переключение публичного API/доки (Stage 4). `lines_resize` ещё используется unconverted replace-block/indent.
+## 2026-12-07 — A′ Stage 2c: replace/indent
+
+**Что сделано.** `doc_commit_begin/end` вынесены в `brd_doc_internal.h` для block/series TU. `apply_replace_block`: рост массива строк (в обе стороны — undo тоже может растить) перенесён в `doc_lines_reserve` до структурной фазы; forward-only `lines_resize` удалён; shrink — `doc_lines_shrink`; структурная фаза под noalloc-guard. `apply_series_common`: guard вокруг destroy/assign-фазы. Публичные `brd_doc_replace_matches/spans/block` строят `BrdHistPlan` до apply, при отказе apply — `prep_abort`; commit под guard, затем `push_plan`. `brd_doc_indent_range`: gaps готовятся как раньше, payload строится, post-edit caret вычисляется из `deltas` до commit, затем plan → commit swap под guard → `push_plan` → поля `row1/prefix_insert/prefix_len` → seal; `brd_history_reserve` убран.
+
+**Тесты.** `PoolOomRangeEditsAreAtomic` расширен indent/outdent; новый `PoolOomReplaceEditsAreAtomic` (series/replace-spans) через `flo_debug_fail_at`; replace-block покрыт функциональными `test_brd_search` + noalloc-guard в apply. `test_brd_doc` 136/136, `test_brd_search` 47/47, полный Debug `ctest -LE perf` 64/64; ASan/UBSan по doc/search 2/2.
+
+**Состояние.** Все публичные правки (single-line, bulk, replace, indent) на prepare/commit; остаётся Stage 3 — undo/redo `apply_op` по 11 типам, затем Stage 4 (публичный API/доки/гейты).

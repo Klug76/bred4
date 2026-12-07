@@ -234,6 +234,7 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
         return false;
     }
 
+    doc_commit_begin(doc);
     for (uint32_t r = 0; r < ri; r++) {
         BrdLine *line = brd_doc_line(doc, rows[r]);
         if ((line->flags & BRD_LF_ACTIVE) && line->gap)
@@ -251,6 +252,7 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
     brd_doc_touch_content_range(doc, ri ? rows[0] : 0,
                                 ri ? rows[ri - 1] : 0);
     for (uint32_t r = 0; r < ri; r++) cells_bump(doc, rows[r], 0);
+    doc_commit_end(doc);
 
     free(rows);
     free(gaps);
@@ -317,8 +319,6 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     if (!doc_budget_pool(doc, payload_len + (uint64_t)count * 256u))
         return false;
 
-    if (!brd_history_reserve(&doc->hist, 1)) return false;
-
     uint8_t *payload = (uint8_t *)brd_malloc((size_t)payload_len);
     if (!payload) {
         brd_oom_report("malloc", "brd_doc.replace_series.payload",
@@ -357,16 +357,26 @@ bool brd_doc_replace_matches(BrdDoc *doc,
         p += matches[i].len;
     }
 
+    BrdHistPush push = {
+        .type = BRD_OP_REPLACE_SERIES,
+        .row = matches[0].row, .col = (int)matches[0].col,
+        .text = payload, .text_len = (uint32_t)payload_len,
+        .caret_rb = caret_row, .caret_cb = caret_col,
+        .caret_ra = caret_row, .caret_ca = caret_col,
+    };
+    BrdHistPlan plan;
+    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
+                                  false, &plan)) {
+        free(payload);
+        return false;
+    }
     if (!apply_replace_series(doc, payload, (uint32_t)payload_len, true)) {
+        brd_history_prep_abort(doc->pool, &doc->hist, &plan);
         free(payload);
         return false;
     }
 
-    brd_history_push_replace_series(doc->pool, &doc->hist,
-                                    matches[0].row, (int)matches[0].col,
-                                    payload, (uint32_t)payload_len,
-                                    caret_row, caret_col,
-                                    caret_row, caret_col);
+    brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
     brd_history_seal(&doc->hist);
     free(payload);
 
@@ -433,8 +443,6 @@ bool brd_doc_replace_spans(BrdDoc *doc,
                         "replace spans");
 #endif
 
-    if (!brd_history_reserve(&doc->hist, 1)) return false;
-
     uint8_t *payload = (uint8_t *)brd_malloc((size_t)payload_len);
     if (!payload) {
         brd_oom_report("malloc", "brd_doc.replace_spans.payload",
@@ -477,16 +485,26 @@ bool brd_doc_replace_spans(BrdDoc *doc,
         p += spans[i].old_len;
     }
 
+    BrdHistPush push = {
+        .type = BRD_OP_REPLACE_SPANS,
+        .row = spans[0].row, .col = (int)spans[0].col,
+        .text = payload, .text_len = (uint32_t)payload_len,
+        .caret_rb = caret_row, .caret_cb = caret_col,
+        .caret_ra = caret_row, .caret_ca = caret_col,
+    };
+    BrdHistPlan plan;
+    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
+                                  false, &plan)) {
+        free(payload);
+        return false;
+    }
     if (!apply_replace_spans(doc, payload, (uint32_t)payload_len, true)) {
+        brd_history_prep_abort(doc->pool, &doc->hist, &plan);
         free(payload);
         return false;
     }
 
-    brd_history_push_replace_spans(doc->pool, &doc->hist,
-                                   spans[0].row, (int)spans[0].col,
-                                   payload, (uint32_t)payload_len,
-                                   caret_row, caret_col,
-                                   caret_row, caret_col);
+    brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
     brd_history_seal(&doc->hist);
     free(payload);
 

@@ -674,6 +674,9 @@ void doc_lines_resize(BrdDoc *doc, int rows)
     lines_resize(doc, rows);
 }
 
+void doc_commit_begin(BrdDoc *doc) { DOC_COMMIT_BEGIN(doc); }
+void doc_commit_end(BrdDoc *doc)   { DOC_COMMIT_END(doc); }
+
 void doc_drop_line_deriv(BrdDoc *doc, BrdLine *line)
 {
     free_deriv(doc, line);
@@ -2454,7 +2457,6 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
                               + (outdent ? 0 : (uint64_t)n * prefix_len)))
         return false;
 
-    if (!brd_history_reserve(&doc->hist, 1)) return false;
     BrdGap **gaps = (BrdGap **)brd_calloc((size_t)n, sizeof(*gaps));
     if (!gaps) {
         brd_oom_report("calloc", "brd_doc.indent.gaps",
@@ -2565,6 +2567,35 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         return false;
     }
 
+    /* The post-edit caret is known from deltas; compute it before the
+     * commit so the history plan can carry it. */
+    int cr = caret_row, cc = caret_col;
+    if (cr >= r0 && cr <= r1) {
+        cc += deltas[cr - r0];
+        int new_len = (int)brd_doc_line_len(doc, cr) + deltas[cr - r0];
+        if (cc < 0) cc = 0;
+        if (cc > new_len) cc = new_len;
+    }
+
+    BrdHistPush push = {
+        .type = BRD_OP_PREFIX_RANGE, .row = r0, .col = 0,
+        .text = outdent ? payload : prefix,
+        .text_len = outdent ? payload_len : prefix_len,
+        .caret_rb = caret_row, .caret_cb = caret_col,
+        .caret_ra = cr, .caret_ca = cc,
+    };
+    BrdHistPlan plan;
+    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
+                                  false, &plan)) {
+        for (int i = 0; i < n; i++)
+            if (gaps[i]) brd_gap_destroy(doc->pool, gaps[i]);
+        free(gaps);
+        free(removed);
+        free(payload);
+        return false;
+    }
+
+    DOC_COMMIT_BEGIN(doc);
     for (int i = 0; i < n; i++) {
         if (!gaps[i]) continue;
         int r = r0 + i;
@@ -2585,22 +2616,18 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
                    outdent ? 0u : (uint32_t)doc->tab_size);
     }
 
-    int cr = caret_row, cc = caret_col;
-    if (cr >= r0 && cr <= r1) {
-        cc += deltas[cr - r0];
-        int len = (int)brd_doc_line_len(doc, cr);
-        if (cc < 0) cc = 0;
-        if (cc > len) cc = len;
-    }
-
     *ei = brd_ei_prefix(r0, n - 1, outdent ? 0 : (int)prefix_len,
                         deltas);
 
-    brd_history_push_prefix(doc->pool, &doc->hist, r0, r1, !outdent,
-                            outdent ? payload : prefix,
-                            outdent ? payload_len : prefix_len,
-                            caret_row, caret_col, cr, cc);
+    brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
+    {
+        BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
+        op->row1          = r1;
+        op->prefix_insert = !outdent;
+        op->prefix_len    = outdent ? 0 : (uint8_t)prefix_len;
+    }
     brd_history_seal(&doc->hist);
+    DOC_COMMIT_END(doc);
     free(gaps);
     free(removed);
     free(payload);
