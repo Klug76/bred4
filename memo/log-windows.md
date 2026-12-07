@@ -247,3 +247,12 @@
 **Целостность и GUI (§2.4).** `test_brd_history`/`test_brd_doc` зелёные, прямых `h->ops`/`h->capacity` в тестах нет. GUI-смоук Debug на `sample.tex`: ввод `abc` → undo → redo → undo (история на чанках), заголовок вернулся в clean; закрытие по PID — `flo exit: 0 live blocks, 0 bytes`, `=== bred4 exit ===`; новых ERR/OOM нет, файл не изменён.
 
 **Итог.** Блокеров нет. Рекомендация: `HIST_CHUNK_OPS` 1024–2048. Release и тег не трогались; пауза до указаний.
+## 2026-12-08 — Гейты после pull: abort-диалоги и граница чанков истории
+
+**Pull.** `bcd84cf..2ad25e5`: `HIST_CHUNK_OPS` 4096→1024, cap chunk store, новые `test_flo_pool_silent`/`test_flo_abort` + `check_flo_abort`, wrap/deriv budget (проба и handoff), планы/аудиты release-OOM, диагностики Batch/Registry/config/nginx/Apache/SSH/CMake/Dockerfile/Makefile/YAML/MD/LaTeX.
+
+**Найдено 1: WER-диалоги на abort-тестах.** Новые ctest `test_flo_abort_double_free`/`foreign_handle` намеренно зовут `abort()`; CRT с `_CALL_REPORTFAULT` показывал два модальных окна «app crash — abort» (пришлось закрывать вручную). Фикс в `tests/test_flo_abort.c`: под `_WIN32` — `_set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT)`; кейсы проходят за 0.04/0.02 с, сообщение «FloPool invariant:» в stderr сохраняется, checker доволен.
+
+**Найдено 2: abort на границе чанка.** `test_monkey_split_win32` (seed `0x5EED51E5`) падал `abort()` в `hist_push_commit` при `pos=1024`: prepared-план из двух пушей — первый пуш новой записью заполнял чанк, и `hist_release_tail` в конце пуша освобождал только что зарезервированный второй чанк; второй пуш видел `pos >= capacity` (`push_plan.unreserved`). С `HIST_CHUNK_OPS=4096` баг был латентен — тест не доходил до границы. Фикс: в подготовленных путях `hist_release_tail` не зовётся (guard `!prep` в обеих ветках), один раз — в конце `brd_history_push_plan`. Регресс — `PreparedPlanKeepsReservedBoundaryChunk` (`test_brd_history` 55).
+
+**Гейты.** `build.bat Debug` под `/WX` чисто; `test.bat fast` — **65/65**; `gate.bat` — Debug **67/67** + perf **4/4**. Счётчики: `test_brd_doc` 148, `test_brd_history` 55, `test_monkey_split_win32` PASS (без утечек). Release и DebugAsan не запускались (нет указания).

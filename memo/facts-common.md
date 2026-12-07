@@ -184,7 +184,7 @@ debug — `brd_doc_debug_set_history_cap`); один чанк — запас р�
 `doc_hist_budget` режет старейшие группы (и за saved baseline: dirty sticky по id
 состояний), отказ — только при открытой группе,
 source `history`/kind `BRD_OOM_KIND_HISTORY` + тосты. Trim — сдвиг `head` и освобождение чанков
-(без memmove), пустые хвостовые чанки освобождаются при дропе redo-tail.
+(без memmove), пустые хвостовые чанки освобождаются при дропе redo-tail, но не внутри prepared-плана: до конца `brd_history_push_plan` зарезервированный чанк держится (иначе на границе чанка освобождался бы запас следующего push; регресс — `PreparedPlanKeepsReservedBoundaryChunk`).
 Записи: `brd_history_fits`/`brd_history_trim_need`/`brd_history_heap_bytes`,
 `brd_history_op`/`_const`/`_top`. Перф-сэмпл — `test_brd_doc_perf` (`DocPerf*`, label perf).
 

@@ -400,7 +400,8 @@ static void hist_push_commit(FloPool     *pool,
         prev_op->state_id        = ++h->state_seq;
         if (type == BRD_OP_INSERT)
             h->last_col_end = col + (int)text_len;
-        hist_release_tail(h);
+        /* A prepared plan may still need the chunk it reserved. */
+        if (!prep) hist_release_tail(h);
         return;
     }
 
@@ -477,7 +478,8 @@ static void hist_push_commit(FloPool     *pool,
     h->last_type    = type;
     h->last_row     = row;
     h->last_col_end = (type == BRD_OP_INSERT) ? col + (int)text_len : col;
-    hist_release_tail(h);
+    /* A prepared plan may still need the chunk it reserved. */
+    if (!prep) hist_release_tail(h);
 }
 
 void brd_history_push(FloPool     *pool,
@@ -588,6 +590,8 @@ void brd_history_push_plan(FloPool *pool, BrdHistory *h,
                          p->caret_rb, p->caret_cb, p->caret_ra, p->caret_ca,
                          &plan->item[i]);
     }
+    /* The reservation is spent: drop chunks past the last live entry. */
+    hist_release_tail(h);
 }
 
 void brd_history_prep_abort(FloPool *pool, BrdHistory *h, BrdHistPlan *plan)

@@ -1095,6 +1095,40 @@ UTEST_F(HistFixture, CoalesceIntoPreviousChunk)
     ASSERT_TRUE(op_text_eq(brd_history_op(h, HIST_CHUNK_OPS - 1), "xy"));
 }
 
+/* A prepared plan keeps the chunk it reserved even when its first push
+ * lands exactly at a chunk boundary and fills that chunk. */
+UTEST_F(HistFixture, PreparedPlanKeepsReservedBoundaryChunk)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    h->max_bytes = 3u * 1024u * 1024u;
+    for (int i = 0; i < HIST_CHUNK_OPS - 1; i++)
+        brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
+                         (const uint8_t *)"x", 1, i, 0, i, 1);
+    ASSERT_EQ(HIST_CHUNK_OPS - 1, h->pos);
+    ASSERT_EQ(1, h->chunk_count);
+
+    BrdHistPush ps[2] = {
+        push_insert(0, 0, "a", 1),
+        push_insert(1, 0, "b", 1),
+    };
+    ps[0].type = BRD_OP_DELETE_FWD;
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, ps, 2,
+                                         true, &plan));
+    ASSERT_EQ(2, plan.count);
+    ASSERT_EQ(2, h->chunk_count);
+
+    brd_history_begin_group(h);
+    brd_history_push_plan(utest_fixture->pool, h, ps, 2, &plan);
+    brd_history_end_group(h);
+
+    ASSERT_EQ(HIST_CHUNK_OPS + 1, h->pos);
+    ASSERT_EQ(HIST_CHUNK_OPS + 1, h->count);
+    ASSERT_EQ(2, h->chunk_count);
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, HIST_CHUNK_OPS - 1), "a"));
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, HIST_CHUNK_OPS), "b"));
+}
+
 /* Dropping the redo tail releases whole tail chunks and returns memory. */
 UTEST_F(HistFixture, RedoTailDropReleasesTailChunks)
 {
