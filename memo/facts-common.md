@@ -99,3 +99,12 @@ glyphs, 2 — `brd_edit_*`. Ребро вверх разрешено тольк�
 mru → `brd_view_persist.h`); новое — осознанно добавить в
 `tests/check_core_layers.cmake`. Include нормализуются (`core/` префикс
 и basename), неоднозначный basename — fatal. Debug 63/63, Asan 51/51.
+
+**UBSan и выравнивание пула (07.12, D2):** `BRED4_UBSAN`
+(`-fsanitize=undefined -fno-sanitize-recover=all`, clang/gcc; MSVC и
+комбинация с ASan — FATAL_ERROR) собирает C+tty без Swift; гейт
+`ctest -LE perf` = 51. Первое срабатывание было реальным:
+`FLO_GRANULARITY` 4 при `FloHeader` с `size_t`/указателями → member
+access within misaligned address; теперь granularity =
+`_Alignof(FloHeader)`, блоки выровнены по заголовку (округление до
+нескольких байт, поведение не менялось). Других срабатываний нет.

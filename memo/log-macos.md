@@ -30,3 +30,10 @@
 **Проверка.** Негативный кейс на копии дерева: `#include "brd_edit_state.h"` в `brd_grid.c` даёт падение с парой `brd_grid.c -> brd_edit_state.h`; без include тест зелёный. Debug `ctest -LE perf` 63/63, DebugAsan 51/51.
 
 **C4 отложен.** Подструктуры `BrdDoc` (`BrdCellsScan`/`BrdScratch`/`BrdLexState`/`BrdDocSizes`) — ~1000 обращений к полям по всем слоям, выигрыш только в читаемости; `plan_core_fixes` сам допускает отсрочку. Следующий кандидат — D2 (UBSan), затем D3 (soak), D4 (документация); B3 ждёт MSVC. План/аудит — `docs/notes/{plan,audit_plan}_core_layers_2026-12-07.md`.
+## 2026-12-07 — D2: UBSan-гейт и выравнивание пула
+
+**Что сделано.** Добавлен `BRED4_UBSAN` (clang/gcc): `-fsanitize=undefined -fno-sanitize-recover=all -fno-omit-frame-pointer` на C/CXX compile и link (genex'ы), MSVC и одновременный ASan дают `FATAL_ERROR`; Swift-таргеты в UBSan-дереве не создаются (условие `NOT BRED4_ASAN AND NOT BRED4_UBSAN`). `build.sh` получил конфиг `UBSan` → `build/UBSan` с `-DBRED4_UBSAN=ON`; переменная флагов переименована `asan` → `san`.
+
+**Найденная UB.** UBSan сразу упал на `flo_pool.c:156`: `FLO_GRANULARITY` был `4u`, а `FloHeader` содержит `size_t`/указатели и требует 8-байтового выравнивания — каждый следующий заголовок после первого оказывался misaligned (на x86/arm64 это «работало»). Granularity заменён на `_Alignof(FloHeader)`; блоки теперь округляются по выравниванию заголовка (до нескольких байт на аллокацию), внешнее поведение не менялось. После правки других срабатываний на core+tty нет.
+
+**Гейты.** UBSan `ctest -LE perf` 51/51; перепроверены Debug 63/63 и DebugAsan 51/51 после смены раскладки пула. Release/Windows не запускались. План/аудит — `docs/notes/{plan,audit_plan}_ubsan_2026-12-07.md`. Остались D3 (soak), D4 (документация); C4 отложен, B3 ждёт MSVC.

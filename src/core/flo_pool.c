@@ -23,7 +23,9 @@
  * Constants
  * ══════════════════════════════════════════════════════════════════════ */
 
-#define FLO_GRANULARITY       4u
+/* Every block starts on a FloHeader: the grid must satisfy the header's
+ * own alignment (it holds size_t and pointers), not just 4 bytes. */
+#define FLO_GRANULARITY       ((size_t)_Alignof(FloHeader))
 /* A flo page is the commit/decommit unit AND the guard-page unit, so it must
  * equal the OS page size: on a larger OS page a sub-page decommit would free
  * a page shared with live data, and a 4 KiB guard would sit in the same OS

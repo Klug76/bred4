@@ -413,3 +413,9 @@ ctest --test-dir build -LE perf --output-on-failure
   паритет: drag после двойного клика расширяет по словам; тройной
   клик оставляет каретку на конце слова (`TripleClickSelectsLine`
   ждёт 5).
+
+- **UBSan-конфиг (07.12, D2):** `./build.sh UBSan` → `build/UBSan`
+  с `-DBRED4_UBSAN=ON`; Swift-цели там не создаются, гейт
+  `ctest --test-dir build/UBSan -LE perf` (51 тест). Флаги — genex'ы
+  C/CXX (`-fsanitize=undefined -fno-sanitize-recover=all`),
+  MSVC/ASan-комбинация отсекаются FATAL_ERROR.

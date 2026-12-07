@@ -1,23 +1,28 @@
 #!/bin/sh
 # build.sh — Unix analogue of build.bat: configure, build, smoke-test.
-# Usage: ./build.sh [Debug|DebugAsan|Release]   (Release by default)
+# Usage: ./build.sh [Debug|DebugAsan|UBSan|Release]   (Release by default)
 # Debug keeps the tree in build/ (clangd reads compile_commands.json there);
 # other configurations get their own directory.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 cfg=${1:-Release}
-asan=""
+san=""
 case "$cfg" in
 Debug)   dir="$root/build" ;;
 DebugAsan|Asan)
     cfg=Debug
     dir="$root/build/DebugAsan"
-    asan="-DBRED4_ASAN=ON"
+    san="-DBRED4_ASAN=ON"
+    ;;
+UBSan|Ubsan)
+    cfg=Debug
+    dir="$root/build/UBSan"
+    san="-DBRED4_UBSAN=ON"
     ;;
 Release) dir="$root/build/Release" ;;
 *)
-    echo "usage: $0 [Debug|DebugAsan|Release]" >&2
+    echo "usage: $0 [Debug|DebugAsan|UBSan|Release]" >&2
     exit 2
     ;;
 esac
@@ -29,7 +34,7 @@ if command -v ninja >/dev/null 2>&1; then
 fi
 
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$dir" $gen -DCMAKE_BUILD_TYPE="$cfg" $asan
+cmake -S "$root" -B "$dir" $gen -DCMAKE_BUILD_TYPE="$cfg" $san
 
 # swiftc compiles without dependency emission, so Ninja never learns that
 # the Swift objects read the core headers: an edit there left stale
