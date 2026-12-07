@@ -129,8 +129,13 @@ B3 выполнен 07.12:
   уникальность id) и `threads.LexAttachConcurrent` (4×20,
   JSON/CPP/BAT/MD, close→join→reset); 8 прогонов Debug + 3 Asan без
   флейков.
-- Гейты: Debug 63/63 + perf 3/3; DebugAsan 63/63.
-  Release/ReleaseStatic не запускались (по указанию автора).
+- Гейты: Debug 63/63 + perf 3/3; DebugAsan 63/63; `gate.bat release`
+  — Debug/Release 63/63 + perf 3/3, `/WX`-чист (vendored C4028);
+  `build.bat ReleaseStatic` собран и слинкован, smoke `test_core`,
+  импорты без VC/UCRT DLL (статический CRT).
+- GUI smoke ReleaseStatic (07.12): подсветка C++, ввод/undo,
+  Ctrl+P → GDI-превью 2 страницы с навигацией и ч/б; закрытие по PID,
+  `flo exit: 0`.
 - Остаток: `g_walk`-счётчики (`brd_wrap.c`/`brd_grid.c`) — B3b;
   TSan-гейт. Оба отложены в `PLAN.md` §Backlog («Инженерный долг»,
   07.12) с триггерами.

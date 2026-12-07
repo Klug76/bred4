@@ -89,5 +89,8 @@ Debug/Release/Asan зелёные.
 грамматик `brd_lex_vm_blob.c` — `once_flag`+`mtx_t`; отказ `mtx_init`
 деградирует в однопоточный путь. Тесты `test_brd_doc` +2 потоковых
 кейса (`threads.*`, пропуск при `__STDC_NO_THREADS__`); Debug/Asan
-63/63. Release и ReleaseStatic с `<threads.h>` в этом срезе не
-собирались (Release — только по указанию автора).
+63/63. Release-гейт 07.12: Debug/Release 63/63 + perf 3/3, `/WX`-чист;
+`ReleaseStatic` собран и слинкован (mtx/call_once в статическом CRT),
+импорты без VC/UCRT DLL. GUI smoke ReleaseStatic с
+`BRED4_PRINT_BACKEND=gdi`: подсветка, ввод/undo, превью 2 стр.,
+закрытие по PID — `flo exit: 0`.

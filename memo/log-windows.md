@@ -89,3 +89,11 @@
 ## 2026-12-07 — B3b и TSan-гейт отложены в backlog
 
 **Решение автора.** B3b (атомарность debug-счётчиков `g_walk` в `brd_wrap.c`/`brd_grid.c`) и TSan-гейт (mac clang) после B3 не делаем сейчас. Оба записаны в `docs/PLAN.md` §Backlog, подраздел «Инженерный долг» (07.12), с оценками и триггерами: B3b — первый TSan-прогон или наблюдаемый шум, S; TSan — отдельный `BRED4_TSAN` по образцу UBSan, `build.sh TSan`, прогон `ctest -LE perf` + `threads.*`, S–M; Windows-печать (GDI job thread, WinRT pool) остаётся вне TSan-гейта — у MSVC TSan нет, покрытие там дают атомики B3, контракт `brd_print.h` и код-ревью. Ссылки обновлены в `plan_b3_atomics_2026-12-07.md` §7 и `memo/facts-common.md`.
+
+## 2026-12-07 — Release-гейт, ReleaseStatic и GUI-смоук B3
+
+**Гейты.** `gate.bat release`: Debug 63/63 + perf 3/3, Release 63/63 + perf 3/3, `/WX`-чист (только vendored C4028); `/experimental:c11atomics` в Release предупреждений не даёт. `build.bat ReleaseStatic`: сборка и линковка чистые, smoke `test_core`; `dumpbin /imports` — без VCRUNTIME/UCRT DLL (статический CRT), `WINSPOOL.DRV` на месте.
+
+**GUI-смоук (ReleaseStatic, `BRED4_PRINT_BACKEND=gdi`, Computer Use, с разрешения автора).** Открыт `sample.cpp` (49 строк): подсветка C++ корректна, статус-бар UTF-8/LF; ввод ставит `*` и активирует Undo, Ctrl+Z снимает. Ctrl+F открывает find-попап (AX-дерево полное), но CUA не переносит фокус в layered-поле — ввод ушёл в редактор; откатан Ctrl+Z до чистого состояния (артефакт харнесса, не дефект; ограничение уже в фактах). Ctrl+P → окно «Print»: `of 2`, навигация 1→2 (`>>`/`>|` гаснут, `<<`/`|<` включаются), ч/б-чекбокс принят, окно закрыто. Скриншот owned-попапа снова `invalid_target` — проверка по AX-дереву. Закрытие по PID (`taskkill //PID 8820`, без `/F`), в логе `flo exit: 0 live blocks, 0 bytes` и `=== bred4 exit ===`.
+
+**Состояние файла.** Все правки отменены, title без `*`; образец лежит во временном каталоге и в репозиторий не попадает.
