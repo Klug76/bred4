@@ -234,7 +234,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     for (size_t i = 0; i < a->mru.count; i++) {
         if (strcmp(a->mru.items[i].path, s->path) != 0) continue;
         brd_edit_restore_persist(&a->edit[a->pane], &a->mru.items[i].view,
-                                 &a->vp[a->pane]);
+                                 &a->vp_reveal[a->pane]);
         const char *name = a->mru.items[i].lang;
         if (name[0]) {
             if (strcmp(name, "none") == 0) {
@@ -392,7 +392,7 @@ bool tty_session_reload(BrdTtyApp *a)
     if (!tty_session_open_file(a, path)) return false;
     for (int i = 0; i < 2; i++) {
         if (!have[i] || (i == 1 && !a->split)) continue;
-        brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp[i]);
+        brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp_reveal[i]);
     }
     snprintf(a->msg, sizeof a->msg, "reloaded");
     a->msg_hold_us = 0;

@@ -465,7 +465,8 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
     brd_edit_set_caret(&a->edit[a->pane], hit.row, (int)(hit.col + hit.len), true);
     brd_view_set_stream(&a->edit[a->pane].view, hit.row, (int)hit.col,
                         a->edit[a->pane].view.caret_row, a->edit[a->pane].view.caret_col);
-    brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
+    brd_edit_finish_caret(&a->edit[a->pane], &a->vp_reveal[a->pane],
+                          a->now_us);
     snprintf(a->find_info, sizeof a->find_info, "match %d of %d", stats.rank,
              stats.total);
 }
@@ -603,7 +604,8 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
     int cr = a->edit[a->pane].view.caret_row, cc = a->edit[a->pane].view.caret_col;
     brd_view_apply_edit_point(&a->edit[a->pane].view, &ei, &cr, &cc);
     brd_edit_set_caret(&a->edit[a->pane], cr, cc, true);
-    brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
+    brd_edit_finish_caret(&a->edit[a->pane], &a->vp_reveal[a->pane],
+                          a->now_us);
     a->needs_paint = true;
     return true;
 }
@@ -739,7 +741,7 @@ static void mb_execute(BrdTtyApp *a)
         if (n > a->sess.doc->line_count) n = a->sess.doc->line_count;
         tty_minibuf_close(a);
         brd_edit_goto_line(&a->edit[a->pane], (int)n, a->now_us,
-                           &a->vp[a->pane]);
+                           &a->vp_reveal[a->pane]);
         return;
     }
     default:

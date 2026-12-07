@@ -5179,6 +5179,41 @@ UTEST(TtyApp, BinaryOpenShowsToast)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, RightEdgeCaretStaysVisible)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_step(&a);
+
+    char text[101];
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+    app_feed(&a, text);
+    app_step(&a);
+
+    app_feed(&a, "\x1b[H");       /* Home: back to column 0 */
+    app_step(&a);
+
+    char right[3 * 79 + 1];
+    size_t n = 0;
+    for (int i = 0; i < 79; i++) {
+        memcpy(right + n, "\x1b[C", 3);
+        n += 3;
+    }
+    right[n] = 0;
+    app_feed(&a, right);
+    app_step(&a);
+
+    ASSERT_EQ(79, a.edit[0].view.caret_col);
+    ASSERT_EQ(0, a.edit[0].view.h_scroll);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();

@@ -749,3 +749,10 @@ strict perf.
 **Тесты.** Debug `ctest -LE perf` 62/62 (включая `test_brd_doc_stress` 13.7 с); DebugAsan 50/50 (`test_brd_doc_stress` 23.4 с). `test_edit_replay` и `test_brd_search` зелёные. Windows/Release не запускались, `bred4` не запускался.
 
 **Ограничения.** Cap для одиночных правок soft: точная проверка — на bulk-путях и при давлении на пул. После trim, где saved стал базой, новые группы не режутся до следующего save. `pool_floor` по умолчанию вычисляется от свободного места при создании документа. B–D плана не начаты.
+## 2026-12-07 — TTY B1: viewport floor+1 для reveal
+
+**Находка.** TTY передавал один `BrdEditViewport` (floor) и в wrap-layout, и в caret/reveal. Probe-тест `TtyApp.RightEdgeCaretStaysVisible` (80-колоночный терминал, каретка в колонке 79) **падал** без `+1`: core считал каретку за правым краем и скроллил на клетку. После `vp_reveal.cells += 1` тест зелёный; это подтверждает off-by-one, а не гипотезу.
+
+**Фикс.** В `BrdTtyApp` добавлен `vp_reveal[2]`; `app_layout` заполняет его из `vp` с `cells+1`. На `vp_reveal` переведены caret/text/paste/cut/tab/move/cmd/finish/restore_persist/apply_foreign/goto_line; `brd_edit_wrap_sync` и `brd_edit_set_wrap` остаются на layout-vp (`vp`), рендер/hit-test — тоже. `brd_edit_swap_doc` пока на layout-vp (отдельный край, не трогал).
+
+**Тесты.** `test_tty_app` 1/1 после фикса; полный Debug `ctest -LE perf` 62/62; DebugAsan 50/50. Probe-прогон без `+1` дал ожидаемый `FAILED`.

@@ -503,7 +503,10 @@ P1 аудита. B-фаза — ещё 2–3 дня; C — отдельный э
   saved-baseline и открытая группа защищены; `doc_budget_pool`
   вызывает trim при давлении на пул. Тесты: без save, saved-baseline,
   сохранение на позиции 0, открытая группа, redo-tail, частичный trim.
-- **A4:** Debug `ctest -LE perf` 62/62; DebugAsan 50/50 (до последнего
-  теста redo-tail; перепрогнать перед коммитом). Windows/Release
+- **A4:** Debug `ctest -LE perf` 62/62; DebugAsan 50/50. Windows/Release
   не запускались — по правилам проекта.
-- Остались B–D; приложение `bred4` не запускалось.
+- **B1 сделан:** в `BrdTtyApp` добавлен `vp_reveal[2]`
+  (`cells = floor + 1`); caret/text/paste/finish/restore/apply_foreign
+  используют его, wrap-sync/set_wrap остаются на layout-vp. Probe:
+  `RightEdgeCaretStaysVisible` падал без `+1` и проходит с ним.
+- Остались B2–B5, C–D; приложение `bred4` не запускалось.

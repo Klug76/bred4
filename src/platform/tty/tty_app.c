@@ -67,7 +67,7 @@ static void env_on_doc_note(void *ud, const BrdEditNote *note)
     a->mark_latch = false;   /* an edit ends the Ctrl+T mark */
     if (a->split)
         brd_edit_apply_foreign(&a->edit[((TtyPaneTag *)ud)->idx ^ 1], note,
-                               &a->vp[((TtyPaneTag *)ud)->idx ^ 1]);
+                               &a->vp_reveal[((TtyPaneTag *)ud)->idx ^ 1]);
     a->needs_paint = true;
 }
 
@@ -242,6 +242,8 @@ static void app_layout(BrdTtyApp *a)
         if (a->layout_gutter && a->vp[i].cells > 4)
             a->vp[i].cells -= a->layout_gutter;
         if (a->vp[i].cells < 4) a->vp[i].cells = 4;
+        a->vp_reveal[i] = a->vp[i];
+        a->vp_reveal[i].cells += 1;   /* core reveal takes floor + 1 */
         uint32_t sync = brd_edit_wrap_sync(&a->edit[i], &a->vp[i]);
         /* win edit_resize: a width reflow reveals only a caret that was
          * in the viewport, a pure height change always does */
@@ -249,7 +251,7 @@ static void app_layout(BrdTtyApp *a)
                           ? (sync & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE) != 0
                           : true;
         if (i == a->pane && reveal)
-            brd_edit_reveal_caret(&a->edit[i], &a->vp[i]);
+            brd_edit_reveal_caret(&a->edit[i], &a->vp_reveal[i]);
     }
     a->needs_paint = true;
 }

@@ -59,6 +59,7 @@ typedef struct BrdTtyApp {
     TtySession       sess;
     BrdEditState     edit[2];       /* panes on the shared doc */
     BrdEditViewport  vp[2];         /* text area per pane (chrome out) */
+    BrdEditViewport  vp_reveal[2];  /* same, core reveal convention (+1) */
     int        pane;                /* the active pane */
     bool       split;
     TtyPaneTag pane_tag[2];

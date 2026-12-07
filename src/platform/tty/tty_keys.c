@@ -208,7 +208,7 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
         tty_minibuf_paste(a, bytes, (uint32_t)len);
     else
         brd_edit_paste_bytes(&a->edit[a->pane], bytes, (uint32_t)len, false, plain,
-                             a->now_us, &a->vp[a->pane]);
+                             a->now_us, &a->vp_reveal[a->pane]);
     tty_clip_set(&a->clip, bytes, (uint32_t)len, false);
     free(bytes);
 }
@@ -219,7 +219,8 @@ static void start_paste(BrdTtyApp *a, bool plain)
 {
     if (!paste_allowed(a)) return;
     if (a->clip.has) {
-        brd_edit_paste(&a->edit[a->pane], plain, a->now_us, &a->vp[a->pane]);
+        brd_edit_paste(&a->edit[a->pane], plain, a->now_us,
+                       &a->vp_reveal[a->pane]);
         return;
     }
     if (a->osc52_blocked) {
@@ -267,7 +268,7 @@ static void pane_view_copy(BrdTtyApp *a, int from, int to)
     brd_edit_set_wrap(dst, src->view.wrap, &a->vp[to]);
     BrdViewPersist p;
     if (brd_edit_capture_persist(src, NULL, &p))
-        brd_edit_restore_persist(dst, &p, &a->vp[to]);
+        brd_edit_restore_persist(dst, &p, &a->vp_reveal[to]);
     dst->view.show_invisibles = src->view.show_invisibles;
     dst->view.show_crosshair  = src->view.show_crosshair;
     dst->view.overwrite       = src->view.overwrite;
@@ -327,20 +328,22 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_MOVE:
         if (arg == BRD_EDIT_MOVE_SELECT_ALL) a->mark_latch = false;
         brd_edit_move(st, (BrdEditMove)arg, extend || a->mark_latch, a->now_us,
-                      &a->vp[a->pane]);
+                      &a->vp_reveal[a->pane]);
         return;
     case TTY_ACT_MARK:
         a->mark_latch = !a->mark_latch;
         a->needs_paint = true;
         return;
     case TTY_ACT_CMD:
-        brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us, &a->vp[a->pane]);
+        brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us,
+                     &a->vp_reveal[a->pane]);
         return;
     case TTY_ACT_TEXT:
-        brd_edit_text(st, (const uint8_t *)"\r", 1, a->now_us, &a->vp[a->pane]);
+        brd_edit_text(st, (const uint8_t *)"\r", 1, a->now_us,
+                      &a->vp_reveal[a->pane]);
         return;
     case TTY_ACT_TAB:
-        brd_edit_tab(st, extend, a->now_us, &a->vp[a->pane]);
+        brd_edit_tab(st, extend, a->now_us, &a->vp_reveal[a->pane]);
         return;
     case TTY_ACT_COPY: {
         uint8_t *bytes = NULL;
@@ -351,7 +354,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     }
     case TTY_ACT_CUT:
-        brd_edit_cut(st, a->now_us, &a->vp[a->pane]);
+        brd_edit_cut(st, a->now_us, &a->vp_reveal[a->pane]);
         return;
     case TTY_ACT_PASTE:
         tty_keys_paste_flow(a, false);
@@ -622,7 +625,7 @@ static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
     }
     brd_view_set_stream(&st->view, st->anchor_row, st->anchor_col,
                         st->view.caret_row, st->view.caret_col);
-    brd_edit_finish_caret(st, &a->vp[a->pane], a->now_us);
+    brd_edit_finish_caret(st, &a->vp_reveal[a->pane], a->now_us);
     a->needs_paint = true;
 }
 
@@ -671,7 +674,7 @@ static void mouse_select_lines(BrdTtyApp *a, int anchor_line, int cur_line)
     st->anchor_col = anchor_col;
     brd_view_set_stream(&st->view, anchor_row, anchor_col,
                         caret_row, caret_col);
-    brd_edit_finish_caret(st, &a->vp[a->pane], a->now_us);
+    brd_edit_finish_caret(st, &a->vp_reveal[a->pane], a->now_us);
     a->needs_paint = true;
 }
 
@@ -689,7 +692,7 @@ static void mouse_select_word(BrdTtyApp *a)
     st->anchor_col = (int)start;
     brd_view_set_stream(&st->view, st->view.caret_row, (int)start,
                         st->view.caret_row, (int)end);
-    brd_edit_finish_caret(st, &a->vp[a->pane], a->now_us);
+    brd_edit_finish_caret(st, &a->vp_reveal[a->pane], a->now_us);
     a->needs_paint = true;
 }
 
@@ -803,7 +806,8 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
                              ? BRD_EDIT_CMD_SCROLL_LINE_UP
                              : BRD_EDIT_CMD_SCROLL_LINE_DOWN;
         for (int i = 0; i < 3; i++)
-            brd_edit_cmd(&a->edit[pane], cmd, a->now_us, &a->vp[pane]);
+            brd_edit_cmd(&a->edit[pane], cmd, a->now_us,
+                         &a->vp_reveal[pane]);
         return;
     }
     case BRD_TTY_MOUSE_PRESS:
@@ -856,7 +860,8 @@ static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (!ev->utf8_len && !ev->len) return;
     const uint8_t *text = ev->utf8_len ? ev->utf8 : ev->bytes;
     uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;
-    brd_edit_text(&a->edit[a->pane], text, len, a->now_us, &a->vp[a->pane]);
+    brd_edit_text(&a->edit[a->pane], text, len, a->now_us,
+                  &a->vp_reveal[a->pane]);
 }
 
 static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -873,7 +878,7 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         }
         if (any_selection(&a->edit[a->pane])) {
             brd_edit_move(&a->edit[a->pane], BRD_EDIT_MOVE_CLEAR_SELECTION,
-                          false, a->now_us, &a->vp[a->pane]);
+                          false, a->now_us, &a->vp_reveal[a->pane]);
             a->esc_us   = 0;
             a->esc_wait = false;
             return;
@@ -946,7 +951,8 @@ static void paste_end(BrdTtyApp *a)
             tty_minibuf_paste(a, a->paste_buf, a->paste_len);
         else
             brd_edit_paste_bytes(&a->edit[a->pane], a->paste_buf, a->paste_len,
-                                 false, false, a->now_us, &a->vp[a->pane]);
+                                 false, false, a->now_us,
+                                 &a->vp_reveal[a->pane]);
     }
     a->paste_len = 0;
 }
@@ -1028,7 +1034,7 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
                     tty_minibuf_paste(a, text, (uint32_t)text_len);
                 else
                     brd_edit_paste(&a->edit[a->pane], a->paste_plain, a->now_us,
-                                   &a->vp[a->pane]);
+                                   &a->vp_reveal[a->pane]);
             }
             free(text);
             a->needs_paint = true;
