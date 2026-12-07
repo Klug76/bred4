@@ -716,3 +716,7 @@ strict perf.
 **Тесты.** `ctest --test-dir build/Release -LE perf` 62/62 (самый долгий `test_brd_doc_stress` 3.74 с), strict perf 1/1 (0.60 с). Итог по конфигурациям после GDI-слайса, EDA-языков и порта painter'а: Debug 62/62, Asan 50/50, Release 62/62 — все зелёные.
 
 **Артефакт.** `build/Release/bred4.app` собирается. mac-zip в GitHub release не публикуется: `macos-release.yml` кладёт его только в workflow-artifact (90 дней, нужен логин); у v0.2.1 в release один Windows-ассет. Бандл не подписан/не нотаризован — публикация потребует пометки про Gatekeeper (right-click Open). Решение по ассету — за автором.
+
+## 2026-12-07 — решение: mac-ассет не публикуем
+
+**Решение автора.** mac-zip остаётся workflow-artifact (`macos-release.yml`); в GitHub release не добавляется, v0.2.1 не трогаем. Причина — бандл не подписан/не нотаризован; если публикация понадобится, это отдельный этап (подпись/нотаризация + upload-шаг), а не текущая правка.

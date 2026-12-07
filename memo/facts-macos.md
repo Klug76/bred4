@@ -373,7 +373,10 @@ ctest --test-dir build -LE perf --output-on-failure
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
   ./build/test_*_mac`; OOM — `MacLog` (os_log + stderr) через
   `brd_oom_set_hook`, при закрытии сессии — `flo exit: N live blocks`
-  (ненулевое = утечка пула).
+  (ненулевое = утечка пула). Решение 07.12: mac-zip остаётся
+  workflow-artifact (`macos-release.yml`), в GitHub release не
+  публикуется; бандл не подписан/не нотаризован, публикация — отдельный
+  этап с подписью.
 
 - **Снесено в T5.3 (не возвращать):** Swift-машины правки/движения/BLOCK/
   оси (`EditState+Axis.swift`, `axisApply`, `forceCell`, `blockStarted`),
