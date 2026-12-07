@@ -26,6 +26,10 @@ typedef struct {
 bool es_wrap_on(const BrdEditState *st);
 uint32_t es_edit_cell_of_col(const BrdEditState *st, int row, uint32_t col);
 uint32_t es_wrap_caret_cell(const BrdEditState *st);
+uint64_t es_wrap_caret_visual(const BrdEditState *st);
+int es_col_of_cell(BrdEditState *st, int row, int32_t cell);
+uint32_t es_col_step_portable(BrdEditState *st, int row, uint32_t col,
+                              int dir);
 void es_scroll_to_rows(BrdEditState *st, int32_t val,
                        const BrdEditViewport *vp);
 void es_scroll_to_cells(BrdEditState *st, int32_t val,
