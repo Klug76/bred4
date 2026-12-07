@@ -5269,6 +5269,14 @@ UTEST(TtyApp, OomNoticeOnTypingAndSilenceOnNoop)
     app_step(&a);
     ASSERT_TRUE(a.msg[0] == 0);
 
+    brd_doc_debug_set_budget(a.sess.doc, 64u * 1024 * 1024, 0);
+    brd_doc_debug_set_history_cap(a.sess.doc, 0);
+    a.msg[0] = 0;
+    app_feed(&a, "Y");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "Undo history limit reached; the edit was "
+                              "not applied.") != NULL);
+
     tty_app_close(&a);
 }
 

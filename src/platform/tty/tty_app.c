@@ -372,6 +372,9 @@ void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark)
                           "applied.");
     else if (kind == BRD_OOM_KIND_MEMORY)
         tty_app_notice(a, "Not enough memory to complete the edit.");
+    else if (kind == BRD_OOM_KIND_HISTORY)
+        tty_app_notice(a, "Undo history limit reached; the edit was not "
+                          "applied.");
 }
 
 void tty_app_iterate(BrdTtyApp *a)

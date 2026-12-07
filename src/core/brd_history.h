@@ -172,10 +172,16 @@ typedef struct {
                                       * refreshed when a push coalesces     */
 } BrdUndoOp;
 
+/* Byte cap for the entry array itself (payloads live in the doc pool and
+ * are bounded by its pressure trim). brd_history_init() stamps it; the
+ * doc-level tests override it with brd_doc_debug_set_history_cap(). */
+#define BRD_HIST_BYTES_MAX (32u * 1024u * 1024u)
+
 typedef struct {
     BrdUndoOp *ops;         /* malloc'd array                    */
     int        count;       /* total entries (including redo)    */
     int        capacity;
+    uint64_t   max_bytes;   /* cap for the array bytes            */
     int        pos;         /* ops[0..pos-1] = undo; [pos..] = redo */
     uint64_t   state_seq;   /* monotonic state id generator; 0 = none */
     uint64_t   base_state_id; /* content state at pos 0 after a trim */
@@ -195,6 +201,16 @@ typedef struct {
 
 void brd_history_init(BrdHistory *h);
 void brd_history_free(FloPool *pool, BrdHistory *h);
+
+/* Would `extra` further entries fit under max_bytes? The doc-level budget
+ * asks the store instead of knowing its geometry (entries now, chunks in
+ * the chunked layout).
+ */
+bool brd_history_fits(const BrdHistory *h, int extra);
+
+/* Bytes the entry array currently holds. This is what the budget tests
+ * assert on. */
+uint64_t brd_history_heap_bytes(const BrdHistory *h);
 
 /* Drop whole groups [0, cut) from the bottom. `cut` must be a group
  * boundary and must not pass `pos` or the open group; the caller owns
@@ -227,10 +243,11 @@ void brd_history_set_group_post(BrdHistory *h, const BrdOpSelSnap *post);
 /* Push an operation, coalescing if possible.
  * text is copied into the pool; it must not point into the pool.
  *
- * A mutating caller reserves capacity first (brd_history_reserve) and
- * pushes only after its document change: the push itself cannot fail.
- * A push without the reserved capacity is a contract violation — the
- * array growth failure reports OOM and aborts. */
+ * Production goes through brd_history_prepare_plan/brd_history_push_plan;
+ * this unprepared entry point is a test seam. A caller here reserves
+ * capacity first (brd_history_reserve) and pushes only after its document
+ * change. A push without the reserved capacity is a contract violation —
+ * the array growth failure reports OOM and aborts. */
 void brd_history_push(FloPool     *pool,
                       BrdHistory  *h,
                       BrdOpType    type,
@@ -291,30 +308,6 @@ void brd_history_push_enter(FloPool *pool, BrdHistory *h,
                             int row, int col, BrdEol head_eol,
                             int caret_rb, int caret_cb,
                             int caret_ra, int caret_ca);
-
-void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
-                             int r0, int r1, bool insert,
-                             const uint8_t *text, uint32_t text_len,
-                             int caret_rb, int caret_cb,
-                             int caret_ra, int caret_ca);
-
-void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,
-                                     int row, int col,
-                                     const uint8_t *payload, uint32_t len,
-                                     int caret_rb, int caret_cb,
-                                     int caret_ra, int caret_ca);
-
-void brd_history_push_replace_spans(FloPool *pool, BrdHistory *h,
-                                    int row, int col,
-                                    const uint8_t *payload, uint32_t len,
-                                    int caret_rb, int caret_cb,
-                                    int caret_ra, int caret_ca);
-
-void brd_history_push_replace_block(FloPool *pool, BrdHistory *h,
-                                    int row, int col,
-                                    const uint8_t *payload, uint32_t len,
-                                    int caret_rb, int caret_cb,
-                                    int caret_ra, int caret_ca);
 
 /* Pop the last undoable entry into *out. Returns false when empty. */
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out);

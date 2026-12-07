@@ -11,6 +11,7 @@ void brd_history_init(BrdHistory *h)
 {
     memset(h, 0, sizeof(*h));
     h->last_col_end = -1;
+    h->max_bytes = BRD_HIST_BYTES_MAX;
 }
 
 void brd_history_free(FloPool *pool, BrdHistory *h)
@@ -129,8 +130,16 @@ void brd_history_discard_redo(FloPool *pool, BrdHistory *h)
 static bool hist_grow_min(BrdHistory *h, int need)
 {
     if (need <= h->capacity) return true;
-    int nc = h->capacity ? h->capacity : HIST_CAP_INIT;
-    while (nc < need) nc *= 2;
+    size_t cap_entries = (size_t)(h->max_bytes / sizeof(BrdUndoOp));
+    if (cap_entries == 0 || (size_t)need > cap_entries) {
+        brd_oom_report("history", "brd_history.grow_ops.cap",
+                       (size_t)need * sizeof(BrdUndoOp), NULL);
+        return false;
+    }
+    int nc = h->capacity > HIST_CAP_INIT ? h->capacity : HIST_CAP_INIT;
+    if ((size_t)nc > cap_entries) nc = (int)cap_entries;
+    while ((size_t)nc < (size_t)need)
+        nc = (size_t)nc * 2 >= cap_entries ? (int)cap_entries : nc * 2;
     BrdUndoOp *r = (BrdUndoOp *)brd_realloc(h->ops, (size_t)nc * sizeof(BrdUndoOp));
     if (!r) {
         brd_oom_report("malloc", "brd_history.grow_ops",
@@ -162,6 +171,19 @@ bool brd_history_reserve(BrdHistory *h, int n)
 {
     if (n <= 0) return true;
     return hist_grow_min(h, h->pos + n);
+}
+
+bool brd_history_fits(const BrdHistory *h, int extra)
+{
+    if (!h || extra <= 0) return true;
+    size_t cap_entries = (size_t)(h->max_bytes / sizeof(BrdUndoOp));
+    return cap_entries != 0 && (size_t)(h->pos + extra) <= cap_entries;
+}
+
+uint64_t brd_history_heap_bytes(const BrdHistory *h)
+{
+    if (!h) return 0;
+    return (uint64_t)h->capacity * (uint64_t)sizeof(BrdUndoOp);
 }
 
 /* Coalescing decision shared by the unprepared push and prepare_plan. */
@@ -285,7 +307,16 @@ static void hist_push_commit(FloPool     *pool,
     if (prep && prep->coalesce) hist_prep_mismatch();
     if (prep && text_len > 0 && !prep->handle) hist_prep_mismatch();
 
-    hist_grow_or_abort(h);
+    if (prep) {
+        /* prepare_plan reserved the capacity: growing here would allocate
+         * in the commit phase, after the document already changed. */
+        if (h->pos >= h->capacity) {
+            brd_oom_report("api", "brd_history.push_plan.unreserved", 0, NULL);
+            abort();
+        }
+    } else {
+        hist_grow_or_abort(h);
+    }
 
     BrdUndoOp *op = &h->ops[h->pos];
     op->type              = type;
@@ -492,51 +523,6 @@ void brd_history_push_enter(FloPool *pool, BrdHistory *h,
     brd_history_push(pool, h, BRD_OP_ENTER, row, col,
                      NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca);
     h->ops[h->pos - 1].head_eol = head_eol;
-}
-
-void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
-                             int r0, int r1, bool insert,
-                             const uint8_t *text, uint32_t text_len,
-                             int caret_rb, int caret_cb,
-                             int caret_ra, int caret_ca)
-{
-    brd_history_push(pool, h, BRD_OP_PREFIX_RANGE, r0, 0,
-                     text, text_len, caret_rb, caret_cb,
-                     caret_ra, caret_ca);
-    BrdUndoOp *op = &h->ops[h->pos - 1];
-    op->row1          = r1;
-    op->prefix_insert = insert;
-    op->prefix_len    = insert ? (uint8_t)text_len : 0;
-}
-
-void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,
-                                     int row, int col,
-                                     const uint8_t *payload, uint32_t len,
-                                     int caret_rb, int caret_cb,
-                                     int caret_ra, int caret_ca)
-{
-    brd_history_push(pool, h, BRD_OP_REPLACE_SERIES, row, col,
-                     payload, len, caret_rb, caret_cb, caret_ra, caret_ca);
-}
-
-void brd_history_push_replace_spans(FloPool *pool, BrdHistory *h,
-                                    int row, int col,
-                                    const uint8_t *payload, uint32_t len,
-                                    int caret_rb, int caret_cb,
-                                    int caret_ra, int caret_ca)
-{
-    brd_history_push(pool, h, BRD_OP_REPLACE_SPANS, row, col,
-                     payload, len, caret_rb, caret_cb, caret_ra, caret_ca);
-}
-
-void brd_history_push_replace_block(FloPool *pool, BrdHistory *h,
-                                    int row, int col,
-                                    const uint8_t *payload, uint32_t len,
-                                    int caret_rb, int caret_cb,
-                                    int caret_ra, int caret_ca)
-{
-    brd_history_push(pool, h, BRD_OP_REPLACE_BLOCK, row, col,
-                     payload, len, caret_rb, caret_cb, caret_ra, caret_ca);
 }
 
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out)

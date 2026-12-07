@@ -35,6 +35,10 @@ UTEST(BrdOom, KindsAndMarkIsolation)
     ASSERT_EQ(BRD_OOM_KIND_DOC_LIMIT, brd_oom_unrecovered_since(mark));
 
     mark = brd_oom_mark();
+    brd_oom_report("history", "test.history", 1, NULL);
+    ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
+
+    mark = brd_oom_mark();
     brd_oom_report("api", "test.api", 0, NULL);
     ASSERT_EQ(BRD_OOM_KIND_NONE, brd_oom_unrecovered_since(mark));
 

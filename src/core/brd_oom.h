@@ -35,6 +35,10 @@
  *                      pool would drop below its floor even after the
  *                      undo history was trimmed. Memory pressure, not a
  *                      document-size limit.
+ *         "history"  — the undo entry array hit BRD_HIST_BYTES_MAX even
+ *                      after trimming the oldest groups (an open group
+ *                      or a single command can block the cut). The
+ *                      mutation returns false before changing anything.
  *         "api"      — an internal API contract was violated (currently a
  *                      pool pointer passed as an insert source). The
  *                      caller aborts after this report.
@@ -54,6 +58,7 @@ typedef enum {
     BRD_OOM_KIND_NONE = 0,
     BRD_OOM_KIND_MEMORY,     /* flo / malloc / calloc / pressure */
     BRD_OOM_KIND_DOC_LIMIT,  /* limit: the document size cap */
+    BRD_OOM_KIND_HISTORY,    /* history: the undo storage cap */
     BRD_OOM_KIND_INTERNAL    /* api / unknown: log only, never a notice */
 } BrdOomKind;
 

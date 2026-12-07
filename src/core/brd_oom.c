@@ -40,6 +40,7 @@ static BrdOomKind oom_classify(const char *source)
         || strcmp(source, "pressure") == 0)
         return BRD_OOM_KIND_MEMORY;
     if (strcmp(source, "limit") == 0) return BRD_OOM_KIND_DOC_LIMIT;
+    if (strcmp(source, "history") == 0) return BRD_OOM_KIND_HISTORY;
     return BRD_OOM_KIND_INTERNAL;
 }
 

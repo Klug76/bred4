@@ -6,6 +6,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_history.h"
 #include "core/brd_alloc.h"
+#include "core/brd_oom.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -1007,6 +1008,33 @@ UTEST_F(HistFixture, PrepareKeepsRedoTail)
     ASSERT_EQ(2, h->count);
     ASSERT_TRUE(op_text_eq(&h->ops[1], "c"));
     ASSERT_FALSE(brd_history_redo(h, &redone));
+}
+
+UTEST_F(HistFixture, InitStampsDefaultCap)
+{
+    ASSERT_EQ((uint64_t)BRD_HIST_BYTES_MAX, utest_fixture->hist.max_bytes);
+}
+
+UTEST_F(HistFixture, ReserveRefusesPastCap)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    h->max_bytes = 64u * 1024u;
+    int cap_entries = (int)(h->max_bytes / sizeof(BrdUndoOp));
+    ASSERT_EQ(327, cap_entries);
+
+    for (int i = 0; i < cap_entries; i++)
+        brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
+                         (const uint8_t *)"x", 1, i, 0, i, 1);
+    ASSERT_EQ(cap_entries, h->pos);
+    ASSERT_EQ(cap_entries, h->capacity);
+    ASSERT_TRUE(brd_history_heap_bytes(h) <= h->max_bytes);
+
+    uint64_t mark = brd_oom_mark();
+    ASSERT_FALSE(brd_history_reserve(h, 1));
+    ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
+    ASSERT_EQ(cap_entries, h->pos);
+    ASSERT_EQ(cap_entries, h->count);
+    ASSERT_TRUE(brd_history_heap_bytes(h) <= h->max_bytes);
 }
 
 UTEST_MAIN()

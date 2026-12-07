@@ -4856,6 +4856,21 @@ UTEST(EditOomToast, PasteTooLargeUsesTheLimitText)
         win_toast_test_last_text()));
 }
 
+UTEST(EditOomToast, HistoryCapShowsTheHistoryText)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    open_text("abc");
+    brd_doc_debug_set_budget(g_doc, 64u * 1024 * 1024, 0);
+    brd_doc_debug_set_history_cap(g_doc, 0);
+
+    win_edit_debug_char(g_edit, L'X', false);
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_EQ(0, wcscmp(
+        L"Undo history limit reached; the edit was not applied.",
+        win_toast_test_last_text()));
+}
+
 UTEST(EditOomToast, NoopEditStaysSilent)
 {
     ASSERT_TRUE(env_ensure());

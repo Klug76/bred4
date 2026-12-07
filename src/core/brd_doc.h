@@ -348,6 +348,9 @@ int          brd_doc_trim_history(BrdDoc *doc, uint64_t target_free);
 void         brd_doc_debug_set_budget(BrdDoc *doc, uint64_t max_bytes,
                                       uint64_t pool_floor);
 
+/* Test seam: override the undo entry array cap (BRD_HIST_BYTES_MAX). */
+void         brd_doc_debug_set_history_cap(BrdDoc *doc, uint64_t bytes);
+
 /* Next (dir > 0) or previous (dir < 0) byte escape from (from_row,
  * from_col), without wrapping. The escape at the caret is skipped for
  * forward search. Returns false when none exists. */

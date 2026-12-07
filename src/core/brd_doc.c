@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include "brd_alloc.h"
 #include "brd_oom.h"
@@ -68,6 +69,11 @@ void brd_doc_debug_set_budget(BrdDoc *doc, uint64_t max_bytes,
     doc->pool_floor = pool_floor;
 }
 
+void brd_doc_debug_set_history_cap(BrdDoc *doc, uint64_t bytes)
+{
+    if (doc) doc->hist.max_bytes = bytes;
+}
+
 bool doc_budget_exact(BrdDoc *doc, uint64_t result_bytes)
 {
     if (!doc) return false;
@@ -79,16 +85,12 @@ bool doc_budget_exact(BrdDoc *doc, uint64_t result_bytes)
     return true;
 }
 
-/* Free old undo groups until `target_free` bytes are available. The cut
- * stays before the open group, before the current position and before
- * the saved baseline; only whole groups are removed. Returns the number
- * of trimmed groups. */
-int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
+/* Largest cut (a whole-group boundary, never past the open group) the
+ * policy allows; with respect_saved it also stops at the saved baseline.
+ * Returns 0 when nothing may be cut. */
+static int hist_cut_limit(BrdDoc *doc, bool respect_saved)
 {
-    if (!doc || !doc->pool) return 0;
     BrdHistory *h = &doc->hist;
-    uint64_t free_bytes = (uint64_t)flo_avail(doc->pool);
-    if (free_bytes >= target_free) return 0;
 
     /* The open group's first op is the latest group_start before pos;
      * a group with no pushes yet keeps the whole undo tail. */
@@ -99,7 +101,7 @@ int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
         if (i >= 0) max_cut = i;
     }
 
-    if (doc->has_saved) {
+    if (respect_saved && doc->has_saved) {
         int saved_pos = 0;
         if (doc->saved_state_id != 0
             && h->base_state_id != doc->saved_state_id) {
@@ -119,6 +121,21 @@ int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
     while (max_cut > 0 && max_cut < h->count
            && !h->ops[max_cut].group_start)
         max_cut--;
+    return max_cut > 0 ? max_cut : 0;
+}
+
+/* Free old undo groups until `target_free` bytes are available. The cut
+ * stays before the open group, before the current position and before
+ * the saved baseline; only whole groups are removed. Returns the number
+ * of trimmed groups. */
+int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
+{
+    if (!doc || !doc->pool) return 0;
+    BrdHistory *h = &doc->hist;
+    uint64_t free_bytes = (uint64_t)flo_avail(doc->pool);
+    if (free_bytes >= target_free) return 0;
+
+    int max_cut = hist_cut_limit(doc, true);
     if (max_cut <= 0) return 0;
 
     uint64_t need = target_free - free_bytes;
@@ -133,6 +150,33 @@ int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
     }
     if (cut == 0) cut = max_cut;
     return brd_history_trim_to(doc->pool, h, cut);
+}
+
+/* The cap path: make room for `n` entries, cutting the oldest groups even
+ * across the saved baseline (dirty stays true: state ids never repeat).
+ * Nothing is trimmed when the open group alone blocks the cut. */
+static bool doc_hist_budget(BrdDoc *doc, int n)
+{
+    BrdHistory *h = &doc->hist;
+    if (brd_history_fits(h, n)) return true;
+
+    uint64_t cap64 = h->max_bytes / sizeof(BrdUndoOp);
+    int cap_entries = cap64 > (uint64_t)INT_MAX ? INT_MAX : (int)cap64;
+    int need_cut = h->pos + n - cap_entries;
+    int max_cut = hist_cut_limit(doc, false);
+    if (max_cut < need_cut) {
+        brd_oom_report("history", "brd_doc.history.cap",
+                       (size_t)need_cut * sizeof(BrdUndoOp), NULL);
+        return false;
+    }
+
+    int cut = 0;
+    for (int i = need_cut; i < max_cut; i++) {
+        if (i > 0 && h->ops[i].group_start) { cut = i; break; }
+    }
+    if (cut == 0) cut = max_cut;
+    brd_history_trim_to(doc->pool, h, cut);
+    return true;
 }
 
 #if FLO_DEBUG_MODE > 0
@@ -283,6 +327,7 @@ bool doc_hist_prepare_plan(BrdDoc *doc, const BrdHistPush *pushes, int n,
                            bool begin_group, BrdHistPlan *plan)
 {
     if (!pushes || n <= 0 || n > BRD_HIST_PLAN_MAX) return false;
+    if (!doc_hist_budget(doc, n)) return false;
     uint64_t mark = brd_oom_mark();
     if (brd_history_prepare_plan(doc->pool, &doc->hist, pushes, n,
                                  begin_group, plan))

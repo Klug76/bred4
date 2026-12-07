@@ -1171,6 +1171,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             text = "not enough memory"
         } else if kind == BRD_OOM_KIND_DOC_LIMIT {
             text = "document size limit"
+        } else if kind == BRD_OOM_KIND_HISTORY {
+            text = "undo history limit"
         } else {
             return
         }

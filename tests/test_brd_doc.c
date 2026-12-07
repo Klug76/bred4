@@ -4275,6 +4275,76 @@ UTEST_F(DocFixture, TrimHistoryFreesOnlyEnoughGroups)
     ASSERT_EQ((uint64_t)3, doc->hist.payload_bytes);
 }
 
+UTEST_F(DocFixture, HistoryCapTrimsOldestGroups)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    brd_doc_debug_set_history_cap(doc, 64u * 1024u);
+    int cap_entries = (int)(64u * 1024u / sizeof(BrdUndoOp));
+    ASSERT_EQ(327, cap_entries);
+
+    for (int i = 0; i < cap_entries + 5; i++)
+        trim_push_group(doc, "a");
+    ASSERT_EQ(cap_entries, brd_doc_history_pos(doc));
+    ASSERT_TRUE(brd_history_heap_bytes(&doc->hist) <= doc->hist.max_bytes);
+    ASSERT_TRUE(doc->hist.trimmed_groups >= 5);
+}
+
+/* An opened file that was never saved stamps saved_state_id == 0; the cap
+ * trim must cross that baseline instead of locking the editor. */
+UTEST_F(DocFixture, HistoryCapTrimCrossesSavedBaseline)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    doc->saved_state_id = 0;
+    doc->has_saved = true;
+    brd_doc_debug_set_history_cap(doc, 64u * 1024u);
+    int cap_entries = (int)(64u * 1024u / sizeof(BrdUndoOp));
+
+    for (int i = 0; i < cap_entries + 3; i++)
+        trim_push_group(doc, "a");
+    ASSERT_EQ(cap_entries, brd_doc_history_pos(doc));
+    ASSERT_TRUE(doc->hist.base_state_id != 0);
+    ASSERT_TRUE(doc->hist.trimmed_groups >= 3);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    for (int guard = 0; guard < cap_entries + 10; guard++)
+        if (!brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre)) break;
+    ASSERT_EQ(0, brd_doc_history_pos(doc));
+    ASSERT_TRUE(brd_doc_state_id(doc) != doc->saved_state_id);
+}
+
+/* The open group alone can block the cut: the edit must be refused
+ * without touching the content or the history. */
+UTEST_F(DocFixture, HistoryCapRefusalIsAtomic)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    brd_doc_debug_set_history_cap(doc, 64u * 1024u);
+    int cap_entries = (int)(64u * 1024u / sizeof(BrdUndoOp));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    brd_doc_begin_group(doc);
+    for (int i = 0; i < cap_entries; i++)
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"x",
+                                         1, &ei, &nr, &nc));
+    ASSERT_EQ(cap_entries, brd_doc_history_pos(doc));
+
+    uint32_t ver = doc->content_version;
+    int lines = doc->line_count;
+    uint64_t mark = brd_oom_mark();
+    ASSERT_FALSE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"y", 1,
+                                      &ei, &nr, &nc));
+    ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
+    ASSERT_EQ(ver, doc->content_version);
+    ASSERT_EQ(lines, doc->line_count);
+    ASSERT_EQ(cap_entries, doc->hist.count);
+    ASSERT_EQ(cap_entries, doc->hist.pos);
+    brd_doc_end_group(doc);
+}
+
 UTEST_F(DocFixture, PasteEolSetterValidates)
 {
     BrdDoc *doc = utest_fixture->doc;

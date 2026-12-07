@@ -449,6 +449,14 @@ struct TestEditMac {
             let big = String(repeating: "a", count: 4096)
             _ = state.pasteText(big)
             MacTest.expect(seen == BRD_OOM_KIND_DOC_LIMIT, "size notice")
+
+            seen = nil
+            brd_doc_debug_set_budget(doc, 64 * 1024 * 1024, 0)
+            brd_doc_debug_set_history_cap(doc, 0)
+            MacTest.expect(!state.insertText("Y"),
+                           "typing stops at the undo history cap")
+            MacTest.expect(seen == BRD_OOM_KIND_HISTORY, "history notice")
+            MacTest.expectEq(line(doc, 0), "abc", "document untouched")
         }
     }
 

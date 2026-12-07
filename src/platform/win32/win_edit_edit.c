@@ -34,6 +34,8 @@ bool win_edit_note_failure(EditState *st, uint64_t mark)
         st->oom_us   = now;
         win_toast_show(kind == BRD_OOM_KIND_DOC_LIMIT
             ? L"Document size limit reached; the edit was not applied."
+            : kind == BRD_OOM_KIND_HISTORY
+            ? L"Undo history limit reached; the edit was not applied."
             : L"Not enough memory to complete the edit.");
     }
     return true;
