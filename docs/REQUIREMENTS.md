@@ -68,8 +68,8 @@ V8 (12.11, `first_mask`/nullable/`min_len`) — md 10 МиБ Debug 29.87→10.78
 `first_mask`) — md 4.77–5.53 с, `sample.cpp` 412–423 мс.
 Диагностика: JSON/JSONC/JSONL (+schema), HTML/XML, CSS, CSV/SCSV/TSV,
 SystemVerilog, Tcl; Batch/CMD (блоки, `for`/`if`, метки), Registry
-(заголовок, секции, типы), INI/Samba/systemd, nginx, Apache и SSH config —
-с 07.12.
+(заголовок, секции, типы), INI/Samba/systemd, nginx, Apache, SSH config,
+CMake, Dockerfile и Makefile — с 07.12.
 
 ## Layout и рендер (архитектурные запреты)
 

@@ -896,7 +896,10 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   INI/Samba/systemd — секции, `key=value`, кавычки и `\`-продолжение;
   nginx — баланс `{}`, кавычки и директивы без `;`; Apache — баланс
   `<VirtualHost>`/`<Directory>`/`<IfModule>`; SSH config — `Host`/`Match`
-  без шаблона и незакрытые кавычки.
+  без шаблона и незакрытые кавычки; CMake — скобки команд, кавычки,
+  bracket-args и блоки (`if/foreach/while/function/macro/block`); Dockerfile —
+  инструкции, `FROM`-порядок, JSON-форма, `\`-продолжение и heredoc;
+  Makefile — условия, `define/endef` и `$(...)`/`${...}`.
   Per-type `[diagnostics]`
   (`Highlight errors`, `Show error tooltips`) решает
   `win_main.diag_policy_apply`; выключение — detach пасса. Чанк скана 16 КиБ,

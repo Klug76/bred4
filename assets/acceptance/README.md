@@ -90,6 +90,9 @@ do not modify the repository. Test executables are built into `build/` (Debug),
 - `diag_configs/` — invalid `nginx.conf`, `httpd.conf` и `sshd_config`
   с каноническими именами (язык определяется автоматически); ожидаемые
   ошибки — в `diag_configs/README.md` и `tests/test_brd_diag.c`.
+- `invalid_tokens.cmake`, `diag_build/Dockerfile`, `invalid_tokens.mk` —
+  build-файлы: незакрытые `(`/`if`/`$(`, `FROM` не первым, битый JSON-массив.
+  Чистые образцы — `assets/lex/build/cmake_demo.cmake` и `Dockerfile`.
 
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.

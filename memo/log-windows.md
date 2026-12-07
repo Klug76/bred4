@@ -222,3 +222,10 @@
 ## 2026-12-07 — D3: acceptance для nginx/Apache/SSH
 
 Добавлены `assets/acceptance/diag_configs/nginx/nginx.conf`, `apache/httpd.conf`, `ssh/sshd_config` с каноническими именами — язык выбирается автоматически по basename. Файлы содержат по 2–3 ошибки (nginx: `;`/лишняя `}`/кавычка; Apache: stray/unclosed tag; SSH: пустые `Host`/`Match`, кавычка), проверяются в `test_brd_diag::acceptance_assets`. `test_brd_diag` теперь **98/98** (плюс `diag.lang_mapping`); `diag_configs/README.md` и `assets/acceptance/README.md` описывают ожидаемые ошибки.
+## 2026-12-07 — Диагностика build-файлов (D4)
+
+**Реализовано.** `brd_diag_cmake.c`: скобки команд, кавычки, bracket-args `[=[...]=]`, комментарии `#[[...]]`, блоки `if/foreach/while/function/macro/block` (case-insensitive) с unexpected/mismatched end. `brd_diag_docker.c`: известные инструкции, `FROM`-порядок/наличие, JSON-форма `RUN/CMD/ENTRYPOINT/VOLUME/SHELL` через `brd_json_dom`, `\`-продолжение, heredoc (`<<EOF`, `<<-EOF`, кавычки) с пропуском тела. `brd_diag_make.c`: `ifeq/ifneq/ifdef/ifndef` ↔ `endif`, `define`/`endef`, `else`, `$(...)`/`${...}`; recipe-строки (tab) не разбираются. Плюс `BRD_DIAG_CMAKE/DOCKER/MAKE`, 20 кодов/сообщений, `impl_for`, core-мэппинг, CMake.
+
+**Тесты/гейт.** `test_brd_diag` **102/102** (cmake valid/blocks/syntax/bracket, docker valid/JSON/heredoc/continuation/from, make valid/conditional/variable), acceptance `invalid_tokens.cmake`, `diag_build/Dockerfile`, `invalid_tokens.mk`. `gate.bat` — **64/64** + perf **3/3**.
+
+**Ограничения.** CMake: bracket open/close через границу чанка не распознаётся; block-команды только в позиции команды. Docker: один активный heredoc, `# escape=` не учитывается; JSON проверяется только для instruction-форм, начинающихся с `[`. Make: продолжение строк пропускается, recipe-тело не проверяется, `define`-тело не сканируется на переменные. Warnings не эмитим.

@@ -2057,6 +2057,12 @@ UTEST_F(DiagFixture, acceptance_assets)
           BRD_DIAG_APACHE_STRAY_CLOSE },
         { "diag_configs/ssh/sshd_config", BRD_DIAG_SSH, 3,
           BRD_DIAG_SSH_EMPTY_BLOCK },
+        { "invalid_tokens.cmake", BRD_DIAG_CMAKE, 2,
+          BRD_DIAG_CMAKE_UNCLOSED_PAREN },
+        { "diag_build/Dockerfile", BRD_DIAG_DOCKER, 2,
+          BRD_DIAG_DOCKER_FROM_NOT_FIRST },
+        { "invalid_tokens.mk", BRD_DIAG_MAKE, 2,
+          BRD_DIAG_MAKE_UNCLOSED_CONDITIONAL },
     };
     for (size_t i = 0; i < sizeof(mcases) / sizeof(mcases[0]); i++) {
         char *mtext = read_asset(mcases[i].name);
@@ -2649,7 +2655,169 @@ UTEST(diag, lang_mapping)
     EXPECT_EQ(BRD_DIAG_NGINX, brd_diag_lang_for(BRD_LANG_NGINX));
     EXPECT_EQ(BRD_DIAG_APACHE, brd_diag_lang_for(BRD_LANG_APACHE));
     EXPECT_EQ(BRD_DIAG_SSH, brd_diag_lang_for(BRD_LANG_SSH));
+    EXPECT_EQ(BRD_DIAG_CMAKE, brd_diag_lang_for(BRD_LANG_CMAKE));
+    EXPECT_EQ(BRD_DIAG_DOCKER, brd_diag_lang_for(BRD_LANG_DOCKER));
+    EXPECT_EQ(BRD_DIAG_MAKE, brd_diag_lang_for(BRD_LANG_MAKE));
     EXPECT_EQ(BRD_DIAG_NONE, brd_diag_lang_for(BRD_LANG_CPP));
+}
+
+UTEST_F(DiagFixture, cmake_valid_and_errors)
+{
+    const char *valid =
+        "cmake_minimum_required(VERSION 3.20)\n"
+        "project(demo LANGUAGES C)\n"
+        "set(SRC \"a.c;b.c\")\n"
+        "if(WIN32)\n"
+        "  add_definitions(-DWIN)\n"
+        "else()\n"
+        "  add_definitions(-DUNIX)\n"
+        "endif()\n"
+        "foreach(f IN LISTS SRC)\n"
+        "  message(STATUS \"${f}\")\n"
+        "endforeach()\n"
+        "function(my_func arg)\n"
+        "  if(arg)\n"
+        "    message(STATUS \"x\")\n"
+        "  endif()\n"
+        "endfunction()\n"
+        "my_func(1)\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_CMAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *blocks =
+        "endif()\n"
+        "if(1)\n"
+        "endforeach()\n"
+        "if(1)\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, blocks, BRD_DIAG_CMAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_UNEXPECTED_BLOCK_END));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_MISMATCHED_BLOCK_END));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_UNCLOSED_BLOCK));
+
+    const char *syntax =
+        "message(STATUS \"x\"\n"
+        ")\n"
+        ")\n"
+        "set(x \"unterminated\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, syntax, BRD_DIAG_CMAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_STRAY_CLOSE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_UNTERMINATED_STRING));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_UNCLOSED_PAREN));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "set(x [=[abc\n",
+                               BRD_DIAG_CMAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CMAKE_UNCLOSED_BRACKET));
+}
+
+UTEST_F(DiagFixture, docker_valid_and_errors)
+{
+    const char *valid =
+        "FROM alpine:3.19 AS build\n"
+        "ARG VERSION=1\n"
+        "RUN echo \"$VERSION\" \\\n"
+        "    && echo done\n"
+        "COPY . /src\n"
+        "CMD [\"sh\", \"-c\", \"echo ok\"]\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_DOCKER, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *bad =
+        "RUN echo hi\n"
+        "FROM alpine\n"
+        "RUNN echo hi\n"
+        "CMD [\"a\",\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, bad, BRD_DIAG_DOCKER, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_DOCKER_FROM_NOT_FIRST));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_DOCKER_UNKNOWN_INSTRUCTION));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_DOCKER_INVALID_JSON));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+        "FROM alpine\nRUN <<EOF\necho hi\nEOF\n", BRD_DIAG_DOCKER, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+        "FROM alpine\nRUN <<EOF\necho hi\n", BRD_DIAG_DOCKER, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_DOCKER_UNCLOSED_HEREDOC));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+        "FROM alpine\nRUN echo hi \\\n", BRD_DIAG_DOCKER, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_DOCKER_CONTINUATION_EOF));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "FROM\n", BRD_DIAG_DOCKER, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_DOCKER_MISSING_ARGUMENT));
+}
+
+UTEST_F(DiagFixture, make_valid_and_errors)
+{
+    const char *valid =
+        "CC = gcc\n"
+        "SRC = $(wildcard *.c)\n"
+        "ifeq ($(CC),gcc)\n"
+        "CFLAGS += -O2\n"
+        "else\n"
+        "CFLAGS += -O0\n"
+        "endif\n"
+        "define greet\n"
+        "\t@echo hi\n"
+        "endef\n"
+        "all:\n"
+        "\t$(CC) $(CFLAGS) -o app $(SRC)\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *bad =
+        "else\n"
+        "endif\n"
+        "define X\n"
+        "X = $(CC\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, bad, BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MAKE_ELSE_WITHOUT_IF));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MAKE_UNEXPECTED_ENDIF));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MAKE_UNCLOSED_DEFINE));
+}
+
+UTEST_F(DiagFixture, make_unclosed_variable)
+{
+    ASSERT_TRUE(open_text_lang(utest_fixture, "X = $(CC\n",
+                               BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MAKE_UNCLOSED_VARIABLE));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+                               "ifeq ($(CC),gcc)\nCFLAGS = -O2\n",
+                               BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MAKE_UNCLOSED_CONDITIONAL));
 }
 
 UTEST_MAIN();

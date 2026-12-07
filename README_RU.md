@@ -38,8 +38,9 @@ PerMonitorV2 для HiDPI.
   Git, Docker, Makefile, Surfer Script, nginx, Apache, Samba, systemd и ssh/sshd.
 - **Диагностика** — проверка JSON/JSONC/JSONL (включая JSON Schema), HTML/XML,
   CSS, CSV/TSV, Batch/CMD, реестра Windows, INI/Samba/systemd,
-  nginx/Apache/SSH config, структурный баланс SystemVerilog и Tcl с красной
-  волной, маркерами на гуттере, подсказками и переходом по F8.
+  nginx/Apache/SSH config, CMake/Dockerfile/Makefile, структурный баланс
+  SystemVerilog и Tcl с красной волной, маркерами на гуттере, подсказками
+  и переходом по F8.
 - **Кодировки** — UTF-8, UTF-16 LE/BE, windows-1251, KOI8-R, OEM-866;
   определение по BOM и эвристикам, подсказки по расширению, побайтово-точный
   round-trip для недекодируемых байтов.

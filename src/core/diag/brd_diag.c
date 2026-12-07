@@ -487,6 +487,9 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
     case BRD_DIAG_NGINX: return brd_diag_nginx_impl();
     case BRD_DIAG_APACHE: return brd_diag_apache_impl();
     case BRD_DIAG_SSH:   return brd_diag_ssh_impl();
+    case BRD_DIAG_CMAKE: return brd_diag_cmake_impl();
+    case BRD_DIAG_DOCKER: return brd_diag_docker_impl();
+    case BRD_DIAG_MAKE:  return brd_diag_make_impl();
     default: return NULL;
     }
 }
@@ -516,6 +519,9 @@ BrdDiagLang brd_diag_lang_for(BrdLang lang)
     case BRD_LANG_NGINX: return BRD_DIAG_NGINX;
     case BRD_LANG_APACHE: return BRD_DIAG_APACHE;
     case BRD_LANG_SSH: return BRD_DIAG_SSH;
+    case BRD_LANG_CMAKE: return BRD_DIAG_CMAKE;
+    case BRD_LANG_DOCKER: return BRD_DIAG_DOCKER;
+    case BRD_LANG_MAKE: return BRD_DIAG_MAKE;
     default: return BRD_DIAG_NONE;
     }
 }
@@ -793,6 +799,46 @@ const char *brd_diag_message(uint16_t code)
         return "HOST/MATCH without a pattern";
     case BRD_DIAG_SSH_UNTERMINATED_STRING:
         return "Unterminated string";
+    case BRD_DIAG_CMAKE_UNCLOSED_PAREN:
+        return "Unclosed parenthesis";
+    case BRD_DIAG_CMAKE_STRAY_CLOSE:
+        return "Unexpected ')'";
+    case BRD_DIAG_CMAKE_UNTERMINATED_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_CMAKE_UNCLOSED_BRACKET:
+        return "Unclosed bracket argument";
+    case BRD_DIAG_CMAKE_UNCLOSED_BLOCK:
+        return "Unclosed block";
+    case BRD_DIAG_CMAKE_UNEXPECTED_BLOCK_END:
+        return "Unexpected block end";
+    case BRD_DIAG_CMAKE_MISMATCHED_BLOCK_END:
+        return "Mismatched block end";
+    case BRD_DIAG_DOCKER_UNKNOWN_INSTRUCTION:
+        return "Unknown Dockerfile instruction";
+    case BRD_DIAG_DOCKER_MISSING_ARGUMENT:
+        return "Instruction is missing an argument";
+    case BRD_DIAG_DOCKER_FROM_NOT_FIRST:
+        return "FROM must precede the other instructions";
+    case BRD_DIAG_DOCKER_NO_FROM:
+        return "Dockerfile has no FROM";
+    case BRD_DIAG_DOCKER_INVALID_JSON:
+        return "Invalid JSON array";
+    case BRD_DIAG_DOCKER_CONTINUATION_EOF:
+        return "Continuation at end of file";
+    case BRD_DIAG_DOCKER_UNCLOSED_HEREDOC:
+        return "Unclosed heredoc";
+    case BRD_DIAG_MAKE_UNCLOSED_CONDITIONAL:
+        return "Unclosed conditional";
+    case BRD_DIAG_MAKE_UNEXPECTED_ENDIF:
+        return "Unexpected endif";
+    case BRD_DIAG_MAKE_ELSE_WITHOUT_IF:
+        return "else without a conditional";
+    case BRD_DIAG_MAKE_UNCLOSED_DEFINE:
+        return "Unclosed define";
+    case BRD_DIAG_MAKE_UNEXPECTED_ENDEF:
+        return "Unexpected endef";
+    case BRD_DIAG_MAKE_UNCLOSED_VARIABLE:
+        return "Unclosed variable reference";
     default:
         return "Error";
     }
