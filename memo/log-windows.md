@@ -256,3 +256,8 @@
 **Найдено 2: abort на границе чанка.** `test_monkey_split_win32` (seed `0x5EED51E5`) падал `abort()` в `hist_push_commit` при `pos=1024`: prepared-план из двух пушей — первый пуш новой записью заполнял чанк, и `hist_release_tail` в конце пуша освобождал только что зарезервированный второй чанк; второй пуш видел `pos >= capacity` (`push_plan.unreserved`). С `HIST_CHUNK_OPS=4096` баг был латентен — тест не доходил до границы. Фикс: в подготовленных путях `hist_release_tail` не зовётся (guard `!prep` в обеих ветках), один раз — в конце `brd_history_push_plan`. Регресс — `PreparedPlanKeepsReservedBoundaryChunk` (`test_brd_history` 55).
 
 **Гейты.** `build.bat Debug` под `/WX` чисто; `test.bat fast` — **65/65**; `gate.bat` — Debug **67/67** + perf **4/4**. Счётчики: `test_brd_doc` 148, `test_brd_history` 55, `test_monkey_split_win32` PASS (без утечек). Release и DebugAsan не запускались (нет указания).
+## 2026-12-08 — Release и DebugAsan после фиксов истории
+
+**Release.** `gate.bat release` (по указанию автора): Debug-гейт **67/67** + perf **4/4**; Release-сборка под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); Release-тесты **67/67** + perf **4/4**.
+
+**DebugAsan.** `build.bat DebugAsan` — сборка чистая; `test.bat full Asan` — **67/67**, ошибок `AddressSanitizer` нет, известный флейк `sample_minified_h_scroll_frames` не проявился. ReleaseStatic/DebugStatic и запуск `bred4.exe` не выполнялись.
