@@ -768,3 +768,8 @@ strict perf.
 **Что сделано.** Добавлен `brd_edit_info_valid` (`src/core/brd_view.{h,c}`): одна семья флагов (`is_range`/`is_line_prefix`/`is_series`/`is_block`), `series_count`/`block_run_count` и обязательные указатели, next-цепочка не длиннее 64 шагов (ловит цикл). В debug (`FLO_DEBUG_MODE > 0`) валидатор вызывается в `brd_view_apply_edit` и `brd_view_apply_edit_point` перед разбором; нарушение — `abort()`. Структура/API EI пока не менялись.
 
 **Тесты.** `test_brd_view` (`EditInfoValidator`): валидные single/range/series/block/prefix, двойная семья, series/block без указателя, цикл, NULL. Полный Debug `ctest -LE perf` 62/62; DebugAsan 50/50 (exit 0). Windows/Release не запускались.
+## 2026-12-07 — handoff core-аудита и фиксов
+
+**Снапшот.** Написан `docs/notes/handoff_core_fixes_2026-12-07.md`: что сделано в A1–A3, B1/B2/B4, C2a, какие инварианты нельзя потерять (cap 256 МиБ, trim/saved-baseline, `vp_reveal`, EI-валидатор), известные ограничения (нет UI-тоста лимита, soft cap одиночных правок, trim после saved-базы, `brd_edit_swap_doc` на layout-vp, B2 generation-токен, `g_doc_id` не атомарен, Windows не собран) и порядок C1 → C2b → C3 → C4 → D.
+
+**Проверки в снапшоте.** Debug `ctest -LE perf` 62/62; DebugAsan 50/50; B1 probe подтверждён; `bred4` не запускался; Windows/Release не собирались.
