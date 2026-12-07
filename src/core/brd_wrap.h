@@ -23,6 +23,12 @@
 
 typedef struct BrdWrap BrdWrap;
 
+/* Byte budget of one pane's break cache: the background scan stops
+ * installing exact layouts at the limit and the lines it did not reach
+ * stay one-row estimates. Visible lines are still measured past the
+ * budget (a viewport is bounded), so the limit is soft by design. */
+#define BRD_WRAP_BYTES_MAX (64u * 1024u * 1024u)
+
 /* One visual row of a line. */
 typedef struct {
     int      line;
@@ -59,6 +65,10 @@ uint32_t brd_wrap_width(const BrdWrap *w);
 int      brd_wrap_tab_size(const BrdWrap *w);
 uint64_t brd_wrap_total_rows(const BrdWrap *w);
 int      brd_wrap_line_count(const BrdWrap *w);
+/* Budgeted bytes held by the layout: break lists (headers + points) plus
+ * the scratch walk buffer. The fixed block/Fenwick arrays are not part of
+ * it — without them no layout exists. */
+uint64_t brd_wrap_bytes(const BrdWrap *w);
 /* Document version the breaks were last synced at. A layout kept while
  * wrap is off is stale once the document changes; the platform compares
  * this with doc->content_version before reusing it. */
@@ -151,7 +161,10 @@ bool brd_wrap_line_merge(BrdWrap *w, BrdDoc *doc, int line,
  * cursor, so a megabyte line is measured across several calls instead of
  * blocking one timer tick. A partially measured line stays an estimate; a
  * later brd_wrap_ensure_line() on it cancels the pending walk and measures
- * it synchronously. *done is set when a full pass finished. */
+ * it synchronously. A line whose break list would cross the byte budget is
+ * not installed and latches the scan off (see BRD_WRAP_BYTES_MAX); the
+ * latch clears on a step where the bytes fit again. *done is set when a
+ * full pass finished or when the budget blocks further progress. */
 bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
                         uint32_t clusters_cap, bool *done);
 
@@ -167,3 +180,7 @@ typedef struct {
 } BrdWrapWalkStats;
 
 void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out);
+
+/* Test seam: override the byte budget of this pane (0 restores the
+ * default). Latched scans re-check it on their next step. */
+void brd_wrap_debug_set_byte_budget(BrdWrap *w, uint64_t bytes);

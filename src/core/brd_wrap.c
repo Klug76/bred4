@@ -60,8 +60,12 @@ struct BrdWrap {
     int        scan_row;
     WrapPoint *scratch;
     uint32_t   scratch_cap;
+    uint64_t   bytes;          /* breaks + scratch, the budgeted part */
+    uint64_t   scratch_bytes;  /* the part of `bytes` reset keeps     */
+    uint64_t   budget;
     /* one line being measured across scan steps (mega lines) */
     bool     scan_active;
+    bool     scan_blocked;   /* byte budget latch for the background scan */
     int      scan_line;
     uint32_t scan_version;
     uint32_t scan_n;         /* points already pushed into scratch */
@@ -249,14 +253,29 @@ static void breaks_free(WrapBreaks *br)
     free(br);
 }
 
+static uint64_t breaks_size(const WrapBreaks *br)
+{
+    return br ? sizeof *br + (uint64_t)br->cap * sizeof(WrapPoint) : 0;
+}
+
+/* The single place a break list leaves the layout: every owner of a list
+ * in w->blocks goes through here (or through block_set_breaks), so
+ * w->bytes stays exact. Lists built by breaks_compose/breaks_alloc are
+ * not counted until block_set_breaks installs them. */
+static void breaks_drop(BrdWrap *w, WrapBreaks *br)
+{
+    w->bytes -= breaks_size(br);
+    breaks_free(br);
+}
+
 /* Frees the break lists of one block. Only slots below count can hold live
  * pointers; slots at or above count must be NULL and are not touched (a
  * stale duplicate there would be freed twice). */
-static void block_breaks_free(WrapBlock *blk)
+static void block_breaks_free(BrdWrap *w, WrapBlock *blk)
 {
     if (!blk->breaks) return;
     for (uint32_t i = 0; i < blk->count; i++)
-        breaks_free(blk->breaks[i]);
+        breaks_drop(w, blk->breaks[i]);
     free(blk->breaks);
     blk->breaks = NULL;
 }
@@ -280,8 +299,9 @@ static bool block_set_breaks(BrdWrap *w, uint32_t b, uint32_t off,
             return false;
         }
     }
-    breaks_free(blk->breaks[off]);
+    breaks_drop(w, blk->breaks[off]);
     blk->breaks[off] = br;
+    w->bytes += breaks_size(br);
     return true;
 }
 
@@ -309,6 +329,8 @@ static bool scratch_push(BrdWrap *w, uint32_t *n, WrapPoint p)
                            (size_t)cap * sizeof *np, NULL);
             return false;
         }
+        w->bytes += (uint64_t)(cap - w->scratch_cap) * sizeof(WrapPoint);
+        w->scratch_bytes = (uint64_t)cap * sizeof(WrapPoint);
         w->scratch     = np;
         w->scratch_cap = cap;
     }
@@ -586,6 +608,7 @@ BrdWrap *brd_wrap_create(void)
     w->width = 1;
     w->tab_size = BRD_TAB_SIZE;
     w->content_version = UINT32_MAX;
+    w->budget = BRD_WRAP_BYTES_MAX;
     return w;
 }
 
@@ -593,7 +616,7 @@ void brd_wrap_destroy(BrdWrap *w)
 {
     if (!w) return;
     for (uint32_t b = 0; b < w->nblocks; b++) {
-        block_breaks_free(&w->blocks[b]);
+        block_breaks_free(w, &w->blocks[b]);
         free(w->blocks[b].rows);
     }
     free(w->blocks);
@@ -608,12 +631,14 @@ bool brd_wrap_reset(BrdWrap *w, int line_count)
     if (!w) return false;
     scan_cancel(w);
     for (uint32_t b = 0; b < w->nblocks; b++) {
-        block_breaks_free(&w->blocks[b]);
+        block_breaks_free(w, &w->blocks[b]);
         free(w->blocks[b].rows);
         w->blocks[b].rows   = NULL;
     }
     w->nblocks = 0;
     w->scan_row = 0;
+    w->bytes = w->scratch_bytes;   /* the scratch walk buffer survives */
+    w->scan_blocked = false;
     int lc = line_count > 0 ? line_count : 0;
     if (lc == 0) {
         w->line_count = 0;
@@ -672,13 +697,14 @@ bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells)
 
     w->width = width_cells;
     for (uint32_t b = 0; b < w->nblocks; b++) {
-        block_breaks_free(&w->blocks[b]);
+        block_breaks_free(w, &w->blocks[b]);
         memset(w->blocks[b].rows, 0xFF,
                (size_t)WRAP_BLOCK_LINES * sizeof *w->blocks[b].rows);
         w->blocks[b].sum = w->blocks[b].count;
     }
     w->total = (uint64_t)w->line_count;
     w->scan_row = 0;
+    w->scan_blocked = false;
     fw_rebuild(w);
     return true;
 }
@@ -702,6 +728,12 @@ int brd_wrap_tab_size(const BrdWrap *w)
 uint32_t brd_wrap_width(const BrdWrap *w)      { return w ? w->width : 0; }
 uint64_t brd_wrap_total_rows(const BrdWrap *w) { return w ? w->total : 0; }
 int      brd_wrap_line_count(const BrdWrap *w) { return w ? w->line_count : 0; }
+uint64_t brd_wrap_bytes(const BrdWrap *w)      { return w ? w->bytes : 0; }
+
+void brd_wrap_debug_set_byte_budget(BrdWrap *w, uint64_t bytes)
+{
+    if (w) w->budget = bytes ? bytes : BRD_WRAP_BYTES_MAX;
+}
 
 uint32_t brd_wrap_content_version(const BrdWrap *w)
 {
@@ -947,7 +979,7 @@ bool brd_wrap_lines_removed(BrdWrap *w, int at, int count)
         WrapBlock *blk = &w->blocks[b];
         uint32_t rows = value_rows(blk->rows[off]);
         if (blk->breaks) {
-            breaks_free(blk->breaks[off]);
+            breaks_drop(w, blk->breaks[off]);
             blk->breaks[off] = NULL;
         }
         memmove(blk->rows + off, blk->rows + off + 1,
@@ -1453,7 +1485,10 @@ static bool scan_chunk(BrdWrap *w, BrdDoc *doc, uint32_t cap,
     return true;
 }
 
-/* Install the completed walk exactly like a synchronous measure. */
+/* Install the completed walk exactly like a synchronous measure. A line
+ * whose breaks would cross the byte budget stays an estimate and latches
+ * the background scan: the layout degrades instead of growing without
+ * bound, and latched scans stop until something frees bytes. */
 static bool scan_finish(BrdWrap *w, BrdDoc *doc)
 {
     uint32_t n = w->scan_n;
@@ -1462,6 +1497,11 @@ static bool scan_finish(BrdWrap *w, BrdDoc *doc)
     uint32_t rows = n - 1;
     WrapBreaks *br = NULL;
     if (rows > 1) {
+        uint64_t need = sizeof(WrapBreaks) + (uint64_t)n * sizeof(WrapPoint);
+        if (w->bytes + need > w->budget) {
+            w->scan_blocked = true;
+            return true;
+        }
         br = breaks_alloc(n);
         if (!br) return false;
         memcpy(br->pts, w->scratch, (size_t)n * sizeof *br->pts);
@@ -1484,6 +1524,13 @@ bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
     if (!w || !doc || w->line_count <= 0) {
         if (done) *done = true;
         return true;
+    }
+    if (w->scan_blocked) {
+        if (w->bytes <= w->budget) w->scan_blocked = false;
+        else {
+            if (done) *done = true;   /* over budget: nothing left to do */
+            return true;
+        }
     }
     if (lines_cap == 0) lines_cap = 1;
 
@@ -1525,6 +1572,11 @@ bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
         if (!finished) return true;     /* budget exhausted inside the line */
         int line = w->scan_line;
         if (!scan_finish(w, doc)) return false;
+        if (w->scan_blocked) {
+            /* the line stayed an estimate: the pass cannot converge */
+            if (done) *done = true;
+            return true;
+        }
         w->scan_row = line + 1;
         done_lines++;
         if (budget == 0) return true;

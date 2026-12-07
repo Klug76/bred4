@@ -345,6 +345,138 @@ UTEST_F(WrapFixture, scan_step_respects_cluster_budget)
     brd_wrap_destroy(w);
 }
 
+/* ── byte budget ───────────────────────────────────────────────────── */
+
+#define BUDGET_LINE_BYTES 8000u
+#define BUDGET_LINES      30
+#define BUDGET_ROWS       400u   /* BUDGET_LINE_BYTES at width 20 */
+
+/* Each line needs ~3.2 KB of break points at width 20, so the whole
+ * layout is ~97 KB: above the 64 KiB default budget. */
+static void fill_wrapped_lines(BrdDoc *doc, int lines)
+{
+    static char text[BUDGET_LINE_BYTES + 1];
+    memset(text, 'a', BUDGET_LINE_BYTES);
+    text[BUDGET_LINE_BYTES] = 0;
+    BrdEditInfo ei;
+    int nr, nc;
+    for (int i = 0; i < lines; i++) {
+        put_text(doc, i, 0, text);
+        if (i + 1 < lines)
+            brd_doc_enter(doc, i, BUDGET_LINE_BYTES, &ei, &nr, &nc);
+    }
+}
+
+/* The background scan stops installing breaks at the budget: the lines
+ * it did not reach stay one-row estimates, so the total rows stay below
+ * the exact sum, and the layout itself stays under the cap. */
+UTEST_F(WrapFixture, byte_budget_stops_background_scan)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_wrapped_lines(doc, BUDGET_LINES);
+    ASSERT_EQ(BUDGET_LINES, doc->line_count);
+
+    BrdWrap *w = wrap_for(doc, 20);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_EQ(0u, (unsigned)brd_wrap_bytes(w));
+    brd_wrap_debug_set_byte_budget(w, 64u * 1024u);
+
+    bool done = false;
+    int steps = 0;
+    while (!done) {
+        ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+        ASSERT_TRUE(++steps < BUDGET_LINES * 8);
+    }
+    ASSERT_TRUE(brd_wrap_bytes(w) <= 64u * 1024u);
+
+    int exact = 0, estimates = 0;
+    for (int i = 0; i < doc->line_count; i++) {
+        if (brd_wrap_line_exact(w, i)) exact++;
+        else                           estimates++;
+    }
+    ASSERT_TRUE(exact > 0);
+    ASSERT_TRUE(estimates > 0);
+    ASSERT_TRUE(brd_wrap_total_rows(w)
+                < (uint64_t)doc->line_count * BUDGET_ROWS);
+
+    /* a larger budget lets the same pass finish the layout */
+    brd_wrap_debug_set_byte_budget(w, 1024u * 1024u);
+    done  = false;
+    steps = 0;
+    while (!done) {
+        ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+        ASSERT_TRUE(++steps < BUDGET_LINES * 8);
+    }
+    for (int i = 0; i < doc->line_count; i++)
+        ASSERT_TRUE(brd_wrap_line_exact(w, i));
+    ASSERT_EQ((uint64_t)doc->line_count * BUDGET_ROWS,
+              brd_wrap_total_rows(w));
+    ASSERT_TRUE(brd_wrap_bytes(w) <= 1024u * 1024u);
+    ASSERT_TRUE(brd_wrap_bytes(w) > 64u * 1024u);
+    brd_wrap_destroy(w);
+}
+
+/* A visible line is measured past the budget: the viewport is bounded,
+ * so the soft limit is accepted and ensures the scrollbar stays honest
+ * for what is on screen. */
+UTEST_F(WrapFixture, byte_budget_keeps_visible_line_exact)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_wrapped_lines(doc, 8);
+
+    BrdWrap *w = wrap_for(doc, 20);
+    ASSERT_TRUE(w != NULL);
+    /* below one line's break list: nothing installs, everything stays an
+     * estimate */
+    brd_wrap_debug_set_byte_budget(w, 1024u);
+    bool done = false;
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+    ASSERT_TRUE(done);
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_TRUE(brd_wrap_line_exact(w, 0));
+    ASSERT_EQ(BUDGET_ROWS, brd_wrap_line_rows(w, 0));
+    ASSERT_TRUE(brd_wrap_bytes(w) > 1024u);
+    brd_wrap_destroy(w);
+}
+
+/* Reset and width changes free every break list, which drops the bytes
+ * (the scratch walk buffer stays) and releases the scan latch. */
+UTEST_F(WrapFixture, byte_budget_latch_clears_on_reset_and_width)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_wrapped_lines(doc, BUDGET_LINES);
+
+    BrdWrap *w = wrap_for(doc, 20);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_debug_set_byte_budget(w, 64u * 1024u);
+    bool done = false;
+    while (!done) ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+    uint64_t used = brd_wrap_bytes(w);
+    ASSERT_TRUE(used > 0);
+    ASSERT_FALSE(brd_wrap_line_exact(w, doc->line_count - 1));
+
+    ASSERT_TRUE(brd_wrap_reset(w, doc->line_count));
+    ASSERT_TRUE(brd_wrap_bytes(w) < used);
+    ASSERT_TRUE(brd_wrap_bytes(w) <= 8u * 1024u);
+
+    /* the latch is gone: the scan measures again up to the budget */
+    done = false;
+    while (!done) ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+    ASSERT_TRUE(brd_wrap_bytes(w) <= 64u * 1024u);
+    ASSERT_TRUE(brd_wrap_bytes(w) > 8u * 1024u);
+
+    used = brd_wrap_bytes(w);
+    ASSERT_TRUE(brd_wrap_set_width(w, doc->line_count, 21));
+    ASSERT_TRUE(brd_wrap_bytes(w) < used);
+    done = false;
+    while (!done) ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+    ASSERT_TRUE(brd_wrap_bytes(w) <= 64u * 1024u);
+    brd_wrap_destroy(w);
+}
+
 UTEST_F(WrapFixture, width_change_returns_to_estimates)
 {
     put_text(utest_fixture->doc, 0, 0, "abcdef");
