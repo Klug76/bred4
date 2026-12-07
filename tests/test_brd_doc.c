@@ -4281,6 +4281,7 @@ static const char *const k_lex_texts[LEX_THREADS] = {
 UTEST(threads, DocIdsUniqueAcrossThreads)
 {
 #if defined(__STDC_NO_THREADS__)
+    (void)utest_result;
     return;
 #else
     /* The id counter is process-wide: duplicates mean it is not atomic. */
@@ -4310,6 +4311,7 @@ UTEST(threads, DocIdsUniqueAcrossThreads)
 UTEST(threads, LexAttachConcurrent)
 {
 #if defined(__STDC_NO_THREADS__)
+    (void)utest_result;
     return;
 #else
     /* Attaching lexers from several threads fills the shared grammar

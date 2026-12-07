@@ -2,7 +2,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#if defined(__STDC_NO_THREADS__)
+/* Apple clang has no C11 <threads.h>; pthreads keep the grammar cache
+ * safe when a print worker lexes a clone. */
+#include <pthread.h>
+typedef pthread_once_t once_flag;
+#define ONCE_FLAG_INIT PTHREAD_ONCE_INIT
+typedef pthread_mutex_t mtx_t;
+enum { mtx_plain = 0, thrd_success = 0 };
+static inline void call_once(once_flag *once, void (*fn)(void))
+{
+    (void)pthread_once(once, fn);
+}
+static inline int mtx_init(mtx_t *m, int type)
+{
+    (void)type;
+    return pthread_mutex_init(m, NULL) == 0 ? thrd_success : -1;
+}
+static inline int mtx_lock(mtx_t *m)
+{
+    return pthread_mutex_lock(m) == 0 ? thrd_success : -1;
+}
+static inline int mtx_unlock(mtx_t *m)
+{
+    return pthread_mutex_unlock(m) == 0 ? thrd_success : -1;
+}
+#else
 #include <threads.h>
+#endif
 #include "core/lex/brd_lex_inflate.h"
 
 /* Generated blobs (tools/gen_lex_vm.py). */

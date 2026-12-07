@@ -17,6 +17,17 @@ ctest --test-dir build -LE perf --output-on-failure
 - Страница пула `FLO_PAGE_SIZE` привязана к ОС: 16 КиБ на Apple Silicon
   (`__APPLE__ && __aarch64__`), иначе 4 КиБ — guard-страницы и decommit-единицы
   не должны делить страницу с живыми данными.
+- **C11 threads (B3, 07.12):** Apple clang определяет `__STDC_NO_THREADS__` и
+  не имеет `<threads.h>`; `brd_lex_vm_blob.c` под этим guard'ом использует
+  pthread (`pthread_once`/`pthread_mutex_t`), потокобезопасность кэша
+  грамматик сохраняется, `threads.*` тесты на mac skip'аются. После pull'а
+  Windows-коммитов нужна **полная** пересборка: инкрементальный ctest может
+  гонять объекты, собранные до pull'а (mtime), и не увидеть несовместимость
+  (так `threads.h` всплыл только после `git pull --rebase`).
+- **Пробы стоимости A′ (07.12):** `probe_pool_prepare`/`probe_pool_prepare_dbg`
+  (pool-level, включают `flo_pool.c`) и `probe_doc_pool` (doc-level) — цели
+  `EXCLUDE_FROM_ALL`, вне ctest; методика и числа —
+  `docs/notes/probe_pool_prepare_2026-12-07.md`.
 - `test_render_glyphs` — чистый C с core-заголовками, собирается и на macOS;
   policy-тесты (`core_pure`, `fs_policy`, `test_hermetic`) сканируют исходники
   и ОС-независимы.

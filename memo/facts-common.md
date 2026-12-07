@@ -131,7 +131,8 @@ seed 1–4 × 300 и seed 7 × 300 под ASan — зелёные.
 
 **Атомики и потоки печати (07.12, B3):** `g_doc_id` и debug-счётчики
 lex VM — `_Atomic`; ленивый кэш грамматик (`g_grammar`/`g_state`) под
-`mtx_t` + `call_once` (`<threads.h>`), потому что
+`mtx_t` + `call_once` (`<threads.h>`; на Apple clang заголовка нет —
+pthread-fallback под `__STDC_NO_THREADS__`), потому что
 `brd_print_page_spans` лексит клон на print-пуле (GDI job thread,
 WinRT `MakeDocument`). Контракт `brd_print.h`: create читает исходный
 документ → только поток-владелец или сериализация с правками;
