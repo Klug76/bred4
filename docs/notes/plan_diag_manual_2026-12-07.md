@@ -247,6 +247,7 @@ UTF-16, `hex(b)` — QWORD; без декодирования), строка в 
 Apache/SSH) реализованы:** `brd_diag_bat.c`, `brd_diag_reg.c`,
 `brd_diag_ini.c`, `brd_diag_nginx.c`, `brd_diag_apache.c`, `brd_diag_ssh.c`,
 `brd_diag_lang_for` в core, коды и сообщения, тесты `test_brd_diag`
-(97/97), acceptance-файлы `.bat`/`.reg`/`.ini`/`.service`. Golden/подсветка
+(98/98), acceptance-файлы `.bat`/`.reg`/`.ini`/`.service` и `diag_configs/`
+(`nginx.conf`, `httpd.conf`, `sshd_config`). Golden/подсветка
 не менялись; `gate.bat` — Debug **64/64** + perf **3/3** (D1/D2), D3
 прогоняется тем же гейтом. Release и ручная GUI-приёмка не запускались.

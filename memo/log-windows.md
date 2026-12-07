@@ -219,3 +219,6 @@
 **Тесты.** `test_brd_diag`: **97/97** (ini/nginx/apache/ssh valid+errors, `diag.lang_mapping`); acceptance `invalid_tokens.ini` и `invalid_tokens.service` с ожидаемыми ошибками в `acceptance_assets`. `gate.bat`: 64/64 + perf 3/3; первый прогон дал известный флейк `sample_minified_thumb_jump_cpu_cost` (206 мс), повторный gate чистый, D3 на рендер не влияет.
 
 **Ограничения.** INI: только `=`, без проверки имён ключей/дубликатов; продолжение `\` трактуется как systemd-стиль. nginx: `#` внутри `$var`/`${...}` не поддержан; строки могут переноситься через строки, ошибка — только в EOF. Apache: теги только с начала строки, многострочные теги не разбираются. SSH: без таблицы ключей. Warnings не эмитим.
+## 2026-12-07 — D3: acceptance для nginx/Apache/SSH
+
+Добавлены `assets/acceptance/diag_configs/nginx/nginx.conf`, `apache/httpd.conf`, `ssh/sshd_config` с каноническими именами — язык выбирается автоматически по basename. Файлы содержат по 2–3 ошибки (nginx: `;`/лишняя `}`/кавычка; Apache: stray/unclosed tag; SSH: пустые `Host`/`Match`, кавычка), проверяются в `test_brd_diag::acceptance_assets`. `test_brd_diag` теперь **98/98** (плюс `diag.lang_mapping`); `diag_configs/README.md` и `assets/acceptance/README.md` описывают ожидаемые ошибки.

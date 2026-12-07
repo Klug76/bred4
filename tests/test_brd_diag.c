@@ -2051,6 +2051,12 @@ UTEST_F(DiagFixture, acceptance_assets)
           BRD_DIAG_INI_UNCLOSED_SECTION },
         { "invalid_tokens.service", BRD_DIAG_INI, 3,
           BRD_DIAG_INI_UNCLOSED_SECTION },
+        { "diag_configs/nginx/nginx.conf", BRD_DIAG_NGINX, 3,
+          BRD_DIAG_NGINX_MISSING_SEMICOLON },
+        { "diag_configs/apache/httpd.conf", BRD_DIAG_APACHE, 2,
+          BRD_DIAG_APACHE_STRAY_CLOSE },
+        { "diag_configs/ssh/sshd_config", BRD_DIAG_SSH, 3,
+          BRD_DIAG_SSH_EMPTY_BLOCK },
     };
     for (size_t i = 0; i < sizeof(mcases) / sizeof(mcases[0]); i++) {
         char *mtext = read_asset(mcases[i].name);
