@@ -305,3 +305,4 @@ wrap/deriv, печать без 2× текста. Детерминизм OOM в 
 закрыт 08.12 (`audit_release_oom_2026-12-08.md`): безусловные guard указателя, magic
 при free, guard размера и `pool_basic_check` в `flo_squeeze`, плюс mode-0 цели
 `test_flo_pool_silent`/`test_flo_abort_*`.
+Бюджеты wrap/deriv: хендофф `handoff_wrap_deriv_budget_2026-12-08.md`.
