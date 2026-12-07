@@ -763,3 +763,8 @@ strict perf.
 **B4.** `find_hit`/`find_total` теперь валидны только при совпадении `doc_id` и `content_version` (как `BrdFindCountCache`); добавлены `find_hit_doc_id`/`find_total_doc_id`. Static asserts: `sizeof(BrdLine) == 16 + 2*sizeof(void*)` и `sizeof(BrdOpSelSnap) == 52`. `brd_doc_set_paste_eol` с валидацией; прямые записи `doc->paste_eol` в win/tty/mac заменены, тест `PasteEolSetterValidates`.
 
 **Тесты.** Debug `ctest -LE perf` 62/62; DebugAsan 50/50. Swift-сборка (MacSession) прошла. Windows/Release не запускались, `bred4` не запускался.
+## 2026-12-07 — core C2a: debug-валидатор BrdEditInfo
+
+**Что сделано.** Добавлен `brd_edit_info_valid` (`src/core/brd_view.{h,c}`): одна семья флагов (`is_range`/`is_line_prefix`/`is_series`/`is_block`), `series_count`/`block_run_count` и обязательные указатели, next-цепочка не длиннее 64 шагов (ловит цикл). В debug (`FLO_DEBUG_MODE > 0`) валидатор вызывается в `brd_view_apply_edit` и `brd_view_apply_edit_point` перед разбором; нарушение — `abort()`. Структура/API EI пока не менялись.
+
+**Тесты.** `test_brd_view` (`EditInfoValidator`): валидные single/range/series/block/prefix, двойная семья, series/block без указателя, цикл, NULL. Полный Debug `ctest -LE perf` 62/62; DebugAsan 50/50 (exit 0). Windows/Release не запускались.

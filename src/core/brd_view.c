@@ -1,5 +1,28 @@
 #include "brd_view.h"
 #include "brd_grid.h"
+#include <stdlib.h>
+
+bool brd_edit_info_valid(const BrdEditInfo *ei)
+{
+    int steps = 0;
+    for (; ei; ei = ei->next) {
+        if (++steps > 64) return false;
+        int kinds = (ei->is_range ? 1 : 0)
+                  + (ei->is_line_prefix ? 1 : 0)
+                  + (ei->is_series ? 1 : 0)
+                  + (ei->is_block ? 1 : 0);
+        if (kinds > 1) return false;
+        if (ei->is_series) {
+            if (ei->series_count < 0) return false;
+            if (ei->series_count > 0 && !ei->series) return false;
+        }
+        if (ei->is_block) {
+            if (ei->block_run_count < 0) return false;
+            if (ei->block_run_count > 0 && !ei->block_runs) return false;
+        }
+    }
+    return steps > 0;
+}
 
 bool brd_view_point_le(int r0, int c0, int r1, int c1)
 {
@@ -263,6 +286,9 @@ void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
                                int32_t *row, int32_t *col)
 {
     if (!v || !ei || !row || !col) return;
+#if FLO_DEBUG_MODE > 0
+    if (!brd_edit_info_valid(ei)) abort();
+#endif
     int32_t nr = *row, nc = *col;
     for (const BrdEditInfo *e = ei; e; e = e->next)
         apply_edit_point(nr, nc, e, &nr, &nc);
@@ -314,6 +340,9 @@ static bool edit_touches_row(const BrdEditInfo *e, int row)
 void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
 {
     if (!v || !ei) return;   /* doc may be NULL: clamps are skipped then */
+#if FLO_DEBUG_MODE > 0
+    if (!brd_edit_info_valid(ei)) abort();
+#endif
 
     bool cell_first = v->sel_mode != BRD_SEL_BLOCK
                    && v->vspace && !v->wrap && v->caret_cell >= 0;

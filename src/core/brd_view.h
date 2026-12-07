@@ -92,6 +92,10 @@ void brd_view_shift_rows(BrdView *v, int r0, int r1, const int8_t *deltas);
  * stays consistent with the document. */
 void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei);
 
+/* Debug contract check for a step chain: one interpretation flag family,
+ * bounded next-chain, and consistent payload pointers. */
+bool brd_edit_info_valid(const BrdEditInfo *ei);
+
 /* Map one document point through the same edit as brd_view_apply_edit
  * (caret/span math + post-edit clamp). The platform uses it for
  * EditState.anchor_*, which is not part of BrdView. */

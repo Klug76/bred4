@@ -574,4 +574,45 @@ UTEST(BrdView, ApplyEditBlockIgnoresStaleVirtualOffset)
     view_doc_free(doc, pool, file);
 }
 
+UTEST(BrdView, EditInfoValidator)
+{
+    uint8_t payload[32] = { 0 };
+
+    BrdEditInfo single = { .row = 1, .col = 2, .delta_cols = 3 };
+    ASSERT_TRUE(brd_edit_info_valid(&single));
+
+    BrdEditInfo range = { .row = 1, .col = 2, .delta_rows = -1,
+                          .split_col = 4, .is_range = true };
+    ASSERT_TRUE(brd_edit_info_valid(&range));
+
+    BrdEditInfo series = { .row = 0, .col = 0, .is_series = true,
+                           .series = payload, .series_count = 1 };
+    ASSERT_TRUE(brd_edit_info_valid(&series));
+
+    BrdEditInfo block = { .row = 0, .col = 0, .is_block = true,
+                          .block_runs = payload, .block_run_count = 1 };
+    ASSERT_TRUE(brd_edit_info_valid(&block));
+
+    BrdEditInfo prefix = { .row = 0, .delta_rows = 2,
+                           .is_line_prefix = true };
+    ASSERT_TRUE(brd_edit_info_valid(&prefix));
+
+    BrdEditInfo two_kinds = { .is_series = true, .series = payload,
+                              .series_count = 1, .is_block = true,
+                              .block_runs = payload, .block_run_count = 1 };
+    ASSERT_FALSE(brd_edit_info_valid(&two_kinds));
+
+    BrdEditInfo missing_series = { .is_series = true, .series_count = 1 };
+    ASSERT_FALSE(brd_edit_info_valid(&missing_series));
+
+    BrdEditInfo missing_block = { .is_block = true, .block_run_count = 1 };
+    ASSERT_FALSE(brd_edit_info_valid(&missing_block));
+
+    BrdEditInfo a = { 0 }, b = { 0 };
+    a.next = &b;
+    b.next = &a;
+    ASSERT_FALSE(brd_edit_info_valid(&a));
+    ASSERT_FALSE(brd_edit_info_valid(NULL));
+}
+
 UTEST_MAIN()
