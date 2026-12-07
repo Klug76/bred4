@@ -46,13 +46,21 @@ static inline uint8_t brd_gap_byte_at(const BrdGap *g, uint32_t i)
     return (i < g->gap_start) ? buf[i] : buf[g->gap_end + (i - g->gap_start)];
 }
 
-/* Create a gap buffer pre-loaded with text[0..len-1]. text may be NULL. */
+/* Create a gap buffer pre-loaded with text[0..len-1]. text may be NULL.
+ * NULL on pool exhaustion; the control struct is released. */
 BrdGap   *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len);
 
-/* Create a gap buffer holding a then b; each part may be NULL/empty. */
+/* Create a gap buffer holding a then b; each part may be NULL/empty.
+ * NULL on pool exhaustion. */
 BrdGap   *brd_gap_create_parts(FloPool *pool,
                                const uint8_t *a, uint32_t alen,
                                const uint8_t *b, uint32_t blen);
+
+/* Fallible capacity reserve: ensure the gap has room for `add` more bytes
+ * at any position. Content is unchanged; a failure leaves the gap as it
+ * was. After a successful reserve, brd_gap_insert_bytes of <= add bytes
+ * does not allocate. */
+bool      brd_gap_reserve(FloPool *pool, BrdGap *g, uint32_t add);
 
 void      brd_gap_destroy(FloPool *pool, BrdGap *g);
 

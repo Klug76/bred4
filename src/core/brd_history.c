@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_history.h"
@@ -163,13 +164,65 @@ bool brd_history_reserve(BrdHistory *h, int n)
     return hist_grow_min(h, h->pos + n);
 }
 
-void brd_history_push(FloPool     *pool,
-                      BrdHistory  *h,
-                      BrdOpType    type,
-                      int row, int col,
-                      const uint8_t *text, uint32_t text_len,
-                      int caret_rb, int caret_cb,
-                      int caret_ra, int caret_ca)
+/* Coalescing decision shared by the unprepared push and prepare_plan. */
+typedef struct {
+    bool      valid;
+    bool      sealed;
+    int       row, col;
+    BrdOpType type;
+    uint32_t  text_len;
+    bool      has_handle;
+    int       index;
+} HistPrev;
+
+static bool hist_prev_coalesce(const HistPrev *p, int last_col_end,
+                               BrdOpType type, int row, int col,
+                               uint32_t text_len)
+{
+    if (!p->valid || text_len == 0 || last_col_end < 0) return false;
+    if (p->sealed || p->row != row || p->type != type
+        || p->text_len == 0 || !p->has_handle) return false;
+    if (type == BRD_OP_INSERT && col == last_col_end) return true;
+    if (type == BRD_OP_DELETE_FWD && col == p->col) return true;
+    /* DELETE_BACK grows BACKWARD: the new chunk sits immediately BEFORE
+     * the recorded one, so the push's END must land on its current START. */
+    if (type == BRD_OP_DELETE_BACK && col + (int)text_len == p->col)
+        return true;
+    return false;
+}
+
+static void hist_prev_from_history(const BrdHistory *h, HistPrev *p)
+{
+    memset(p, 0, sizeof *p);
+    if (h->pos <= 0) return;
+    const BrdUndoOp *op = &h->ops[h->pos - 1];
+    p->valid      = true;
+    p->sealed     = op->sealed;
+    p->row        = op->row;
+    p->col        = op->col;
+    p->type       = op->type;
+    p->text_len   = op->text_len;
+    p->has_handle = op->text_handle != NULL;
+    p->index      = h->pos - 1;
+}
+
+static void hist_prep_mismatch(void)
+{
+    brd_oom_report("api", "brd_history.prepared_mismatch", 0, NULL);
+    abort();
+}
+
+/* The one implementation of a push. prep == NULL is the unprepared path:
+ * payload allocation uses the fatal pool wrappers. A prepared push only
+ * links/copies. */
+static void hist_push_commit(FloPool     *pool,
+                             BrdHistory  *h,
+                             BrdOpType    type,
+                             int row, int col,
+                             const uint8_t *text, uint32_t text_len,
+                             int caret_rb, int caret_cb,
+                             int caret_ra, int caret_ca,
+                             const BrdHistPrep *prep)
 {
 #if FLO_DEBUG_MODE > 0
     if (text && text_len && flo_is_ptr_in_area(pool, text)) {
@@ -187,52 +240,51 @@ void brd_history_push(FloPool     *pool,
     }
     h->count = h->pos;
 
-    /* ── attempt coalescing ── */
-    if (h->pos > 0 && text_len > 0 && h->last_col_end >= 0) {
-        BrdUndoOp *prev = &h->ops[h->pos - 1];
-        if (!prev->sealed && prev->row == row && prev->type == type
-            && prev->text_len > 0 && prev->text_handle) {
+    HistPrev prev;
+    hist_prev_from_history(h, &prev);
 
-            bool merge = false;
-            if (type == BRD_OP_INSERT && col == h->last_col_end)
-                merge = true;
-            if (type == BRD_OP_DELETE_FWD && col == prev->col)
-                merge = true;
-            /* DELETE_BACK grows BACKWARD: the new chunk sits immediately
-             * BEFORE the recorded one, so the push's END must land on the
-             * entry's current START. */
-            bool delete_back_merge =
-                type == BRD_OP_DELETE_BACK &&
-                col + (int)text_len == prev->col;
-            if (delete_back_merge) merge = true;
+    /* ── coalescing ── */
+    if (hist_prev_coalesce(&prev, h->last_col_end,
+                           type, row, col, text_len)) {
+        if (prep && (!prep->coalesce || prep->prev_index != h->pos - 1))
+            hist_prep_mismatch();
 
-            if (merge) {
-                flo_realloc(pool, *prev->text_handle,
-                             (size_t)(prev->text_len + text_len), 0);
-                uint8_t *buf = (uint8_t *)*prev->text_handle;
-                if (delete_back_merge) {
-                    /* Prepend; the entry's start moves left with it.
-                     * caret_before is left untouched so undo lands where
-                     * the caret was before the FIRST Backspace of the run. */
-                    memmove(buf + text_len, buf, prev->text_len);
-                    memcpy(buf, text, text_len);
-                    prev->col = col;
-                } else {
-                    memcpy(buf + prev->text_len, text, text_len);
-                }
-                prev->text_len       += text_len;
-                h->payload_bytes     += text_len;
-                prev->caret_row_after = caret_ra;
-                prev->caret_col_after = caret_ca;
-                prev->state_id        = ++h->state_seq;
-                if (type == BRD_OP_INSERT)
-                    h->last_col_end = col + (int)text_len;
-                return;
-            }
+        BrdUndoOp *prev_op = &h->ops[h->pos - 1];
+        if (!prep) {
+            flo_realloc(pool, *prev_op->text_handle,
+                        (size_t)(prev_op->text_len + text_len), 0);
         }
+        /* A prepared block already has the final data_size for every
+         * coalescing push in the plan; growing it again here would
+         * allocate inside the commit phase (and could shrink it back
+         * between two coalescing pushes). */
+
+        uint8_t *buf = (uint8_t *)*prev_op->text_handle;
+        bool delete_back_merge = (type == BRD_OP_DELETE_BACK);
+        if (delete_back_merge) {
+            /* Prepend; the entry's start moves left with it.
+             * caret_before is left untouched so undo lands where the
+             * caret was before the FIRST Backspace of the run. */
+            memmove(buf + text_len, buf, prev_op->text_len);
+            memcpy(buf, text, text_len);
+            prev_op->col = col;
+        } else {
+            memcpy(buf + prev_op->text_len, text, text_len);
+        }
+        prev_op->text_len       += text_len;
+        h->payload_bytes        += text_len;
+        prev_op->caret_row_after = caret_ra;
+        prev_op->caret_col_after = caret_ca;
+        prev_op->state_id        = ++h->state_seq;
+        if (type == BRD_OP_INSERT)
+            h->last_col_end = col + (int)text_len;
+        return;
     }
 
     /* ── new entry ── */
+    if (prep && prep->coalesce) hist_prep_mismatch();
+    if (prep && text_len > 0 && !prep->handle) hist_prep_mismatch();
+
     hist_grow_or_abort(h);
 
     BrdUndoOp *op = &h->ops[h->pos];
@@ -278,7 +330,11 @@ void brd_history_push(FloPool     *pool,
     }
 
     if (text_len > 0) {
-        FLO_ALLOC(pool, &op->text_handle, text_len);
+        if (prep) {
+            op->text_handle = prep->handle;
+        } else {
+            FLO_ALLOC(pool, &op->text_handle, text_len);
+        }
         memcpy(*op->text_handle, text, text_len);
         h->payload_bytes += text_len;
     }
@@ -289,6 +345,133 @@ void brd_history_push(FloPool     *pool,
     h->last_type    = type;
     h->last_row     = row;
     h->last_col_end = (type == BRD_OP_INSERT) ? col + (int)text_len : col;
+}
+
+void brd_history_push(FloPool     *pool,
+                      BrdHistory  *h,
+                      BrdOpType    type,
+                      int row, int col,
+                      const uint8_t *text, uint32_t text_len,
+                      int caret_rb, int caret_cb,
+                      int caret_ra, int caret_ca)
+{
+    hist_push_commit(pool, h, type, row, col, text, text_len,
+                     caret_rb, caret_cb, caret_ra, caret_ca, NULL);
+}
+
+/* Handle of the entry a plan item coalesces into: an existing history
+ * entry or an earlier prepared item. */
+static void **hist_prep_handle(BrdHistory *h, const BrdHistPlan *plan,
+                               int index)
+{
+    if (index < h->pos) return h->ops[index].text_handle;
+    int k = index - h->pos;
+    if (k < 0 || k >= plan->count) return NULL;
+    return plan->item[k].handle;
+}
+
+bool brd_history_prepare_plan(FloPool *pool, BrdHistory *h,
+                              const BrdHistPush *pushes, int n,
+                              bool begin_group, BrdHistPlan *plan)
+{
+    if (!h || !plan || !pushes || n <= 0 || n > BRD_HIST_PLAN_MAX)
+        return false;
+    memset(plan, 0, sizeof *plan);
+    for (int i = 0; i < n; i++)
+        if (pushes[i].text_len > 0 && !pushes[i].text) return false;
+
+    if (!brd_history_reserve(h, n)) return false;
+
+    HistPrev prev;
+    hist_prev_from_history(h, &prev);
+    int last_col_end = h->last_col_end;
+    int sim_pos      = h->pos;
+
+    /* The caller will call brd_history_begin_group() before the pushes;
+     * at depth 0 that seals the previous entry and clears last_col_end. */
+    if (begin_group && h->group_depth == 0) {
+        prev.sealed  = true;
+        last_col_end = -1;
+    }
+
+    for (int i = 0; i < n; i++) {
+        const BrdHistPush *p = &pushes[i];
+        BrdHistPrep *pr = &plan->item[i];
+        memset(pr, 0, sizeof *pr);
+
+        if (hist_prev_coalesce(&prev, last_col_end, p->type, p->row,
+                               p->col, p->text_len)) {
+            void **handle = hist_prep_handle(h, plan, prev.index);
+            if (!handle || !*handle
+                || !flo_try_realloc(pool, *handle,
+                                    (size_t)prev.text_len + p->text_len, 0))
+                goto fail;
+            pr->coalesce   = true;
+            pr->prev_index = prev.index;
+            pr->old_len    = prev.text_len;
+
+            prev.text_len += p->text_len;
+            if (p->type == BRD_OP_DELETE_BACK) prev.col = p->col;
+            if (p->type == BRD_OP_INSERT)
+                last_col_end = p->col + (int)p->text_len;
+        } else {
+            if (p->text_len > 0) {
+                pr->handle = flo_try_alloc(pool, p->text_len, 0);
+                if (!pr->handle) goto fail;
+            }
+            prev.valid      = true;
+            prev.sealed     = false;
+            prev.row        = p->row;
+            prev.col        = p->col;
+            prev.type       = p->type;
+            prev.text_len   = p->text_len;
+            prev.has_handle = p->text_len > 0;
+            prev.index      = sim_pos;
+            sim_pos++;
+            last_col_end = (p->type == BRD_OP_INSERT)
+                         ? p->col + (int)p->text_len : p->col;
+        }
+        plan->count = i + 1;
+    }
+    return true;
+
+fail:
+    brd_history_prep_abort(pool, h, plan);
+    return false;
+}
+
+void brd_history_push_plan(FloPool *pool, BrdHistory *h,
+                           const BrdHistPush *pushes, int n,
+                           const BrdHistPlan *plan)
+{
+    if (!h || !pushes || !plan || n != plan->count) {
+        brd_oom_report("api", "brd_history.push_plan.args", 0, NULL);
+        abort();
+    }
+    for (int i = 0; i < n; i++) {
+        const BrdHistPush *p = &pushes[i];
+        hist_push_commit(pool, h, p->type, p->row, p->col,
+                         p->text, p->text_len,
+                         p->caret_rb, p->caret_cb, p->caret_ra, p->caret_ca,
+                         &plan->item[i]);
+    }
+}
+
+void brd_history_prep_abort(FloPool *pool, BrdHistory *h, BrdHistPlan *plan)
+{
+    if (!plan) return;
+    for (int i = plan->count - 1; i >= 0; i--) {
+        BrdHistPrep *p = &plan->item[i];
+        if (p->coalesce) {
+            void **handle = hist_prep_handle(h, plan, p->prev_index);
+            if (handle && *handle)
+                (void)flo_try_realloc(pool, *handle, p->old_len, 0);
+        } else if (p->handle) {
+            if (*p->handle) flo_free(pool, *p->handle);
+            p->handle = NULL;
+        }
+    }
+    plan->count = 0;
 }
 
 void brd_history_push_merge(FloPool *pool, BrdHistory *h,

@@ -198,11 +198,20 @@ void text_verify(const uint8_t *p, size_t len, const char *where)
  * the array (min 64 rows) amortizes moves to a handful per thousands of
  * Enters even on multi-million-line files.
  */
-static void lines_resize(BrdDoc *doc, int rows)
+static bool lines_reserve(BrdDoc *doc, int rows)
 {
     size_t need = (size_t)rows * sizeof(BrdLine);
     size_t hr   = (rows / 8 >= 64 ? (size_t)(rows / 8) : 64u) * sizeof(BrdLine);
-    flo_realloc(doc->pool, *doc->lines_handle, need, need + hr);
+    return flo_try_realloc(doc->pool, *doc->lines_handle, need, need + hr);
+}
+
+static void lines_resize(BrdDoc *doc, int rows)
+{
+    if (!lines_reserve(doc, rows)) {
+        brd_oom_report("flo", "doc.lines.grow",
+                       (size_t)rows * sizeof(BrdLine), NULL);
+        abort();
+    }
 }
 
 /* ── activate_line: make a clean line editable ─────────────────────── */
@@ -639,6 +648,17 @@ static void max_cells_rows_shift(BrdDoc *doc, int at, int delta)
 }
 
 /* Replace-block TU entry points (see brd_doc_internal.h). */
+bool doc_lines_reserve(BrdDoc *doc, int rows)
+{
+    return lines_reserve(doc, rows);
+}
+
+void doc_lines_shrink(BrdDoc *doc, int rows)
+{
+    size_t need = (size_t)rows * sizeof(BrdLine);
+    flo_realloc(doc->pool, *doc->lines_handle, need, 0);
+}
+
 void doc_lines_resize(BrdDoc *doc, int rows)
 {
     lines_resize(doc, rows);

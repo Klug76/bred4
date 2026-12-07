@@ -738,4 +738,275 @@ UTEST_F(HistFixture, StateIdsAreFreshAndTrackTheTopEntry)
     ASSERT_TRUE(h->ops[0].state_id > grown);
 }
 
+/* ── prepared plans ─────────────────────────────────────────────────── */
+
+static BrdHistPush push_insert(int row, int col,
+                               const char *text, int len)
+{
+    BrdHistPush p;
+    memset(&p, 0, sizeof p);
+    p.type = BRD_OP_INSERT;
+    p.row = row;
+    p.col = col;
+    p.text = (const uint8_t *)text;
+    p.text_len = (uint32_t)len;
+    p.caret_rb = row;
+    p.caret_cb = col;
+    p.caret_ra = row;
+    p.caret_ca = col + len;
+    return p;
+}
+
+UTEST_F(HistFixture, PreparedPlanNewEntry)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdHistPush p = push_insert(0, 5, "x", 1);
+    BrdHistPlan plan;
+
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         false, &plan));
+    ASSERT_EQ(1, plan.count);
+    ASSERT_FALSE(plan.item[0].coalesce);
+    ASSERT_EQ(0, h->pos);
+
+    brd_history_push_plan(utest_fixture->pool, h, &p, 1, &plan);
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "x"));
+}
+
+UTEST_F(HistFixture, PreparedPlanCoalescesExisting)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"a", 1, 0, 0, 0, 1);
+
+    BrdHistPush p = push_insert(0, 1, "b", 1);
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         false, &plan));
+    ASSERT_TRUE(plan.item[0].coalesce);
+    ASSERT_EQ(0, plan.item[0].prev_index);
+
+    brd_history_push_plan(utest_fixture->pool, h, &p, 1, &plan);
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "ab"));
+}
+
+UTEST_F(HistFixture, PreparedPlanCoalescesPlannedEntry)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdHistPush ps[2] = {
+        push_insert(0, 0, "a", 1),
+        push_insert(0, 1, "b", 1),
+    };
+    size_t b0 = 0, by0 = 0;
+    flo_live_state(utest_fixture->pool, &b0, &by0);
+
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, ps, 2,
+                                         false, &plan));
+    ASSERT_FALSE(plan.item[0].coalesce);
+    ASSERT_TRUE(plan.item[1].coalesce);
+    ASSERT_EQ(0, plan.item[1].prev_index);
+
+    brd_history_prep_abort(utest_fixture->pool, h, &plan);
+    ASSERT_EQ(0, plan.count);
+    size_t b1 = 0, by1 = 0;
+    flo_live_state(utest_fixture->pool, &b1, &by1);
+    ASSERT_EQ(b0, b1);
+    ASSERT_EQ(by0, by1);
+
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, ps, 2,
+                                         false, &plan));
+    brd_history_push_plan(utest_fixture->pool, h, ps, 2, &plan);
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "ab"));
+}
+
+UTEST_F(HistFixture, PreparedPlanHonorsBeginGroupSeal)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"a", 1, 0, 0, 0, 1);
+
+    BrdHistPush p = push_insert(0, 1, "b", 1);
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         true, &plan));
+    ASSERT_FALSE(plan.item[0].coalesce);
+
+    brd_history_begin_group(h);
+    brd_history_push_plan(utest_fixture->pool, h, &p, 1, &plan);
+    brd_history_end_group(h);
+
+    ASSERT_EQ(2, h->pos);
+    ASSERT_TRUE(h->ops[1].group_start);
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "b"));
+}
+
+UTEST_F(HistFixture, PrepareFailureLeavesHistoryAndPool)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    size_t b0 = 0, by0 = 0;
+    flo_live_state(utest_fixture->pool, &b0, &by0);
+
+    flo_debug_fail_at(utest_fixture->pool, 1);
+    BrdHistPush p = push_insert(0, 0, "x", 1);
+    BrdHistPlan plan;
+    ASSERT_FALSE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                          false, &plan));
+    ASSERT_EQ(0, plan.count);
+    ASSERT_EQ(0, h->pos);
+
+    size_t b1 = 0, by1 = 0;
+    flo_live_state(utest_fixture->pool, &b1, &by1);
+    ASSERT_EQ(b0, b1);
+    ASSERT_EQ(by0, by1);
+}
+
+UTEST_F(HistFixture, PrepareFailureFreesEarlierItems)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    size_t b0 = 0, by0 = 0;
+    flo_live_state(utest_fixture->pool, &b0, &by0);
+
+    BrdHistPush ps[2] = {
+        push_insert(0, 0, "a", 1),
+        push_insert(1, 0, "b", 1),
+    };
+    flo_debug_fail_at(utest_fixture->pool, 2);
+    BrdHistPlan plan;
+    ASSERT_FALSE(brd_history_prepare_plan(utest_fixture->pool, h, ps, 2,
+                                          false, &plan));
+    ASSERT_EQ(0, plan.count);
+
+    size_t b1 = 0, by1 = 0;
+    flo_live_state(utest_fixture->pool, &b1, &by1);
+    ASSERT_EQ(b0, b1);
+    ASSERT_EQ(by0, by1);
+}
+
+UTEST_F(HistFixture, AbortCoalescingRestoresPayload)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"a", 1, 0, 0, 0, 1);
+
+    BrdUndoOp *op = &h->ops[0];
+    uint32_t old_len = op->text_len;
+    size_t b0 = 0, by0 = 0;
+    flo_live_state(utest_fixture->pool, &b0, &by0);
+
+    BrdHistPush p = push_insert(0, 1, "b", 1);
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         false, &plan));
+    ASSERT_TRUE(plan.item[0].coalesce);
+
+    brd_history_prep_abort(utest_fixture->pool, h, &plan);
+    ASSERT_EQ(0, plan.count);
+    ASSERT_EQ(old_len, op->text_len);
+    ASSERT_TRUE(op_text_eq(op, "a"));
+
+    size_t b1 = 0, by1 = 0;
+    flo_live_state(utest_fixture->pool, &b1, &by1);
+    ASSERT_EQ(b0, b1);
+    ASSERT_EQ(by0, by1);
+}
+
+UTEST_F(HistFixture, PreparedPushDoesNotAllocate)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"a", 1, 0, 0, 0, 1);
+
+    BrdHistPush ps[2] = {
+        push_insert(0, 1, "b", 1),
+        push_insert(0, 2, "c", 1),
+    };
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, ps, 2,
+                                         false, &plan));
+    ASSERT_TRUE(plan.item[0].coalesce);
+    ASSERT_TRUE(plan.item[1].coalesce);
+    ASSERT_EQ(0, plan.item[0].prev_index);
+    ASSERT_EQ(0, plan.item[1].prev_index);
+
+    flo_debug_noalloc(utest_fixture->pool, true);
+    brd_history_push_plan(utest_fixture->pool, h, ps, 2, &plan);
+    flo_debug_noalloc(utest_fixture->pool, false);
+
+    ASSERT_EQ(1, h->pos);
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "abc"));
+}
+
+UTEST_F(HistFixture, PreparedNewEntryDoesNotAllocate)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdHistPush p = push_insert(3, 4, "x", 1);
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         false, &plan));
+
+    flo_debug_noalloc(utest_fixture->pool, true);
+    brd_history_push_plan(utest_fixture->pool, h, &p, 1, &plan);
+    flo_debug_noalloc(utest_fixture->pool, false);
+
+    ASSERT_EQ(1, h->pos);
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "x"));
+}
+
+UTEST_F(HistFixture, PrepareKeepsRedoTail)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_seal(h);
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 1, 0,
+                     (const uint8_t *)"b", 1, 1, 0, 1, 1);
+    brd_history_seal(h);
+
+    BrdUndoOp undone;
+    ASSERT_TRUE(brd_history_undo(h, &undone));
+    ASSERT_EQ(1, h->pos);
+    ASSERT_EQ(2, h->count);
+
+    BrdHistPush p = push_insert(2, 0, "c", 1);
+    BrdHistPlan plan;
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         false, &plan));
+    ASSERT_EQ(1, h->pos);
+    ASSERT_EQ(2, h->count);
+
+    /* Abort first: the redo tail must still be reachable. */
+    brd_history_prep_abort(utest_fixture->pool, h, &plan);
+    BrdUndoOp redone;
+    ASSERT_TRUE(brd_history_redo(h, &redone));
+    ASSERT_TRUE(op_text_eq(&redone, "b"));
+    ASSERT_TRUE(brd_history_undo(h, &undone));
+
+    ASSERT_TRUE(brd_history_prepare_plan(utest_fixture->pool, h, &p, 1,
+                                         false, &plan));
+    brd_history_push_plan(utest_fixture->pool, h, &p, 1, &plan);
+    ASSERT_EQ(2, h->pos);
+    ASSERT_EQ(2, h->count);
+    ASSERT_TRUE(op_text_eq(&h->ops[1], "c"));
+    ASSERT_FALSE(brd_history_redo(h, &redone));
+}
+
 UTEST_MAIN()

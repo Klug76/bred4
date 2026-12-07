@@ -259,4 +259,49 @@ UTEST_F(GapFixture, TypingSimulation)
     brd_gap_destroy(utest_fixture->pool, g);
 }
 
+UTEST_F(GapFixture, ReserveThenInsertDoesNotGrow)
+{
+    BrdGap *g = brd_gap_create(utest_fixture->pool,
+                               (const uint8_t *)"abc", 3);
+    ASSERT_TRUE(g != NULL);
+    uint32_t before = g->capacity;
+
+    ASSERT_TRUE(brd_gap_reserve(utest_fixture->pool, g, 1000));
+    ASSERT_LT(before, g->capacity);
+    uint32_t reserved = g->capacity;
+
+    uint8_t *add = (uint8_t *)malloc(1000);
+    ASSERT_TRUE(add != NULL);
+    memset(add, 'x', 1000);
+    brd_gap_insert_bytes(utest_fixture->pool, g, brd_gap_len(g), add, 1000);
+    free(add);
+
+    ASSERT_EQ(reserved, g->capacity);
+    ASSERT_EQ(1003u, brd_gap_len(g));
+    brd_gap_destroy(utest_fixture->pool, g);
+}
+
+UTEST_F(GapFixture, ReserveKeepsUnparkedContent)
+{
+    BrdGap *g = brd_gap_create(utest_fixture->pool,
+                               (const uint8_t *)"abcdef", 6);
+    ASSERT_TRUE(g != NULL);
+    brd_gap_delete(g, 2, 1);   /* gap in the middle, right text "def" */
+
+    ASSERT_TRUE(brd_gap_reserve(utest_fixture->pool, g, 1000));
+    ASSERT_GAP_EQ(g, "abdef");
+    brd_gap_destroy(utest_fixture->pool, g);
+}
+
+UTEST(GapPoolFailure, CreateReturnsNull)
+{
+    FloPool *pool = flo_pool_create(1, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    BrdGap *g = brd_gap_create(pool, NULL, 2u * 1024u * 1024u);
+    ASSERT_TRUE(g == NULL);
+    flo_self_test(pool, false);
+    flo_pool_destroy(pool);
+}
+
 UTEST_MAIN()

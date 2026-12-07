@@ -244,6 +244,44 @@ void brd_history_push(FloPool     *pool,
  * the edit never lands without its undo entry. */
 bool brd_history_reserve(BrdHistory *h, int n);
 
+/* ── Prepared pushes (prepare/commit edit paths) ──────────────────────
+ * prepare_plan allocates/reserves everything a push sequence needs without
+ * changing the history; push_plan only links and copies. A failed prepare
+ * leaves the history untouched (prep_abort releases its resources).
+ * `begin_group` mirrors a brd_history_begin_group() that will run before
+ * the pushes: at depth 0 it seals the previous entry, so the first push
+ * cannot coalesce with it. */
+
+#define BRD_HIST_PLAN_MAX 2
+
+typedef struct {
+    BrdOpType      type;
+    int            row, col;
+    const uint8_t *text;
+    uint32_t       text_len;
+    int            caret_rb, caret_cb, caret_ra, caret_ca;
+} BrdHistPush;
+
+typedef struct {
+    void    **handle;     /* new payload block; NULL when coalescing  */
+    bool      coalesce;
+    int       prev_index; /* entry the push coalesces into            */
+    uint32_t  old_len;    /* prev->text_len before the reserve        */
+} BrdHistPrep;
+
+typedef struct {
+    BrdHistPrep item[BRD_HIST_PLAN_MAX];
+    int         count;
+} BrdHistPlan;
+
+bool brd_history_prepare_plan(FloPool *pool, BrdHistory *h,
+                              const BrdHistPush *pushes, int n,
+                              bool begin_group, BrdHistPlan *plan);
+void brd_history_push_plan(FloPool *pool, BrdHistory *h,
+                           const BrdHistPush *pushes, int n,
+                           const BrdHistPlan *plan);
+void brd_history_prep_abort(FloPool *pool, BrdHistory *h, BrdHistPlan *plan);
+
 void brd_history_push_merge(FloPool *pool, BrdHistory *h,
                             int row, int col, BrdEol restore_head_eol,
                             int caret_rb, int caret_cb,
