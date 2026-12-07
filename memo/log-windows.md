@@ -176,3 +176,8 @@
 **Win-гейт.** `build.bat Debug` под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); `gate.bat` — Debug **64/64** + perf **3/3** (новая запись `test_brd_oom`). Счётчики: `test_brd_doc` 144 (на mac 143 — платформенное расхождение), `test_edit_win32` 347 (+11 `EditOomToast.*`), `test_brd_oom` 4, `test_brd_gap` 22, `test_brd_history` 49, `test_brd_search` 47.
 
 **Утечки.** Дампов CRT нет: отдельно прогнаны `test_brd_doc`, `test_brd_oom`, `test_edit_win32`; `test_tty_app` на Windows не собирается. Release и DebugAsan не запускались (нет указания).
+## 2026-12-07 — Release и DebugAsan после mac-интеграции
+
+**Release.** `gate.bat release` (по указанию автора): Debug-гейт 64/64 + perf 3/3; Release-сборка под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); Release-набор **64/64** + perf **3/3**.
+
+**DebugAsan.** `build.bat DebugAsan` — 474 цели; `test.bat full Asan` — **64/64**, ошибок `AddressSanitizer` нет, известный флейк `sample_minified_h_scroll_frames` не проявился. ReleaseStatic/DebugStatic и запуск `bred4.exe` не выполнялись.
