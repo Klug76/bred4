@@ -141,7 +141,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_print.c
   src/core/brd_print_spans.c
   src/core/brd_view.c
-  src/core/brd_edit_state.c
+  src/core/brd_edit_core.c
   src/core/brd_edit_find.c
   src/core/brd_edit_persist.c
   src/core/brd_edit_block.c

@@ -210,3 +210,30 @@ symbol (mac-гейт этого не увидит).
 - Дробление S7 сверх перечисленного.
 - C2b (конструкторы/`BrdEditKind`), C3 (TTY/win на core-жесты) — после
   C1, отдельными планами.
+
+## 6. Статус (2026-12-07)
+
+C1 выполнен полностью, срезами S1–S7; после каждого среза сборка,
+`ctest -LE perf` и проверка байтового равенства переноса (скрипт
+сравнивал результат с HEAD после тех же переименований). Итог:
+
+| Срез | Файл | Строк | Коммит |
+|---|---|---|---|
+| S1 | `brd_edit_find.c` | 442 | `60aff13` |
+| S2 | `brd_edit_persist.c` | 444 | `60a1cad` |
+| S3 | `brd_edit_block.c` | 1507 | `6e492dc` |
+| S4 | `brd_edit_clip.c` | 662 | `fbdefdf` |
+| S5 | `brd_edit_wrap.c` | 524 | `a3abced` |
+| S6 | `brd_edit_move.c` | 859 | `08eadf9` |
+| S7 | `brd_edit_core.c` (переименование остатка) | 2060 | этим коммитом |
+
+`brd_edit_state_internal.h` — 101 строка. Публичный `brd_edit_state.h`
+не менялся. Гейты: Debug `ctest -LE perf` 62/62, DebugAsan 50/50.
+Переименованные при выходе наружу хелперы: `es_wrap_on`,
+`es_edit_cell_of_col`, `es_scroll_to_rows/cells`, `es_drop_block`,
+`es_clamp_scroll`, `es_ensure_caret_visible`, `es_wrap_caret_cell/visual`,
+`es_goal_of_caret`, `es_bracket_refresh`, `es_col_of_cell`,
+`es_col_step_portable`, `es_sel_snap_of`, `es_notify_doc_changed`,
+`es_caret_cluster_strict`, `es_word_move`. Windows-сборка не
+запускалась; link-коллизии исключены сверкой с `win_edit_view.c`.
+Следующий пункт handoff — C2b (конструкторы/`BrdEditKind`).

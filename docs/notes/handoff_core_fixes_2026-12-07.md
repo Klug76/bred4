@@ -214,3 +214,17 @@ ctest --test-dir build/DebugAsan -LE perf --output-on-failure  # 50/50
   `test.bat full Release`).
 - `bred4.exe`/`bred4.app` не запускать без разрешения автора.
 - Комментарии в коде — только английский, по делу.
+
+## 8. Обновление 2026-12-07: C1 закрыт
+
+`brd_edit_state.c` разрезан на `brd_edit_core.c` (2060 строк) +
+`brd_edit_find.c`, `brd_edit_persist.c`, `brd_edit_block.c`,
+`brd_edit_clip.c`, `brd_edit_wrap.c`, `brd_edit_move.c`; общие
+объявления — `brd_edit_state_internal.h`. План и аудит —
+`plan_edit_split_2026-12-07.md`, `audit_plan_edit_split_2026-12-07.md`.
+Коммиты `60aff13`, `60a1cad`, `6e492dc`, `fbdefdf`, `a3abced`,
+`08eadf9` и переименование остатка. Публичный API не менялся; перенос
+сверен байт-в-байт; Debug 62/62, DebugAsan 50/50. При выходе наружу
+хелперы получили префикс `es_` (иначе duplicate symbol с
+`win_edit_view.c`). Windows-сборка не запускалась. Следующий пункт —
+C2b (конструкторы/`BrdEditKind`); B3 всё ещё ждёт MSVC.
