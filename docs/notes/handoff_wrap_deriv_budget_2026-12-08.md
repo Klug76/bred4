@@ -261,3 +261,18 @@ evict deriv не должны регрессировать; Windows `gate.bat`; 
   перестройка работает; закрытие документа обнуляет счётчик;
 - ни одна деградация не пишет `brd_oom_report`;
 - Debug/ASan/UBSan/perf и Windows `gate.bat` зелёные.
+
+## 11. Статус (08.12)
+
+Этапы A и B реализованы: `BRD_WRAP_BYTES_MAX`/`BRD_DERIV_BYTES_MAX` = 64 МиБ,
+счётчики `brd_wrap_bytes`/`brd_doc_deriv_bytes`, latch скана и evict по байтам;
+кейсы `byte_budget_*` в `test_brd_wrap`/`test_brd_grid`. Гейты macOS: Debug
+68/68, DebugAsan 56/56, UBSan 56/56, perf 2/2.
+
+Замер 64 МиБ выполнен (`tools/probe_wrap_deriv_budget.c`, Release): 1M×30 Б —
+512 Б при ширине 80 (однорядные строки без списков) и 38 МиБ при 20; 1M×110 Б
+при 20 упирается в 64 МиБ на 932 060 exact строках; deriv 2000×4000 Б — 125 МиБ
+до свипа, свип останавливается на 63.99 МиБ (1021 строка); paint с evict раз в
+64 строки — пик 68 МиБ (+4 МиБ один интервал). Счётчики совпадают с ручным
+`sizeof`-счётом. Риск 2 закрыт, величина фиксируется; риск 1 ограничен
+viewport'ом — этап A2 не нужен. Остаток: Windows `gate.bat` (другая машина).

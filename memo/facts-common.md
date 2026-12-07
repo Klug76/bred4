@@ -201,4 +201,8 @@ debug-шов `brd_deriv_debug_set_byte_budget`; `brd_doc_deriv_evict` сраба
 `deriv_count > watermark || deriv_bytes > budget`, строки > 64 КиБ не эвиктятся
 (оконные карты ограничены, байты могут остаться выше бюджета). Тесты:
 `test_brd_wrap` (`byte_budget_*`), `test_brd_grid` (`deriv_bytes_counts_live_maps`,
-`deriv_byte_budget_*`).
+`deriv_byte_budget_*`). Замер (Release, `tools/probe_wrap_deriv_budget.c`, 08.12):
+1M×30 Б при ширине 80 — 512 Б (однорядные строки без списков), при 20 — 38 МиБ;
+1M×110 Б при 20 упирается в 64 МиБ на 932 060 exact строках; deriv 2000×4000 Б —
+125 МиБ до свипа, свип останавливается на 63.99 МиБ; paint с evict раз в 64 строки —
+пик 68 МиБ. Счётчики совпадают с ручным `sizeof`-счётом (разница — scratch 512 Б).
