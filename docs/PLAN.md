@@ -780,8 +780,8 @@ ASan-репортов нет). Остаток win-этапа: GUI-приёмка
 `Page Setup…`, accessory B&W/Page numbers, `[print]` в SettingsStore,
 headless e2e PDF; Debug 61/61, Asan 49/49, strict perf; GUI-приёмка на
 `print_wrap_pages.txt` (preview 10 стр., landscape, range 2–2 → 1 лист,
-footer `2 / 10`, `flo exit: 0`). Остаток mac: физический принтер (Q10),
-тёмная тема/Split, lifecycle панели при ⌘Q/Close.
+footer `2 / 10`, `flo exit: 0`). Остаток mac: физический принтер (Q10);
+тёмная тема, Split и lifecycle панели проверены 07.12.
 
 **M1 mac-плана (03.12) — СДЕЛАНО.** `BrdPrintSpanStyle`,
 `BrdPrintSpansResult` и сборщик спанов перенесены из

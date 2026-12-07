@@ -680,3 +680,15 @@ strict perf.
 **Гейты.** `./build.sh Debug` (421 Swift-объект пересобран после правки заголовка) чист; `ctest -LE perf` 62/62; strict perf 1/1; `./build.sh DebugAsan` — C-часть не менялась, `ctest -LE perf` 50/50.
 
 **Живая приёмка (с разрешения автора, CUA).** `open -n build/bred4.app --args …`: `print_wrap_pages.txt` → File → Print…, «Page 1 of 10», PDF через «Save as PDF» — 10 стр. A4, `pdftotext` корректен; `brd_print_row.c` → 3 стр. A4, превью цветное, цветной PDF — 48 850 хроматических пикселей из 60 850 чернильных (pdftoppm+PPM), ч-б PDF — 0 хроматических. Экземпляры закрыты штатно, временные PDF удалены.
+
+## 2026-12-07 — mac: остаток приёмки печати (тёмная тема, Split, lifecycle)
+
+**Условия.** С разрешения автора, CUA; тема временно `theme=2` в `~/Library/Application Support/Bred4/settings.ini` (бэкап `/tmp/bred4_settings_backup.ini`, после прогона восстановлен `theme=0`).
+
+**Тёмная тема.** Панель печати тёмная, превью — белая бумага с чёрным текстом, «Page 1 of 10».
+
+**Split.** View → Split (две панели на один документ) → Print… из split: те же 10 страниц; превью остаётся белым на тёмной теме.
+
+**Lifecycle.** С открытой sheet Quit из app-меню кликается, но игнорируется — приложение и sheet живы. File New/Open/Reload/Reload As/Save/Save As/Page Setup/Print/Close disabled (Close All остаётся enabled — в чек-лист не входит), Copy Full Path живой. Cancel закрывает sheet, пункты возвращаются, повторный Print работает. Unified log: `print: start pages=10` дважды, `done success=false` после обоих Cancel, финал `flo exit: 0 live blocks, 0 bytes`.
+
+**Наблюдение.** AX-дерево закрытого меню может отдавать устаревшие enabled-состояния: при открытой sheet File-пункты в дереве выглядели enabled, пока меню не раскрыли; проверять состояния только по раскрытому меню.

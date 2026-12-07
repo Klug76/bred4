@@ -130,6 +130,12 @@ ctest --test-dir build -LE perf --output-on-failure
   игнорируются, File New/Open/Reload/Save/Save As/Page Setup/Print
   disabled (`validateMenuItem` + `printController.isActive`); Cancel →
   `done success=false`, повторный Print работает, `flo exit: 0`.
+  **Остаток M8.5 закрыт 07.12 (кроме реального принтера):** тёмная тема —
+  панель тёмная, превью/PDF остаются белой бумагой; Split — печать из
+  второй панели даёт те же 10 страниц; lifecycle — Quit при открытой sheet
+  игнорируется, File New/Open/Reload/Save/Save As/Page Setup/Print/Close
+  disabled (Close All остаётся живым), после Cancel всё возвращается,
+  `flo exit: 0 live blocks, 0 bytes`. Остался физический принтер (Q10).
 
 - **Painter на core-хелперах строк (07.12):** `PrintPainter` собирает
   ряд `brd_print_row_clusters`, стиль берёт из `BrdDisplayCluster.style`;
