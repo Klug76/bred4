@@ -4,10 +4,10 @@ import CoreGraphics
 import Foundation
 
 /* Draws one printable page into an imageable-local y-up context measured
- * in PrintPageGeometry units. Rows come from the layout clone through
- * brd_glyphs_build (the same cluster walk as the screen) and the
- * shared CoreTextGrid painter, so wrap rows place identically on paper
- * and on screen. */
+ * in PrintPageGeometry units. Rows and their lex styles come from the core
+ * print-row helper (the same walk as the D2D and GDI printers), and the
+ * shared CoreTextGrid painter places the clusters, so wrap rows sit
+ * identically on paper and on screen. */
 enum PrintPainter {
     struct PageContext {
         let layout: OpaquePointer
@@ -50,10 +50,8 @@ enum PrintPainter {
             if !brd_print_row_at(context.layout, context.page, index, &row) {
                 break
             }
-            let lb = brd_print_layout_line_bytes(context.layout, row.line)
-            guard let text = lb.ptr, row.start_byte <= row.end_byte,
-                  row.end_byte <= lb.len else { continue }
-            let sliceLen = row.end_byte - row.start_byte
+            let sliceLen = row.end_byte >= row.start_byte
+                ? row.end_byte - row.start_byte : 0
             if sliceLen == 0 { continue }
 
             let rowBottom = g.imgH - CGFloat(index + 1) * g.lineH
@@ -62,14 +60,13 @@ enum PrintPainter {
             var out16 = [UniChar](repeating: 0, count: Int(sliceLen) * 2 + 8)
             var raw = [BrdDisplayCluster](repeating: BrdDisplayCluster(),
                                           count: Int(sliceLen) + 8)
-            let n = brd_glyphs_build(text + Int(row.start_byte), sliceLen,
-                                          Int32(geom.tab_size),
-                                          row.start_cell, false,
-                                          &out16, UInt32(out16.count),
-                                          &raw, UInt32(raw.count))
+            let n = brd_print_row_clusters(
+                context.layout, context.page, index, spans, spanCount,
+                &out16, UInt32(out16.count), &raw, UInt32(raw.count))
             if n == 0 { continue }
 
             var clusters = [RowDisplayData.Cluster]()
+            var styles = [UInt8](repeating: 0, count: Int(n))
             clusters.reserveCapacity(Int(n))
             for i in 0..<Int(n) {
                 let c = raw[i]
@@ -89,14 +86,8 @@ enum PrintPainter {
                             .prefix(Int(c.comp_count)))
                     }
                 }
+                styles[i] = c.style
                 clusters.append(cluster)
-            }
-
-            var styles = [UInt8](repeating: 0, count: clusters.count)
-            if let spans = spans, spanCount > 0 {
-                applyStyles(spans: spans, count: spanCount, line: row.line,
-                            rowStartByte: row.start_byte,
-                            clusters: clusters, styles: &styles)
             }
 
             CoreTextGrid.drawClusters(
@@ -113,38 +104,6 @@ enum PrintPainter {
 
         if context.style.page_numbers {
             drawFooter(ctx: ctx, context: context, color: ink)
-        }
-    }
-
-    /* Span coordinates are line-relative; the builder's byte_off is
-     * relative to the printed row slice, so compare absolute positions
-     * (brd_print_apply_span_styles in core does the same). */
-    private static func applyStyles(spans: UnsafeMutablePointer<BrdPrintSpanStyle>,
-                                    count: UInt32, line: Int32,
-                                    rowStartByte: UInt32,
-                                    clusters: [RowDisplayData.Cluster],
-                                    styles: inout [UInt8]) {
-        for s in 0..<Int(count) {
-            let span = spans[s]
-            if span.line >= 0 && span.line != line { continue }
-            let spanStart = max(span.byte_off, rowStartByte)
-            let spanEnd = span.byte_off + span.byte_len
-            if spanEnd <= rowStartByte { continue }
-            var lo = 0, hi = clusters.count
-            while lo < hi {
-                let mid = (lo + hi) / 2
-                if rowStartByte + clusters[mid].byteOff < spanStart {
-                    lo = mid + 1
-                } else {
-                    hi = mid
-                }
-            }
-            var i = lo
-            while i < clusters.count,
-                  rowStartByte + clusters[i].byteOff < spanEnd {
-                styles[i] = span.style
-                i += 1
-            }
         }
     }
 

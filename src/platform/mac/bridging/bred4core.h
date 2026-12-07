@@ -9,6 +9,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_print.h"
 #include "core/brd_print_spans.h"
+#include "core/brd_print_row.h"
 #include "core/brd_snapshot.h"
 #include "core/brd_save.h"
 #include "core/brd_width.h"

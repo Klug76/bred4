@@ -17,6 +17,7 @@ struct TestPrintMac {
         testPainterPixels()
         testContinuationRow()
         testMonoAndColor()
+        testWrappedRowSpans()
         testFarPageSpans()
         testSnapshotVersion()
         testJobLRU()
@@ -355,6 +356,62 @@ struct TestPrintMac {
         let spread = max(mInk.r, max(mInk.g, mInk.b))
             - min(mInk.r, min(mInk.g, mInk.b))
         MacTest.expect(spread < 0.06, "mono ink is neutral black")
+    }
+
+    /* A wrap continuation inside a block comment keeps the lex style:
+     * the row slice offset and the span's line scoping both go through
+     * brd_print_row_clusters. */
+    static func testWrappedRowSpans() {
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let narrow = CGRect(x: 18, y: 41,
+                            width: 20 * metrics.cellW / PrintPageGeometry.units
+                                   + 0.5,
+                            height: 783)
+        let g = PrintPageGeometry(paper: paper, imageable: narrow,
+                                  metrics: metrics)
+        let geom = g.brdGeom(tabSize: 4)
+        MacTest.expectEq(geom.columns, 20, "narrow grid holds 20 columns")
+
+        let text = "/*\n" + String(repeating: "x", count: 45) + "\n*/\n"
+        guard let f = makeFixture(text) else {
+            MacTest.expect(false, "wrapped span fixture"); return
+        }
+        defer { close(f) }
+        guard let l = makeLayout(f, geom, lang: BRD_LANG_CS) else {
+            MacTest.expect(false, "wrapped span layout"); return
+        }
+        defer { brd_print_layout_destroy(l) }
+
+        var row = BrdWrapRow()
+        MacTest.expect(brd_print_row_at(l, 1, 2, &row),
+                       "comment line wraps to a continuation row")
+        MacTest.expectEq(row.line, 1, "row 2 belongs to the comment line")
+        MacTest.expectEq(row.start_cell, geom.columns,
+                         "continuation starts at the wrap cell")
+
+        let cellW = metrics.cellW / PrintPageGeometry.units
+        let lineH = metrics.lineH / PrintPageGeometry.units
+        let x0 = 0, x1 = Int(cellW * 4) + 1
+        let y0 = Int(lineH * 2) + 1, y1 = Int(lineH * 3) + 1
+
+        guard let color = render(l, page: 1, total: 1, geometry: g,
+                                 monochrome: false, pageNumbers: false) else {
+            MacTest.expect(false, "wrapped span render"); return
+        }
+        let cInk = ink(color, x0: x0, y0: y0, x1: x1, y1: y1)
+        MacTest.expect(cInk.count > 4, "continuation row has ink")
+        MacTest.expect(cInk.g > cInk.r + 0.03 && cInk.g > cInk.b + 0.03,
+                       "wrapped comment keeps its green span")
+
+        guard let mono = render(l, page: 1, total: 1, geometry: g,
+                                monochrome: true, pageNumbers: false) else {
+            MacTest.expect(false, "wrapped mono render"); return
+        }
+        let mInk = ink(mono, x0: x0, y0: y0, x1: x1, y1: y1)
+        let spread = max(mInk.r, max(mInk.g, mInk.b))
+            - min(mInk.r, min(mInk.g, mInk.b))
+        MacTest.expect(mInk.count > 4 && spread < 0.06,
+                       "wrapped row mono ink stays neutral")
     }
 
     // MARK: - Far page lex state
