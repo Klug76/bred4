@@ -138,4 +138,4 @@
 
 **Гейты.** `test_brd_doc` 140/140 (включая PoolOom single/bulk/replace/undo/redo и doc_new/from_file NULL), `test_brd_gap` 22/22, `test_brd_history` 49/49, `test_brd_search` 47/47; полный Debug `ctest -LE perf` 64/64; DebugAsan 52/52; UBSan 52/52. Release не запускался (по указанию автора); Windows-гейт (`gate.bat`) — за Windows-машиной. `bred4`/`br4` не запускались.
 
-**Осталось.** UI-тосты на `false` (документ велик/мало памяти), Windows commit-замер (4 КиБ страницы), частичное применение многошаговых команд и групп undo/redo (принято для беты), `BrdHistory.ops` вне бюджета, точный live-счётчик. Кэши и история в пул не переезжали.
+**Осталось.** trim+retry после отказа prepare (до prepare тримит `doc_budget_pool`), UI-тосты на `false` (документ велик/мало памяти), Windows commit-замер (4 КиБ страницы), частичное применение многошаговых команд и групп undo/redo (принято для беты), `BrdHistory.ops` вне бюджета, точный live-счётчик; pool-sweep не покрывает replace-block отдельно, нет тестов TTY/print NULL и soak с инъекциями. Кэши и история в пул не переезжали.

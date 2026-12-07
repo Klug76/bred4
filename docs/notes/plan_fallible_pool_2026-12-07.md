@@ -406,3 +406,25 @@ ordinal от 1 до первого успеха; на каждом отказе 
     в обе стороны; redo-tail; lines-reserve→split/insert_range/
     replace_block; create NULL; load/print/TTY NULL; undo/redo по
     всем 11 типам; soak/stress с маленьким пулом.
+
+## 10. Статус выполнения (07.12)
+
+**Сделано: Stage 0–4.** Fallible-пул (`try/fatal`, атомарный
+alloc/realloc/defrag, O(1)+magic в Release, debug-швы); reserve-API
+(`brd_gap_reserve`, `doc_lines_reserve/shrink`); `BrdHistPlan`/
+prepare/push/abort с `begin_group`; все публичные правки
+(single-line, bulk, replace, indent) и undo/redo на prepare/commit;
+`brd_gap_insert_bytes` — capacity-only, `lines_resize` удалён;
+`brd_doc_new/from_file` fallible; TTY NULL-doc; документация.
+
+**Отклонения/остаток:** `flo_reserve` не вводился (coalescing —
+realloc+shrink-back, обосновано замером); trim+retry после отказа
+prepare не автоматизирован (до prepare работает `doc_budget_pool`);
+`brd_history_push` и обёртки оставлены для тестов; pool-sweep не
+покрывает replace-block отдельно; нет тестов TTY/print NULL; soak
+без инъекций пула. Windows-гейт (`gate.bat`) и Release — за
+Windows-машиной/по указанию. UI-тосты на `false` — backlog.
+
+**Гейты:** Debug `ctest -LE perf` 64/64; DebugAsan 52/52; UBSan 52/52;
+`test_brd_doc` 140, `test_brd_gap` 22, `test_brd_history` 49,
+`test_brd_search` 47.
