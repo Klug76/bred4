@@ -94,3 +94,5 @@ Debug/Release/Asan зелёные.
 импорты без VC/UCRT DLL. GUI smoke ReleaseStatic с
 `BRED4_PRINT_BACKEND=gdi`: подсветка, ввод/undo, превью 2 стр.,
 закрытие по PID — `flo exit: 0`.
+
+**История undo: cap + чанки (08.12, приёмка `88b9665`)**: `HIST_CHUNK_OPS` 4096 — это `BrdHistChunk` ≈ 819 200 Б, он выделяется `brd_calloc` при первом push и обнуляется целиком. Проба на этой машине: `calloc(1, 819200)` и `HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 819200)` дают **+804 КиБ** private и working set, то есть страницы коммитятся сразу. По брифу §2.2 рекомендовано 1024–2048 (204,8/409,6 КиБ); константа пока 4096 — менять на mac. Правка на cap в Debug: shallow 0.0015 мс, at cap 0.0022 мс (`DocPerf.HistoryCapEditCost`, 4-я perf-запись).

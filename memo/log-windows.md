@@ -236,3 +236,14 @@
 **Тесты/гейт.** `test_brd_diag` **105/105** (yaml valid/tab/flow/mismatch/quote, md fence, latex valid/env/syntax/verbatim), acceptance `invalid_tokens.yaml`, `invalid_tokens.md`, `invalid_tokens.tex`. `gate.bat` — Debug **64/64** + perf **4/4**.
 
 **Ограничения.** YAML: block scalar определяется эвристически, duplicate keys/indent-depth не проверяются; flow/quote распознаются в value-позиции. Markdown: fence только на верхнем уровне (blockquote/list fences не ловятся). LaTeX: env-имена обрезаются до 31 байта, `\lstinline` не пропускается, `\left/\right` не парсятся. Warnings не эмитим.
+## 2026-12-08 — Приёмка Windows: cap + chunked store истории
+
+**База.** `88b9665` (`fa145c6` cap, `064453e` чанки), дерево чистое. `build.bat Debug` — OK; `test.bat fast` — **62/62**; `gate.bat` — Debug **64/64** + perf **4/4**, `/WX`-чисто. Кейс `EditOomToast.HistoryCapShowsTheHistoryText` отдельным прогоном — PASS (cap=0, точный текст тоста).
+
+**Память первого чанка (§2.2).** Одноразовая проба в `%TEMP%`: `calloc(1, 819200)` и `HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 819200)` дают **+804 КиБ** private и **+804 КиБ** working set, то есть чанк обнуляется и коммитится сразу. Вывод: `HIST_CHUNK_OPS` 4096 = ~800 КиБ на окно с историей; по правилу брифа — 1024–2048 (204,8/409,6 КиБ). Код не менялся (Windows только принимает, §3 пауза); правка константы — на mac.
+
+**Перф (§2.3).** `DocPerf.HistoryCapEditCost` в Debug: shallow **0.0015 мс**, at cap **0.0022 мс** — стоимость не зависит от глубины истории; perf-набор 4/4 (`until-pass:3`).
+
+**Целостность и GUI (§2.4).** `test_brd_history`/`test_brd_doc` зелёные, прямых `h->ops`/`h->capacity` в тестах нет. GUI-смоук Debug на `sample.tex`: ввод `abc` → undo → redo → undo (история на чанках), заголовок вернулся в clean; закрытие по PID — `flo exit: 0 live blocks, 0 bytes`, `=== bred4 exit ===`; новых ERR/OOM нет, файл не изменён.
+
+**Итог.** Блокеров нет. Рекомендация: `HIST_CHUNK_OPS` 1024–2048. Release и тег не трогались; пауза до указаний.
