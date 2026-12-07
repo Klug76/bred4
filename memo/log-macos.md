@@ -22,3 +22,8 @@
 **Платформы.** Win32: `win_edit_note_failure` (дедуп 7 с по виртуальным часам, поля в `EditState`), обёрнуты `edit_core_cmd`, ввод, debug-tab, cut/paste, replace-one/all; тесты `EditOomToast.*` (на Windows). TTY: `tty_app_notice`/`tty_app_note_edit_failure`, обёрнуты cmd/text/tab/cut, все paste-пути, replace-all; тест `OomNoticeOnTypingAndSilenceOnNoop`. macOS: `EditState.coreEdit` вокруг вызовов ядра, notice в слоте `pending` (`EditView`, 7 с, generation-таймер), тест `testEditFailureNotice` (MEMORY и DOC_LIMIT после частичной вставки).
 
 **Гейты.** Debug `ctest -LE perf` 65/65, DebugAsan 53/53, UBSan 53/53; `test_brd_doc` 143, `test_tty_app` 145, `test_edit_mac` все кейсы. Win32 на mac не компилируется — нужен `gate.bat` на Windows; `bred4.exe` не запускался.
+## 2026-12-07 — Handoff: хранилище undo/redo
+
+**Документ.** `docs/notes/handoff_history_store_2026-12-07.md` — самодостаточный план по `BrdHistory`: контекст A′/тостов, цифры (200 Б/запись, 1M записей = 200 МиБ malloc, trim не сжимает capacity), принятые решения и этапы. Решено: payload'ы остаются в пуле документа ради cross-reclaim; монолитный массив в отдельный flo-пул не переносить; сначала cap+shrink (A, S), затем chunked store с `head`-смещением и чанками 4096 записей (B, M), отдельный пул под чанки — только по триггеру (C, M+). Добавлен будущий kind `HISTORY` и тест-план (границы чанков, saved baseline, cap, shrink, cross-reclaim). Код не менялся.
+
+**Windows-гейт.** Пришёл после pull: Debug 64/64, Release 64/64, DebugAsan 64/64; `test_edit_win32` 347 (+11 `EditOomToast.*`), утечек CRT нет.
