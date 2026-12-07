@@ -662,3 +662,11 @@ sheet не освобождает job до процесса (принято). О
 **Почему.** Windows-машины здесь нет; win-гейт после core-изменений
 M1–M7 не прогонялся. Mac-гейты закрыты: Debug 61/61, Asan 49/49,
 strict perf.
+
+## 2026-12-07 — pull Win-линии: Win7 GDI-печать и EDA-языки, mac-гейт
+
+**Что приехало.** `git pull` fast-forward 8f03c9c..aad4b93, 63 коммита Win-машины: релизы 0.2.0/0.2.1 (единый source версии, ReleaseStatic, beta-страницы и скриншоты), языки SystemVerilog/Tcl/Surfer с диагностикой SV/Tcl (A-тир блобы + `brd_diag_sv`/`brd_diag_tcl`), правки каретки (reveal только видимой, wrap-тогл), release-runbook skill, PRIVACY, пробы печати и Win7 GDI-бэкенд печати S0–S5: core `brd_print_row`/`brd_print_geom_fit`, `win_gdi_canvas`/`win_gdi_page`, диспетчер `win_print.c` (`BRED4_PRINT_BACKEND`), цикл задания, direct CLI, окно `IDD_PRINT`, документация §9.
+
+**Mac-линия в этом диапазоне.** `PrintGeometry.swift` переведён на core `brd_print_geom_fit` (Swift-хелпер `cells()` удалён — это был ожидавший mac-прогона S0), `EditState.caretInViewport` + флаги `revealCaretOnFocus`/wrap-тогл (каретка за экраном не выдёргивается при возврате фокуса), `MacSession` мапит SV/Tcl на новые diag-движки, правка комментария в PrintPainter.
+
+**Проверка на mac.** `./build.sh Debug` чист (`build.sh` сбросил 421 Swift-объект после правок core-заголовков), `ctest --test-dir build -LE perf` 62/62, strict perf 1/1; `./build.sh DebugAsan` + `ctest --test-dir build/DebugAsan -LE perf` 50/50 (самый долгий — `test_brd_doc_stress` 23.1 с). Ожидавший mac-прогона S0 закрыт; Release не собирался (только по указанию). Незакоммиченный `docs/mac_end_session.md` оставлен как есть.
