@@ -107,3 +107,15 @@
 **Документы.** План — `docs/notes/plan_lsdyna_lsprepost_2026-12-07.md`; аудит — `docs/notes/audit_plan_lsdyna_lsprepost_2026-12-07.md`. Аудит закрыл P1: границы `$`, строки без escape, срезы (`EmitCtx.base == 0`), интеграция группы `cad` (`assets/lex/cad/`, `test_asset_paths.h`, `assets/README`, `ARCHITECTURE:201`, `facts-windows:55`). P2: `Message` vs `message`, `c` vs `closewin`, deck-эвристика, CMake/registry/generated tables, счётчики 40→42 и «семь групп»→«восемь», `unsupported_languages`/`all_languages_smoke`. P3: опции `I10=Y`/`LONG=Y`/`%`, под-ключи, `*PARAMETER_EXPRESSION`, `&param` в строке, `Warning`/`Error`, ёмкости 42/64, 11/16 фильтров, 52/58 TTY.
 
 **Статус.** Код не менялся; это план и аудит. Оценка реализации — ~1 рабочий день; гейты — `build.bat Debug`, `test.bat fast/full`, `gate.bat`, `gen_lang_table/gen_lex_tables --check`, `gen_lex_vm --all --check`. Release и запуск `bred4.exe` — только по разрешению.
+
+## 2026-12-07 — LS-DYNA и LS-PrePost: B-тир
+
+**Реестр.** Добавлены `lsdyna` (`.k/.dyn/.dyna`) и `lsprepost` (`.cfile`), группа `cad` / «CAD & CAE» после `Data & Config`; `BrdLang` append-only, счётчики B 42 / A 30 / групп 8. Sniff: `*keyword`, `$# ls-prepost command file`. Синтетические образцы — `assets/lex/cad/sample.k` (free-format) и `sample.cfile`, путь `lex/cad/` добавлен в `test_asset_paths.h`.
+
+**Сканер.** `BRD_LEX_MODE_DECK` + `BRD_LEX_F_CMD`; `LS_DECK = 0x1000`. `$`-комментарий только в начале строки; `c`/`C` + пробел — только вне deck; `*`-строка → KEYWORD, `*END` закрывает deck; первый токен `.cfile` вне deck → FUNCTION, кроме `Message N` (вывод; `message` остаётся командой); `&name` → VARIABLE; числа со знаком/экспонентой и legacy `2.00000-3`; строки без escape-модели, `\` литерал, без переносимого состояния. Срезы: `first = EmitCtx.base == 0`, `LS_DECK` меняется только на целом начале строки.
+
+**Проверки.** `test_brd_lex` **53/53** (новые `lsdyna_deck`, `lsprepost_commands`, `deck_comment_scope`, `deck_slice_start`), `gate.bat` — Debug **63/63** + perf **3/3**; `gen_lang_table.py --check`, `gen_lex_tables.py --check`, `gen_lex_vm.py --all --check` чистые.
+
+**Попутно.** `gen_lex_tables.py --check` вскрыл недетерминированность B-таблицы SystemVerilog: `SV_KEYWORDS` обновлялся из множества `SV_TYPES`; обход заменён на `sorted(SV_TYPES)`, таблица перегенерирована, `--check` стабилен.
+
+**Не сделано.** Диагностика `.cfile` (решили не делать), ручная GUI-приёмка (нужно разрешение на запуск `bred4.exe`), Release-сборка. Коммит реализации — `2d122f2`.
