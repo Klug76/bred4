@@ -186,6 +186,7 @@ UTEST_F(GapFixture, GrowsPastInitialCapacity)
     for (int i = 0; i < N; i++) {
         uint8_t b = (uint8_t)('a' + (i % 26));
         want[i] = b;
+        ASSERT_TRUE(brd_gap_reserve(utest_fixture->pool, g, 1));
         brd_gap_insert_bytes(utest_fixture->pool, g, (uint32_t)i, &b, 1);
     }
     want[N] = 0;

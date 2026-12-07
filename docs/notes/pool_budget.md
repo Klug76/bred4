@@ -136,3 +136,27 @@ reload с validate).
 осознанный soft cap), дефрагментация пула и сигнализирующие аллокации
 (п.3.1/3.5), детерминизм Release (п.3.2). `FLO_GRANULARITY` теперь
 `_Alignof(FloHeader)` — заголовки выровнены (UBSan, D2).
+
+## 7. Статус A′ (07.12)
+
+**Исчерпание — не abort.** Пул получил `flo_try_alloc`/`flo_try_realloc`
+(пул остаётся валидным, отказ возвращает NULL/false) и debug-швы
+`flo_debug_fail_at`/`flo_debug_noalloc`; `flo_alloc`/`flo_realloc`
+остались fatal-обёртками для инвариантных мест. Публичные правки
+разбиты на prepare/commit: prepare активирует строки, резервирует
+capacity (`brd_gap_reserve`, `doc_lines_reserve`), создаёт гэпы и
+готовит history payload; commit не аллоцирует (noalloc-guard в Debug) и
+завершается `brd_history_push_plan`. Отказ prepare возвращает `false`,
+содержимое и история не меняются; activation/capacity могут остаться
+(документировано в `brd_doc.h`). П.3.1/3.2 закрыты: Release проверяет
+O(1)-инварианты и magic безусловно; дефрагментация двухпроходная,
+commit destination до `back_ptr`/memmove.
+
+**Trim** тот же: `doc_budget_pool` режет старые группы payload'ов;
+`BrdHistory.ops` остаётся malloc (не входит в бюджет, backlog). История
+в пул не переезжала.
+
+**Осталось:** UI-тосты на `false` (документ слишком велик / мало
+памяти), Windows-замер commit-failure (4 КиБ страницы), частичное
+применение многошаговых команд и групп undo/redo (принято для беты),
+точный live-счётчик. Пул остаётся однопоточным; кэши — malloc.

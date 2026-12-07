@@ -10,10 +10,12 @@
  * with no hook installed the report is dropped (tests keep the plain
  * stderr prints).
  *
- * source: "flo"    — the floating pool is exhausted (doc text, gap
- *                    buffers, line arrays all live in it). The pool
- *                    itself aborts right after the report: callers never
- *                    see a failure, no graceful path exists.
+ * source: "flo"    — the floating pool refused an allocation (doc text,
+ *                    gap buffers, line arrays all live in it). Edit
+ *                    paths use the try-API, report, and return false;
+ *                    a report from an invariant path (fatal wrapper,
+ *                    missed reserve in a commit phase) is followed by
+ *                    abort.
  *         "malloc" — the C heap ran out (control structs, temp buffers).
  *                    A document mutation returns false before its first
  *                    change and leaves the document and the history

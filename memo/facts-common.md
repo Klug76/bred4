@@ -141,3 +141,19 @@ use-функции — одна нитка за раз; destruction — посл
 `threads.LexAttachConcurrent`). Остаток — `g_walk`-счётчики
 `brd_wrap.c`/`brd_grid.c` (B3b) и TSan-гейт; оба в `PLAN.md`
 §Backlog («Инженерный долг», 07.12).
+
+**Fallible-пул A′ (07.12):** `flo_try_alloc`/`flo_try_realloc` —
+fallible, пул остаётся валидным; `flo_alloc`/`flo_realloc` — fatal-
+обёртки для инвариантных мест. Публичные правки — prepare → commit:
+prepare активирует строки, `brd_gap_reserve`, `doc_lines_reserve`,
+создаёт гэпы, `brd_history_prepare_plan` (payload/коалесценция;
+`begin_group` моделирует seal); commit не аллоцирует (debug
+`flo_debug_noalloc`), затем `brd_history_push_plan`. `brd_gap_insert_bytes`
+требует reserve (иначе abort инварианта); `lines_resize`/
+`doc_lines_resize` удалены; split/merge/insert_range/replace_block
+резервируют capacity, merge/delete — `doc_lines_shrink`. Undo/redo
+готовят capacity по op; `insert_range_content` — delete→insert→shrink
+(F1). Отказ — `false`, содержимое и история не меняются; abort только
+инвариант. Открыто: UI-тосты, Windows commit-замер, частичные
+многошаговые команды и группы undo/redo (принято), `BrdHistory.ops`
+вне бюджета.

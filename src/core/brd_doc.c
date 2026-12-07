@@ -215,14 +215,6 @@ static bool lines_reserve(BrdDoc *doc, int rows)
     return flo_try_realloc(doc->pool, *doc->lines_handle, need, need + hr);
 }
 
-static void lines_resize(BrdDoc *doc, int rows)
-{
-    if (!lines_reserve(doc, rows)) {
-        brd_oom_report("flo", "doc.lines.grow",
-                       (size_t)rows * sizeof(BrdLine), NULL);
-        abort();
-    }
-}
 
 /* ── activate_line: make a clean line editable ─────────────────────── */
 
@@ -669,11 +661,6 @@ void doc_lines_shrink(BrdDoc *doc, int rows)
     flo_realloc(doc->pool, *doc->lines_handle, need, 0);
 }
 
-void doc_lines_resize(BrdDoc *doc, int rows)
-{
-    lines_resize(doc, rows);
-}
-
 void doc_commit_begin(BrdDoc *doc) { DOC_COMMIT_BEGIN(doc); }
 void doc_commit_end(BrdDoc *doc)   { DOC_COMMIT_END(doc); }
 
@@ -957,7 +944,11 @@ BrdDoc *brd_doc_new(FloPool *pool)
     brd_history_init(&doc->hist);
 
     size_t need = sizeof(BrdLine);
-    FLO_ALLOC_RESERVE(pool, &doc->lines_handle, need, need + 64 * sizeof(BrdLine));
+    doc->lines_handle = flo_try_alloc(pool, need, need + 64 * sizeof(BrdLine));
+    if (!doc->lines_handle) {
+        free(doc);
+        return NULL;
+    }
 
     *(BrdLine *)*doc->lines_handle =
         (BrdLine){ .eol = BRD_EOL_NONE, .cells = BRD_CELLS_UNKNOWN };
@@ -1013,7 +1004,11 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
         free(doc);
         return NULL;
     }
-    FLO_ALLOC_RESERVE(pool, &doc->lines_handle, need, reserved);
+    doc->lines_handle = flo_try_alloc(pool, need, reserved);
+    if (!doc->lines_handle) {
+        free(doc);
+        return NULL;
+    }
 
     BrdLine *lines = (BrdLine *)*doc->lines_handle;
     for (int i = 0; i < doc->line_count; i++) {

@@ -130,3 +130,12 @@
 **Тесты.** `PoolOomRangeEditsAreAtomic` расширен indent/outdent; новый `PoolOomReplaceEditsAreAtomic` (series/replace-spans) через `flo_debug_fail_at`; replace-block покрыт функциональными `test_brd_search` + noalloc-guard в apply. `test_brd_doc` 136/136, `test_brd_search` 47/47, полный Debug `ctest -LE perf` 64/64; ASan/UBSan по doc/search 2/2.
 
 **Состояние.** Все публичные правки (single-line, bulk, replace, indent) на prepare/commit; остаётся Stage 3 — undo/redo `apply_op` по 11 типам, затем Stage 4 (публичный API/доки/гейты).
+## 2026-12-07 — A′ Stage 3–4: undo/redo, контракты и гейты
+
+**Stage 3.** `apply_op` больше не растёт в пуле: для INSERT/DELETE-ветки перед мутацией `brd_gap_reserve(op->text_len)`, для PREFIX_RANGE — резерв per-row (`prefix_len` или счётчики из payload) после активации строк; commit-части под `doc_commit_begin/end` (debug noalloc). Split/merge, range-content и replace-apply уже были fallible/atomic; undo/redo при отказе возвращают op. Новые sweep'ы `PoolOomUndoSweepCoversEveryOp`/`PoolOomRedoSweepCoversEveryOp`: `flo_debug_fail_at` по 11 типам op, проверка «нет частичного undo/redo, op не потерян».
+
+**Stage 4.** `brd_gap_insert_bytes` больше не растёт: capacity-контракт (иначе `brd_oom_report("api")` + abort), рост только через `brd_gap_reserve`; `lines_resize`/`doc_lines_resize` удалены (остались `doc_lines_reserve`/`doc_lines_shrink`). `brd_doc_new`/`brd_doc_from_file` используют `flo_try_alloc` и чистят doc при NULL; `tty_session_install_new` не ставит NULL-doc. Документация: ARCHITECTURE §3 (try/fatal, prepare→commit, noalloc), pool_budget §7 (исчерпание — false, Release O(1)+magic, trim), brd_oom.h, brd_doc.h (prepare-эффекты), facts-common. Probe обновлён: gap grow резервирует перед insert.
+
+**Гейты.** `test_brd_doc` 140/140 (включая PoolOom single/bulk/replace/undo/redo и doc_new/from_file NULL), `test_brd_gap` 22/22, `test_brd_history` 49/49, `test_brd_search` 47/47; полный Debug `ctest -LE perf` 64/64; DebugAsan 52/52; UBSan 52/52. Release не запускался (по указанию автора); Windows-гейт (`gate.bat`) — за Windows-машиной. `bred4`/`br4` не запускались.
+
+**Осталось.** UI-тосты на `false` (документ велик/мало памяти), Windows commit-замер (4 КиБ страницы), частичное применение многошаговых команд и групп undo/redo (принято для беты), `BrdHistory.ops` вне бюджета, точный live-счётчик. Кэши и история в пул не переезжали.

@@ -192,6 +192,10 @@ static void session_abs_path(TtySession *s)
 void tty_session_install_new(BrdTtyApp *a)
 {
     BrdDoc *doc = brd_doc_new(a->pool);
+    if (!doc) {
+        session_message(a, "New document: out of memory");
+        return;
+    }
     tty_app_install(a, NULL, doc, NULL);
     attach_language(a, NULL, NULL, 0, false);
     tty_scan_prime(a);

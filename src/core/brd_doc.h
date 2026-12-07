@@ -390,8 +390,11 @@ uint32_t     brd_doc_join_col(BrdDoc *doc, int row, uint32_t col);
  * *ei is zeroed; a caller must not send a change notification then.
  * true means the edit (and its undo entry) applied completely.
  *
- * Atomic on heap exhaustion: an edit either applies completely together
- * with its undo entry, or leaves the document and the history untouched. */
+ * Atomic on allocation failure (heap or flo pool): an edit either applies
+ * completely together with its undo entry, or leaves the document and the
+ * history untouched. Prepare may activate clean lines and grow gap/line
+ * capacity before a refusal; that changes representation and memory, not
+ * content. */
 
 /* Insert one real codepoint (typed character). */
 bool brd_doc_insert_cp(BrdDoc *doc, int row, int col, uint32_t cp,

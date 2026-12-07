@@ -132,11 +132,12 @@ bool brd_gap_reserve(FloPool *pool, BrdGap *g, uint32_t add)
 void brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
                           uint32_t pos, const uint8_t *src, uint32_t len)
 {
+    (void)pool;
     if (len == 0) return;
-    if (!gap_grow(pool, g, len)) {
-        /* Not converted to a fallible caller yet: the edit paths reserve
-         * capacity first; a growth here means the reserve was missed. */
-        brd_oom_report("flo", "brd_gap.insert.grow", len, NULL);
+    if (len > g->gap_end - g->gap_start) {
+        /* The commit contract: brd_gap_reserve() ran in the prepare
+         * phase. A growth here is a missed reserve, not OOM. */
+        brd_oom_report("api", "brd_gap.insert.capacity", len, NULL);
         abort();
     }
     gap_move_to(g, pos);

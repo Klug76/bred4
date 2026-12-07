@@ -224,6 +224,22 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             }
         }
 
+        /* Reserve every insert capacity before the first mutation. */
+        if ((forward && op->prefix_insert)
+            || (!forward && !op->prefix_insert)) {
+            for (int i = 0; i < n; i++) {
+                uint32_t cnt = op->prefix_insert ? op->prefix_len : txt[i];
+                if (cnt) {
+                    BrdLine *line = brd_doc_line(doc, op->row + i);
+                    if (!brd_gap_reserve(doc->pool, line->gap, cnt)) {
+                        free(txt);
+                        return false;
+                    }
+                }
+            }
+        }
+
+        doc_commit_begin(doc);
         if (!forward) {
             if (op->prefix_insert) {
                 for (int r = op->row; r <= op->row1; r++) {
@@ -273,6 +289,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             uint8_t cnt = op->prefix_insert ? 1 : txt[i];
             if (cnt) cells_bump(doc, op->row + i, 0);
         }
+        doc_commit_end(doc);
         free(txt);
         *new_row = forward ? op->caret_row_after : op->caret_row_before;
         *new_col = forward ? op->caret_col_after : op->caret_col_before;
@@ -349,11 +366,19 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             free(txt);
             return false;
         }
+        if (inserts && plen > 0) {
+            BrdLine *l = brd_doc_line(doc, op->row);
+            if (!brd_gap_reserve(doc->pool, l->gap, plen)) {
+                free(txt);
+                return false;
+            }
+        }
         uint32_t cells_before = 0;
         bool cells_known = brd_grid_line_cells_bounded(
             doc, op->row, BRD_GRID_MARK_CELLS, &cells_before);
         BrdLine *line = brd_doc_line(doc, op->row);
 
+        doc_commit_begin(doc);
         if (forward) {
             if (op->type == BRD_OP_INSERT) {
                 if (txt) brd_gap_insert_bytes(doc->pool, line->gap,
@@ -396,6 +421,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             touch_active_line(line);
             cells_bump(doc, op->row, 0);
         }
+        doc_commit_end(doc);
         free(txt);
         *new_row = forward ? op->caret_row_after : op->caret_row_before;
         *new_col = forward ? op->caret_col_after : op->caret_col_before;

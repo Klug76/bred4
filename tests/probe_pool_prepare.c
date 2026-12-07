@@ -166,6 +166,12 @@ static void probe_gap(int appends)
         }
         for (int i = 0; i < appends; i++) {
             uint8_t b = (uint8_t)(i * 31);
+            /* Stage 4: insert requires reserved capacity; the grow mode
+             * reserves per byte, the prepared mode reserved up front. */
+            if (!brd_gap_reserve(pool, g, 1)) {
+                printf("gap reserve failed at %d\n", i);
+                break;
+            }
             brd_gap_insert_bytes(pool, g, brd_gap_len(g), &b, 1);
         }
         double t = now_ms() - t0;

@@ -2981,8 +2981,8 @@ static bool check_pool_fail_atomic(FloPool *pool, const char *text,
 
 /* Sweep the allocations of one undo. Every outcome must be "op applied
  * back completely" or "nothing changed and the op still undoable". */
-static bool check_oom_undo(FloPool *pool, const char *text,
-                           const char *what, OomOp op)
+static bool check_fail_undo(FloPool *pool, const char *text,
+                            const char *what, OomOp op, bool pool_seam)
 {
     bool ok = true, saw_apply = false;
     for (unsigned k = 1; k <= 16 && !saw_apply && ok; k++) {
@@ -2997,9 +2997,11 @@ static bool check_oom_undo(FloPool *pool, const char *text,
         if (!before) { brd_doc_close(d); return false; }
 
         BrdEditInfo ei; int nr = 0, nc = 0; bool more = false;
-        brd_alloc_fail_at(k);
+        if (pool_seam) flo_debug_fail_at(pool, k);
+        else           brd_alloc_fail_at(k);
         bool done = brd_doc_undo(d, &ei, &nr, &nc, &more, NULL, NULL);
-        brd_alloc_fail_at(0);
+        if (pool_seam) flo_debug_fail_at(pool, 0);
+        else           brd_alloc_fail_at(0);
 
         size_t alen = 0;
         uint8_t *after = serialize_doc(d, &alen);
@@ -3055,8 +3057,8 @@ static bool check_oom_undo(FloPool *pool, const char *text,
 }
 
 /* Same sweep for redo, starting from the fully undone state. */
-static bool check_oom_redo(FloPool *pool, const char *text,
-                           const char *what, OomOp op)
+static bool check_fail_redo(FloPool *pool, const char *text,
+                            const char *what, OomOp op, bool pool_seam)
 {
     OomResult refr = { false, { 0 } };
     BrdDoc *ref = fresh_doc(pool, text);
@@ -3084,9 +3086,11 @@ static bool check_oom_redo(FloPool *pool, const char *text,
         if (!before) { free(expected); brd_doc_close(d); return false; }
 
         BrdEditInfo ei; int nr = 0, nc = 0; bool more = false;
-        brd_alloc_fail_at(k);
+        if (pool_seam) flo_debug_fail_at(pool, k);
+        else           brd_alloc_fail_at(k);
         bool done = brd_doc_redo(d, &ei, &nr, &nc, &more, NULL, NULL);
-        brd_alloc_fail_at(0);
+        if (pool_seam) flo_debug_fail_at(pool, 0);
+        else           brd_alloc_fail_at(0);
         if (done) {
             while (more) {
                 if (!brd_doc_redo(d, &ei, &nr, &nc, &more, NULL, NULL)) {
@@ -3129,6 +3133,30 @@ static bool check_oom_redo(FloPool *pool, const char *text,
     }
     free(expected);
     return ok;
+}
+
+static bool check_oom_undo(FloPool *pool, const char *text,
+                           const char *what, OomOp op)
+{
+    return check_fail_undo(pool, text, what, op, false);
+}
+
+static bool check_pool_fail_undo(FloPool *pool, const char *text,
+                                 const char *what, OomOp op)
+{
+    return check_fail_undo(pool, text, what, op, true);
+}
+
+static bool check_oom_redo(FloPool *pool, const char *text,
+                           const char *what, OomOp op)
+{
+    return check_fail_redo(pool, text, what, op, false);
+}
+
+static bool check_pool_fail_redo(FloPool *pool, const char *text,
+                                 const char *what, OomOp op)
+{
+    return check_fail_redo(pool, text, what, op, true);
 }
 
 UTEST_F(DocFixture, OomSingleLineEditsAreAtomic)
@@ -3257,6 +3285,58 @@ UTEST_F(DocFixture, OomRedoSweepCoversEveryOp)
                                op_indent));
     ASSERT_TRUE(check_oom_redo(utest_fixture->pool, "\taa\n\tbb", "outdent",
                                op_outdent));
+}
+
+UTEST_F(DocFixture, PoolOomUndoSweepCoversEveryOp)
+{
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef", "enter",
+                                     op_enter));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef",
+                                     "backspace", op_backspace));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "ab\ncd",
+                                     "backspace-merge", op_backspace_merge));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef", "delete",
+                                     op_delete_fwd));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "ab\ncd",
+                                     "delete-merge", op_delete_merge));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef", "insert",
+                                     op_insert));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef",
+                                     "overwrite", op_overwrite));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef",
+                                     "delete-range", op_delete_range));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "abcdef",
+                                     "insert-block", op_insert_block));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "aa\nbb", "indent",
+                                     op_indent));
+    ASSERT_TRUE(check_pool_fail_undo(utest_fixture->pool, "\taa\n\tbb",
+                                     "outdent", op_outdent));
+}
+
+UTEST_F(DocFixture, PoolOomRedoSweepCoversEveryOp)
+{
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef", "enter",
+                                     op_enter));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef",
+                                     "backspace", op_backspace));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "ab\ncd",
+                                     "backspace-merge", op_backspace_merge));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef", "delete",
+                                     op_delete_fwd));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "ab\ncd",
+                                     "delete-merge", op_delete_merge));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef", "insert",
+                                     op_insert));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef",
+                                     "overwrite", op_overwrite));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef",
+                                     "delete-range", op_delete_range));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "abcdef",
+                                     "insert-block", op_insert_block));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "aa\nbb", "indent",
+                                     op_indent));
+    ASSERT_TRUE(check_pool_fail_redo(utest_fixture->pool, "\taa\n\tbb",
+                                     "outdent", op_outdent));
 }
 
 UTEST_F(DocFixture, OomUndoKeepsOpAndDocument)
@@ -4406,6 +4486,48 @@ UTEST(threads, LexAttachConcurrent)
     }
     brd_lex_vm_debug_reset_cache();
 #endif
+}
+
+UTEST(DocAllocFailure, NewReturnsNull)
+{
+    FloPool *pool = flo_pool_create(1, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    flo_debug_fail_at(pool, 1);
+    ASSERT_TRUE(brd_doc_new(pool) == NULL);
+    flo_debug_fail_at(pool, 0);
+
+    flo_self_test(pool, false);
+    size_t live = 1, bytes = 1;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
+    flo_pool_destroy(pool);
+}
+
+UTEST(DocAllocFailure, FromFileReturnsNull)
+{
+    FloPool *pool = flo_pool_create(1, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    uint8_t *raw = (uint8_t *)malloc(4);
+    ASSERT_TRUE(raw != NULL);
+    memcpy(raw, "abc\n", 4);
+    BrdFile *file = brd_file_from_mem(raw, 4);
+    ASSERT_TRUE(file != NULL);
+
+    flo_debug_fail_at(pool, 1);
+    ASSERT_TRUE(brd_doc_from_file(file, pool) == NULL);
+    flo_debug_fail_at(pool, 0);
+
+    flo_self_test(pool, false);
+    size_t live = 1, bytes = 1;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
+
+    brd_file_close(file);
+    flo_pool_destroy(pool);
 }
 
 UTEST_MAIN()

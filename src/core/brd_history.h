@@ -287,24 +287,17 @@ void brd_history_push_merge(FloPool *pool, BrdHistory *h,
                             int caret_rb, int caret_cb,
                             int caret_ra, int caret_ca);
 
-/* BRD_OP_ENTER with the EOL the split applied: redo re-applies that value
- * even after doc->paste_eol has changed (Save As EOL override, reload). */
 void brd_history_push_enter(FloPool *pool, BrdHistory *h,
                             int row, int col, BrdEol head_eol,
                             int caret_rb, int caret_cb,
                             int caret_ra, int caret_ca);
 
-/* Push a BRD_OP_PREFIX_RANGE over rows [r0, r1]. text/text_len carry the
- * outdent payload (per-row counts + removed bytes) or the indent prefix
- * bytes (one tab or the tab width in spaces). */
 void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
                              int r0, int r1, bool insert,
                              const uint8_t *text, uint32_t text_len,
                              int caret_rb, int caret_cb,
                              int caret_ra, int caret_ca);
 
-/* Push a BRD_OP_REPLACE_SERIES at the group's first span. The payload
- * layout is documented at BrdOpType. */
 void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,
                                      int row, int col,
                                      const uint8_t *payload, uint32_t len,
@@ -317,8 +310,6 @@ void brd_history_push_replace_spans(FloPool *pool, BrdHistory *h,
                                     int caret_rb, int caret_cb,
                                     int caret_ra, int caret_ca);
 
-/* Push a BRD_OP_REPLACE_BLOCK. The payload layout is documented at
- * BrdOpType / brd_series.h. */
 void brd_history_push_replace_block(FloPool *pool, BrdHistory *h,
                                     int row, int col,
                                     const uint8_t *payload, uint32_t len,
