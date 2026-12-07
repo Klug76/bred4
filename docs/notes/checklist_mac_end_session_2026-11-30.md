@@ -201,3 +201,18 @@ AX-кнопки `NSAlert` (Save Over, Don’t Save) через System Events н�
 Критерий готовности: §2–§8 пройдены без блокировки logout, все dirty-сценарии
 оставляют контейнер, Restore/Save его удаляют, обычный Quit и Don’t Save
 работают как раньше.
+
+## Результаты 07.12.2026 (CUA, изолированный env)
+
+Изолированный запуск: `CFFIXED_USER_HOME=/tmp/bred4-end-2026-12-07/home`, `BRED4_RECOVERY_DIR=/tmp/bred4-end-2026-12-07/rec`, файл `live.txt`; реальный `~/Library/Application Support/Bred4/Recovery` пуст и не тронут; temp-каталог удалён.
+
+**Пройдено.**
+- §1/§2: clean → контейнера нет; magic `MCR4 0100` подтверждён (rlgo-шов, debounce и kill -9 → Restore → Save пройдены 30.11).
+- §7: Quit с dirty → Save/Don't Save/Cancel; Don't Save → выход, контейнер удалён, файл не изменён; Save → файл записан, контейнер удалён, `flo exit: 0`.
+- §9: disk-changed prompt: Open from Disk → контейнер удалён, дисковая копия; Restore Buffer → dirty; Save → changed-conflict: Save Over → файл получил буфер, контейнер удалён; Reload from Disk → файл не изменён, контейнер удалён, документ чист. Кнопки NSAlert через CUA/AX доступны (System Events их не видел).
+- §10: debounce 3 с → контейнер; undo к saved → удалён; Save → удалён сразу; Reload (dirty → Don't Save) → удалён; clean + фон → контейнера нет; dirty + фон → снимок сразу.
+- §8 (шов): `BRED4_QUIT_REASON=quia` + Quit → обычный dirty-prompt, лог `quit reason: quit-all session-ending=false`; Cancel оставляет приложение и контейнер.
+
+**Осталось за автором.** §3–§6 (реальный logout/shutdown/restart, fast user switching), реальное поведение `kAEQuitAll` при logout.
+
+**Наблюдения CUA.** Привязка `getApp` к уже завершившемуся приложению перезапускает его (LaunchServices) — после Quit не биндиться; AX-дерево закрытого меню отдаёт устаревшие enabled-состояния (проверять по раскрытому меню).

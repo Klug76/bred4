@@ -692,3 +692,19 @@ strict perf.
 **Lifecycle.** С открытой sheet Quit из app-меню кликается, но игнорируется — приложение и sheet живы. File New/Open/Reload/Reload As/Save/Save As/Page Setup/Print/Close disabled (Close All остаётся enabled — в чек-лист не входит), Copy Full Path живой. Cancel закрывает sheet, пункты возвращаются, повторный Print работает. Unified log: `print: start pages=10` дважды, `done success=false` после обоих Cancel, финал `flo exit: 0 live blocks, 0 bytes`.
 
 **Наблюдение.** AX-дерево закрытого меню может отдавать устаревшие enabled-состояния: при открытой sheet File-пункты в дереве выглядели enabled, пока меню не раскрыли; проверять состояния только по раскрытому меню.
+
+## 2026-12-07 — mac end session: автоматизируемая часть приёмки закрыта
+
+**Условия.** CUA, изолированный прогон (`CFFIXED_USER_HOME=/tmp/bred4-end-2026-12-07/home`, `BRED4_RECOVERY_DIR=.../rec`), реальный `Application Support/Bred4/Recovery` пуст и не тронут, temp удалён. Чек-лист — `docs/notes/checklist_mac_end_session_2026-11-30.md`, результаты дописаны туда же.
+
+**§7 Quit.** С dirty обычный Quit даёт Save/Don't Save/Cancel. Don't Save → выход, контейнер удалён, файл не изменён. Save → файл записан, контейнер удалён, `flo exit: 0`.
+
+**§9 disk-changed.** Prompt Restore Buffer/Open from Disk/Cancel: Open from Disk → контейнер удалён, дисковая копия; Restore Buffer → dirty, затем Save → changed-conflict Reload from Disk/Save Over/Cancel; Save Over → файл получил буфер, контейнер удалён; Reload from Disk → файл не изменён, контейнер удалён, документ чист.
+
+**§10 lifecycle.** Debounce 3 с создаёт контейнер (magic `MCR4 0100`); undo к saved, Save и Reload (dirty → Don't Save) его удаляют; clean + уход в Finder — контейнера нет; dirty + уход в Finder — снимок сразу.
+
+**§8 quia.** `BRED4_QUIT_REASON=quia` + Quit → обычный dirty-prompt (не session end), лог `quit reason: quit-all session-ending=false`; Cancel оставляет приложение и контейнер.
+
+**Находки.** Кнопки NSAlert доступны через CUA/AX (30.11 System Events их не видел) — ветки Don't Save/Save Over/Reload from Disk теперь проверяемы. Привязка CUA `getApp` к завершившемуся приложению перезапускает его через LaunchServices — после Quit не биндиться. AX-дерево закрытого меню отдаёт устаревшие enabled-состояния (проверять по раскрытому меню).
+
+**Осталось за автором.** Реальные logout/shutdown/restart, fast user switching и реальное поведение `kAEQuitAll` при logout.

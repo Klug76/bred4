@@ -294,7 +294,10 @@ ctest --test-dir build -LE perf --output-on-failure
   метаданным (baseline `missing` + появившийся файл → changed на первом
   Save). Пороги 16 MiB (timer) / 64 MiB (forced). Тест `test_recovery_mac`
   (fast;core); `RecoveryStore` в `state_owners` `check_fs_policy_mac.cmake`.
-  Живая приёмка logout/`kAEQuitAll` — за автором.
+  Живая приёмка 30.11 и 07.12: обычный Quit (Save/Don't Save/Cancel),
+  disk-changed (Open from Disk/Save Over/Reload from Disk), lifecycle
+  снимка и `quia`-шов пройдены; реальный logout/shutdown/restart, fast
+  user switching и реальный `kAEQuitAll` — за автором.
 
 - **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
   из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через

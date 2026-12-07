@@ -1289,8 +1289,10 @@ live-обновлением превью, A4 доезжает до PDF, прав
   `test_recovery_mac`; `RecoveryStore` — новый FS-владелец в
   `check_fs_policy_mac.cmake`. Порог автоснимка 16 MiB / forced 64 MiB.
   Не входит: split/выделение/undo в контейнере, fan-out нескольких recovery,
-  NSDocument/autosave/Versions. Живая приёмка (logout и `kAEQuitAll`) —
-  за автором. План и отклонения:
+  NSDocument/autosave/Versions. Живая приёмка: автоматизируемая часть
+  (Quit/Save/Don't Save, disk-changed, snapshot lifecycle, `quia`-шов)
+  пройдена 07.12; реальный logout/shutdown/restart, fast user switching и
+  реальный `kAEQuitAll` — за автором. План и отклонения:
   `docs/notes/plan_mac_end_session_2026-11-30.md`.
 - Сохранение без прав: сейчас `Write failed: <путь>` и всё, права не повышаются (манифест
   `asInvoker`). Молча повышать права нельзя. Основной вариант — по явному действию
