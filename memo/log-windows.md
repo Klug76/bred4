@@ -169,3 +169,10 @@
 **Образцы/доки.** `assets/lex/web/sample.tex`; `assets/README`, `tests/assets/lex_a/README` (oracle 35→36), README/README_RU (42→43), ARCHITECTURE (§12.1/§12.5/§12.7), PLAN M7.6, REQUIREMENTS, memo facts-common (31 язык, ~4.5 МиБ).
 
 **Гейт.** `gate.bat` — Debug **63/63** + perf **3/3**; `gen_lang_table`, `gen_lex_tables`, `gen_lex_vm --all`, `make_lex_a_golden` — `--check` чистые. Perf `bench_lex --profile` 1 МБ `.tex` — 273.55 мс (worst row 1.61 мс); `--attach latex 1` — scan 406.5 мс. Release, ручная GUI-приёмка и `bred4.exe` не запускались.
+## 2026-12-07 — Gate после mac-интеграции: LaTeX, trim+retry, тосты
+
+**Pull.** `8aa630d..4fecec2` (fast-forward): LaTeX A-тир (`697c782`), trim+retry prepare (`f989fc2`), сдвиг TTY-меню (`cebf065`), план/аудит/реализация тостов при отказе правок (`f35cfad`, `4fecec2`); mac-лог ужат в `archive/memo-log-macos-2026-12-07b.md`.
+
+**Win-гейт.** `build.bat Debug` под `/WX` чисто (только vendored C4028 в `tests/ubench.h`); `gate.bat` — Debug **64/64** + perf **3/3** (новая запись `test_brd_oom`). Счётчики: `test_brd_doc` 144 (на mac 143 — платформенное расхождение), `test_edit_win32` 347 (+11 `EditOomToast.*`), `test_brd_oom` 4, `test_brd_gap` 22, `test_brd_history` 49, `test_brd_search` 47.
+
+**Утечки.** Дампов CRT нет: отдельно прогнаны `test_brd_doc`, `test_brd_oom`, `test_edit_win32`; `test_tty_app` на Windows не собирается. Release и DebugAsan не запускались (нет указания).
