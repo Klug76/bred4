@@ -1102,7 +1102,7 @@ UTEST(TtyApp, SyntaxMenuScrollsAndOff)
     app_step(&a);
     ASSERT_TRUE(a.menu.sub_top > 0);
 
-    app_feed(&a, "\x1b[5~\x1b[5~\x1b[5~\x1b[5~");   /* PgUp ×4 → Auto */
+    app_feed(&a, "\x1b[5~\x1b[5~\x1b[5~\x1b[5~\x1b[5~"); /* PgUp ×5 → Auto */
     app_step(&a);
     ASSERT_EQ(0, a.menu.sub);
     ASSERT_TRUE(row_has(&a, 1, "Auto"));
