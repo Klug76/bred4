@@ -23,3 +23,10 @@
 **Win.** `WinSelSnap`, `snap_encode` и `sel_snap_of` удалены из `win_edit_view.c`/`win_edit_internal.h`; два вызова в `win_edit_edit.c` переведены на `brd_edit_sel_snap(&st->core, ...)`. Core-codec побайтово совпадает, undo-payload не менялся. Windows-сборка не запускалась — правка проверена чтением.
 
 **Гейты.** Debug `ctest -LE perf` 62/62, DebugAsan 50/50. План/аудит — `docs/notes/{plan,audit_plan}_c3_gestures_2026-12-07.md`. Дальше — C4 (`BrdDoc` подструктуры) и D; B3 ждёт MSVC.
+## 2026-12-07 — D1: policy-тест слоёв ядра
+
+**Что сделано.** `tests/check_core_layers.cmake` фиксирует направления include'ов внутри `src/core/**`: слой 0 — фундамент (pool/grid/wrap/lex/diag/...), слой 1 — doc/save/snapshot/print/view/series/glyphs, слой 2 — `brd_edit_*`. Ребро вверх разрешено только из baseline (8 записей: grid/wrap/deriv/search/bracket/diag/lex → `brd_doc.h`, mru → `brd_view_persist.h`); новое ребро вверх роняет тест. Include'ы нормализуются (`core/` префикс, относительный путь, basename); неоднозначный basename — fatal. Зарегистрирован как `core_layers` (`fast;policy`, TIMEOUT 60).
+
+**Проверка.** Негативный кейс на копии дерева: `#include "brd_edit_state.h"` в `brd_grid.c` даёт падение с парой `brd_grid.c -> brd_edit_state.h`; без include тест зелёный. Debug `ctest -LE perf` 63/63, DebugAsan 51/51.
+
+**C4 отложен.** Подструктуры `BrdDoc` (`BrdCellsScan`/`BrdScratch`/`BrdLexState`/`BrdDocSizes`) — ~1000 обращений к полям по всем слоям, выигрыш только в читаемости; `plan_core_fixes` сам допускает отсрочку. Следующий кандидат — D2 (UBSan), затем D3 (soak), D4 (документация); B3 ждёт MSVC. План/аудит — `docs/notes/{plan,audit_plan}_core_layers_2026-12-07.md`.

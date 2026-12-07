@@ -1199,6 +1199,14 @@ add_test(NAME fs_policy
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
 set_tests_properties(fs_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
+# Core layer policy: a new upward include (foundation -> document/edit)
+# must be reviewed and added to the baseline in the script.
+add_test(NAME core_layers
+         COMMAND ${CMAKE_COMMAND}
+                 -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_layers.cmake)
+set_tests_properties(core_layers PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+
 # Win7 print backend policy: no stock DC brush/pen and no Direct2D or
 # WinRT in the GDI print modules (they must keep loading on Windows 7).
 add_test(NAME print_gdi_policy

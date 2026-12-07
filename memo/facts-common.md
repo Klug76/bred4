@@ -90,3 +90,12 @@ bool-семейство вместе с тегом; `LEGACY = 0` остаётс�
 `delta_cols` для same-line (multi-row — 0), поэтому producer
 перезаписывает длину после `brd_ei_range` (канонический ±1). Потребители
 пока читают bool-поля; `switch (kind)` — C2c.
+
+**Слои ядра (07.12, D1):** ctest `core_layers` (`fast;policy`) проверяет
+`#include` внутри `src/core/**` по трём слоям: 0 — фундамент
+(pool/grid/wrap/lex/diag/...), 1 — doc/save/snapshot/print/view/series/
+glyphs, 2 — `brd_edit_*`. Ребро вверх разрешено только из baseline
+(8 записей: grid/wrap/deriv/search/bracket/diag/lex → `brd_doc.h`,
+mru → `brd_view_persist.h`); новое — осознанно добавить в
+`tests/check_core_layers.cmake`. Include нормализуются (`core/` префикс
+и basename), неоднозначный basename — fatal. Debug 63/63, Asan 51/51.

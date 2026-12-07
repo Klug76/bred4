@@ -256,3 +256,15 @@ TTY-мышь переведена на core-жесты: `tty_mouse_hit` даёт
 План/аудит — `plan_c3_gestures_2026-12-07.md`,
 `audit_plan_c3_gestures_2026-12-07.md`. Debug 62/62, Asan 50/50;
 Windows не собирался. Остались C4 и D (B3 — после MSVC).
+
+## 11. Обновление 2026-12-07: D1 (слои ядра) закрыт; C4 отложен
+
+`tests/check_core_layers.cmake` фиксирует три слоя
+(0 — фундамент, 1 — doc/save/print/view/series/glyphs, 2 — `brd_edit_*`)
+и 8 существующих рёбер «вверх» (grid/wrap/deriv/search/bracket/diag/lex
+→ `brd_doc.h`, mru → view_persist). Новое ребро вверх роняет ctest
+`core_layers`; негативная проверка выполнена на копии `brd_grid.c`.
+Гейты: Debug 63/63, DebugAsan 51/51. C4 (`BrdDoc` подструктуры)
+отложен: ~1000 обращений к полям по всем слоям ради читаемости, план
+сам допускает отсрочку; policy-тест фиксирует направления. Дальше —
+D2 (UBSan), D3 (soak), D4 (документация); B3 — после MSVC.
