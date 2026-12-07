@@ -56,6 +56,9 @@ MSYS_NO_PATHCONV=1 cmd /c gate.bat
   (204.8/409.6 КиБ, всё ещё выше mmap-threshold glibc 128 КиБ); иначе
   оставить 4096. Числа — в отчёт и `memo/facts-windows.md`.
 
+**Итог 08.12:** замер дал +804 КиБ → зафиксировано `HIST_CHUNK_OPS` = 1024
+(правка на mac).
+
 ### 2.3 Перф «правка на cap»
 
 - `gate.bat` уже гоняет `ctest -L perf` (non-blocking, `until-pass:3`);

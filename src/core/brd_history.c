@@ -283,8 +283,7 @@ bool brd_history_fits(const BrdHistory *h, int extra)
 uint64_t brd_history_heap_bytes(const BrdHistory *h)
 {
     if (!h) return 0;
-    return (uint64_t)h->chunk_count * (uint64_t)sizeof(BrdHistChunk)
-         + (uint64_t)h->chunk_count * (uint64_t)sizeof(BrdHistChunk *);
+    return (uint64_t)h->chunk_count * (uint64_t)sizeof(BrdHistChunk);
 }
 
 /* Coalescing decision shared by the unprepared push and prepare_plan. */

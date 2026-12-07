@@ -1021,7 +1021,8 @@ UTEST_F(HistFixture, InitStampsDefaultCap)
 UTEST_F(HistFixture, ReserveRefusesPastCap)
 {
     BrdHistory *h = &utest_fixture->hist;
-    h->max_bytes = 2u * 1024u * 1024u;      /* exactly two chunks */
+    h->max_bytes = 2u * (uint64_t)sizeof(BrdHistChunk);
+                                           /* exactly two chunks */
     for (int i = 0; i < 2 * HIST_CHUNK_OPS; i++)
         brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
                          (const uint8_t *)"x", 1, i, 0, i, 1);
@@ -1114,8 +1115,7 @@ UTEST_F(HistFixture, RedoTailDropReleasesTailChunks)
     ASSERT_EQ(1, h->chunk_count);
     ASSERT_EQ(HIST_CHUNK_OPS - 198, h->pos);
     ASSERT_EQ(HIST_CHUNK_OPS - 198, h->count);
-    ASSERT_EQ((uint64_t)sizeof(BrdHistChunk)
-              + (uint64_t)sizeof(BrdHistChunk *),
+    ASSERT_EQ((uint64_t)sizeof(BrdHistChunk),
               brd_history_heap_bytes(h));
     ASSERT_TRUE(op_text_eq(brd_history_op(h, h->pos - 1), "z"));
 }

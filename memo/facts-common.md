@@ -170,7 +170,7 @@ mac `coreEdit` + notice в слоте pending; `api` не показываетс
 группы undo/redo (принято).
 
 **История undo — бюджет и чанки (07.12):** `BrdHistory` — записи в чанках
-`HIST_CHUNK_OPS` (4096 × 200 Б) за таблицей указателей, payload'ы — в пуле документа
+`HIST_CHUNK_OPS` (1024 × 200 Б) за таблицей указателей, payload'ы — в пуле документа
 (cross-reclaim). Cap `BRD_HIST_BYTES_MAX` = 32 Миб/документ (дефолт в `brd_history_init`;
 debug — `brd_doc_debug_set_history_cap`); один чанк — запас роста, потому что
 обрезка записей сама число чанков не меняет. На пределе

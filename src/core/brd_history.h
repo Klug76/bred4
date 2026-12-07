@@ -182,8 +182,11 @@ typedef struct {
 /* Entries live in fixed chunks reached through the pointer table.
  * Trimming from the bottom only advances `head` and releases whole
  * chunks, so entries are never copied and an entry pointer stays valid
- * until its chunk is released (trim, redo-tail release, free). */
-#define HIST_CHUNK_OPS 4096
+ * until its chunk is released (trim, redo-tail release, free).
+ * 1024 entries keep a fresh chunk near 200 KiB: Windows commits and
+ * zeroes the whole chunk on the first push (memo/facts-windows.md),
+ * macOS/Linux fault the pages in lazily. */
+#define HIST_CHUNK_OPS 1024
 
 typedef struct {
     BrdUndoOp op[HIST_CHUNK_OPS];
@@ -231,8 +234,9 @@ bool brd_history_fits(const BrdHistory *h, int extra);
  * group-boundary cut. */
 int  brd_history_trim_need(const BrdHistory *h, int extra);
 
-/* Bytes the chunk storage holds (chunks plus the used table slots). This
- * is what the budget tests assert on. */
+/* Bytes held by the entry chunks: the budget unit, so the test
+ * `heap_bytes <= max_bytes` is the same test the cap makes. The pointer
+ * table is O(chunk_count) and stays outside the cap. */
 uint64_t brd_history_heap_bytes(const BrdHistory *h);
 
 /* Drop whole groups [0, cut) from the bottom. `cut` must be a group

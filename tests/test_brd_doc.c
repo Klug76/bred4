@@ -4277,17 +4277,28 @@ UTEST_F(DocFixture, TrimHistoryFreesOnlyEnoughGroups)
     ASSERT_EQ((uint64_t)3, doc->hist.payload_bytes);
 }
 
+
+/* Entry budget for a byte cap: one chunk stays free so the store can
+ * allocate while a trim of a few entries makes room at the cap. */
+static int hist_budget_for(uint64_t cap_bytes)
+{
+    uint64_t chunks = cap_bytes / sizeof(BrdHistChunk);
+    return chunks > 0 ? (int)((chunks - 1) * HIST_CHUNK_OPS) : 0;
+}
+
 UTEST_F(DocFixture, HistoryCapTrimsOldestGroups)
 {
     BrdDoc *doc = utest_fixture->doc;
-    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
-    for (int i = 0; i < 4104; i++)
+    uint64_t cap = 2u * 1024u * 1024u;
+    brd_doc_debug_set_history_cap(doc, cap);
+    int budget = hist_budget_for(cap);
+    ASSERT_TRUE(budget > 0);
+
+    for (int i = 0; i < budget + 8; i++)
         trim_push_group(doc, "a");
-    int pos = brd_doc_history_pos(doc);
-    ASSERT_TRUE(pos >= 4000);
-    ASSERT_TRUE(pos <= 4096);
-    ASSERT_TRUE(brd_history_heap_bytes(&doc->hist) <= doc->hist.max_bytes);
-    ASSERT_TRUE(doc->hist.trimmed_groups >= 8);
+    ASSERT_EQ(budget, brd_doc_history_pos(doc));
+    ASSERT_TRUE(brd_history_heap_bytes(&doc->hist) <= cap);
+    ASSERT_EQ(8, (int)doc->hist.trimmed_groups);
 }
 
 /* An opened file that was never saved stamps saved_state_id == 0; the cap
@@ -4297,20 +4308,23 @@ UTEST_F(DocFixture, HistoryCapTrimCrossesSavedBaseline)
     BrdDoc *doc = utest_fixture->doc;
     doc->saved_state_id = 0;
     doc->has_saved = true;
-    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
+    uint64_t cap = 2u * 1024u * 1024u;
+    brd_doc_debug_set_history_cap(doc, cap);
+    int budget = hist_budget_for(cap);
+    ASSERT_TRUE(budget > 0);
 
-    for (int i = 0; i < 4104; i++)
+    for (int i = 0; i < budget + 3; i++)
         trim_push_group(doc, "a");
-    ASSERT_TRUE(brd_doc_history_pos(doc) >= 4000);
+    ASSERT_EQ(budget, brd_doc_history_pos(doc));
     ASSERT_TRUE(doc->hist.base_state_id != 0);
-    ASSERT_TRUE(doc->hist.trimmed_groups >= 8);
+    ASSERT_EQ(3, (int)doc->hist.trimmed_groups);
 
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     bool more = false;
     BrdGroupRange range;
     BrdOpSelSnap pre;
-    for (int guard = 0; guard < 5000; guard++)
+    for (int guard = 0; guard < budget + 10; guard++)
         if (!brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre))
             break;
     ASSERT_EQ(0, brd_doc_history_pos(doc));
@@ -4322,20 +4336,23 @@ UTEST_F(DocFixture, HistoryCapTrimCrossesSavedBaseline)
 UTEST_F(DocFixture, HistoryCapRefusalIsAtomic)
 {
     BrdDoc *doc = utest_fixture->doc;
-    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
+    uint64_t cap = 2u * 1024u * 1024u;
+    brd_doc_debug_set_history_cap(doc, cap);
+    int budget = hist_budget_for(cap);
+    ASSERT_TRUE(budget > 0);
 
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     brd_doc_begin_group(doc);
     int applied = 0;
-    for (int i = 0; i < 5000; i++) {
+    for (int i = 0; i < budget + 100; i++) {
         if (!brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"x", 1,
                                   &ei, &nr, &nc))
             break;
         applied++;
     }
-    ASSERT_EQ(4096, applied);
-    ASSERT_EQ(4096, brd_doc_history_pos(doc));
+    ASSERT_EQ(budget, applied);
+    ASSERT_EQ(budget, brd_doc_history_pos(doc));
 
     uint32_t ver = doc->content_version;
     int lines = doc->line_count;
@@ -4345,8 +4362,8 @@ UTEST_F(DocFixture, HistoryCapRefusalIsAtomic)
     ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
     ASSERT_EQ(ver, doc->content_version);
     ASSERT_EQ(lines, doc->line_count);
-    ASSERT_EQ(4096, doc->hist.count);
-    ASSERT_EQ(4096, doc->hist.pos);
+    ASSERT_EQ(budget, doc->hist.count);
+    ASSERT_EQ(budget, doc->hist.pos);
     brd_doc_end_group(doc);
 }
 
@@ -4748,9 +4765,13 @@ UTEST(DocPerf, HistoryCapEditCost)
     ASSERT_TRUE(pool != NULL);
     BrdDoc *doc = brd_doc_new(pool);
     ASSERT_TRUE(doc != NULL);
-    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
+    uint64_t cap = 2u * 1024u * 1024u;
+    brd_doc_debug_set_history_cap(doc, cap);
+    int budget = hist_budget_for(cap);
+    ASSERT_TRUE(budget > 0);
 
-    enum { N = 20000 };
+    enum { N = 5000 };
+    ASSERT_TRUE(N < budget);
     BrdEditInfo ei;
     int nr = 0, nc = 0;
 
@@ -4765,14 +4786,14 @@ UTEST(DocPerf, HistoryCapEditCost)
     clock_t t1 = clock();
     double shallow = (double)(t1 - t0) * 1000.0 / CLOCKS_PER_SEC / N;
 
-    for (int i = 0; i < 6000 && brd_doc_history_pos(doc) < 4000; i++) {
+    for (int i = N; i < budget; i++) {
         brd_doc_begin_group(doc);
         ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
                                          (const uint8_t *)"a", 1,
                                          &ei, &nr, &nc));
         brd_doc_end_group(doc);
     }
-    ASSERT_TRUE(brd_doc_history_pos(doc) >= 4000);
+    ASSERT_EQ(budget, brd_doc_history_pos(doc));
 
     t0 = clock();
     for (int i = 0; i < N; i++) {

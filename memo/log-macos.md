@@ -51,3 +51,13 @@
 **Перф и гейты (mac).** `DocPerf.HistoryCapEditCost` (`test_brd_doc_perf`, label perf, `BRED4_STRICT_TIMING`): shallow 0.0009 мс, на cap 0.0016 мс — memmove истории нет. Debug 65/65, DebugAsan 53/53, UBSan 53/53, perf 2/2; `test_brd_history` 54, `test_brd_doc` 147 (включая DocPerf).
 
 **Доки.** ARCHITECTURE §3 (чанки, бюджет, sticky dirty, HISTORY), facts-common (пункт «Открыто» без `BrdHistory.ops` + новый факт), PLAN.md:1161, статус в handoff. Windows-приёмка — `docs/notes/win_accept_history_store_2026-12-07.md`.
+
+## 2026-12-08 — Приёмка Windows истории undo: чанк 1024
+
+**Приёмка.** Windows-сессия прошла бриф `win_accept_history_store_2026-12-07.md`: `gate.bat` Debug **64/64** + perf **4/4**, `test.bat fast` 62/62, `/WX`-чисто; кейс `EditOomToast.HistoryCapShowsTheHistoryText` PASS (точный текст тоста); `test_brd_history`/`test_brd_doc` зелёные, прямых `h->ops`/`h->capacity` нет; GUI-смоук на `sample.tex` — ввод/undo/redo на чанках, заголовок вернулся в clean, закрытие по PID `flo exit: 0`, новых ERR/OOM нет. Блокеров нет.
+
+**Замер §2.2.** `calloc(1, 819200)` и `HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 819200)` дают **+804 КиБ** private и working set — на Windows чанк коммитится и обнуляется целиком при первом push.
+
+**Правка.** `HIST_CHUNK_OPS` 4096 → **1024** (204 800 Б): окно с историей получает ~200 КиБ вместо ~800; при 32 МиБ это 163 чанка, бюджет `(max_chunks−1)*CHUNK` = 165 888 записей, таблица ≤ 1.3 КиБ. `brd_history_heap_bytes` теперь считает только чанки — это ровно единица бюджета, поэтому тест `heap_bytes <= max_bytes` совпадает с проверкой cap (таблица — O(чанков), вне кап). Тесты бюджета выводят `hist_budget_for()` из `sizeof(BrdHistChunk)` и не зависят от константы; перф-сэмпл — из того же бюджета (N < budget).
+
+**Гейты (mac, 1024).** Debug **65/65**, perf **2/2** (shallow 0.0005 мс, at cap 0.0009 мс), DebugAsan **53/53**, UBSan **53/53**. Доки: ARCHITECTURE §3, facts-common, handoff §5.1–§5.3/§10.7, итог в брифе приёмки.
