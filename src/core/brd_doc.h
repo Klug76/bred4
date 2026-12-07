@@ -7,6 +7,7 @@
 #include "brd_sesc.h"
 #include "brd_history.h"
 #include "brd_indent.h"
+#include "brd_assert.h"
 
 /*
  * brd_doc.h — editable document layer.
@@ -72,8 +73,8 @@ typedef struct {
     BrdDeriv  *deriv;        /* lazy derived caches; NULL until needed */
 } BrdLine;
 
-_Static_assert(sizeof(BrdLine) == 16 + 2 * sizeof(void *),
-               "BrdLine layout: 16 bytes + two pointers");
+BRD_STATIC_ASSERT(sizeof(BrdLine) == 16 + 2 * sizeof(void *),
+                  "BrdLine layout: 16 bytes + two pointers");
 
 /* A match span as reported by brd_search and consumed by
  * brd_doc_replace_matches. Columns are byte offsets. A pattern may carry

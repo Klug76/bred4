@@ -119,3 +119,12 @@ insert/delete/enter/backspace/indent/replace-all/undo-redo и каждые
 `count = col - brd_doc_col_step(doc,row,col,-1)`, иначе случайная
 колонка режет UTF-8 кластер. Гейты Debug 64/64, Asan 52/52,
 UBSan 52/52; seed 1–12 × 300 итераций зелёные.
+
+**Core-заголовки и C++ (07.12):** заголовки `src/core` включаются не
+только из C, но и из C++ TU печати (`win_print.cpp`,
+`win_d2d_print.cpp`), поэтому C11 `_Static_assert` в них запрещён —
+только `BRD_STATIC_ASSERT` из `src/core/brd_assert.h` (C →
+`_Static_assert`, C++ → `static_assert`). На mac этот путь не
+компилируется — нарушение ловит Windows-сборка. Windows-гейты после
+pull'а C1–D4: Debug и Release 63/63 (+perf 3/3), Asan 63/63; soak
+seed 1–4 × 300 и seed 7 × 300 под ASan — зелёные.

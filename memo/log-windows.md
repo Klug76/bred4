@@ -61,3 +61,15 @@
 **Инцидент**: один тестовый экземпляр после закрытия системного диалога остался с disabled главным окном и без окон — WM_CLOSE некому доставить, закрыт `taskkill //F //PID` (мой экземпляр временного файла; вынужденное отступление от «без /F» — грациозного пути не осталось). Остальные экземпляры закрывались штатно, `flo exit: 0`.
 
 **Гейт**: `build.bat Debug` чист под `/W4 /WX`; `test_print_gdi_win32` 44/44; fast 60/60; `gate.bat` 61/61 + perf 3/3. Win11-часть приёмки §8 (окно, навигация, ч/б, Print..., дизайн) закрыта вручную автором; остаются Win7 VM ×2 (ReleaseStatic, XPS), реальные принтеры и `gate.bat release` — по указанию.
+
+## 2026-12-07 — Pull mac-этапа C1–D4: Windows-сборка и гейты
+
+**Что пришло.** `git pull` aad4b93..27e58d9 (macOS): C1 — разрез `brd_edit_state.c` на 7 TU, C2b — `BrdEditKind` и конструкторы `brd_ei_*`, C3 — TTY-жесты на core и удаление win selection codec, D1 — policy-тест `core_layers`, D2 — UBSan и выравнивание `FloHeader`, D3 — soak-тест, D4 — документация; 70 файлов, +11958/−7550. Windows-сборка в этих коммитах не запускалась, Win32-правки были проверены только чтением.
+
+**Блокер, найденный сборкой.** MSVC Debug упал на `_Static_assert` в `brd_doc.h:75` и `brd_history.h:88` (C4430/C2374): заголовки включаются из C++ TU печати (`win_print.cpp`, `win_d2d_print.cpp`), где C11-ключевого слова нет. Добавлен `src/core/brd_assert.h` с `BRD_STATIC_ASSERT` (C → `_Static_assert`, C++ → `static_assert`), оба assert'а переведены на макрос; остальные `_Static_assert` — в C-only файлах, не трогались.
+
+**Сверка семантики C3/C2b.** Core `es_sel_snap_of` побайтово совпадает с удалённым win-кодеком (byte0 flags, byte1 affinity, 11 LE int32 с offset 4) — undo-payload не менялся. `brd_doc_set_paste_eol` принимает NONE/LF/CR/CRLF, win-вызовы с `(void)` безопасны. Rename'ы C1 (`es_*`) коллизий с win-глобалами (`wrap_on`, `scroll_to_rows`, ...) не дали — линковка `bred4.exe` чистая.
+
+**Гейты.** Debug `gate.bat` 63/63 + perf 3/3; `gate.bat release` — Release `/WX`-чист (только vendored C4028), 63/63 + perf 3/3; `build.bat DebugAsan` + `test.bat full Asan` 63/63 (slow stress 19,6 с, известный флейк `sample_minified_h_scroll_frames` не проявился); soak seed 1–4 × 300 итераций и seed 7 × 300 под ASan — зелёные. Windows-счётчики: 66 записей ctest = 63 блокирующих (61 fast + 2 slow) + 3 perf; метки core 36 / win32 22 / policy 5.
+
+**Осталось.** B3 (`_Atomic` под MSVC) в pull не входил; C4 отложен на mac; `bred4.exe` не запускался.
