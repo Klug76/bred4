@@ -14,13 +14,13 @@ extension EditState {
     @discardableResult
     func undo() -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_UNDO, nowUs(), &vp)
+        return coreEdit { brd_edit_cmd(core, BRD_EDIT_CMD_UNDO, nowUs(), &vp) }
     }
 
     @discardableResult
     func redo() -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_REDO, nowUs(), &vp)
+        return coreEdit { brd_edit_cmd(core, BRD_EDIT_CMD_REDO, nowUs(), &vp) }
     }
 
     /* Idle grouping: typing coalesces in the core history until the entry
@@ -38,8 +38,10 @@ extension EditState {
     }
 
     func deleteSelectionRaw(_ ei: inout BrdEditInfo) -> Bool {
-        let ok = brd_doc_delete_range(doc, view.sel_row0, view.sel_col0,
-                                      view.sel_row1, view.sel_col1, &ei)
+        let ok = coreEdit {
+            brd_doc_delete_range(doc, view.sel_row0, view.sel_col0,
+                                 view.sel_row1, view.sel_col1, &ei)
+        }
         if ok {
             view.caret_row = view.sel_row0
             view.caret_col = view.sel_col0

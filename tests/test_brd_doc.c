@@ -24,6 +24,7 @@
 #include "core/lex/brd_lex.h"
 #include "core/lex/brd_lex_vm_blob.h"
 #include "core/brd_alloc.h"
+#include "core/brd_oom.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -4586,9 +4587,11 @@ UTEST(DocPoolPressure, TrimRetryCompletesEdit)
 
     /* Activating the clean 64 KiB line cannot fit; the retry trims the
      * 128 KiB history payload first and repeats the activation. */
+    uint64_t mark = brd_oom_mark();
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, LONG_LEN,
                                      (const uint8_t *)"X", 1,
                                      &ei, &nr, &nc));
+    ASSERT_EQ(BRD_OOM_KIND_NONE, brd_oom_unrecovered_since(mark));
     ASSERT_EQ(1, doc->hist.count);
     ASSERT_EQ((uint64_t)1, doc->hist.payload_bytes);
     ASSERT_TRUE(doc->hist.trimmed_groups >= 1);
@@ -4609,6 +4612,53 @@ UTEST(DocPoolPressure, TrimRetryCompletesEdit)
     flo_live_state(pool, &live, &bytes);
     ASSERT_EQ(0u, live);
     ASSERT_EQ(0u, bytes);
+    flo_pool_destroy(pool);
+}
+
+UTEST(BrdOomJournal, DocReportsAreClassified)
+{
+    FloPool *pool = flo_pool_create(1, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    FreshDoc fd = fresh_doc(pool, "abc\n");
+    ASSERT_TRUE(fd.doc != NULL);
+    BrdDoc *doc = fd.doc;
+    brd_doc_debug_set_budget(doc, brd_doc_text_bytes(doc), 0);
+
+    uint8_t *big = (uint8_t *)malloc(4096);
+    ASSERT_TRUE(big != NULL);
+    memset(big, 'a', 4096);
+    uint64_t mark = brd_oom_mark();
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_FALSE(brd_doc_insert_bytes(doc, 0, 0, big, 4096,
+                                      &ei, &nr, &nc));
+    ASSERT_EQ(BRD_OOM_KIND_DOC_LIMIT, brd_oom_unrecovered_since(mark));
+    free(big);
+
+    brd_doc_debug_set_budget(doc, 64u * 1024 * 1024,
+                             (uint64_t)flo_avail(pool));
+    mark = brd_oom_mark();
+    ASSERT_FALSE(brd_doc_insert_bytes(doc, 0, 0,
+                                      (const uint8_t *)"X", 1,
+                                      &ei, &nr, &nc));
+    ASSERT_EQ(BRD_OOM_KIND_MEMORY, brd_oom_unrecovered_since(mark));
+
+    fresh_doc_close(&fd);
+    flo_pool_destroy(pool);
+}
+
+UTEST(BrdOomJournal, NoopEditLeavesJournalClean)
+{
+    FloPool *pool = flo_pool_create(1, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    FreshDoc fd = fresh_doc(pool, "abc\n");
+    ASSERT_TRUE(fd.doc != NULL);
+    uint64_t mark = brd_oom_mark();
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_FALSE(brd_doc_backspace(fd.doc, 0, 0, 1, &ei, &nr, &nc));
+    ASSERT_EQ(BRD_OOM_KIND_NONE, brd_oom_unrecovered_since(mark));
+    fresh_doc_close(&fd);
     flo_pool_destroy(pool);
 }
 

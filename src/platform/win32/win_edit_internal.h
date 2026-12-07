@@ -5,6 +5,7 @@
 #include "win_log.h"
 #include "platform/win32/render/win_edit_renderer.h"
 #include "core/brd_edit_state.h"
+#include "core/brd_oom.h"
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
 #include <stdlib.h>
@@ -70,6 +71,8 @@ typedef struct {
     EditRenderer           *renderer;
     BrdEditState            core;
     HWND                    self;
+    BrdOomKind              oom_kind;   /* last edit-failure notice */
+    uint64_t                oom_us;
     bool    app_active;
     bool    headless;                   /* no real capture/focus/keys (tests) */
     bool    headless_ctrl;              /* emulated modifier state */
@@ -137,6 +140,9 @@ void win_edit_lex_quiet_reset(void);
 /* Core-state shell: init with the platform env (caret/notify hooks). */
 void win_edit_state_init(EditState *st);
 uint64_t win_edit_now_us(EditState *st);
+/* Toast the first unrecovered OOM report since mark; true when a report
+ * existed (even if the same notice is still on screen). */
+bool win_edit_note_failure(EditState *st, uint64_t mark);
 /* Reveal/scroll viewport convention (cells = floor + 1). Not for the
  * wrap layout width: that stays win's floor (visible_cells - 1). */
 BrdEditViewport win_edit_viewport(EditState *st);

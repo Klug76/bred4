@@ -5241,6 +5241,37 @@ UTEST(TtyApp, RightEdgeCaretStaysVisible)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, OomNoticeOnTypingAndSilenceOnNoop)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "notes.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "notes.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    brd_doc_debug_set_budget(a.sess.doc, 64u * 1024 * 1024,
+                             (uint64_t)flo_avail(a.pool));
+
+    a.msg[0] = 0;
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "Not enough memory to complete the edit.")
+                != NULL);
+
+    a.msg[0] = 0;
+    app_feed(&a, "\x7f");
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();

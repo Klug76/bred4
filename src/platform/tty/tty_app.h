@@ -115,6 +115,11 @@ typedef struct BrdTtyApp {
 bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops);
 void tty_app_close(BrdTtyApp *a);
 
+/* Transient status-line notice (TTY_MSG_HOLD_US). */
+void tty_app_notice(BrdTtyApp *a, const char *text);
+/* Show the earliest unrecovered OOM report since mark, if any. */
+void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark);
+
 /* Open path into the session (false = a.msg carries the reason). */
 bool tty_app_load(BrdTtyApp *a, const char *path);
 

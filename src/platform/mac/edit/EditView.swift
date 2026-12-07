@@ -31,6 +31,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* The status bar pulls its five parts through this callback. */
     var onStatusChanged: ((StatusInfo) -> Void)?
+    private var noticeText: String?
+    private var noticeGeneration = 0
     /* The controller uses it to route the shared status bar and the
      * split-pane sibling sync. */
     var onFocus: ((EditView) -> Void)?
@@ -75,6 +77,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         super.init(frame: frame)
         wantsLayer = true
         refreshToolTipRect()
+        wireEditFailure()
     }
 
     private func refreshToolTipRect() {
@@ -114,6 +117,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     func attach(session: MacSession, state: EditState? = nil) {
         self.session = session
         self.state = state ?? session.state
+        wireEditFailure()
         hScrollF = 0
         vScrollF = 0
         lexChunk = 16384
@@ -1141,7 +1145,9 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                                                 : " \(count) err"
         }
         info.diagnostics = diagnostics
-        if session.diskPending {
+        if let notice = noticeText {
+            info.pending = notice
+        } else if session.diskPending {
             switch session.lastDiskNotice?.state {
             case .missing?: info.pending = "file deleted"
             case .inaccessible?: info.pending = "disk unreadable"
@@ -1152,6 +1158,32 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     }
 
     func refreshStatus() { updateStatus() }
+
+    private func wireEditFailure() {
+        state?.onEditFailure = { [weak self] kind in
+            self?.showEditFailure(kind)
+        }
+    }
+
+    private func showEditFailure(_ kind: BrdOomKind) {
+        let text: String
+        if kind == BRD_OOM_KIND_MEMORY {
+            text = "not enough memory"
+        } else if kind == BRD_OOM_KIND_DOC_LIMIT {
+            text = "document size limit"
+        } else {
+            return
+        }
+        noticeGeneration += 1
+        let generation = noticeGeneration
+        noticeText = text
+        updateStatus()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+            guard let self, self.noticeGeneration == generation else { return }
+            self.noticeText = nil
+            self.updateStatus()
+        }
+    }
 
     @objc func nextProblem(_ sender: Any?) { gotoProblem(backward: false) }
 

@@ -20,6 +20,25 @@ uint64_t win_edit_now_us(EditState *st)
                       / (double)freq.QuadPart);
 }
 
+bool win_edit_note_failure(EditState *st, uint64_t mark)
+{
+    BrdOomKind kind = brd_oom_unrecovered_since(mark);
+    if (kind == BRD_OOM_KIND_NONE || kind == BRD_OOM_KIND_INTERNAL)
+        return false;
+
+    uint64_t now = win_edit_now_us(st);
+    bool same = st->oom_kind == kind && now >= st->oom_us
+             && now - st->oom_us < (uint64_t)BRED4_TOAST_MS * 1000u;
+    if (!same) {
+        st->oom_kind = kind;
+        st->oom_us   = now;
+        win_toast_show(kind == BRD_OOM_KIND_DOC_LIMIT
+            ? L"Document size limit reached; the edit was not applied."
+            : L"Not enough memory to complete the edit.");
+    }
+    return true;
+}
+
 BrdEditViewport win_edit_viewport(EditState *st)
 {
     BrdEditViewport vp = { visible_rows(st), visible_cells(st) };
@@ -62,6 +81,8 @@ void win_edit_state_init(EditState *st)
     env.clip_get = win_edit_clip_get;
     env.clip_set = win_edit_clip_set;
     brd_edit_state_init(&st->core, NULL, &env);
+    st->oom_kind = BRD_OOM_KIND_NONE;
+    st->oom_us = 0;
     st->focus_reveal = true;
     /* win defaults: focus and bracket highlight arrive from WM_SETFOCUS
      * and the settings dialog, not from the state init */
@@ -194,7 +215,10 @@ static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
 static bool edit_core_cmd(EditState *st, BrdEditCmd cmd)
 {
     BrdEditViewport vp = win_edit_viewport(st);
-    return brd_edit_cmd(&st->core, cmd, win_edit_now_us(st), &vp);
+    uint64_t mark = brd_oom_mark();
+    bool ok = brd_edit_cmd(&st->core, cmd, win_edit_now_us(st), &vp);
+    win_edit_note_failure(st, mark);
+    return ok;
 }
 
 static BrdEditMove edit_move_of(WinEditCmd cmd)
@@ -853,14 +877,17 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
     EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!st || !st->core.view.doc) return false;
     BrdDoc *doc = st->core.view.doc;
+    uint64_t mark = brd_oom_mark();
 
     BrdEditFind state;
     bool fresh = brd_edit_find_state(&st->core, &state);
     /* Always re-evaluate with the current pattern: a live query with no
      * matches leaves the older match selected, and Replace must not edit
      * text that no longer matches. */
-    if (!win_edit_find(hwnd, pattern, len, flags, false, wrap, fresh, out))
+    if (!win_edit_find(hwnd, pattern, len, flags, false, wrap, fresh, out)) {
+        win_edit_note_failure(st, mark);
         return false;
+    }
 
     const BrdFindMatch *hp = brd_edit_find_hit(&st->core);
     if (!hp) return false;
@@ -899,6 +926,7 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
     brd_doc_end_group(doc);
 
     if (!ok) {
+        win_edit_note_failure(st, mark);
         win_log(WIN_LOG_ERROR, "replace: edit failed");
         if (del_ok) {
             /* the delete landed, the insert did not: report what changed */
@@ -933,6 +961,7 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
         brd_edit_sel_snap(&st->core, &post);
         brd_doc_group_post_sel(doc, &post);
     }
+    win_edit_note_failure(st, mark);
     return true;
 }
 
@@ -945,11 +974,15 @@ bool win_edit_replace_matches(HWND hwnd, const BrdFindMatch *matches,
     if (!st || !st->core.view.doc || !matches || count <= 0) return false;
     BrdDoc *doc = st->core.view.doc;
 
+    uint64_t mark = brd_oom_mark();
     uint8_t *rp = NULL;
     size_t rlen_sz = 0;
     if (rep_len > 0) {
         rp = brd_sesc_sanitize_external(rep, rep_len, &rlen_sz);
-        if (!rp) return false;
+        if (!rp) {
+            win_edit_note_failure(st, mark);
+            return false;
+        }
     }
 
     int caret_row = st->core.view.caret_row;
@@ -961,6 +994,7 @@ bool win_edit_replace_matches(HWND hwnd, const BrdFindMatch *matches,
                                 caret_row, caret_col, &ei)
         : brd_doc_replace_matches(doc, matches, count, rp, (uint32_t)rlen_sz,
                                   caret_row, caret_col, &ei);
+    win_edit_note_failure(st, mark);
     if (!done) {
         free(rp);
         return false;

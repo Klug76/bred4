@@ -356,6 +356,24 @@ static int app_idle_ms(BrdTtyApp *a)
     return TTY_IDLE_SLOW_MS;
 }
 
+void tty_app_notice(BrdTtyApp *a, const char *text)
+{
+    if (!a || !text || !*text) return;
+    snprintf(a->msg, sizeof a->msg, "%s", text);
+    a->msg_hold_us = a->now_us + TTY_MSG_HOLD_US;
+    a->needs_paint = true;
+}
+
+void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark)
+{
+    BrdOomKind kind = brd_oom_unrecovered_since(mark);
+    if (kind == BRD_OOM_KIND_DOC_LIMIT)
+        tty_app_notice(a, "Document size limit reached; the edit was not "
+                          "applied.");
+    else if (kind == BRD_OOM_KIND_MEMORY)
+        tty_app_notice(a, "Not enough memory to complete the edit.");
+}
+
 void tty_app_iterate(BrdTtyApp *a)
 {
     if (a->quit) return;

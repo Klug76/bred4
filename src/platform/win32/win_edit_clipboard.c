@@ -386,10 +386,12 @@ void win_edit_cmd_copy(EditState *st, bool cut)
 {
     bool has_sel = st->core.view.has_selection;
     BrdEditViewport vp = win_edit_viewport(st);
+    uint64_t mark = brd_oom_mark();
     bool ok = cut
         ? brd_edit_cut(&st->core, win_edit_now_us(st), &vp)
         : brd_edit_copy(&st->core, NULL, NULL, NULL);
-    if (!ok && has_sel)
+    bool reported = win_edit_note_failure(st, mark);
+    if (!ok && has_sel && !reported)
         win_toast_show(L"Clipboard unavailable: the selection was not "
                        L"copied.");
 }
@@ -542,7 +544,10 @@ void win_edit_cmd_paste_ex(EditState *st, bool plain)
 {
     if (!st->core.view.doc) return;
     BrdEditViewport vp = win_edit_viewport(st);
-    if (brd_edit_paste(&st->core, plain, win_edit_now_us(st), &vp)) return;
+    uint64_t mark = brd_oom_mark();
+    bool ok = brd_edit_paste(&st->core, plain, win_edit_now_us(st), &vp);
+    bool reported = win_edit_note_failure(st, mark);
+    if (ok || reported) return;
     if (!win_edit_can_paste(st->self)) return;
     win_log(WIN_LOG_ERROR, "paste: edit failed");
     win_toast_show(L"Cannot paste.");

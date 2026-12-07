@@ -160,5 +160,11 @@ prepare активирует строки, `brd_gap_reserve`, `doc_lines_reserve
 повтора. Обёртки: `doc_activate_line`, `doc_gap_reserve`,
 `doc_hist_prepare_plan`, retry структурных prepare в публичных правках;
 undo/redo retry не делают (trim во время применения op опасен).
-Открыто: UI-тосты, Windows commit-замер, частичные многошаговые
-команды и группы undo/redo (принято), `BrdHistory.ops` вне бюджета.
+Отказ виден пользователю: `brd_oom_report` пишет вид в кольцо (8),
+`brd_oom_mark`/`unrecovered_since`/`recover_since`; тост показывает
+самый ранний невосстановленный отчёт после mark (MEMORY/DOC_LIMIT),
+не глядя на bool команды — частичная вставка тоже видна. Поверхности:
+Win `win_edit_note_failure` (дедуп 7 с), TTY `tty_app_note_edit_failure`,
+mac `coreEdit` + notice в слоте pending; `api` не показывается.
+Открыто: Windows commit-замер, частичные многошаговые команды и
+группы undo/redo (принято), `BrdHistory.ops` вне бюджета.

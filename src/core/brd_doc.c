@@ -171,7 +171,7 @@ bool doc_budget_pool(BrdDoc *doc, uint64_t extra_bytes)
     }
     if (free_bytes < extra_bytes
         || free_bytes - extra_bytes < doc->pool_floor) {
-        brd_oom_report("limit", "brd_doc.budget.pool_floor",
+        brd_oom_report("pressure", "brd_doc.budget.pool_floor",
                        (size_t)free_bytes, NULL);
         return false;
     }
@@ -250,14 +250,19 @@ bool activate_line(BrdDoc *doc, int row)
 
 bool doc_activate_line(BrdDoc *doc, int row)
 {
+    uint64_t mark = brd_oom_mark();
     if (activate_line(doc, row)) return true;
     uint64_t need = (uint64_t)brd_doc_line(doc, row)->text_len
                   + BRD_GAP_INITIAL + 256u;
-    return doc_pool_retry(doc, need) && activate_line(doc, row);
+    if (!doc_pool_retry(doc, need)) return false;
+    if (!activate_line(doc, row)) return false;
+    brd_oom_recover_since(mark);
+    return true;
 }
 
 bool doc_gap_reserve(BrdDoc *doc, int row, uint32_t add)
 {
+    uint64_t mark = brd_oom_mark();
     BrdLine *line = brd_doc_line(doc, row);
     if (!line->gap) return false;
     if (brd_gap_reserve(doc->pool, line->gap, add)) return true;
@@ -268,21 +273,28 @@ bool doc_gap_reserve(BrdDoc *doc, int row, uint32_t add)
     uint64_t need = (uint64_t)brd_gap_grow_bytes(line->gap, add) + 256u;
     if (!doc_pool_retry(doc, need)) return false;
     line = brd_doc_line(doc, row);
-    return line->gap && brd_gap_reserve(doc->pool, line->gap, add);
+    if (!line->gap || !brd_gap_reserve(doc->pool, line->gap, add))
+        return false;
+    brd_oom_recover_since(mark);
+    return true;
 }
 
 bool doc_hist_prepare_plan(BrdDoc *doc, const BrdHistPush *pushes, int n,
                            bool begin_group, BrdHistPlan *plan)
 {
     if (!pushes || n <= 0 || n > BRD_HIST_PLAN_MAX) return false;
+    uint64_t mark = brd_oom_mark();
     if (brd_history_prepare_plan(doc->pool, &doc->hist, pushes, n,
                                  begin_group, plan))
         return true;
     uint64_t need = 256u + (uint64_t)n * sizeof(BrdUndoOp);
     for (int i = 0; i < n; i++) need += pushes[i].text_len;
-    return doc_pool_retry(doc, need)
-        && brd_history_prepare_plan(doc->pool, &doc->hist, pushes, n,
-                                    begin_group, plan);
+    if (!doc_pool_retry(doc, need)) return false;
+    if (!brd_history_prepare_plan(doc->pool, &doc->hist, pushes, n,
+                                  begin_group, plan))
+        return false;
+    brd_oom_recover_since(mark);
+    return true;
 }
 
 void touch_active_line(BrdLine *line)
@@ -1653,10 +1665,14 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
                           ? cells_walk(rb.ptr, rb.len, doc->tab_size) : 0;
 
         BrdMergePrep mprep;
-        if (!merge_lines_prepare(doc, prev, &mprep)
-            && !(doc_pool_retry(doc, pool_need + (uint64_t)join_col + 4096u)
-                 && merge_lines_prepare(doc, prev, &mprep)))
-            return false;
+        uint64_t retry_mark = brd_oom_mark();
+        if (!merge_lines_prepare(doc, prev, &mprep)) {
+            if (!doc_pool_retry(doc,
+                                pool_need + (uint64_t)join_col + 4096u))
+                return false;
+            if (!merge_lines_prepare(doc, prev, &mprep)) return false;
+            brd_oom_recover_since(retry_mark);
+        }
 
         BrdHistPush push = {
             .type = BRD_OP_MERGE, .row = prev, .col = join_col,
@@ -1762,10 +1778,13 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
                        ? cells_walk(nb.ptr, nb.len, doc->tab_size) : 0;
 
         BrdMergePrep mprep;
-        if (!merge_lines_prepare(doc, row, &mprep)
-            && !(doc_pool_retry(doc, pool_need + (uint64_t)len + 4096u)
-                 && merge_lines_prepare(doc, row, &mprep)))
-            return false;
+        uint64_t retry_mark = brd_oom_mark();
+        if (!merge_lines_prepare(doc, row, &mprep)) {
+            if (!doc_pool_retry(doc, pool_need + (uint64_t)len + 4096u))
+                return false;
+            if (!merge_lines_prepare(doc, row, &mprep)) return false;
+            brd_oom_recover_since(retry_mark);
+        }
 
         BrdHistPush push = {
             .type = BRD_OP_MERGE, .row = row, .col = col,
@@ -2343,13 +2362,16 @@ bool brd_doc_delete_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
     }
 
     BrdRangeDelPrep prep;
+    uint64_t retry_mark = brd_oom_mark();
     if (!delete_range_prepare(doc, r0, (uint32_t)c0, r1, (uint32_t)c1,
-                              &prep)
-        && !(doc_pool_retry(doc, pool_need + r0b.len + r1b.len + 4096u)
-             && delete_range_prepare(doc, r0, (uint32_t)c0, r1,
-                                     (uint32_t)c1, &prep))) {
-        free(blob);
-        return false;
+                              &prep)) {
+        if (!doc_pool_retry(doc, pool_need + r0b.len + r1b.len + 4096u)
+            || !delete_range_prepare(doc, r0, (uint32_t)c0, r1,
+                                     (uint32_t)c1, &prep)) {
+            free(blob);
+            return false;
+        }
+        brd_oom_recover_since(retry_mark);
     }
 
     BrdHistPush push = {
@@ -2427,10 +2449,13 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
     if (!doc_budget_pool(doc, pool_need)) return false;
 
     BrdRangeInsPrep prep;
-    if (!insert_range_prepare(doc, row, col, blob, blob_len, &prep)
-        && !(doc_pool_retry(doc, pool_need + 4096u)
-             && insert_range_prepare(doc, row, col, blob, blob_len, &prep)))
-        return false;
+    uint64_t retry_mark = brd_oom_mark();
+    if (!insert_range_prepare(doc, row, col, blob, blob_len, &prep)) {
+        if (!doc_pool_retry(doc, pool_need + 4096u)
+            || !insert_range_prepare(doc, row, col, blob, blob_len, &prep))
+            return false;
+        brd_oom_recover_since(retry_mark);
+    }
     int rows = prep.out_rows;
     int end_col = prep.out_end_col;
 
@@ -2562,6 +2587,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
     for (int i = 0; i < n; i++)
         retry_need += (uint64_t)brd_doc_line_len(doc, r0 + i) + prefix_len;
 
+    uint64_t retry_mark = brd_oom_mark();
     bool ok = true;
 retry_gaps:
     ok = true;
@@ -2615,6 +2641,7 @@ retry_gaps:
         free(payload);
         return false;
     }
+    brd_oom_recover_since(retry_mark);
 
     /* The post-edit caret is known from deltas; compute it before the
      * commit so the history plan can carry it. */
@@ -2696,10 +2723,14 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
     if (!doc_budget_pool(doc, pool_need)) return false;
 
     BrdSplitPrep sprep;
-    if (!split_line_prepare(doc, row, col, doc->paste_eol, &sprep)
-        && !(doc_pool_retry(doc, pool_need + (uint64_t)line_len + 4096u)
-             && split_line_prepare(doc, row, col, doc->paste_eol, &sprep)))
-        return false;
+    uint64_t retry_mark = brd_oom_mark();
+    if (!split_line_prepare(doc, row, col, doc->paste_eol, &sprep)) {
+        if (!doc_pool_retry(doc, pool_need + (uint64_t)line_len + 4096u))
+            return false;
+        if (!split_line_prepare(doc, row, col, doc->paste_eol, &sprep))
+            return false;
+        brd_oom_recover_since(retry_mark);
+    }
 
     /* text_len == 0 → the push always starts a new entry (coalescing
      * requires text_len > 0), so Enter never merges with surrounding

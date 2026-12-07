@@ -38,8 +38,11 @@ extension EditState {
                                       true, &pre)
         }
         var vp = coreViewportNow()
-        _ = bytes.withUnsafeBufferPointer {
-            brd_edit_text(core, $0.baseAddress, UInt32($0.count), nowUs(), &vp)
+        _ = bytes.withUnsafeBufferPointer { buf in
+            coreEdit {
+                brd_edit_text(core, buf.baseAddress, UInt32(buf.count),
+                              nowUs(), &vp)
+            }
         }
         if grouped { brd_doc_end_group(doc) }
         /* A partially applied chunk (an edit landed, the next one failed)
@@ -68,14 +71,18 @@ extension EditState {
             defer { chunk.removeAll(keepingCapacity: true) }
             var vp = coreViewportNow()
             if view.sel_mode == BRD_SEL_BLOCK {
-                return chunk.withUnsafeBufferPointer {
-                    brd_edit_block_insert(core, $0.baseAddress,
-                                          UInt32($0.count), nowUs(), &vp)
+                return chunk.withUnsafeBufferPointer { buf in
+                    coreEdit {
+                        brd_edit_block_insert(core, buf.baseAddress,
+                                              UInt32(buf.count), nowUs(), &vp)
+                    }
                 }
             }
-            return chunk.withUnsafeBufferPointer {
-                brd_edit_text(core, $0.baseAddress, UInt32($0.count),
-                              nowUs(), &vp)
+            return chunk.withUnsafeBufferPointer { buf in
+                coreEdit {
+                    brd_edit_text(core, buf.baseAddress, UInt32(buf.count),
+                                  nowUs(), &vp)
+                }
             }
         }
 
@@ -118,14 +125,14 @@ extension EditState {
          * the core, which breaks every row itself. */
         if view.sel_mode == BRD_SEL_BLOCK && !isBlockAxis { dropBlock() }
         var vp = coreViewportNow()
-        return brd_edit_enter(core, nowUs(), &vp)
+        return coreEdit { brd_edit_enter(core, nowUs(), &vp) }
     }
 
     @discardableResult
     func insertTab(outdent: Bool = false) -> Bool {
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        _ = brd_edit_tab(core, outdent, nowUs(), &vp)
+        _ = coreEdit { brd_edit_tab(core, outdent, nowUs(), &vp) }
         return doc.pointee.content_version != version
     }
 
@@ -134,7 +141,9 @@ extension EditState {
         let blockNoop = view.sel_mode == BRD_SEL_BLOCK
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        let ok = brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        let ok = coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        }
         if blockNoop && doc.pointee.content_version == version { return false }
         return ok
     }
@@ -144,7 +153,9 @@ extension EditState {
         let blockNoop = view.sel_mode == BRD_SEL_BLOCK
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        let ok = brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_FWD, nowUs(), &vp)
+        let ok = coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_FWD, nowUs(), &vp)
+        }
         if blockNoop && doc.pointee.content_version == version { return false }
         return ok
     }
@@ -154,7 +165,9 @@ extension EditState {
         guard view.has_selection else { return false }
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        _ = brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        _ = coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        }
         /* A BLOCK rectangle can cover only part of a wide glyph: the
          * command executes but nothing changes, and the old contract is
          * false for that no-op. */
@@ -166,13 +179,17 @@ extension EditState {
     @discardableResult
     func deleteWordBackward() -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_WORD_BACK, nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_WORD_BACK, nowUs(), &vp)
+        }
     }
 
     @discardableResult
     func deleteWordForward() -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_WORD_FWD, nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_WORD_FWD, nowUs(), &vp)
+        }
     }
 
     /* Esc: drop a stream selection or the block/axis mode. */
@@ -195,10 +212,12 @@ extension EditState {
     @discardableResult
     func goToDiagnostic(backward: Bool) -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core,
-                            backward ? BRD_EDIT_CMD_PREV_ERROR
-                                     : BRD_EDIT_CMD_NEXT_ERROR,
-                            nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core,
+                         backward ? BRD_EDIT_CMD_PREV_ERROR
+                                  : BRD_EDIT_CMD_NEXT_ERROR,
+                         nowUs(), &vp)
+        }
     }
 
     /* Search → Next/Previous Undecodable (win parity): false means there
@@ -206,10 +225,12 @@ extension EditState {
     @discardableResult
     func goToUndecodable(backward: Bool) -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core,
-                            backward ? BRD_EDIT_CMD_PREV_UNDECODABLE
-                                     : BRD_EDIT_CMD_NEXT_UNDECODABLE,
-                            nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core,
+                         backward ? BRD_EDIT_CMD_PREV_UNDECODABLE
+                                  : BRD_EDIT_CMD_NEXT_UNDECODABLE,
+                         nowUs(), &vp)
+        }
     }
 
     /* Edit → Convert Indentation / Trim Trailing Whitespace: one core
@@ -218,15 +239,19 @@ extension EditState {
     @discardableResult
     func convertIndent(spaces: Bool) -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, spaces ? BRD_EDIT_CMD_CONVERT_SPACES
-                                         : BRD_EDIT_CMD_CONVERT_TABS,
-                            nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core, spaces ? BRD_EDIT_CMD_CONVERT_SPACES
+                                      : BRD_EDIT_CMD_CONVERT_TABS,
+                         nowUs(), &vp)
+        }
     }
 
     @discardableResult
     func trimTrailingWhitespace() -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_TRIM_TRAILING, nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_TRIM_TRAILING, nowUs(), &vp)
+        }
     }
 
     /* Ctrl+Y win parity: the caret line, or the rows a stream selection
@@ -234,7 +259,9 @@ extension EditState {
     @discardableResult
     func deleteLine() -> Bool {
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_LINE, nowUs(), &vp)
+        return coreEdit {
+            brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_LINE, nowUs(), &vp)
+        }
     }
 
     /* Go to Line (win parity): 1-based and clamped; drops the selection
@@ -261,8 +288,10 @@ extension EditState {
         var ei = BrdEditInfo()
         let ok = newBytes.withUnsafeBufferPointer { bp in
             span.new_bytes = bp.baseAddress
-            return brd_doc_replace_spans(doc, &span, 1,
-                                          view.caret_row, view.caret_col, &ei)
+            return coreEdit {
+                brd_doc_replace_spans(doc, &span, 1, view.caret_row,
+                                      view.caret_col, &ei)
+            }
         }
         guard ok else { return false }
         view.caret_affinity = 0
@@ -283,19 +312,23 @@ extension EditState {
         let ok = matches.withUnsafeBufferPointer { mp in
             newBytes.withUnsafeBufferPointer { bp in
                 if multiline {
-                    return brd_doc_replace_block(doc, mp.baseAddress,
-                                                 Int32(mp.count),
-                                                 bp.baseAddress,
-                                                 UInt32(bp.count),
-                                                 view.caret_row, view.caret_col,
-                                                 &ei)
+                    return coreEdit {
+                        brd_doc_replace_block(doc, mp.baseAddress,
+                                              Int32(mp.count),
+                                              bp.baseAddress,
+                                              UInt32(bp.count),
+                                              view.caret_row, view.caret_col,
+                                              &ei)
+                    }
                 }
-                return brd_doc_replace_matches(doc, mp.baseAddress,
-                                               Int32(mp.count),
-                                               bp.baseAddress,
-                                               UInt32(bp.count),
-                                               view.caret_row, view.caret_col,
-                                               &ei)
+                return coreEdit {
+                    brd_doc_replace_matches(doc, mp.baseAddress,
+                                            Int32(mp.count),
+                                            bp.baseAddress,
+                                            UInt32(bp.count),
+                                            view.caret_row, view.caret_col,
+                                            &ei)
+                }
             }
         }
         guard ok else { return false }

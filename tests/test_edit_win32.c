@@ -4810,6 +4810,62 @@ UTEST(Edit, ToastFindEscapeWithEscapesIsSilent)
     ASSERT_EQ(1, cur_view().caret_col);
 }
 
+UTEST(EditOomToast, TypingPressureShowsAndCoalesces)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    open_text("abc");
+    brd_doc_debug_set_budget(g_doc, 64u * 1024 * 1024,
+                             (uint64_t)flo_avail(g_pool));
+
+    win_edit_debug_char(g_edit, L'X', false);
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_EQ(0, wcscmp(L"Not enough memory to complete the edit.",
+                        win_toast_test_last_text()));
+
+    win_edit_debug_char(g_edit, L'Y', false);
+    ASSERT_EQ(1u, win_toast_test_count());
+
+    win_edit_debug_advance_ms(g_edit, 6999);
+    win_edit_debug_char(g_edit, L'Z', false);
+    ASSERT_EQ(1u, win_toast_test_count());
+
+    win_edit_debug_advance_ms(g_edit, 1);
+    win_edit_debug_char(g_edit, L'W', false);
+    ASSERT_EQ(2u, win_toast_test_count());
+}
+
+UTEST(EditOomToast, PasteTooLargeUsesTheLimitText)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    open_text("abc");
+    brd_doc_debug_set_budget(g_doc, brd_doc_text_bytes(g_doc), 0);
+
+    char *big = (char *)malloc(4097);
+    ASSERT_TRUE(big != NULL);
+    memset(big, 'a', 4096);
+    big[4096] = 0;
+    fake_clip_utf8(big);
+    free(big);
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_EQ(0, wcscmp(
+        L"Document size limit reached; the edit was not applied.",
+        win_toast_test_last_text()));
+}
+
+UTEST(EditOomToast, NoopEditStaysSilent)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    open_text("abc");
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_EQ(0u, win_toast_test_count());
+}
+
 UTEST(Edit, ToastPathSeamRecordsLeadAndPath)
 {
     ASSERT_TRUE(env_ensure());

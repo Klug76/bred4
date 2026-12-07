@@ -19,6 +19,7 @@ struct TestEditMac {
         testBracketHighlight()
         testMegaLineCellFallbacks()
         testTypingAndUndo()
+        testEditFailureNotice()
         testSelectionReplace()
         testLineBoundaryEdits()
         testInputSanitizing()
@@ -428,6 +429,26 @@ struct TestEditMac {
             state.insertTab()
             MacTest.expectEq(line(doc, 1), "\t",
                              "tab follows the document indent style")
+        }
+    }
+
+    private static func testEditFailureNotice() {
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            var seen: BrdOomKind?
+            state.onEditFailure = { seen = $0 }
+
+            brd_doc_debug_set_budget(doc, 64 * 1024 * 1024,
+                                     UInt64(flo_avail(doc.pointee.pool)))
+            MacTest.expect(!state.insertText("X"), "typing fails under pressure")
+            MacTest.expect(seen == BRD_OOM_KIND_MEMORY, "memory notice")
+            MacTest.expectEq(line(doc, 0), "abc", "document untouched")
+
+            seen = nil
+            brd_doc_debug_set_budget(doc, brd_doc_text_bytes(doc), 0)
+            let big = String(repeating: "a", count: 4096)
+            _ = state.pasteText(big)
+            MacTest.expect(seen == BRD_OOM_KIND_DOC_LIMIT, "size notice")
         }
     }
 

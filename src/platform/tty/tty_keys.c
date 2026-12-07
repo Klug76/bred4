@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/brd_edit_state.h"
+#include "core/brd_oom.h"
 #include "core/brd_grid.h"
 #include "core/brd_word.h"
 #include "platform/tty/tty_app.h"
@@ -205,11 +206,15 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
         a->needs_paint = true;
         return;
     }
-    if (a->mode == TTY_MODE_PROMPT)
+    if (a->mode == TTY_MODE_PROMPT) {
         tty_minibuf_paste(a, bytes, (uint32_t)len);
-    else
-        brd_edit_paste_bytes(&a->edit[a->pane], bytes, (uint32_t)len, false, plain,
-                             a->now_us, &a->vp_reveal[a->pane]);
+    } else {
+        uint64_t mark = brd_oom_mark();
+        brd_edit_paste_bytes(&a->edit[a->pane], bytes, (uint32_t)len,
+                             false, plain, a->now_us,
+                             &a->vp_reveal[a->pane]);
+        tty_app_note_edit_failure(a, mark);
+    }
     tty_clip_set(&a->clip, bytes, (uint32_t)len, false);
     free(bytes);
 }
@@ -220,8 +225,10 @@ static void start_paste(BrdTtyApp *a, bool plain)
 {
     if (!paste_allowed(a)) return;
     if (a->clip.has) {
+        uint64_t mark = brd_oom_mark();
         brd_edit_paste(&a->edit[a->pane], plain, a->now_us,
                        &a->vp_reveal[a->pane]);
+        tty_app_note_edit_failure(a, mark);
         return;
     }
     if (a->osc52_blocked) {
@@ -315,17 +322,26 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         a->mark_latch = !a->mark_latch;
         a->needs_paint = true;
         return;
-    case TTY_ACT_CMD:
+    case TTY_ACT_CMD: {
+        uint64_t mark = brd_oom_mark();
         brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us,
                      &a->vp_reveal[a->pane]);
+        tty_app_note_edit_failure(a, mark);
         return;
-    case TTY_ACT_TEXT:
+    }
+    case TTY_ACT_TEXT: {
+        uint64_t mark = brd_oom_mark();
         brd_edit_text(st, (const uint8_t *)"\r", 1, a->now_us,
                       &a->vp_reveal[a->pane]);
+        tty_app_note_edit_failure(a, mark);
         return;
-    case TTY_ACT_TAB:
+    }
+    case TTY_ACT_TAB: {
+        uint64_t mark = brd_oom_mark();
         brd_edit_tab(st, extend, a->now_us, &a->vp_reveal[a->pane]);
+        tty_app_note_edit_failure(a, mark);
         return;
+    }
     case TTY_ACT_COPY: {
         uint8_t *bytes = NULL;
         uint32_t len = 0;
@@ -334,9 +350,12 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         if (brd_edit_copy(st, &bytes, &len, &column)) free(bytes);
         return;
     }
-    case TTY_ACT_CUT:
+    case TTY_ACT_CUT: {
+        uint64_t mark = brd_oom_mark();
         brd_edit_cut(st, a->now_us, &a->vp_reveal[a->pane]);
+        tty_app_note_edit_failure(a, mark);
         return;
+    }
     case TTY_ACT_PASTE:
         tty_keys_paste_flow(a, false);
         return;
@@ -838,8 +857,10 @@ static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (!ev->utf8_len && !ev->len) return;
     const uint8_t *text = ev->utf8_len ? ev->utf8 : ev->bytes;
     uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;
+    uint64_t mark = brd_oom_mark();
     brd_edit_text(&a->edit[a->pane], text, len, a->now_us,
                   &a->vp_reveal[a->pane]);
+    tty_app_note_edit_failure(a, mark);
 }
 
 static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -925,12 +946,15 @@ static void paste_end(BrdTtyApp *a)
         return;
     }
     if (a->paste_len) {
-        if (a->mode == TTY_MODE_PROMPT)
+        if (a->mode == TTY_MODE_PROMPT) {
             tty_minibuf_paste(a, a->paste_buf, a->paste_len);
-        else
-            brd_edit_paste_bytes(&a->edit[a->pane], a->paste_buf, a->paste_len,
-                                 false, false, a->now_us,
+        } else {
+            uint64_t mark = brd_oom_mark();
+            brd_edit_paste_bytes(&a->edit[a->pane], a->paste_buf,
+                                 a->paste_len, false, false, a->now_us,
                                  &a->vp_reveal[a->pane]);
+            tty_app_note_edit_failure(a, mark);
+        }
     }
     a->paste_len = 0;
 }
@@ -1008,11 +1032,14 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
             a->paste_pending = false;
             tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
             if (answer_pending && text_len && paste_allowed(a)) {
-                if (a->mode == TTY_MODE_PROMPT)
+                if (a->mode == TTY_MODE_PROMPT) {
                     tty_minibuf_paste(a, text, (uint32_t)text_len);
-                else
-                    brd_edit_paste(&a->edit[a->pane], a->paste_plain, a->now_us,
-                                   &a->vp_reveal[a->pane]);
+                } else {
+                    uint64_t mark = brd_oom_mark();
+                    brd_edit_paste(&a->edit[a->pane], a->paste_plain,
+                                   a->now_us, &a->vp_reveal[a->pane]);
+                    tty_app_note_edit_failure(a, mark);
+                }
             }
             free(text);
             a->needs_paint = true;

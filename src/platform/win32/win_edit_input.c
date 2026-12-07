@@ -875,8 +875,10 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
 {
     if (!st->core.view.doc) return false;
     BrdEditViewport vp = win_edit_viewport(st);
+    uint64_t mark = brd_oom_mark();
     if (ch == 0x0D) {
         brd_edit_enter(&st->core, win_edit_now_us(st), &vp);
+        win_edit_note_failure(st, mark);
         if (!st->headless) {
             char sbuf[160];
             win_log(WIN_LOG_INFO, "key: Enter%s",
@@ -886,6 +888,7 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
     }
     if (ch == 0x09) {
         brd_edit_tab(&st->core, shift, win_edit_now_us(st), &vp);
+        win_edit_note_failure(st, mark);
         if (!st->headless) {
             char sbuf[160];
             win_log(WIN_LOG_INFO, "key: %sTab%s",
@@ -906,11 +909,13 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
                 + (uint32_t)(ch - 0xDC00u);
             st->pending_high = 0;
             brd_edit_codepoint(&st->core, cp, win_edit_now_us(st), &vp);
+            win_edit_note_failure(st, mark);
         }
         return true;
     }
     st->pending_high = 0;
     brd_edit_codepoint(&st->core, (uint32_t)ch, win_edit_now_us(st), &vp);
+    win_edit_note_failure(st, mark);
     return true;
 }
 

@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/brd_grid.h"
+#include "core/brd_oom.h"
 #include "core/brd_sesc.h"
 #include "core/brd_search.h"
 #include "core/brd_word.h"
@@ -592,10 +593,12 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
     }
     BrdDoc *doc = a->sess.doc;
     BrdEditInfo ei;
+    uint64_t mark = brd_oom_mark();
     bool done = brd_doc_replace_matches(doc, spans, count, rp,
                                         (uint32_t)rlen_sz,
                                         a->edit[a->pane].view.caret_row,
                                         a->edit[a->pane].view.caret_col, &ei);
+    tty_app_note_edit_failure(a, mark);
     free(rp);
     if (!done) return false;
     brd_view_clear_selection(&a->edit[a->pane].view);

@@ -116,8 +116,9 @@ extension EditState {
         if view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         openGroup()
         var del = BrdEditInfo()
-        guard brd_doc_delete_range(doc, p0.row, p0.col, p1.row, p1.col,
-                                   &del) else {
+        guard coreEdit({
+            brd_doc_delete_range(doc, p0.row, p0.col, p1.row, p1.col, &del)
+        }) else {
             closeReplaceGroup()
             return false
         }
@@ -155,10 +156,13 @@ extension EditState {
             var newRow = view.caret_row
             var newCol = view.caret_col
             let ok = chunk.withUnsafeBufferPointer { bp in
-                brd_doc_insert_external_bytes(doc, view.caret_row,
-                                              view.caret_col, bp.baseAddress,
-                                              UInt32(bp.count), &ei,
-                                              &newRow, &newCol)
+                coreEdit {
+                    brd_doc_insert_external_bytes(doc, view.caret_row,
+                                                  view.caret_col,
+                                                  bp.baseAddress,
+                                                  UInt32(bp.count), &ei,
+                                                  &newRow, &newCol)
+                }
             }
             guard ok else { return false }
             setCaret(row: newRow, col: UInt32(max(0, newCol)),
@@ -180,8 +184,10 @@ extension EditState {
                 var ei = BrdEditInfo()
                 var newRow = view.caret_row
                 var newCol = view.caret_col
-                if brd_doc_enter(doc, view.caret_row, view.caret_col,
-                                 &ei, &newRow, &newCol) {
+                if coreEdit({
+                    brd_doc_enter(doc, view.caret_row, view.caret_col,
+                                  &ei, &newRow, &newCol)
+                }) {
                     setCaret(row: newRow, col: UInt32(max(0, newCol)),
                              updateGoal: true)
                     brd_view_clear_selection(&core.pointee.view)
@@ -214,9 +220,12 @@ extension EditState {
         var newRow = view.caret_row
         var newCol = view.caret_col
         let ok = spaces.withUnsafeBufferPointer { bp in
-            brd_doc_insert_bytes(doc, view.caret_row, max(0, view.caret_col),
-                                 bp.baseAddress, UInt32(bp.count), &ei,
-                                 &newRow, &newCol)
+            coreEdit {
+                brd_doc_insert_bytes(doc, view.caret_row,
+                                     max(0, view.caret_col),
+                                     bp.baseAddress, UInt32(bp.count), &ei,
+                                     &newRow, &newCol)
+            }
         }
         guard ok else { return false }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
@@ -235,8 +244,10 @@ extension EditState {
             return true
         }
         var ei = BrdEditInfo()
-        guard brd_doc_delete_range(doc, range.row0, range.col0,
-                                   range.row1, range.col1, &ei) else {
+        guard coreEdit({
+            brd_doc_delete_range(doc, range.row0, range.col0,
+                                 range.row1, range.col1, &ei)
+        }) else {
             return false
         }
         setCaret(row: range.row0, col: UInt32(max(0, range.col0)),

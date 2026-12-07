@@ -36,6 +36,8 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     /* per-document input state: nothing may leak into the next file */
     win_edit_lex_quiet_reset();
     st->pending_high  = 0;
+    st->oom_kind = BRD_OOM_KIND_NONE;
+    st->oom_us = 0;
     st->find_query_valid = false;
     st->find_flags_valid = false;
     brd_edit_drag_end(&st->core);
@@ -658,7 +660,9 @@ void win_edit_debug_tab(HWND edit, bool shift)
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (st) {
         BrdEditViewport vp = win_edit_viewport(st);
+        uint64_t mark = brd_oom_mark();
         brd_edit_tab(&st->core, shift, win_edit_now_us(st), &vp);
+        win_edit_note_failure(st, mark);
     }
 }
 

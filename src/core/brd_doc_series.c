@@ -369,13 +369,16 @@ bool brd_doc_replace_matches(BrdDoc *doc,
         free(payload);
         return false;
     }
-    if (!apply_replace_series(doc, payload, (uint32_t)payload_len, true)
-        && !(doc_pool_retry(doc, pool_need)
-             && apply_replace_series(doc, payload, (uint32_t)payload_len,
-                                     true))) {
-        brd_history_prep_abort(doc->pool, &doc->hist, &plan);
-        free(payload);
-        return false;
+    uint64_t retry_mark = brd_oom_mark();
+    if (!apply_replace_series(doc, payload, (uint32_t)payload_len, true)) {
+        if (!doc_pool_retry(doc, pool_need)
+            || !apply_replace_series(doc, payload, (uint32_t)payload_len,
+                                     true)) {
+            brd_history_prep_abort(doc->pool, &doc->hist, &plan);
+            free(payload);
+            return false;
+        }
+        brd_oom_recover_since(retry_mark);
     }
 
     brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
@@ -499,13 +502,16 @@ bool brd_doc_replace_spans(BrdDoc *doc,
         free(payload);
         return false;
     }
-    if (!apply_replace_spans(doc, payload, (uint32_t)payload_len, true)
-        && !(doc_pool_retry(doc, pool_need)
-             && apply_replace_spans(doc, payload, (uint32_t)payload_len,
-                                    true))) {
-        brd_history_prep_abort(doc->pool, &doc->hist, &plan);
-        free(payload);
-        return false;
+    uint64_t retry_mark = brd_oom_mark();
+    if (!apply_replace_spans(doc, payload, (uint32_t)payload_len, true)) {
+        if (!doc_pool_retry(doc, pool_need)
+            || !apply_replace_spans(doc, payload, (uint32_t)payload_len,
+                                    true)) {
+            brd_history_prep_abort(doc->pool, &doc->hist, &plan);
+            free(payload);
+            return false;
+        }
+        brd_oom_recover_since(retry_mark);
     }
 
     brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);

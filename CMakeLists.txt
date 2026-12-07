@@ -805,6 +805,7 @@ endif()
 
 bred4_add_test(test_core)
 bred4_add_test(test_flo_pool)
+bred4_add_test(test_brd_oom)
   bred4_add_test(test_brd_file)
   bred4_add_test(test_brd_sesc)
   bred4_add_test(test_brd_codepages)

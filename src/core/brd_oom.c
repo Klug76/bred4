@@ -1,11 +1,92 @@
 #include "brd_oom.h"
 
+#include <stdatomic.h>
+#include <string.h>
+
+/* Reports within one command are rare; eight slots cover a failed
+ * prepare followed by a failed retry plus unrelated tolerated failures.
+ * On wrap the oldest entry is lost, which is acceptable: the UI still
+ * sees a failure after its mark. */
+#define OOM_RING 8
+
+typedef struct {
+    uint64_t   seq;
+    BrdOomKind kind;
+    bool       recovered;
+} OomEntry;
+
 static BrdOomFn g_hook;
+static _Atomic uint64_t g_seq;
+static atomic_flag g_lock = ATOMIC_FLAG_INIT;
+static OomEntry g_ring[OOM_RING];
+
+static void oom_lock(void)
+{
+    while (atomic_flag_test_and_set_explicit(&g_lock, memory_order_acquire))
+        ;
+}
+
+static void oom_unlock(void)
+{
+    atomic_flag_clear_explicit(&g_lock, memory_order_release);
+}
+
+static BrdOomKind oom_classify(const char *source)
+{
+    if (!source) return BRD_OOM_KIND_INTERNAL;
+    if (strcmp(source, "flo") == 0
+        || strcmp(source, "malloc") == 0
+        || strcmp(source, "calloc") == 0
+        || strcmp(source, "pressure") == 0)
+        return BRD_OOM_KIND_MEMORY;
+    if (strcmp(source, "limit") == 0) return BRD_OOM_KIND_DOC_LIMIT;
+    return BRD_OOM_KIND_INTERNAL;
+}
 
 void brd_oom_set_hook(BrdOomFn fn) { g_hook = fn; }
+
+uint64_t brd_oom_mark(void)
+{
+    return atomic_load_explicit(&g_seq, memory_order_acquire);
+}
 
 void brd_oom_report(const char *source, const char *site,
                     size_t bytes, const char *detail)
 {
+    oom_lock();
+    uint64_t seq = atomic_load_explicit(&g_seq, memory_order_relaxed) + 1;
+    atomic_store_explicit(&g_seq, seq, memory_order_release);
+    OomEntry *e = &g_ring[seq % OOM_RING];
+    e->seq       = seq;
+    e->kind      = oom_classify(source);
+    e->recovered = false;
+    oom_unlock();
+
     if (g_hook) g_hook(source, site, bytes, detail);
+}
+
+void brd_oom_recover_since(uint64_t mark)
+{
+    oom_lock();
+    for (int i = 0; i < OOM_RING; i++)
+        if (g_ring[i].seq > mark) g_ring[i].recovered = true;
+    oom_unlock();
+}
+
+BrdOomKind brd_oom_unrecovered_since(uint64_t mark)
+{
+    BrdOomKind kind = BRD_OOM_KIND_NONE;
+    uint64_t best = UINT64_MAX;
+    oom_lock();
+    for (int i = 0; i < OOM_RING; i++) {
+        const OomEntry *e = &g_ring[i];
+        if (e->seq > mark && !e->recovered
+            && e->kind != BRD_OOM_KIND_INTERNAL
+            && e->seq < best) {
+            best = e->seq;
+            kind = e->kind;
+        }
+    }
+    oom_unlock();
+    return kind;
 }

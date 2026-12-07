@@ -57,6 +57,22 @@ final class EditState {
      * the same dirty state; mac never keeps a pre-save history mirror. */
     var dirty: Bool { brd_edit_dirty(doc, false) }
 
+    /* A failed core call is not always a false return: a multi-step paste
+     * can return true after a failed insert. The OOM journal names the
+     * failures nobody recovered; trim+retry marks its reports recovered. */
+    var onEditFailure: ((BrdOomKind) -> Void)?
+
+    @discardableResult
+    func coreEdit(_ body: () -> Bool) -> Bool {
+        let mark = brd_oom_mark()
+        let ok = body()
+        let kind = brd_oom_unrecovered_since(mark)
+        if kind != BRD_OOM_KIND_NONE {
+            onEditFailure?(kind)
+        }
+        return ok
+    }
+
     var anchorRow: Int32 {
         get { core.pointee.anchor_row }
         set { core.pointee.anchor_row = newValue }

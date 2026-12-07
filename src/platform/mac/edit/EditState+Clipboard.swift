@@ -63,7 +63,7 @@ extension EditState {
     func cut() -> Bool {
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        let ok = brd_edit_cut(core, nowUs(), &vp)
+        let ok = coreEdit { brd_edit_cut(core, nowUs(), &vp) }
         /* A partial-wide BLOCK covers no whole cluster: the command
          * executes but deletes nothing, and the old contract is false. */
         return ok && doc.pointee.content_version != version
@@ -141,9 +141,11 @@ extension EditState {
         let bytes = Array(text.utf8)
         if bytes.isEmpty && emptyPasteNoop() { return false }
         var vp = coreViewportNow()
-        return bytes.withUnsafeBufferPointer {
-            brd_edit_paste_bytes(core, $0.baseAddress, UInt32($0.count),
-                                 column, forceFull, nowUs(), &vp)
+        return bytes.withUnsafeBufferPointer { buf in
+            coreEdit {
+                brd_edit_paste_bytes(core, buf.baseAddress, UInt32(buf.count),
+                                     column, forceFull, nowUs(), &vp)
+            }
         }
     }
 
@@ -155,6 +157,6 @@ extension EditState {
         guard let clip = clipboardBackend?.readClipboard() else { return false }
         if clip.bytes.isEmpty && emptyPasteNoop() { return false }
         var vp = coreViewportNow()
-        return brd_edit_paste(core, plain, nowUs(), &vp)
+        return coreEdit { brd_edit_paste(core, plain, nowUs(), &vp) }
     }
 }

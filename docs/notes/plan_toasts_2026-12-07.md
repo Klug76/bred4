@@ -39,27 +39,33 @@ replace-one/all, cut/paste. Вне границ: open/save/new/reload — у н�
 
 ### 3.1 Журнал отчётов
 
-`brd_oom_report` дополнительно записывает последний отчёт в маленький
-журнал (source, site, bytes, монотонный seq) и вызывает hook как
-раньше. API в `brd_oom.h`:
+`brd_oom_report` дополнительно пишет запись в маленькое кольцо
+(8 записей: `seq`, `kind`, `recovered`) и вызывает hook как раньше.
+Кольцо нужно потому, что в одной команде возможны несколько отчётов:
+финальный отказ A и более поздний B, восстановленный retry; один
+«последний» слот потерял бы A (аудит A3). API в `brd_oom.h`:
 
 ```c
 typedef enum {
     BRD_OOM_KIND_NONE = 0,
-    BRD_OOM_KIND_MEMORY,     /* flo / malloc */
+    BRD_OOM_KIND_MEMORY,     /* flo / malloc / pressure */
     BRD_OOM_KIND_DOC_LIMIT,  /* лимит размера документа */
     BRD_OOM_KIND_INTERNAL    /* api: только лог, без тоста */
 } BrdOomKind;
 
 uint64_t   brd_oom_mark(void);
-BrdOomKind brd_oom_kind_since(uint64_t mark);
+BrdOomKind brd_oom_unrecovered_since(uint64_t mark);
+void       brd_oom_recover_since(uint64_t mark);
 ```
 
-`mark` — текущий seq; `kind_since` — вид последнего отчёта после mark
-или `NONE`. Журнал пишется под `atomic_flag`, seq — `_Atomic uint64_t`
+`mark` — текущий seq. `unrecovered_since` — самый ранний отчёт после
+mark, который не был восстановлен (`NONE`, если такого нет).
+`recover_since` помечает восстановленными отчёты после mark; его
+вызывает каждый успешный trim+retry. `INTERNAL` в unrecovered не
+попадает. Кольцо и seq защищены `atomic_flag`/`_Atomic uint64_t`
 (в приложении отчёты идут из UI-потока, но тесты и будущие потоки не
-должны ломать инвариант). Строки source/site — литералы; хранить
-указатели допустимо, но в API они не выходят.
+должны ломать инвариант). Строки source/site остаются только в hook и
+логе, в журнал не копируются.
 
 ### 3.2 Классификация
 
@@ -68,7 +74,7 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
 
 | source | kind |
 |---|---|
-| `flo`, `malloc`, `pressure` | `MEMORY` |
+| `flo`, `malloc`, `calloc`, `pressure` | `MEMORY` |
 | `limit` (`budget.pool_size`, `budget.exact`) | `DOC_LIMIT` |
 | `api`, неизвестный | `INTERNAL` |
 
@@ -76,23 +82,31 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
 
 ### 3.3 Проверка на границе команды
 
-Платформа снимает `mark` непосредственно перед правкой и после `false`
-спрашивает `kind_since(mark)`. Тост показывается только если команда
-вернула `false` **и** отчёт был. Это автоматически:
+Платформа снимает `mark` непосредственно перед правкой и после неё
+спрашивает `unrecovered_since(mark)`; результат команды при этом не
+важен. Это автоматически:
 
 - молчит на no-op `false` (отчёта нет);
-- молчит при успешном trim+retry (команда вернула `true`);
+- молчит при успешном trim+retry (`recover_since` снял отчёт);
 - молчит при чужих отчётах, случившихся до команды;
-- показывает причину при настоящем отказе.
+- показывает причину и когда команда вернула `true`, но часть работы
+  не применилась (paste: `es_paste_ex` возвращает `true` после
+  неудачной вставки — аудит A1);
+- при нескольких отчётах за команду берётся самый ранний
+  невосстановленный (корневая причина), а не последний.
 
-Проверка делается на верхнем уровне команды (одна на жест/операцию), а
-не в каждом внутреннем шаге: при нескольких отчётах за команду
-показывается последний.
+Проверка делается на верхнем уровне команды (одна на жест/операцию).
+Trim+retry обязан вызвать `recover_since`: обёртки `doc_activate_line`,
+`doc_gap_reserve`, `doc_hist_prepare_plan` делают это внутри, инлайновые
+повторы structural prepare — после успешного повтора.
 
 ### 3.4 Почему не другие варианты
 
 - **Тост из hook** — ложные срабатывания на trim+retry и на фоновых
   операциях; отменять уже показанный тост нельзя.
+- **Гейт «`false` + отчёт»** — пропускает частичную вставку (A1) и не
+  отличает восстановленный retry от финального отказа; нужна явная
+  отметка recovery, поэтому журнал, а не просто счётчик отчётов.
 - **Enum ошибки в API правок** — ломает все публичные сигнатуры и
   платформы; выгоды над журналом нет.
 - **Поле `last_fail` в `BrdDoc`/`BrdEditState`** — требует правок в
@@ -119,7 +133,8 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
 ### 5.1 Win32
 
 - Новый helper (рядом с `edit_core_cmd` или в `win_edit_ctl.c`):
-  `win_edit_note_failure(uint64_t mark)` — `kind_since`, kind→WCHAR*,
+  `win_edit_note_failure(uint64_t mark)` — `unrecovered_since`,
+  kind→WCHAR*,
   дедуп по `GetTickCount64`, `win_toast_show`.
 - Обернуть: `edit_core_cmd` (все `brd_edit_cmd`: delete/undo/redo/
   indent/convert/trim), ввод в `win_edit_input.c` (Enter, Tab,
@@ -135,9 +150,10 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
 
 ### 5.2 TTY
 
-- Экспортировать `tty_session_notice(BrdTtyApp*, const char*)` из
-  `tty_session.c` (обёртка над `session_message` + hold); прямую запись
-  `a->msg` в новых местах не размножать.
+- Добавить `tty_app_notice(BrdTtyApp*, const char*)` в `tty_app.c`
+  (рядом с `msg`/`msg_hold_us`, тот же `TTY_MSG_HOLD_US`); `static`
+  `session_message` не экспортировать, прямую запись `a->msg` в новых
+  местах не размножать.
 - Обернуть: `tty_keys.c` (cmd, text/Enter, tab, paste/paste_bytes, cut),
   `tty_prompt.c` (`mb_replace_spans`).
 - Тесты (`tests/test_tty_app.c`): после `brd_doc_debug_set_budget` с
@@ -146,27 +162,34 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
 
 ### 5.3 macOS
 
-- В `StatusInfo` добавить `notice`; рисовать в слоте `pending` с
-  приоритетом на 7 с (после — снова disk-pending). Текст короткий:
-  «Not enough memory», «Document size limit reached».
-- В `EditState` — helper `checked(_ body: () -> Bool) -> Bool`: снимает
-  `brd_oom_mark`, при `false` зовёт `onEditFailure(mark)`. Обернуть
-  публичные мутаторы в `EditState+Editing/Composition/Clipboard/History`
-  и прямые `brd_doc_replace_*`; `AppController` ставит closure и
-  обновляет notice. NSAlert для правок не использовать (заблокирует
-  ввод).
+- Новое поле `StatusInfo` не нужно: EditView хранит `noticeText` и
+  подставляет его в слот `pending` с приоритетом на 7 с; после —
+  снова disk-pending. Таймер с generation-счётчиком, чтобы старый
+  `asyncAfter` не стёр новый notice. Текст короткий: «out of memory»,
+  «size limit».
+- Проверка — на уровне вызова ядра, не метода: `insertText` возвращает
+  изменение `content_version` и скрывает частичный отказ (A4). В
+  `EditState` helper `coreEdit(_ body: () -> Bool) -> Bool`: снимает
+  `brd_oom_mark`, после вызова берёт `unrecovered_since` и зовёт
+  `onEditFailure(kind)`. Обернуть все мутирующие `brd_edit_*`/
+  `brd_doc_*` в `EditState+Editing/Composition/Clipboard/History`.
+  `EditView` ставит closure и обновляет notice; NSAlert для правок не
+  использовать (заблокирует ввод).
 - Тест: маппинг kind→текст и что notice выставляется/снимается; UI-
   автотеста нет, проверка через debug-доступ к notice.
 
 ## 6. Тесты
 
 - Новый `tests/test_brd_oom.c` (или кейсы в `test_brd_doc`): отчёт без
-  hook всё равно пишется; `mark`/`kind_since` изолируют старые отчёты;
-  классификация `flo`/`malloc`/`pressure`/`limit`/`api`/неизвестный;
-  hook продолжает получать отчёт.
+  hook всё равно пишется; `mark`/`unrecovered_since` изолируют старые
+  отчёты; классификация `flo`/`malloc`/`pressure`/`limit`/`api`/
+  неизвестный; `recover_since` снимает только отчёты после своего mark
+  (более ранний unrecovered остаётся); два отчёта в одной команде не
+  теряют первый (кольцо); hook продолжает получать отчёт.
 - `test_brd_doc`: no-op `false` → `NONE`; давление пула → `MEMORY`;
-  лимит `max_bytes` → `DOC_LIMIT`; `DocPoolPressure.TrimRetryCompletesEdit`
-  → правка `true`, но `kind_since != NONE` (фиксирует правило гейта).
+  лимит `max_bytes` → `DOC_LIMIT` (нужна вставка ≥ 4096 байт, иначе
+  `doc_budget_exact` не вызывается); `DocPoolPressure.TrimRetryCompletesEdit`
+  → правка `true` и `unrecovered_since == NONE` (recovery).
 - Платформенные тесты из §5; существующие тесты тостов не должны
   измениться там, где отчёта нет.
 - `test_hermetic` не затрагивается: окон/фокуса новые тесты не трогают.
@@ -195,6 +218,9 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
   хранить thread id и сравнивать.
 - **Смена source `limit`→`pressure`** меняет словарь логов; обновить
   `brd_oom.h` и все разборы (сейчас их нет).
+- **Recovery-вызовы**: пропущенный `recover_since` даст ложный тост,
+  лишний — скроет настоящий отказ. Покрывается core-тестом с двумя
+  отчётами и `DocPoolPressure.TrimRetryCompletesEdit`.
 - **mac status bar**: текст может не влезть в слот; держать короткие
   фразы и обрезать по ширине, как остальные части.
 - **Многошаговые команды** (paste/undo-группа) могут примениться
@@ -205,10 +231,23 @@ BrdOomKind brd_oom_kind_since(uint64_t mark);
 
 ## 10. Этапы и статус
 
+**Сделано (07.12).** Кольцевой журнал в `brd_oom` (8 записей,
+`recover_since`), источник `pressure`, recovery во всех trim+retry
+(обёртки и инлайновые повторы). Win32: `win_edit_note_failure` с
+дедупом на виртуальных часах, обёрнуты `edit_core_cmd`, ввод,
+cut/paste, replace-one/all; тесты через `win_toast_test_*`. TTY:
+`tty_app_notice`/`tty_app_note_edit_failure`, обёрнуты действия,
+вставки и replace-all; тест в `test_tty_app`. macOS: `coreEdit` на
+вызовах ядра, notice в слоте `pending` на 7 с; тест
+`testEditFailureNotice` (память + лимит после частичной вставки).
+Гейты: Debug `ctest -LE perf` 65/65, DebugAsan 53/53, UBSan 53/53;
+`test_brd_doc` 143, `test_tty_app` 145, `test_brd_oom` 4, `test_edit_mac`
+все кейсы. Win32-прогон `gate.bat` — за Windows-машиной.
+
 | Этап | Содержание | Статус |
 |---|---|---|
-| 0 | Журнал, `pressure`, классификация, core-тесты | не начат |
-| 1 | Win32: helper, обёртки, тесты | не начат |
-| 2 | TTY: notice, обёртки, тесты | не начат |
-| 3 | macOS: notice в status bar, `checked`, тесты маппинга | не начат |
-| 4 | Доки, факты, полные гейты | не начат |
+| 0 | Кольцевой журнал, `pressure`, recovery, core-тесты | готово |
+| 1 | Win32: helper, обёртки, тесты | готово (нужен win-гейт) |
+| 2 | TTY: notice, обёртки, тесты | готово |
+| 3 | macOS: notice в status bar, `coreEdit`, тесты | готово |
+| 4 | Доки, факты, полные гейты | готово (win-гейт отдельно) |
