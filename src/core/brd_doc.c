@@ -2262,14 +2262,8 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         if (cc > len) cc = len;
     }
 
-    *ei = (BrdEditInfo){
-        .row = r0,
-        .col = 0,
-        .delta_rows = n - 1,
-        .delta_cols = outdent ? 0 : (int)prefix_len,
-        .is_line_prefix = true,
-        .line_deltas = deltas,
-    };
+    *ei = brd_ei_prefix(r0, n - 1, outdent ? 0 : (int)prefix_len,
+                        deltas);
 
     brd_history_push_prefix(doc->pool, &doc->hist, r0, r1, !outdent,
                             outdent ? payload : prefix,

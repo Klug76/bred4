@@ -554,13 +554,10 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
     BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
     const uint8_t *pp = op->text_handle
                       ? (const uint8_t *)*op->text_handle : NULL;
-    *ei = (BrdEditInfo){
-        .row = matches[0].row, .col = (int)matches[0].col,
-        .delta_rows = pp ? block_net_delta(pp) : 0,
-        .is_block = true,
-        .block_runs = pp ? pp + BLOCK_HEADER_BYTES : NULL,
-        .block_run_count = pp ? (int)block_get_u32(pp) : 0,
-    };
+    *ei = brd_ei_block(matches[0].row, (int)matches[0].col,
+                       pp ? block_net_delta(pp) : 0,
+                       pp ? (int)block_get_u32(pp) : 0,
+                       pp ? pp + BLOCK_HEADER_BYTES : NULL, false);
     if (pp) {
         BrdView tmp = { 0 };
         tmp.doc = doc;

@@ -109,6 +109,15 @@ typedef struct {
  * describe the NET effect of a multi-step operation as ONE combined
  * notification.
  */
+typedef enum {
+    BRD_EI_LEGACY = 0,   /* kind not set; derive from the bool flags */
+    BRD_EI_SINGLE,       /* point edit: row/col + deltas          */
+    BRD_EI_RANGE,        /* range replacement                      */
+    BRD_EI_PREFIX,       /* line-prefix shift                      */
+    BRD_EI_SERIES,       /* replace-all series                     */
+    BRD_EI_BLOCK         /* multi-line block series                */
+} BrdEditKind;
+
 typedef struct BrdEditInfo {
     int  row, col;      /* is_range == false: edit position. true: (r0,c0). */
     int  delta_rows;    /* 0 = same line, +N inserted lines, -N removed. */
@@ -151,7 +160,25 @@ typedef struct BrdEditInfo {
      * point through every step and clamps against the document only
      * once, when the whole chain has been applied. */
     const struct BrdEditInfo *next;
+    BrdEditKind kind;           /* family tag; mirrors the bool flags */
 } BrdEditInfo;
+
+/* Constructors keep `kind` and the bool mirrors in sync. */
+BrdEditInfo brd_ei_single(int row, int col, int delta_rows, int delta_cols,
+                          int split_col);
+BrdEditInfo brd_ei_single_len(int row, int col, int delta_rows,
+                              int delta_cols, int split_col,
+                              uint32_t old_len, uint32_t new_len);
+BrdEditInfo brd_ei_range(int r0, int c0, int r1, int c1, bool is_insert);
+BrdEditInfo brd_ei_range_len(int r0, int c0, int r1, int c1,
+                             bool is_insert, uint32_t old_len,
+                             uint32_t new_len);
+BrdEditInfo brd_ei_prefix(int row, int span, int delta_cols,
+                          const int8_t *line_deltas);
+BrdEditInfo brd_ei_series(int row, int col, int count,
+                          const uint8_t *series, bool undo);
+BrdEditInfo brd_ei_block(int row, int col, int delta_rows, int count,
+                         const uint8_t *runs, bool undo);
 
 /* One document-change notification. `steps` is the ordered chain a reader
  * maps points through; `wrap` describes the same change for the wrap

@@ -78,3 +78,15 @@
 **Ритм работы (02.12):** когда автор пишет «Plan.» — остановиться на плане и ждать одобрения; реализация (и аудит-цикл по правилам AGENTS) — только после явного go. Поправка автора после CLI-печати: «я просил только план… ладно, поправим на ходу» — в том сеансе план+реализация были сделаны сразу по стоявшей инструкции «ритм план-аудит-реализация»; впредь «Plan.» = стоп-точка.
 
 **Репозиторий public (03.12):** `Klug76/bred4` переведён в public; secret scanning и push protection включены. Сторонние образцы кодировок (`VIRLIST.TXT` Dr.Web, старый `KOI8.TXT` AIDSTEST, `B_RTF.TXT`) убраны из tip и лежат только в gitignored `local-assets/encodings/` (в истории остаются); `assets/encodings/KOI8.TXT` и `mixed_eol.txt` — синтетика `tools/gen_encoding_samples.py`. Workflows остаются manual/tag-only, без `secrets` и `pull_request_target`.
+
+**Kind у BrdEditInfo (07.12, C2b):** `BrdEditInfo.kind`
+(`BRD_EI_LEGACY/SINGLE/RANGE/PREFIX/SERIES/BLOCK`) и конструкторы
+`brd_ei_single[_len]`/`brd_ei_range[_len]`/`brd_ei_prefix`/
+`brd_ei_series`/`brd_ei_block` (`brd_view.c`) — единственный путь задать
+bool-семейство вместе с тегом; `LEGACY = 0` остаётся валидным для
+одиночных правок `brd_doc.c` и до C2c. Валидатор требует совпадения kind
+с bool-зеркалами, `range_len_known` — только single/range,
+`line_deltas` — только prefix. Undo-range несёт наблюдаемый точный
+`delta_cols` для same-line (multi-row — 0), поэтому producer
+перезаписывает длину после `brd_ei_range` (канонический ±1). Потребители
+пока читают bool-поля; `switch (kind)` — C2c.

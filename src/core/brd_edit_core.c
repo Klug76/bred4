@@ -273,26 +273,14 @@ void es_after_edit(BrdEditState *st, int new_row, int new_col,
  * lengths travel in range_* only — never in delta_cols. */
 BrdEditInfo es_range_ei(int r0, int c0, int r1, int c1, bool is_insert)
 {
-    BrdEditInfo ei = {
-        .row        = r0,
-        .col        = c0,
-        .delta_rows = is_insert ? (r1 - r0) : -(r1 - r0),
-        .delta_cols = is_insert ? 1 : -1,
-        .split_col  = c1,
-        .is_range   = true,
-    };
-    return ei;
+    return brd_ei_range(r0, c0, r1, c1, is_insert);
 }
 
 BrdEditInfo es_range_ei_len(int r0, int c0, int r1, int c1,
-                                   bool is_insert, uint32_t old_len,
-                                   uint32_t new_len)
+                            bool is_insert, uint32_t old_len,
+                            uint32_t new_len)
 {
-    BrdEditInfo ei = es_range_ei(r0, c0, r1, c1, is_insert);
-    ei.range_len_known = true;
-    ei.range_old_len   = old_len;
-    ei.range_new_len   = new_len;
-    return ei;
+    return brd_ei_range_len(r0, c0, r1, c1, is_insert, old_len, new_len);
 }
 
 /* Byte length of a same-row delete reported by brd_doc_delete_range;
@@ -345,11 +333,7 @@ static BrdEditInfo es_applied_group_ei(int r0, int c0, int before, int after,
  * line count afterwards. */
 static BrdEditInfo es_wrap_rows_ei(int r0, int span)
 {
-    BrdEditInfo ei = { 0 };
-    ei.row = r0;
-    ei.is_line_prefix = true;
-    ei.delta_rows = span > 0 ? span : 0;
-    return ei;
+    return brd_ei_prefix(r0, span > 0 ? span : 0, 0, NULL);
 }
 
 /* ── edit transaction ───────────────────────────────────────────────── */
@@ -1735,12 +1719,9 @@ static bool es_undo_redo(BrdEditState *st, bool redo, uint64_t now_us,
                               range.col1, is_insert);
         }
     } else if (acc_ok && acc_row >= 0 && actual == 0) {
-        wrap_ei = (BrdEditInfo){
-            .row = acc_row, .col = acc_col,
-            .delta_cols = (int)acc_new - (int)acc_old,
-            .range_len_known = true,
-            .range_old_len = acc_old, .range_new_len = acc_new,
-        };
+        wrap_ei = brd_ei_single_len(acc_row, acc_col, 0,
+                                    (int)acc_new - (int)acc_old, 0,
+                                    acc_old, acc_new);
     } else {
         wrap_ei = ei;
         if (!wrap_ei.is_line_prefix && !wrap_ei.is_series

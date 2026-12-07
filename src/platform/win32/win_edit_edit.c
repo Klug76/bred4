@@ -161,26 +161,14 @@ static void notify_doc_changed(EditState *st, const BrdEditInfo *ei)
  * lengths travel in range_* only — never in delta_cols. */
 BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert)
 {
-    BrdEditInfo ei = {
-        .row        = r0,
-        .col        = c0,
-        .delta_rows = is_insert ? (r1 - r0) : -(r1 - r0),
-        .delta_cols = is_insert ? 1 : -1,
-        .split_col  = c1,
-        .is_range   = true,
-    };
-    return ei;
+    return brd_ei_range(r0, c0, r1, c1, is_insert);
 }
 
 BrdEditInfo range_ei_len(int r0, int c0, int r1, int c1,
-                                bool is_insert, uint32_t old_len,
-                                uint32_t new_len)
+                         bool is_insert, uint32_t old_len,
+                         uint32_t new_len)
 {
-    BrdEditInfo ei = range_ei(r0, c0, r1, c1, is_insert);
-    ei.range_len_known = true;
-    ei.range_old_len   = old_len;
-    ei.range_new_len   = new_len;
-    return ei;
+    return brd_ei_range_len(r0, c0, r1, c1, is_insert, old_len, new_len);
 }
 
 /* Byte length of a same-row delete reported by brd_doc_delete_range;
@@ -923,19 +911,14 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
         return false;
     }
 
-    BrdEditInfo nei = {
-        .row = hit.row, .col = (int)hit.col,
-        .delta_rows = 0,
-        .delta_cols = (int)inserted - (int)hit.len,
-        .range_len_known = true,
-        .range_old_len = hit.len,
-        .range_new_len = (uint32_t)inserted,
-    };
+    BrdEditInfo nei = brd_ei_single_len(hit.row, (int)hit.col, 0,
+                                        (int)inserted - (int)hit.len, 0,
+                                        hit.len, (uint32_t)inserted);
     wrap_note_edit(st, &nei);
     after_edit(st, nr, nc);
-    BrdEditInfo rnet = range_ei_len(hit.row, (int)hit.col, hit.row,
-                                    (int)(hit.col + hit.len), true,
-                                    hit.len, (uint32_t)inserted);
+    BrdEditInfo rnet = brd_ei_range_len(hit.row, (int)hit.col, hit.row,
+                                        (int)(hit.col + hit.len), true,
+                                        hit.len, (uint32_t)inserted);
     notify_doc_changed(st, &rnet);
     win_log(WIN_LOG_INFO, "replace: r:%d c:%u len %u -> %d byte(s) "
             "(pane %d)", hit.row, hit.col, hit.len, inserted,

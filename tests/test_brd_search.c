@@ -893,6 +893,7 @@ UTEST_F(SearchFixture, ReplaceAllSeries)
                                         0, 0, &ei));
     ASSERT_EQ(v_before + 1, d->content_version);
     ASSERT_TRUE(ei.is_series && !ei.series_undo);
+    ASSERT_TRUE(ei.kind == BRD_EI_SERIES);
     ASSERT_EQ(3, ei.series_count);
     ASSERT_TRUE(line_text_eq(d, 0, "X bar X"));
     ASSERT_TRUE(line_text_eq(d, 1, "X"));
@@ -907,6 +908,7 @@ UTEST_F(SearchFixture, ReplaceAllSeries)
     ASSERT_TRUE(brd_doc_undo(d, &uei, &nr, &nc, &more, &range, &pre));
     ASSERT_TRUE(!more);
     ASSERT_TRUE(uei.is_series && uei.series_undo);
+    ASSERT_TRUE(uei.kind == BRD_EI_SERIES);
     ASSERT_TRUE(line_text_eq(d, 0, "foo bar foo"));
     ASSERT_TRUE(line_text_eq(d, 1, "foo"));
     ASSERT_EQ(v_before + 2, d->content_version);
@@ -914,6 +916,7 @@ UTEST_F(SearchFixture, ReplaceAllSeries)
     BrdEditInfo rei;
     ASSERT_TRUE(brd_doc_redo(d, &rei, &nr, &nc, &more, &range, &pre));
     ASSERT_TRUE(rei.is_series && !rei.series_undo);
+    ASSERT_TRUE(rei.kind == BRD_EI_SERIES);
     ASSERT_TRUE(line_text_eq(d, 0, "X bar X"));
     ASSERT_TRUE(line_text_eq(d, 1, "X"));
     ASSERT_EQ(v_before + 3, d->content_version);
@@ -1030,6 +1033,7 @@ UTEST_F(SearchFixture, ReplaceBlockMultiLine)
                                       &ei));
     ASSERT_EQ(v + 1, d->content_version);
     ASSERT_TRUE(ei.is_block && !ei.block_undo);
+    ASSERT_TRUE(ei.kind == BRD_EI_BLOCK);
     ASSERT_EQ(1, ei.block_run_count);
     ASSERT_EQ(3, ei.delta_rows);
     ASSERT_EQ(6, d->line_count);
@@ -1052,6 +1056,7 @@ UTEST_F(SearchFixture, ReplaceBlockMultiLine)
     ASSERT_TRUE(brd_doc_undo(d, &uei, &nr, &nc, &more, &range, &pre));
     ASSERT_TRUE(!more);
     ASSERT_TRUE(uei.is_block && uei.block_undo);
+    ASSERT_TRUE(uei.kind == BRD_EI_BLOCK);
     ASSERT_EQ(3, d->line_count);
     ASSERT_TRUE(line_text_eq(d, 0, "foo bar foo"));
     ASSERT_TRUE(line_text_eq(d, 1, "foo"));
@@ -1061,6 +1066,7 @@ UTEST_F(SearchFixture, ReplaceBlockMultiLine)
     BrdEditInfo rei;
     ASSERT_TRUE(brd_doc_redo(d, &rei, &nr, &nc, &more, &range, &pre));
     ASSERT_TRUE(rei.is_block && !rei.block_undo);
+    ASSERT_TRUE(rei.kind == BRD_EI_BLOCK);
     ASSERT_EQ(6, d->line_count);
     ASSERT_TRUE(line_text_eq(d, 4, "Y"));
 

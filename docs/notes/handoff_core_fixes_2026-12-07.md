@@ -228,3 +228,17 @@ ctest --test-dir build/DebugAsan -LE perf --output-on-failure  # 50/50
 хелперы получили префикс `es_` (иначе duplicate symbol с
 `win_edit_view.c`). Windows-сборка не запускалась. Следующий пункт —
 C2b (конструкторы/`BrdEditKind`); B3 всё ещё ждёт MSVC.
+
+## 9. Обновление 2026-12-07: C2b закрыт
+
+`BrdEditInfo` получил `BrdEditKind kind` и конструкторы `brd_ei_*`
+(single/range/prefix/series/block, включая `_len`-варианты); валидатор
+проверяет совпадение kind с bool-зеркалами. Мигрированы производители
+в `brd_edit_core.c`, `brd_doc_undo.c`, `brd_doc_series.c`,
+`brd_doc_block.c`, `brd_doc.c` (prefix) и `win_edit_edit.c`;
+одиночные правки `brd_doc.c` оставлены `LEGACY` до C2c. Undo-range
+сохраняет наблюдаемый точный `delta_cols` (тест
+`RangeUndoRedoReportsByteDelta`). План и аудит —
+`plan_ei_kind_2026-12-07.md`, `audit_plan_ei_kind_2026-12-07.md`.
+Debug 62/62, DebugAsan 50/50; Windows не собирался. Остались C2c
+(снятие `LEGACY`/bool-зеркал), C3, C4, D; B3 — после MSVC.

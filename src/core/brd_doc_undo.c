@@ -100,10 +100,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             cells_bump(doc, op->row, added);
             *new_row = op->caret_row_before;
             *new_col = op->caret_col_before;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col,
-                .delta_rows = -1, .split_col = op->col,
-            };
+            *ei = brd_ei_single(op->row, op->col, -1, 0, op->col);
         } else {
             BrdEol head_eol = op->head_eol != BRD_EOL_NONE
                             ? op->head_eol : doc->paste_eol;
@@ -113,10 +110,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             cells_bump(doc, op->row + 1, 0);
             *new_row = op->caret_row_after;
             *new_col = op->caret_col_after;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col,
-                .delta_rows = +1, .split_col = op->col,
-            };
+            *ei = brd_ei_single(op->row, op->col, +1, 0, op->col);
         }
         return true;
     }
@@ -129,10 +123,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             cells_bump(doc, op->row + 1, 0);
             *new_row = op->caret_row_before;
             *new_col = op->caret_col_before;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col,
-                .delta_rows = +1, .split_col = op->col,
-            };
+            *ei = brd_ei_single(op->row, op->col, +1, 0, op->col);
         } else {
             BrdLineBytes nb = brd_doc_line_bytes(doc, op->row + 1);
             uint32_t added  = nb.ptr
@@ -142,10 +133,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             cells_bump(doc, op->row, added);
             *new_row = op->caret_row_after;
             *new_col = op->caret_col_after;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col,
-                .delta_rows = -1, .split_col = op->col,
-            };
+            *ei = brd_ei_single(op->row, op->col, -1, 0, op->col);
         }
         return true;
     }
@@ -161,11 +149,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             if (!ok) return false;
             *new_row = op->caret_row_before;
             *new_col = op->caret_col_before;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col, .delta_rows = rows,
-                .delta_cols = (rows == 0) ? end_col - op->col : 0,
-                .split_col = end_col, .is_range = true,
-            };
+            *ei = brd_ei_range(op->row, op->col, op->row + rows, end_col, true);
+            /* a same-line insert reports the exact byte delta */
+            ei->delta_cols = (rows == 0) ? end_col - op->col : 0;
         } else {
             uint32_t plen = 0, n = 0, last_len = 0;
             uint8_t *txt = payload_copy(op, &plen);
@@ -180,11 +166,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             if (!ok) return false;
             *new_row = op->caret_row_after;
             *new_col = op->caret_col_after;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col, .delta_rows = -(int)n + 1,
-                .delta_cols = (n == 1) ? -(int)last_len : 0,
-                .split_col = (int)c1, .is_range = true,
-            };
+            *ei = brd_ei_range(op->row, op->col, op->row + (int)n - 1, (int)c1, false);
+            /* a same-line delete reports the exact byte delta */
+            ei->delta_cols = (n == 1) ? -(int)last_len : 0;
         }
         return true;
     }
@@ -203,11 +187,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             if (!ok) return false;
             *new_row = op->caret_row_before;
             *new_col = op->caret_col_before;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col, .delta_rows = -(int)n + 1,
-                .delta_cols = (n == 1) ? -(int)last_len : 0,
-                .split_col = (int)c1, .is_range = true,
-            };
+            *ei = brd_ei_range(op->row, op->col, op->row + (int)n - 1, (int)c1, false);
+            /* a same-line delete reports the exact byte delta */
+            ei->delta_cols = (n == 1) ? -(int)last_len : 0;
         } else {
             uint32_t plen = 0;
             int rows = 0, end_col = 0;
@@ -219,11 +201,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             if (!ok) return false;
             *new_row = op->caret_row_after;
             *new_col = op->caret_col_after;
-            *ei = (BrdEditInfo){
-                .row = op->row, .col = op->col, .delta_rows = rows,
-                .delta_cols = (rows == 0) ? end_col - op->col : 0,
-                .split_col = end_col, .is_range = true,
-            };
+            *ei = brd_ei_range(op->row, op->col, op->row + rows, end_col, true);
+            /* a same-line insert reports the exact byte delta */
+            ei->delta_cols = (rows == 0) ? end_col - op->col : 0;
         }
         return true;
     }
@@ -296,14 +276,13 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         free(txt);
         *new_row = forward ? op->caret_row_after : op->caret_row_before;
         *new_col = forward ? op->caret_col_after : op->caret_col_before;
-        *ei = (BrdEditInfo){
-            .row = op->row, .col = 0, .delta_rows = n - 1,
-            .is_line_prefix = true,
-        };
-        if (op->prefix_insert) {
-            ei->delta_cols = forward ? (int)op->prefix_len
-                                     : -(int)op->prefix_len;
-        } else {
+        *ei = brd_ei_prefix(op->row, n - 1,
+                            op->prefix_insert
+                                ? (forward ? (int)op->prefix_len
+                                           : -(int)op->prefix_len)
+                                : 0,
+                            NULL);
+        if (!op->prefix_insert) {
             const uint8_t *p = (const uint8_t *)*op->text_handle;
             ei->line_deltas = (const int8_t *)(forward ? p + n : p);
         }
@@ -322,12 +301,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
                           ? (const uint8_t *)*op->text_handle : NULL;
         *new_row = forward ? op->caret_row_after : op->caret_row_before;
         *new_col = forward ? op->caret_col_after : op->caret_col_before;
-        *ei = (BrdEditInfo){
-            .row = op->row, .col = op->col,
-            .is_series = true, .series_undo = !forward,
-            .series = pp ? pp + 8 : NULL,
-            .series_count = pp ? (int)brd_series_u32(pp) : 0,
-        };
+        *ei = brd_ei_series(op->row, op->col,
+                            pp ? (int)brd_series_u32(pp) : 0,
+                            pp ? pp + 8 : NULL, !forward);
         return true;
     }
     case BRD_OP_REPLACE_BLOCK: {
@@ -351,13 +327,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         }
         *new_row = forward ? op->caret_row_after : op->caret_row_before;
         *new_col = forward ? op->caret_col_after : op->caret_col_before;
-        *ei = (BrdEditInfo){
-            .row = op->row, .col = op->col,
-            .delta_rows = delta,
-            .is_block = true, .block_undo = !forward,
-            .block_runs = pp ? pp + BLOCK_HEADER_BYTES : NULL,
-            .block_run_count = run_count,
-        };
+        *ei = brd_ei_block(op->row, op->col, delta, run_count,
+                           pp ? pp + BLOCK_HEADER_BYTES : NULL,
+                           !forward);
         return true;
     }
     case BRD_OP_INSERT:
@@ -427,12 +399,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         free(txt);
         *new_row = forward ? op->caret_row_after : op->caret_row_before;
         *new_col = forward ? op->caret_col_after : op->caret_col_before;
-        *ei = (BrdEditInfo){
-            .row        = op->row,
-            .col        = op->col,
-            .delta_rows = 0,
-            .delta_cols = inserts ? (int)op->text_len : -(int)op->text_len,
-        };
+        *ei = brd_ei_single(op->row, op->col, 0,
+                            inserts ? (int)op->text_len
+                                    : -(int)op->text_len, 0);
         return true;
     }
     default:

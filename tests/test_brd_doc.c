@@ -631,6 +631,7 @@ UTEST_F(DocFixture, UndoRevertsSingleInsert)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "x"));
 
     ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(ei.kind == BRD_EI_SINGLE);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
     ASSERT_EQ(0, nr);
     ASSERT_EQ(0, nc);
@@ -1830,11 +1831,13 @@ UTEST_F(DocFixture, RangeUndoRedoReportsByteDelta)
 
     BrdEditInfo uei;
     ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(uei.kind == BRD_EI_RANGE);
     ASSERT_TRUE(line_eq(doc, 0, "abcdef"));
     ASSERT_EQ(0, uei.delta_rows);
     ASSERT_EQ(3, uei.delta_cols);
 
     ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(uei.kind == BRD_EI_RANGE);
     ASSERT_TRUE(line_eq(doc, 0, "aef"));
     ASSERT_EQ(0, uei.delta_rows);
     ASSERT_EQ(-3, uei.delta_cols);
@@ -2168,6 +2171,7 @@ UTEST_F(DocFixture, IndentRangeInsertsTabOnEveryRow)
 
     int8_t deltas[3] = { 0, 0, 0 };
     ASSERT_TRUE(brd_doc_indent_range(doc, 0, 2, false, 0, 0, deltas, &ei));
+    ASSERT_TRUE(ei.kind == BRD_EI_PREFIX);
     ASSERT_EQ(1, deltas[0]);
     ASSERT_EQ(1, deltas[1]);
     ASSERT_EQ(1, deltas[2]);

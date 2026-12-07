@@ -2,16 +2,130 @@
 #include "brd_grid.h"
 #include <stdlib.h>
 
+BrdEditInfo brd_ei_single(int row, int col, int delta_rows, int delta_cols,
+                          int split_col)
+{
+    BrdEditInfo ei = {
+        .row = row, .col = col,
+        .delta_rows = delta_rows, .delta_cols = delta_cols,
+        .split_col = split_col,
+        .kind = BRD_EI_SINGLE,
+    };
+    return ei;
+}
+
+BrdEditInfo brd_ei_single_len(int row, int col, int delta_rows,
+                              int delta_cols, int split_col,
+                              uint32_t old_len, uint32_t new_len)
+{
+    BrdEditInfo ei = brd_ei_single(row, col, delta_rows, delta_cols,
+                                   split_col);
+    ei.range_len_known = true;
+    ei.range_old_len = old_len;
+    ei.range_new_len = new_len;
+    return ei;
+}
+
+BrdEditInfo brd_ei_range(int r0, int c0, int r1, int c1, bool is_insert)
+{
+    BrdEditInfo ei = {
+        .row = r0, .col = c0,
+        .delta_rows = is_insert ? (r1 - r0) : -(r1 - r0),
+        .delta_cols = is_insert ? 1 : -1,
+        .split_col = c1,
+        .is_range = true,
+        .kind = BRD_EI_RANGE,
+    };
+    return ei;
+}
+
+BrdEditInfo brd_ei_range_len(int r0, int c0, int r1, int c1,
+                             bool is_insert, uint32_t old_len,
+                             uint32_t new_len)
+{
+    BrdEditInfo ei = brd_ei_range(r0, c0, r1, c1, is_insert);
+    ei.range_len_known = true;
+    ei.range_old_len = old_len;
+    ei.range_new_len = new_len;
+    return ei;
+}
+
+BrdEditInfo brd_ei_prefix(int row, int span, int delta_cols,
+                          const int8_t *line_deltas)
+{
+    BrdEditInfo ei = {
+        .row = row, .col = 0,
+        .delta_rows = span,
+        .delta_cols = delta_cols,
+        .is_line_prefix = true,
+        .line_deltas = line_deltas,
+        .kind = BRD_EI_PREFIX,
+    };
+    return ei;
+}
+
+BrdEditInfo brd_ei_series(int row, int col, int count,
+                          const uint8_t *series, bool undo)
+{
+    BrdEditInfo ei = {
+        .row = row, .col = col,
+        .is_series = true, .series_undo = undo,
+        .series = series, .series_count = count,
+        .kind = BRD_EI_SERIES,
+    };
+    return ei;
+}
+
+BrdEditInfo brd_ei_block(int row, int col, int delta_rows, int count,
+                         const uint8_t *runs, bool undo)
+{
+    BrdEditInfo ei = {
+        .row = row, .col = col, .delta_rows = delta_rows,
+        .is_block = true, .block_undo = undo,
+        .block_runs = runs, .block_run_count = count,
+        .kind = BRD_EI_BLOCK,
+    };
+    return ei;
+}
+
+static int ei_family(const BrdEditInfo *ei)
+{
+    return (ei->is_range ? 1 : 0)
+         + (ei->is_line_prefix ? 1 : 0)
+         + (ei->is_series ? 1 : 0)
+         + (ei->is_block ? 1 : 0);
+}
+
+static bool ei_kind_matches(const BrdEditInfo *ei)
+{
+    switch (ei->kind) {
+    case BRD_EI_LEGACY:
+        return ei_family(ei) <= 1;
+    case BRD_EI_SINGLE:
+        return ei_family(ei) == 0;
+    case BRD_EI_RANGE:
+        return ei->is_range && ei_family(ei) == 1;
+    case BRD_EI_PREFIX:
+        return ei->is_line_prefix && ei_family(ei) == 1;
+    case BRD_EI_SERIES:
+        return ei->is_series && ei_family(ei) == 1;
+    case BRD_EI_BLOCK:
+        return ei->is_block && ei_family(ei) == 1;
+    default:
+        return false;
+    }
+}
+
 bool brd_edit_info_valid(const BrdEditInfo *ei)
 {
     int steps = 0;
     for (; ei; ei = ei->next) {
         if (++steps > 64) return false;
-        int kinds = (ei->is_range ? 1 : 0)
-                  + (ei->is_line_prefix ? 1 : 0)
-                  + (ei->is_series ? 1 : 0)
-                  + (ei->is_block ? 1 : 0);
-        if (kinds > 1) return false;
+        if (!ei_kind_matches(ei)) return false;
+        if (ei->range_len_known
+            && (ei->is_line_prefix || ei->is_series || ei->is_block))
+            return false;
+        if (ei->line_deltas && !ei->is_line_prefix) return false;
         if (ei->is_series) {
             if (ei->series_count < 0) return false;
             if (ei->series_count > 0 && !ei->series) return false;

@@ -615,4 +615,69 @@ UTEST(BrdView, EditInfoValidator)
     ASSERT_FALSE(brd_edit_info_valid(NULL));
 }
 
+UTEST(BrdView, EditInfoKinds)
+{
+    uint8_t payload[32] = { 0 };
+    int8_t deltas[2] = { 1, -1 };
+
+    BrdEditInfo single = brd_ei_single(1, 2, 0, 3, 0);
+    ASSERT_TRUE(single.kind == BRD_EI_SINGLE);
+    ASSERT_FALSE(single.is_range || single.is_line_prefix
+                 || single.is_series || single.is_block);
+    ASSERT_TRUE(brd_edit_info_valid(&single));
+
+    BrdEditInfo single_len = brd_ei_single_len(1, 2, 0, -1, 0, 3, 2);
+    ASSERT_TRUE(single_len.range_len_known);
+    ASSERT_TRUE(brd_edit_info_valid(&single_len));
+
+    BrdEditInfo range = brd_ei_range(1, 2, 1, 4, true);
+    ASSERT_TRUE(range.kind == BRD_EI_RANGE);
+    ASSERT_TRUE(range.is_range && range.split_col == 4);
+    ASSERT_TRUE(brd_edit_info_valid(&range));
+
+    BrdEditInfo range_len = brd_ei_range_len(0, 1, 0, 4, false, 3, 0);
+    ASSERT_TRUE(range_len.range_len_known);
+    ASSERT_TRUE(brd_edit_info_valid(&range_len));
+
+    BrdEditInfo prefix = brd_ei_prefix(2, 1, 0, deltas);
+    ASSERT_TRUE(prefix.kind == BRD_EI_PREFIX);
+    ASSERT_TRUE(prefix.is_line_prefix && prefix.line_deltas == deltas);
+    ASSERT_TRUE(brd_edit_info_valid(&prefix));
+
+    BrdEditInfo series = brd_ei_series(0, 0, 1, payload, false);
+    ASSERT_TRUE(series.kind == BRD_EI_SERIES);
+    ASSERT_TRUE(series.is_series && series.series == payload);
+    ASSERT_TRUE(brd_edit_info_valid(&series));
+
+    BrdEditInfo block = brd_ei_block(0, 0, 1, 1, payload, true);
+    ASSERT_TRUE(block.kind == BRD_EI_BLOCK);
+    ASSERT_TRUE(block.is_block && block.block_undo
+                && block.block_runs == payload);
+    ASSERT_TRUE(brd_edit_info_valid(&block));
+
+    BrdEditInfo bad_single = brd_ei_single(0, 0, 0, 0, 0);
+    bad_single.is_range = true;
+    ASSERT_FALSE(brd_edit_info_valid(&bad_single));
+
+    BrdEditInfo bad_range = { .row = 0, .col = 0, .kind = BRD_EI_RANGE };
+    ASSERT_FALSE(brd_edit_info_valid(&bad_range));
+
+    BrdEditInfo bad_kind = brd_ei_single(0, 0, 0, 0, 0);
+    bad_kind.kind = (BrdEditKind)99;
+    ASSERT_FALSE(brd_edit_info_valid(&bad_kind));
+
+    BrdEditInfo len_prefix = brd_ei_prefix(0, 1, 1, NULL);
+    len_prefix.range_len_known = true;
+    ASSERT_FALSE(brd_edit_info_valid(&len_prefix));
+
+    BrdEditInfo stray_deltas = brd_ei_range(0, 0, 0, 1, true);
+    stray_deltas.line_deltas = deltas;
+    ASSERT_FALSE(brd_edit_info_valid(&stray_deltas));
+
+    BrdEditInfo legacy = { .row = 0, .col = 0, .is_range = true,
+                           .split_col = 1 };
+    ASSERT_TRUE(legacy.kind == BRD_EI_LEGACY);
+    ASSERT_TRUE(brd_edit_info_valid(&legacy));
+}
+
 UTEST_MAIN()

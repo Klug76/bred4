@@ -373,12 +373,8 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
     const uint8_t *pool_payload =
         op->text_handle ? (const uint8_t *)*op->text_handle : NULL;
-    *ei = (BrdEditInfo){
-        .row = matches[0].row, .col = (int)matches[0].col,
-        .is_series = true,
-        .series = pool_payload ? pool_payload + 8 : NULL,
-        .series_count = count,
-    };
+    *ei = brd_ei_series(matches[0].row, (int)matches[0].col, count,
+                        pool_payload ? pool_payload + 8 : NULL, false);
     if (pool_payload) {
         BrdView tmp = { 0 };
         tmp.doc = doc;
@@ -497,12 +493,8 @@ bool brd_doc_replace_spans(BrdDoc *doc,
     BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
     const uint8_t *pool_payload =
         op->text_handle ? (const uint8_t *)*op->text_handle : NULL;
-    *ei = (BrdEditInfo){
-        .row = spans[0].row, .col = (int)spans[0].col,
-        .is_series = true,
-        .series = pool_payload ? pool_payload + 8 : NULL,
-        .series_count = count,
-    };
+    *ei = brd_ei_series(spans[0].row, (int)spans[0].col, count,
+                        pool_payload ? pool_payload + 8 : NULL, false);
     if (pool_payload) {
         BrdView tmp = { 0 };
         tmp.doc = doc;
