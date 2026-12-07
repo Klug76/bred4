@@ -921,6 +921,40 @@ UTEST_F(SearchFixture, ReplaceAllSeries)
     free(all);
 }
 
+UTEST_F(SearchFixture, ReplaceAllRejectsOversizedResult)
+{
+    const int32_t count = 50000;
+    const uint32_t rep_len = 100000;
+    char *line = (char *)malloc((size_t)count + 1);
+    BrdFindMatch *all = (BrdFindMatch *)calloc((size_t)count, sizeof *all);
+    uint8_t *rep = (uint8_t *)malloc(rep_len);
+    ASSERT_TRUE(line && all && rep);
+    memset(line, 'a', (size_t)count);
+    line[count] = 0;
+    memset(rep, 'b', rep_len);
+
+    BrdDoc *d = load_utf8(utest_fixture, line);
+    ASSERT_TRUE(d != NULL);
+    for (int32_t i = 0; i < count; i++)
+        all[i] = (BrdFindMatch){
+            .row = 0, .col = (uint32_t)i, .len = 1,
+            .end_row = 0, .end_col = (uint32_t)i + 1,
+        };
+
+    uint32_t v = d->content_version;
+    BrdEditInfo ei;
+    ASSERT_TRUE(!brd_doc_replace_matches(d, all, count, rep, rep_len,
+                                         0, 0, &ei));
+    ASSERT_EQ(v, d->content_version);
+    ASSERT_TRUE(!brd_doc_can_undo(d));
+    ASSERT_TRUE(line_text_eq(d, 0, line));
+    ASSERT_TRUE(brd_doc_validate(d, NULL));
+
+    free(rep);
+    free(all);
+    free(line);
+}
+
 UTEST_F(SearchFixture, ReplaceRejectsEolBytes)
 {
     BrdDoc *d = load_utf8(utest_fixture, "foo bar foo");

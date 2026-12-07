@@ -39,6 +39,130 @@ void escapes_sub(BrdDoc *doc, uint32_t n)
     doc->escape_count -= n;
 }
 
+uint32_t eol_units(BrdEol eol)
+{
+    switch (eol) {
+    case BRD_EOL_LF:
+    case BRD_EOL_CR:    return 1;
+    case BRD_EOL_CRLF:  return 2;
+    default:            return 0;
+    }
+}
+
+static void budget_init(BrdDoc *doc)
+{
+    doc->max_bytes = BRD_MAX_DOC_BYTES;
+    uint64_t free_bytes = doc->pool ? (uint64_t)flo_avail(doc->pool) : 0;
+    uint64_t floor = free_bytes / 64u;
+    if (floor < 64u * 1024u) floor = 64u * 1024u;
+    if (floor > 16u * 1024u * 1024u) floor = 16u * 1024u * 1024u;
+    doc->pool_floor = floor;
+}
+
+void brd_doc_debug_set_budget(BrdDoc *doc, uint64_t max_bytes,
+                              uint64_t pool_floor)
+{
+    if (!doc) return;
+    doc->max_bytes = max_bytes;
+    doc->pool_floor = pool_floor;
+}
+
+bool doc_budget_exact(BrdDoc *doc, uint64_t result_bytes)
+{
+    if (!doc) return false;
+    if (result_bytes > doc->max_bytes) {
+        brd_oom_report("limit", "brd_doc.budget.exact",
+                       (size_t)result_bytes, NULL);
+        return false;
+    }
+    return true;
+}
+
+/* Free old undo groups until `target_free` bytes are available. The cut
+ * stays before the open group, before the current position and before
+ * the saved baseline; only whole groups are removed. Returns the number
+ * of trimmed groups. */
+int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
+{
+    if (!doc || !doc->pool) return 0;
+    BrdHistory *h = &doc->hist;
+    uint64_t free_bytes = (uint64_t)flo_avail(doc->pool);
+    if (free_bytes >= target_free) return 0;
+
+    /* The open group's first op is the latest group_start before pos;
+     * a group with no pushes yet keeps the whole undo tail. */
+    int max_cut = h->pos;
+    if (h->group_depth > 0 && h->group_marked) {
+        int i = h->pos - 1;
+        while (i >= 0 && !h->ops[i].group_start) i--;
+        if (i >= 0) max_cut = i;
+    }
+
+    if (doc->has_saved) {
+        int saved_pos = 0;
+        if (doc->saved_state_id != 0
+            && h->base_state_id != doc->saved_state_id) {
+            for (int i = 0; i < h->pos; i++) {
+                if (h->ops[i].state_id == doc->saved_state_id) {
+                    saved_pos = i + 1;
+                    break;
+                }
+            }
+        }
+        if (saved_pos == 0) return 0;
+        if (max_cut > saved_pos) max_cut = saved_pos;
+    }
+    if (max_cut <= 0) return 0;
+
+    /* Only a group boundary may be cut. */
+    while (max_cut > 0 && max_cut < h->count
+           && !h->ops[max_cut].group_start)
+        max_cut--;
+    if (max_cut <= 0) return 0;
+
+    uint64_t need = target_free - free_bytes;
+    uint64_t acc = 0;
+    int cut = 0;
+    for (int i = 0; i < max_cut; i++) {
+        if (i > 0 && h->ops[i].group_start && acc >= need) {
+            cut = i;
+            break;
+        }
+        acc += h->ops[i].text_len;
+    }
+    if (cut == 0) cut = max_cut;
+    return brd_history_trim_to(doc->pool, h, cut);
+}
+
+bool doc_budget_pool(BrdDoc *doc, uint64_t extra_bytes)
+{
+    if (!doc || !doc->pool) return false;
+    uint64_t target_free = doc->pool_floor > UINT64_MAX - extra_bytes
+                         ? UINT64_MAX : doc->pool_floor + extra_bytes;
+    uint64_t free_bytes = (uint64_t)flo_avail(doc->pool);
+    if (free_bytes < target_free) {
+        brd_doc_trim_history(doc, target_free);
+        free_bytes = (uint64_t)flo_avail(doc->pool);
+    }
+    if (free_bytes >= extra_bytes
+        && free_bytes - extra_bytes >= doc->pool_floor)
+        return true;
+
+    uint64_t text = brd_doc_text_bytes(doc);
+    if (text > doc->max_bytes || extra_bytes > doc->max_bytes - text) {
+        brd_oom_report("limit", "brd_doc.budget.pool_size",
+                       (size_t)extra_bytes, NULL);
+        return false;
+    }
+    if (free_bytes < extra_bytes
+        || free_bytes - extra_bytes < doc->pool_floor) {
+        brd_oom_report("limit", "brd_doc.budget.pool_floor",
+                       (size_t)free_bytes, NULL);
+        return false;
+    }
+    return true;
+}
+
 #if FLO_DEBUG_MODE > 0
 void text_verify(const uint8_t *p, size_t len, const char *where)
 {
@@ -710,6 +834,7 @@ BrdDoc *brd_doc_new(FloPool *pool)
     *(BrdLine *)*doc->lines_handle =
         (BrdLine){ .eol = BRD_EOL_NONE, .cells = BRD_CELLS_UNKNOWN };
     doc->line_count = 1;
+    budget_init(doc);
     return doc;
 }
 
@@ -771,6 +896,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
             .cells   = BRD_CELLS_UNKNOWN,
         };
     }
+    budget_init(doc);
     brd_doc_verify(doc, "load");
     return doc;
 }
@@ -1161,6 +1287,10 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
 #if FLO_DEBUG_MODE > 0
     text_verify(src, len, "insert");
 #endif
+    if (!doc_budget_pool(doc, (uint64_t)len + 256u)) return false;
+    if (len >= 4096u
+        && !doc_budget_exact(doc, brd_doc_text_bytes(doc) + (uint64_t)len))
+        return false;
 
     if (!brd_history_reserve(&doc->hist, 1)) return false;
     if (!activate_line(doc, row)) return false;
@@ -1255,6 +1385,7 @@ bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
         return brd_doc_insert_bytes(doc, row, col, new_seq, (uint32_t)new_len,
                                     ei, new_row, new_col);
 
+    if (!doc_budget_pool(doc, (uint64_t)new_len + 256u)) return false;
     if (!brd_history_reserve(&doc->hist, 2)) return false;
     if (!activate_line(doc, row)) return false;
 
@@ -1320,6 +1451,9 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
 
     if (col <= 0) {
         if (row <= 0) return false;   /* nothing before the very first line */
+        if (!doc_budget_pool(doc,
+                             (uint64_t)brd_doc_line_len(doc, row) + 256u))
+            return false;
 
         /* Merge THIS line into the PREVIOUS one; the join point (and the
          * column the undo-split restores to) is the previous line's
@@ -1404,6 +1538,9 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
         /* End of line: merge the NEXT line into this one, if any.
          * Delete never moves the caret — even across the merge. */
         if (row >= doc->line_count - 1) return false;
+        if (!doc_budget_pool(doc,
+                             (uint64_t)brd_doc_line_len(doc, row + 1) + 256u))
+            return false;
 
         BrdEol head_eol_before = (BrdEol)brd_doc_line(doc, row)->eol;
         BrdLineBytes nb = brd_doc_line_bytes(doc, row + 1);
@@ -1838,6 +1975,10 @@ bool brd_doc_delete_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
     uint8_t *blob = NULL;
     uint32_t blen = 0;
     if (!blob_build(doc, r0, c0, r1, c1, &blob, &blen)) return false;
+    if (!doc_budget_pool(doc, (uint64_t)blen + 256u)) {
+        free(blob);
+        return false;
+    }
     if (!brd_history_reserve(&doc->hist, 1)) { free(blob); return false; }
     if (!delete_range_content(doc, r0, c0, r1, c1)) {
         free(blob);
@@ -1857,6 +1998,36 @@ bool brd_doc_delete_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
     return true;
 }
 
+/* Text growth of inserting a piece blob at `row`: the piece bytes plus
+ * the EOLs of the new lines. The displaced tail and the last line's EOL
+ * stay, so they cancel out of the delta. */
+static bool blob_result_extra(BrdDoc *doc, int row, const uint8_t *b,
+                              uint32_t len, uint64_t *out_extra)
+{
+    *out_extra = 0;
+    if (row < 0 || row >= doc->line_count) return false;
+    if (len < 4) return false;
+    uint32_t n = (uint32_t)b[0] | ((uint32_t)b[1] << 8)
+               | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+    if (n == 0 || n > len - 4) return false;
+
+    uint32_t pos = 4;
+    uint64_t extra = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint8_t *text;
+        uint32_t tlen;
+        uint8_t eol;
+        if (!blob_piece_at(b, len, &pos, &text, &tlen, &eol)) return false;
+        extra += tlen;
+        if (i + 1 < n) {
+            if ((BrdEol)eol == BRD_EOL_NONE) return false;
+            extra += eol_units((BrdEol)eol);
+        }
+    }
+    *out_extra = extra;
+    return true;
+}
+
 /* Bulk insert of a pre-built blob (the piece format blob_build
  * produces) at (row, col) as ONE history entry. The fast path behind
  * cmd_paste: one tail copy instead of a split per clip line. */
@@ -1865,6 +2036,11 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
                           BrdEditInfo *ei, int *new_row, int *new_col)
 {
     *ei = (BrdEditInfo){0};
+    uint64_t extra = 0;
+    if (!blob_result_extra(doc, row, blob, blob_len, &extra)) return false;
+    if (!doc_budget_exact(doc, brd_doc_text_bytes(doc) + extra)) return false;
+    if (!doc_budget_pool(doc, extra + (uint64_t)blob_len + 256u))
+        return false;
     if (!brd_history_reserve(&doc->hist, 1)) return false;
     int rows = 0, end_col = 0;
     if (!insert_range_content(doc, row, col, blob, blob_len, &rows, &end_col))
@@ -1901,9 +2077,27 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
     if (r1 >= doc->line_count) r1 = doc->line_count - 1;
     if (r0 > r1) return false;
 
-    if (!brd_history_reserve(&doc->hist, 1)) return false;
-
     int n = r1 - r0 + 1;
+    uint8_t prefix[BRD_INDENT_TAB_SIZE_MAX];
+    uint32_t prefix_len = 1;
+    if (brd_doc_indent_spaces(doc, r0)) {
+        prefix_len = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1;
+        if (prefix_len > sizeof prefix) prefix_len = (uint32_t)sizeof prefix;
+        memset(prefix, ' ', prefix_len);
+    } else {
+        prefix[0] = 0x09;
+    }
+
+    if (!outdent) {
+        uint64_t extra = (uint64_t)n * prefix_len;
+        if (!doc_budget_exact(doc, brd_doc_text_bytes(doc) + extra))
+            return false;
+    }
+    if (!doc_budget_pool(doc, (uint64_t)n * 256u
+                              + (outdent ? 0 : (uint64_t)n * prefix_len)))
+        return false;
+
+    if (!brd_history_reserve(&doc->hist, 1)) return false;
     BrdGap **gaps = (BrdGap **)brd_calloc((size_t)n, sizeof(*gaps));
     if (!gaps) {
         brd_oom_report("calloc", "brd_doc.indent.gaps",
@@ -1963,16 +2157,6 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
                 pos += cnt;
             }
         }
-    }
-
-    uint8_t prefix[BRD_INDENT_TAB_SIZE_MAX];
-    uint32_t prefix_len = 1;
-    if (brd_doc_indent_spaces(doc, r0)) {
-        prefix_len = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1;
-        if (prefix_len > sizeof prefix) prefix_len = (uint32_t)sizeof prefix;
-        memset(prefix, ' ', prefix_len);
-    } else {
-        prefix[0] = 0x09;
     }
 
     bool ok = true;
@@ -2080,6 +2264,9 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
     *new_col = col;
 
     if (row < 0 || row >= doc->line_count) return false;
+    uint32_t line_len = brd_doc_line_len(doc, row);
+    uint32_t tail = (uint32_t)col < line_len ? line_len - (uint32_t)col : 0;
+    if (!doc_budget_pool(doc, (uint64_t)tail + 256u)) return false;
     if (!brd_history_reserve(&doc->hist, 1)) return false;
     if (!split_line_at(doc, row, col, doc->paste_eol)) return false;
     brd_doc_touch_content(doc, row);
@@ -2105,16 +2292,6 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
 }
 
 /* ── text extraction ───────────────────────────────────────────────── */
-
-static uint32_t eol_units(BrdEol eol)
-{
-    switch (eol) {
-    case BRD_EOL_CRLF: return 2;
-    case BRD_EOL_CR:
-    case BRD_EOL_LF:   return 1;
-    default:           return 0;
-    }
-}
 
 uint64_t brd_doc_text_bytes(BrdDoc *doc)
 {

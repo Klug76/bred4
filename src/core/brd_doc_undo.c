@@ -35,7 +35,8 @@ int brd_doc_history_pos(const BrdDoc *doc)
 
 uint64_t brd_doc_state_id(const BrdDoc *doc)
 {
-    if (!doc || doc->hist.pos == 0) return 0;
+    if (!doc) return 0;
+    if (doc->hist.pos == 0) return doc->hist.base_state_id;
     return doc->hist.ops[doc->hist.pos - 1].state_id;
 }
 

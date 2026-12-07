@@ -486,3 +486,24 @@ P1 аудита. B-фаза — ещё 2–3 дня; C — отдельный э
   профилировочный этап.
 - Полный fuzz-корпус и Release-гейты — по указанию автора.
 - Правки UI/UX вне тостов о лимите/trim.
+
+## Статус реализации на 2026-12-07
+
+- **A1 сделан:** `apply_series_common` считает `removed/added/out_len`
+  в `uint64_t`; `replace_matches`/`replace_spans` проверяют результат
+  и `payload_len`; `row_delta` в `int64_t` с проверкой `col_after`.
+  Тест `ReplaceAllRejectsOversizedResult` (50 тыс. × 100 КБ).
+- **A2 сделан (двухуровневый):** `BrdDoc.max_bytes` (256 МиБ),
+  `pool_floor`, `doc_budget_exact`/`doc_budget_pool`; bulk-пути
+  (`insert_block`, `replace_*`, `indent_range`) считают результат,
+  одиночные правки — pool-guard. Тестовый шов
+  `brd_doc_debug_set_budget`; тесты в `test_brd_doc`.
+- **A3 сделан:** `BrdHistory.base_state_id`/`payload_bytes`/
+  `trimmed_groups`, `brd_history_trim_to`, `brd_doc_trim_history`;
+  saved-baseline и открытая группа защищены; `doc_budget_pool`
+  вызывает trim при давлении на пул. Тесты: без save, saved-baseline,
+  сохранение на позиции 0, открытая группа, redo-tail, частичный trim.
+- **A4:** Debug `ctest -LE perf` 62/62; DebugAsan 50/50 (до последнего
+  теста redo-tail; перепрогнать перед коммитом). Windows/Release
+  не запускались — по правилам проекта.
+- Остались B–D; приложение `bred4` не запускалось.

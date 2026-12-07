@@ -3978,4 +3978,174 @@ UTEST_F(DocFixture, HasTextPredicate)
     ASSERT_TRUE(brd_doc_has_text(utest_fixture->doc));
 }
 
+#define trim_push_group(doc, text) do {                                      \
+    BrdEditInfo _ei;                                                         \
+    int _nr, _nc;                                                            \
+    brd_doc_begin_group(doc);                                                \
+    ASSERT_TRUE(brd_doc_insert_bytes((doc), 0, 0,                            \
+                                     (const uint8_t *)(text),                \
+                                     (uint32_t)strlen(text),                 \
+                                     &_ei, &_nr, &_nc));                     \
+    brd_doc_end_group(doc);                                                  \
+} while (0)
+
+UTEST_F(DocFixture, TrimHistoryWithoutSaveDropsWholeGroups)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    trim_push_group(doc, "aaa");
+    trim_push_group(doc, "bbb");
+    trim_push_group(doc, "ccc");
+    ASSERT_EQ(3, brd_doc_history_pos(doc));
+    ASSERT_EQ((uint64_t)9, doc->hist.payload_bytes);
+
+    ASSERT_EQ(3, brd_doc_trim_history(doc, UINT64_MAX));
+    ASSERT_EQ(0, brd_doc_history_pos(doc));
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+    ASSERT_EQ((uint64_t)0, doc->hist.payload_bytes);
+    ASSERT_EQ(doc->hist.base_state_id, brd_doc_state_id(doc));
+}
+
+UTEST_F(DocFixture, TrimHistoryStopsAtSavedBaseline)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    trim_push_group(doc, "one");
+    trim_push_group(doc, "two");
+    trim_push_group(doc, "thr");
+    trim_push_group(doc, "fou");
+    doc->saved_state_id = brd_doc_state_id(doc);
+    doc->has_saved = true;
+    uint64_t saved = doc->saved_state_id;
+    trim_push_group(doc, "fiv");
+    trim_push_group(doc, "six");
+
+    ASSERT_EQ(4, brd_doc_trim_history(doc, UINT64_MAX));
+    ASSERT_EQ(2, brd_doc_history_pos(doc));
+    ASSERT_EQ(saved, doc->hist.base_state_id);
+    ASSERT_EQ((uint64_t)6, doc->hist.payload_bytes);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre));
+    ASSERT_FALSE(more);
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+    ASSERT_EQ(saved, brd_doc_state_id(doc));
+}
+
+UTEST_F(DocFixture, TrimHistoryKeepsPositionZeroSavedBaseline)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    doc->saved_state_id = 0;
+    doc->has_saved = true;
+    trim_push_group(doc, "aaa");
+    ASSERT_EQ(0, brd_doc_trim_history(doc, UINT64_MAX));
+    ASSERT_EQ(1, brd_doc_history_pos(doc));
+}
+
+UTEST_F(DocFixture, TrimHistoryDoesNotCutOpenGroup)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_begin_group(doc);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"abc", 3,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(0, brd_doc_trim_history(doc, UINT64_MAX));
+    ASSERT_EQ(1, brd_doc_history_pos(doc));
+    brd_doc_end_group(doc);
+}
+
+UTEST_F(DocFixture, TrimHistoryKeepsRedoTail)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    trim_push_group(doc, "aaa");
+    trim_push_group(doc, "bbb");
+    trim_push_group(doc, "ccc");
+    BrdEditInfo ei;
+    int nr, nc;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre));
+    ASSERT_FALSE(more);
+    ASSERT_EQ(2, brd_doc_history_pos(doc));
+    ASSERT_EQ(2, brd_doc_trim_history(doc, UINT64_MAX));
+    ASSERT_EQ(0, brd_doc_history_pos(doc));
+    ASSERT_EQ(1, doc->hist.count);
+    ASSERT_TRUE(brd_doc_can_redo(doc));
+    ASSERT_EQ((uint64_t)3, doc->hist.payload_bytes);
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, &more, &range, &pre));
+    ASSERT_FALSE(more);
+}
+
+UTEST_F(DocFixture, TrimHistoryFreesOnlyEnoughGroups)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    trim_push_group(doc, "aaa");
+    trim_push_group(doc, "bbb");
+    trim_push_group(doc, "ccc");
+    uint64_t free_bytes = (uint64_t)flo_avail(utest_fixture->pool);
+    ASSERT_EQ(2, brd_doc_trim_history(doc, free_bytes + 4));
+    ASSERT_EQ(1, brd_doc_history_pos(doc));
+    ASSERT_EQ((uint64_t)3, doc->hist.payload_bytes);
+}
+
+UTEST_F(DocFixture, BudgetRejectsOversizedSpanReplace)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"abcd", 4,
+                                     &ei, &nr, &nc));
+    brd_doc_debug_set_budget(doc, 3, 0);
+
+    BrdReplaceSpan span = {
+        .row = 0, .col = 0, .old_len = 1,
+        .new_bytes = (const uint8_t *)"abcdef", .new_len = 6,
+    };
+    int pos = brd_doc_history_pos(doc);
+    uint32_t v = doc->content_version;
+    ASSERT_FALSE(brd_doc_replace_spans(doc, &span, 1, 0, 0, &ei));
+    ASSERT_EQ(v, doc->content_version);
+    ASSERT_EQ(pos, brd_doc_history_pos(doc));
+    ASSERT_TRUE(line_eq(doc, 0, "abcd"));
+}
+
+UTEST_F(DocFixture, BudgetRejectsOversizedBlockInsert)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    brd_doc_debug_set_budget(doc, 2, 0);
+
+    const uint8_t blob[] = {
+        1, 0, 0, 0,             /* one piece */
+        5, 0, 0, 0,             /* len */
+        'h', 'e', 'l', 'l', 'o',
+        (uint8_t)BRD_EOL_NONE,
+    };
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_FALSE(brd_doc_insert_block(doc, 0, 0, blob, sizeof blob,
+                                      &ei, &nr, &nc));
+    ASSERT_EQ(0u, doc->content_version);
+    ASSERT_EQ(0, brd_doc_history_pos(doc));
+    ASSERT_TRUE(line_eq(doc, 0, ""));
+}
+
+UTEST_F(DocFixture, BudgetRejectsWhenPoolFloorIsNear)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    brd_doc_debug_set_budget(doc, BRD_MAX_DOC_BYTES, 1ull << 40);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_FALSE(brd_doc_insert_cp(doc, 0, 0, 'x', &ei, &nr, &nc));
+    ASSERT_EQ(0u, doc->content_version);
+    ASSERT_EQ(0, brd_doc_history_pos(doc));
+    ASSERT_TRUE(line_eq(doc, 0, ""));
+}
+
 UTEST_MAIN()

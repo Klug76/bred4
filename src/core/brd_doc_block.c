@@ -415,11 +415,15 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
     }
 
     size_t need = BLOCK_HEADER_BYTES + (size_t)nrun * BLOCK_RUN_BYTES;
+    uint64_t old_total = 0, new_total = 0;
+    uint64_t text_before = brd_doc_text_bytes(doc);
     for (uint32_t i = 0; i < nrun; i++) {
         BlockRun *r = &runs[i];
         int32_t k = r->mi_begin;
         for (int32_t row = r->row; row < r->row + r->old_count; row++) {
             BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+            old_total += lb.len + eol_units(
+                (BrdEol)brd_doc_line(doc, row)->eol);
             need += 4 + (size_t)lb.len + 1;
             int32_t j = k;
             while (j < r->mi_end && matches[j].row == row) j++;
@@ -435,6 +439,13 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
         }
     }
     if (need > UINT32_MAX) { free(runs); return false; }
+    uint64_t new_lines = 0;
+    for (uint32_t i = 0; i < nrun; i++)
+        new_lines += (uint64_t)runs[i].new_count;
+    if (!doc_budget_pool(doc, (uint64_t)need + new_lines * 256u)) {
+        free(runs);
+        return false;
+    }
 
     uint8_t *payload = (uint8_t *)brd_malloc(need);
     if (!payload) {
@@ -495,9 +506,10 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
             uint8_t eol = brd_doc_line(doc, row)->eol;
             BrdEol split_eol = doc->paste_eol != BRD_EOL_NONE
                              ? doc->paste_eol : BRD_EOL_LF;
-            uint32_t from = 0;
+            uint32_t from = 0, nlf = 0;
             for (uint32_t q = 0; q < w; q++) {
                 if (out[q] != '\n') continue;
+                nlf++;
                 block_put_u32(&p, q - from);
                 if (q > from) memcpy(p, out + from, q - from);
                 p += q - from;
@@ -508,11 +520,19 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
             if (w > from) memcpy(p, out + from, w - from);
             p += w - from;
             *p++ = eol;
+            new_total += (uint64_t)(w - nlf)
+                       + (uint64_t)nlf * eol_units(split_eol)
+                       + eol_units((BrdEol)eol);
             free(out);
         }
     }
     free(runs);
     if ((size_t)(p - payload) != need) { free(payload); return false; }
+    if (text_before < old_total) { free(payload); return false; }
+    if (!doc_budget_exact(doc, text_before - old_total + new_total)) {
+        free(payload);
+        return false;
+    }
 
     if (!brd_history_reserve(&doc->hist, 1)) {
         free(payload);

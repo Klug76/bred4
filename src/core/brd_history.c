@@ -23,6 +23,34 @@ void brd_history_free(FloPool *pool, BrdHistory *h)
     memset(h, 0, sizeof(*h));
 }
 
+int brd_history_trim_to(FloPool *pool, BrdHistory *h, int cut)
+{
+    if (!h || cut <= 0) return 0;
+    if (cut > h->pos) cut = h->pos;
+    if (cut <= 0) return 0;
+
+    uint64_t base = h->ops[cut - 1].state_id;
+    uint64_t removed_bytes = 0;
+    int groups = 0;
+    for (int i = 0; i < cut; i++) {
+        BrdUndoOp *op = &h->ops[i];
+        if (op->group_start) groups++;
+        removed_bytes += op->text_len;
+        if (op->text_handle && *op->text_handle)
+            flo_free(pool, *op->text_handle);
+    }
+    memmove(h->ops, h->ops + cut,
+            (size_t)(h->count - cut) * sizeof(*h->ops));
+    h->count -= cut;
+    h->pos   -= cut;
+    h->base_state_id = base;
+    h->payload_bytes -= removed_bytes;
+    h->trimmed_groups += (uint32_t)groups;
+    if (h->pos == 0)
+        h->last_col_end = -1;
+    return groups;
+}
+
 void brd_history_seal(BrdHistory *h)
 {
     if (h->pos > 0)
@@ -87,6 +115,7 @@ void brd_history_discard_redo(FloPool *pool, BrdHistory *h)
 {
     for (int i = h->pos; i < h->count; i++) {
         BrdUndoOp *op = &h->ops[i];
+        h->payload_bytes -= op->text_len;
         if (op->text_handle && *op->text_handle)
             flo_free(pool, *op->text_handle);
     }
@@ -145,6 +174,7 @@ void brd_history_push(FloPool     *pool,
     /* Drop the redo tail (ops[pos..count-1]) */
     for (int i = h->pos; i < h->count; i++) {
         BrdUndoOp *op = &h->ops[i];
+        h->payload_bytes -= op->text_len;
         if (op->text_handle && *op->text_handle)
             flo_free(pool, *op->text_handle);
     }
@@ -184,6 +214,7 @@ void brd_history_push(FloPool     *pool,
                     memcpy(buf + prev->text_len, text, text_len);
                 }
                 prev->text_len       += text_len;
+                h->payload_bytes     += text_len;
                 prev->caret_row_after = caret_ra;
                 prev->caret_col_after = caret_ca;
                 prev->state_id        = ++h->state_seq;
@@ -242,6 +273,7 @@ void brd_history_push(FloPool     *pool,
     if (text_len > 0) {
         FLO_ALLOC(pool, &op->text_handle, text_len);
         memcpy(*op->text_handle, text, text_len);
+        h->payload_bytes += text_len;
     }
 
     h->pos++;

@@ -21,6 +21,9 @@
  *                    contract: a history push without reserved capacity
  *                    ("history.push.unreserved") reports and aborts —
  *                    the edit has already landed by then.
+ *         "limit"  — a growth guard refused the edit: the document size
+ *                    cap or the pool free floor would be exceeded. The
+ *                    mutation returns false before changing anything.
  * site:   name of the failing allocation; bytes: requested size (0 when
  *         not applicable, e.g. slot exhaustion); detail: extra formatted
  *         info or NULL.

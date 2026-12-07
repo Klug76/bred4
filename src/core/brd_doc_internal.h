@@ -6,6 +6,9 @@
 uint32_t count_escapes_in(const uint8_t *p, size_t len);
 void escapes_add(BrdDoc *doc, uint32_t n);
 void escapes_sub(BrdDoc *doc, uint32_t n);
+uint32_t eol_units(BrdEol eol);
+bool doc_budget_exact(BrdDoc *doc, uint64_t result_bytes);
+bool doc_budget_pool(BrdDoc *doc, uint64_t extra_bytes);
 void touch_active_line(BrdLine *line);
 void cells_bump(BrdDoc *doc, int row, uint32_t added_cells);
 bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,

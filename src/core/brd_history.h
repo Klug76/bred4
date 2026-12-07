@@ -174,6 +174,9 @@ typedef struct {
     int        capacity;
     int        pos;         /* ops[0..pos-1] = undo; [pos..] = redo */
     uint64_t   state_seq;   /* monotonic state id generator; 0 = none */
+    uint64_t   base_state_id; /* content state at pos 0 after a trim */
+    uint64_t   payload_bytes; /* live payload bytes in the pool     */
+    uint32_t   trimmed_groups;
     int        last_row;
     int        last_col_end;  /* first col NOT covered by last op */
     BrdOpType  last_type;
@@ -188,6 +191,12 @@ typedef struct {
 
 void brd_history_init(BrdHistory *h);
 void brd_history_free(FloPool *pool, BrdHistory *h);
+
+/* Drop whole groups [0, cut) from the bottom. `cut` must be a group
+ * boundary and must not pass `pos` or the open group; the caller owns
+ * those rules. Frees their pool payloads and moves base_state_id to the
+ * state after the last removed op. Returns the number of groups. */
+int  brd_history_trim_to(FloPool *pool, BrdHistory *h, int cut);
 
 /* Prevent the next push from merging with the previous entry. */
 void brd_history_seal(BrdHistory *h);

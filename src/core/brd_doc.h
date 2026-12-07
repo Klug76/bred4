@@ -41,6 +41,11 @@
 
 #define BRD_CELLS_UNKNOWN  UINT32_MAX
 
+/* Upper bound for the internal text of an editable document. Growth past
+ * this point is refused before the pool is touched; saves and snapshots
+ * of an already loaded document are not limited by it. */
+#define BRD_MAX_DOC_BYTES  (256ull * 1024ull * 1024ull)
+
 enum {
     BRD_LF_ACTIVE      = 1u << 0,   /* gap is authoritative          */
     BRD_LF_CELLS_STALE = 1u << 1,   /* cells scalar must be recomputed */
@@ -210,6 +215,8 @@ typedef struct {
     uint64_t   text_bytes;
     uint32_t   text_bytes_version;
     uint8_t    lex_off;          /* BrdLexAttachResult when A/B is off  */
+    uint64_t   max_bytes;        /* growth cap; BRD_MAX_DOC_BYTES      */
+    uint64_t   pool_floor;       /* free pool kept for undo/layout     */
 } BrdDoc;
 
 /* The ONLY way to reach a line struct. Re-read after any pool operation
@@ -299,6 +306,14 @@ bool         brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out);
 
 /* Debug-only invariant check; aborts on violation, no-op in Release. */
 void         brd_doc_verify(const BrdDoc *doc, const char *where);
+
+/* Free old undo groups until `target_free` bytes are available. Stops at
+ * the saved baseline and at the open group; returns trimmed groups. */
+int          brd_doc_trim_history(BrdDoc *doc, uint64_t target_free);
+
+/* Test seam: override the growth cap and the free-pool floor. */
+void         brd_doc_debug_set_budget(BrdDoc *doc, uint64_t max_bytes,
+                                      uint64_t pool_floor);
 
 /* Next (dir > 0) or previous (dir < 0) byte escape from (from_row,
  * from_col), without wrapping. The escape at the caret is skipped for

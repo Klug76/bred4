@@ -738,3 +738,14 @@ strict perf.
 **Открытые решения.** D1 — предел `BRD_MAX_DOC_BYTES` (256 МиБ внутренних байт с проверкой, что загрузки не блокируются; иначе 384 МиБ). D2 — trim режет только целые группы и не переходит saved-baseline; без save режет свободно, при `saved_pos == 0` не режет; после trim, где saved стал базой, новые группы не режутся до следующего save. Без фиксации D1/D2 фазы A2/A3 не начинать.
 
 **Порядок.** A0 (замеры D1/D2) → A1 overflow → A2 бюджет → A3 trim → A4 гейт; B можно параллельно; C — после A (меньше конфликтов); D — в конце. Win32-часть проверяется на Windows-машине, Release — только по указанию автора.
+## 2026-12-07 — core: A1–A3 (overflow guard, бюджет роста, trim undo)
+
+**A1.** `apply_series_common` переведён на `uint64_t` для `removed/added/out_len`, добавлен отказ при `out_len > UINT32_MAX`; `brd_doc_replace_matches`/`replace_spans` считают результат (`text_before - Σold + new`) и проверяют `payload_len <= UINT32_MAX`; `row_delta` — `int64_t` с проверкой `col_after`; `series_validate` больше не переполняет `new_total` и проверяет `old_off`. Тест `ReplaceAllRejectsOversizedResult`: 50 тыс. совпадений × 100 КБ замены — `false`, документ/история не тронуты.
+
+**A2.** В `BrdDoc` добавлены `max_bytes` (default `BRD_MAX_DOC_BYTES` = 256 МиБ внутренних байт) и `pool_floor` (free/64, 64 КиБ…16 МиБ). `doc_budget_exact` — точный cap для bulk-путей (`insert_block`, `replace_matches/spans/block`, `indent_range`), `doc_budget_pool` — дешёвый pool-guard для одиночных правок; при нехватке места вызывается trim. Тестовый шов `brd_doc_debug_set_budget`; тесты на span-replace, block-insert и pool-floor.
+
+**A3.** В `BrdHistory` добавлены `base_state_id`, `payload_bytes`, `trimmed_groups`; `brd_history_trim_to` режет целые группы и двигает базу, `brd_doc_trim_history` соблюдает saved-baseline и открытую группу, `brd_doc_state_id` возвращает `base_state_id` на позиции 0. `doc_budget_pool` триммит историю при давлении на пул. Тесты: trim без save, saved-baseline, save на позиции 0, открытая группа, сохранение redo-tail, частичный trim (free+4 байта → две группы по 3).
+
+**Тесты.** Debug `ctest -LE perf` 62/62 (включая `test_brd_doc_stress` 13.7 с); DebugAsan 50/50 (`test_brd_doc_stress` 23.4 с). `test_edit_replay` и `test_brd_search` зелёные. Windows/Release не запускались, `bred4` не запускался.
+
+**Ограничения.** Cap для одиночных правок soft: точная проверка — на bulk-путях и при давлении на пул. После trim, где saved стал базой, новые группы не режутся до следующего save. `pool_floor` по умолчанию вычисляется от свободного места при создании документа. B–D плана не начаты.

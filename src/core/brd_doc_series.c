@@ -70,7 +70,7 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
     size_t old_total = (size_t)(b + len - old);
     size_t old_off = 0;
-    uint32_t new_total = 0;
+    uint64_t new_total = 0;
     int32_t  prev_row = -1;
     uint32_t prev_end = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -83,6 +83,7 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
         if (!per_span_rep && new_len != rep_len) return false;
         new_total += new_len;
+        if (new_total > UINT32_MAX) return false;
         if (row < prev_row) return false;
         if (row < 0 || row >= doc->line_count) return false;
 
@@ -93,7 +94,7 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
         uint32_t cur = brd_doc_line_len(doc, row);
         if (at > cur || cur - at < rem) return false;
 
-        if (old_total - old_off < old_len) return false;
+        if (old_off > old_total || old_total - old_off < old_len) return false;
         old_off += old_len;
 
         prev_row = row;
@@ -154,7 +155,7 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
         const uint8_t *cur = lb.ptr;
         uint32_t cur_len = lb.len;
 
-        uint32_t removed = 0, added = 0;
+        uint64_t removed = 0, added = 0;
         for (uint32_t k = i; k < j; k++) {
             const uint8_t *q = b + SERIES_HEADER_BYTES + (size_t)k * SERIES_QUAD_BYTES;
             uint32_t old_len = series_get_u32(q + SERIES_F_OLD_LEN);
@@ -162,12 +163,20 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
             removed += forward ? old_len : new_len;
             added   += forward ? new_len : old_len;
         }
-        uint32_t out_len = cur_len - removed + added;
+        if (removed > cur_len) {
+            ok = false;
+            break;
+        }
+        uint64_t out_len = (uint64_t)cur_len - removed + added;
+        if (out_len > UINT32_MAX || !doc_budget_exact(doc, out_len)) {
+            ok = false;
+            break;
+        }
 
-        uint8_t *nb = (uint8_t *)brd_malloc(out_len ? out_len : 1);
+        uint8_t *nb = (uint8_t *)brd_malloc(out_len ? (size_t)out_len : 1);
         if (!nb) {
-            brd_oom_report("malloc", "brd_doc.replace_series.line", out_len,
-                           NULL);
+            brd_oom_report("malloc", "brd_doc.replace_series.line",
+                           (size_t)out_len, NULL);
             ok = false;
             break;
         }
@@ -275,8 +284,10 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     if (rep_len) text_verify(rep, rep_len, "replace series");
 #endif
 
-    size_t payload_len = SERIES_HEADER_BYTES + (size_t)count * SERIES_QUAD_BYTES
-                       + (size_t)rep_len;
+    uint64_t payload_len = SERIES_HEADER_BYTES
+                         + (uint64_t)count * SERIES_QUAD_BYTES
+                         + (uint64_t)rep_len;
+    uint64_t old_total = 0;
     int32_t  prev_row = -1;
     uint32_t prev_end = 0;
     for (int32_t i = 0; i < count; i++) {
@@ -289,35 +300,54 @@ bool brd_doc_replace_matches(BrdDoc *doc,
         BrdLineBytes lb = brd_doc_line_bytes(doc, m->row);
         if (m->col > lb.len || lb.len - m->col < m->len) return false;
         payload_len += m->len;
+        old_total += m->len;
         prev_row = m->row;
         prev_end = m->col + m->len;
     }
+    if (payload_len > UINT32_MAX) return false;
+
+    /* Replacing spans never changes the line count, so the EOL bytes do
+     * not move: the result size is the current text size minus the
+     * removed bytes plus one replacement per match. */
+    uint64_t text_before = brd_doc_text_bytes(doc);
+    if (text_before < old_total) return false;
+    uint64_t result_bytes = text_before - old_total
+                          + (uint64_t)count * (uint64_t)rep_len;
+    if (!doc_budget_exact(doc, result_bytes)) return false;
+    if (!doc_budget_pool(doc, payload_len + (uint64_t)count * 256u))
+        return false;
 
     if (!brd_history_reserve(&doc->hist, 1)) return false;
 
-    uint8_t *payload = (uint8_t *)brd_malloc(payload_len);
+    uint8_t *payload = (uint8_t *)brd_malloc((size_t)payload_len);
     if (!payload) {
         brd_oom_report("malloc", "brd_doc.replace_series.payload",
-                       payload_len, NULL);
+                       (size_t)payload_len, NULL);
         return false;
     }
 
     uint8_t *p = payload;
     series_put_u32(&p, (uint32_t)count);
     series_put_u32(&p, rep_len);
-    int32_t cur_row = -1, row_delta = 0;
+    int32_t cur_row = -1;
+    int64_t row_delta = 0;
     for (int32_t i = 0; i < count; i++) {
         const BrdFindMatch *m = &matches[i];
         if (m->row != cur_row) {
             cur_row = m->row;
             row_delta = 0;
         }
+        int64_t col_after = (int64_t)m->col + row_delta;
+        if (col_after < 0 || col_after > UINT32_MAX) {
+            free(payload);
+            return false;
+        }
         series_put_u32(&p, (uint32_t)m->row);
         series_put_u32(&p, m->col);
         series_put_u32(&p, m->len);
         series_put_u32(&p, rep_len);
-        series_put_u32(&p, (uint32_t)((int32_t)m->col + row_delta));
-        row_delta += (int32_t)rep_len - (int32_t)m->len;
+        series_put_u32(&p, (uint32_t)col_after);
+        row_delta += (int64_t)rep_len - (int64_t)m->len;
     }
     if (rep_len) memcpy(p, rep, rep_len);
     p += rep_len;
@@ -368,9 +398,10 @@ bool brd_doc_replace_spans(BrdDoc *doc,
     *ei = (BrdEditInfo){0};
     if (!doc || !spans || count <= 0) return false;
 
-    size_t payload_len = SERIES_HEADER_BYTES
-                       + (size_t)count * SERIES_QUAD_BYTES;
-    size_t rep_len = 0;
+    uint64_t payload_len = SERIES_HEADER_BYTES
+                         + (uint64_t)count * SERIES_QUAD_BYTES;
+    uint64_t rep_len = 0;
+    uint64_t old_total = 0;
     int32_t  prev_row = -1;
     uint32_t prev_end = 0;
     for (int32_t i = 0; i < count; i++) {
@@ -385,12 +416,20 @@ bool brd_doc_replace_spans(BrdDoc *doc,
             return false;
         BrdLineBytes lb = brd_doc_line_bytes(doc, s->row);
         if (s->col > lb.len || lb.len - s->col < s->old_len) return false;
-        payload_len += (size_t)s->old_len + (size_t)s->new_len;
-        rep_len     += (size_t)s->new_len;
+        payload_len += (uint64_t)s->old_len + (uint64_t)s->new_len;
+        rep_len     += (uint64_t)s->new_len;
+        old_total   += (uint64_t)s->old_len;
         prev_row = s->row;
         prev_end = s->col + s->old_len;
     }
     if (payload_len > UINT32_MAX || rep_len > UINT32_MAX) return false;
+
+    uint64_t text_before = brd_doc_text_bytes(doc);
+    if (text_before < old_total) return false;
+    uint64_t result_bytes = text_before - old_total + rep_len;
+    if (!doc_budget_exact(doc, result_bytes)) return false;
+    if (!doc_budget_pool(doc, payload_len + (uint64_t)count * 256u))
+        return false;
 #if FLO_DEBUG_MODE > 0
     for (int32_t i = 0; i < count; i++)
         if (spans[i].new_len)
@@ -400,29 +439,35 @@ bool brd_doc_replace_spans(BrdDoc *doc,
 
     if (!brd_history_reserve(&doc->hist, 1)) return false;
 
-    uint8_t *payload = (uint8_t *)brd_malloc(payload_len);
+    uint8_t *payload = (uint8_t *)brd_malloc((size_t)payload_len);
     if (!payload) {
         brd_oom_report("malloc", "brd_doc.replace_spans.payload",
-                       payload_len, NULL);
+                       (size_t)payload_len, NULL);
         return false;
     }
 
     uint8_t *p = payload;
     series_put_u32(&p, (uint32_t)count);
     series_put_u32(&p, (uint32_t)rep_len);
-    int32_t cur_row = -1, row_delta = 0;
+    int32_t cur_row = -1;
+    int64_t row_delta = 0;
     for (int32_t i = 0; i < count; i++) {
         const BrdReplaceSpan *s = &spans[i];
         if (s->row != cur_row) {
             cur_row = s->row;
             row_delta = 0;
         }
+        int64_t col_after = (int64_t)s->col + row_delta;
+        if (col_after < 0 || col_after > UINT32_MAX) {
+            free(payload);
+            return false;
+        }
         series_put_u32(&p, (uint32_t)s->row);
         series_put_u32(&p, s->col);
         series_put_u32(&p, s->old_len);
         series_put_u32(&p, s->new_len);
-        series_put_u32(&p, (uint32_t)((int32_t)s->col + row_delta));
-        row_delta += (int32_t)s->new_len - (int32_t)s->old_len;
+        series_put_u32(&p, (uint32_t)col_after);
+        row_delta += (int64_t)s->new_len - (int64_t)s->old_len;
     }
     for (int32_t i = 0; i < count; i++) {
         if (spans[i].new_len)
