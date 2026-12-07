@@ -42,6 +42,7 @@ void es_goal_of_caret(BrdEditState *st);
 void es_bracket_refresh(BrdEditState *st);
 bool es_caret_cluster_strict(BrdEditState *st, int row,
                              BrdGridCluster *out);
+void es_word_move(BrdEditState *st, int dir, int *row, int *col);
 
 bool es_wrap_ensure_layout(BrdEditState *st, const BrdEditViewport *vp);
 void es_wrap_measure_viewport(BrdEditState *st,
