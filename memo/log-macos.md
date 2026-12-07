@@ -116,3 +116,10 @@
 **Тесты.** `test_brd_doc`: новый `PoolOomSingleLineEditsAreAtomic` — sweep `flo_debug_fail_at` k=1..16 по 8 операциям (enter/backspace/backspace-merge/delete/delete-merge/insert/overwrite/insert-external): отказ → документ/`content_version`/`escape_count`/история не меняются, `ei` нулевой, undo не появляется; успех → результат совпадает с эталоном, undo возвращает исходник. `test_brd_doc` 134/134, полный Debug `ctest -LE perf` 64/64; ASan/UBSan по `test_brd_doc`/history/gap 3/3.
 
 **Состояние.** Bulk-правки (`delete_range`, `insert_block`, `insert_range_content`/`delete_range_content`, F1 delete→insert→shrink) и replace/indent — Stage 2b/2c. Undo/redo пока используют fatal-обёртки split/merge (но сами хелперы теперь fallible), Stage 3.
+## 2026-12-07 — A′ Stage 2b: bulk delete/insert
+
+**Что сделано.** `delete_range_content` разрезан на prepare/commit: prepare активирует r0/r1, валидирует, для single-line готовит `del_text`/cells, для multi — malloc-копию tail и `brd_gap_reserve(head, tail_len)`; commit делает delete/insert/shrink, уничтожение строк, memmove и `doc_lines_shrink` (down). `insert_range_content` разрезан так же: parse pieces, активация, tail extract, предсоздание гэпов с резервом tail и вставкой в последний гэп, `brd_gap_reserve(row_gap, pieces[0].len)`, `lines_reserve(old+n-1)`; commit — **delete → insert → shrink** (F1) и structural-фаза без `lines_resize` (F2), без аллокаций. Публичные `brd_doc_delete_range`/`brd_doc_insert_block` строят `BrdHistPlan` (DELETE_RANGE/INSERT_RANGE), commit под `DOC_COMMIT_BEGIN/END`, затем `push_plan`/seal; `brd_history_reserve` убран (его делает prepare).
+
+**Тесты.** `test_brd_doc`: новый `PoolOomRangeEditsAreAtomic` — `flo_debug_fail_at` sweep по delete-range, delete-range-multi, insert-block и insert-block-multi; отказ → документ/скаляры/история не меняются, успех → эталон и undo. `test_brd_doc` 135/135, полный Debug `ctest -LE perf` 64/64; ASan/UBSan по `test_brd_doc` 1/1.
+
+**Состояние.** Остались replace/indent (Stage 2c), undo/redo (Stage 3) и переключение публичного API/доки (Stage 4). `lines_resize` ещё используется unconverted replace-block/indent.

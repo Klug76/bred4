@@ -3171,6 +3171,21 @@ UTEST_F(DocFixture, PoolOomSingleLineEditsAreAtomic)
                                        "insert-external", op_insert_external));
 }
 
+UTEST_F(DocFixture, PoolOomRangeEditsAreAtomic)
+{
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "delete-range", op_delete_range));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool,
+                                       "abcdef\nghij\nklmn",
+                                       "delete-range-multi",
+                                       op_delete_range_multi));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "insert-block", op_insert_block));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "insert-block-multi",
+                                       op_insert_block_multi));
+}
+
 UTEST_F(DocFixture, OomRangeEditsAreAtomic)
 {
     ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef",
