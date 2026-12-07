@@ -108,3 +108,13 @@ mru → `brd_view_persist.h`); новое — осознанно добавит�
 access within misaligned address; теперь granularity =
 `_Alignof(FloHeader)`, блоки выровнены по заголовку (округление до
 нескольких байт, поведение не менялось). Других срабатываний нет.
+
+**Soak и байтовый doc-API (07.12, D3):** `test_brd_soak`
+(`slow;core`, env `BRED4_SOAK_ITERS`/`BRED4_SOAK_SEED`) гоняет
+insert/delete/enter/backspace/indent/replace-all/undo-redo и каждые
+8 итераций — save→reload с побайтовым сравнением, после каждой
+мутации `brd_doc_validate` + `brd_doc_verify`. Doc-API байтовый:
+колонки снапятся `brd_doc_snap_col`, а `brd_doc_backspace` получает
+`count = col - brd_doc_col_step(doc,row,col,-1)`, иначе случайная
+колонка режет UTF-8 кластер. Гейты Debug 64/64, Asan 52/52,
+UBSan 52/52; seed 1–12 × 300 итераций зелёные.

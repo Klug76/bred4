@@ -827,6 +827,15 @@ add_test(NAME test_brd_doc_stress COMMAND test_brd_doc_stress)
 set_tests_properties(test_brd_doc_stress PROPERTIES
   TIMEOUT 300 LABELS "slow;core")
 bred4_asan_test_env(test_brd_doc_stress)
+
+# Deterministic edit/undo/save/reload soak (env BRED4_SOAK_ITERS/SEED).
+add_executable(test_brd_soak tests/test_brd_soak.c ${VMEM_SRC})
+target_link_libraries(test_brd_soak PRIVATE bred4_core_test)
+target_compile_definitions(test_brd_soak PRIVATE FLO_DEBUG_MODE=2)
+bred4_warnings_as_errors(test_brd_soak)
+add_test(NAME test_brd_soak COMMAND test_brd_soak)
+set_tests_properties(test_brd_soak PROPERTIES TIMEOUT 300 LABELS "slow;core")
+bred4_asan_test_env(test_brd_soak)
 bred4_add_test(test_brd_clip)
 bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_width)

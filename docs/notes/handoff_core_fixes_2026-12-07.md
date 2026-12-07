@@ -281,3 +281,17 @@ UB: `FLO_GRANULARITY` был 4, а `FloHeader` требует 8-байтовог
 DebugAsan 51/51. План/аудит — `plan_ubsan_2026-12-07.md`,
 `audit_plan_ubsan_2026-12-07.md`. Остались D3 (soak) и D4
 (документация); C4 отложен, B3 — после MSVC.
+
+## 13. Обновление 2026-12-07: D3 (soak) закрыт
+
+`test_brd_soak` (label `slow;core`, env `BRED4_SOAK_ITERS`/`SEED`) строит
+детерминированный корпус, гоняет insert/delete/enter/backspace/indent/
+replace-all/undo-redo и каждые 8 итераций — save→reload с побайтовым
+сравнением; после каждой мутации `brd_doc_validate` + `brd_doc_verify`.
+Тест выявил контракт doc-API: колонки байтовые, поэтому случайные
+колонки нужно снапить по кластерам, а backspace передавать длину
+кластера (`col - brd_doc_col_step(-1)`). Ядро не менялось. Прогнаны
+seed 1–12 × 300 итераций. Гейты: Debug 64/64, DebugAsan 52/52,
+UBSan 52/52. План/аудит — `plan_soak_2026-12-07.md`,
+`audit_plan_soak_2026-12-07.md`. Остался D4 (документация); C4
+отложен, B3 — после MSVC.

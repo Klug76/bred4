@@ -37,3 +37,10 @@
 **Найденная UB.** UBSan сразу упал на `flo_pool.c:156`: `FLO_GRANULARITY` был `4u`, а `FloHeader` содержит `size_t`/указатели и требует 8-байтового выравнивания — каждый следующий заголовок после первого оказывался misaligned (на x86/arm64 это «работало»). Granularity заменён на `_Alignof(FloHeader)`; блоки теперь округляются по выравниванию заголовка (до нескольких байт на аллокацию), внешнее поведение не менялось. После правки других срабатываний на core+tty нет.
 
 **Гейты.** UBSan `ctest -LE perf` 51/51; перепроверены Debug 63/63 и DebugAsan 51/51 после смены раскладки пула. Release/Windows не запускались. План/аудит — `docs/notes/{plan,audit_plan}_ubsan_2026-12-07.md`. Остались D3 (soak), D4 (документация); C4 отложен, B3 ждёт MSVC.
+## 2026-12-07 — D3: детерминированный soak-тест
+
+**Что сделано.** `tests/test_brd_soak.c` (`slow;core`, TIMEOUT 300, Asan-env): xorshift-корпус 40–160 строк (ASCII + UTF-8, LF/CRLF, пустые и длинные строки), операции insert/delete/enter/backspace/indent/replace-all/undo-redo; undo прогоняется до `more == false`, затем redo, и сериализованный документ сравнивается байт-в-байт. Каждые 8 итераций — save→reload во втором пуле с сравнением строк/EOL/escape_count/`brd_doc_text_bytes`. После каждой успешной мутации `brd_doc_validate` + `brd_doc_verify`. Env `BRED4_SOAK_ITERS` (60) и `BRED4_SOAK_SEED` (1), никакого времени/`rand()`.
+
+**Найдено тестом.** Doc-API байтовый: случайные байтовые колонки резали UTF-8 кластеры, и `validate` падал. В soak добавлен `snap_col` (как в UI) для insert/delete/enter/backspace, а backspace получает `count = col - brd_doc_col_step(doc,row,col,-1)`, то есть удаляет целый кластер. Это контракт вызывающего, ядро не менялось. После правки прогнаны seed 1–12 по 300 итераций — зелёные.
+
+**Гейты.** Debug `ctest -LE perf` 64/64, DebugAsan 52/52, UBSan 52/52. План/аудит — `docs/notes/{plan,audit_plan}_soak_2026-12-07.md`. Остался D4 (документация); C4 отложен, B3 ждёт MSVC.
