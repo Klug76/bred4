@@ -490,6 +490,9 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
     case BRD_DIAG_CMAKE: return brd_diag_cmake_impl();
     case BRD_DIAG_DOCKER: return brd_diag_docker_impl();
     case BRD_DIAG_MAKE:  return brd_diag_make_impl();
+    case BRD_DIAG_YAML:  return brd_diag_yaml_impl();
+    case BRD_DIAG_MD:    return brd_diag_md_impl();
+    case BRD_DIAG_LATEX: return brd_diag_latex_impl();
     default: return NULL;
     }
 }
@@ -522,6 +525,9 @@ BrdDiagLang brd_diag_lang_for(BrdLang lang)
     case BRD_LANG_CMAKE: return BRD_DIAG_CMAKE;
     case BRD_LANG_DOCKER: return BRD_DIAG_DOCKER;
     case BRD_LANG_MAKE: return BRD_DIAG_MAKE;
+    case BRD_LANG_YAML: return BRD_DIAG_YAML;
+    case BRD_LANG_MD: return BRD_DIAG_MD;
+    case BRD_LANG_LATEX: return BRD_DIAG_LATEX;
     default: return BRD_DIAG_NONE;
     }
 }
@@ -839,6 +845,28 @@ const char *brd_diag_message(uint16_t code)
         return "Unexpected endef";
     case BRD_DIAG_MAKE_UNCLOSED_VARIABLE:
         return "Unclosed variable reference";
+    case BRD_DIAG_YAML_TAB_INDENT:
+        return "Tab in indentation";
+    case BRD_DIAG_YAML_UNCLOSED_FLOW:
+        return "Unclosed flow collection";
+    case BRD_DIAG_YAML_MISMATCHED_FLOW:
+        return "Mismatched flow closing bracket";
+    case BRD_DIAG_YAML_UNTERMINATED_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_MD_UNCLOSED_FENCE:
+        return "Unclosed code fence";
+    case BRD_DIAG_LATEX_UNCLOSED_ENV:
+        return "Unclosed environment";
+    case BRD_DIAG_LATEX_UNEXPECTED_ENV_END:
+        return "Unexpected \\end";
+    case BRD_DIAG_LATEX_MISMATCHED_ENV:
+        return "Mismatched \\end";
+    case BRD_DIAG_LATEX_UNCLOSED_BRACE:
+        return "Unclosed brace";
+    case BRD_DIAG_LATEX_STRAY_BRACE:
+        return "Unexpected '}'";
+    case BRD_DIAG_LATEX_UNCLOSED_MATH:
+        return "Unclosed math delimiter";
     default:
         return "Error";
     }

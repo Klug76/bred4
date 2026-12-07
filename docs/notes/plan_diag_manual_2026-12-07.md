@@ -243,14 +243,13 @@ UTF-16, `hex(b)` — QWORD; без декодирования), строка в 
 ## 11. Статус (2026-12-07)
 
 Аудит — `docs/notes/audit_plan_diag_manual_2026-12-07.md`; F1–F7 внесены
-в план (§3.2, §3.3, §4, §8). **D1–D4 реализованы:** BAT/CMD, Registry,
-INI/nginx/Apache/SSH, CMake/Dockerfile/Makefile —
+в план (§3.2, §3.3, §4, §8). **D1–D5 реализованы:** BAT/CMD, Registry,
+INI/nginx/Apache/SSH, CMake/Dockerfile/Makefile, YAML/Markdown/LaTeX —
 `brd_diag_bat.c`, `brd_diag_reg.c`, `brd_diag_ini.c`,
 `brd_diag_nginx.c`, `brd_diag_apache.c`, `brd_diag_ssh.c`,
-`brd_diag_cmake.c`, `brd_diag_docker.c`, `brd_diag_make.c`;
+`brd_diag_cmake.c`, `brd_diag_docker.c`, `brd_diag_make.c`,
+`brd_diag_yaml.c`, `brd_diag_md.c`, `brd_diag_latex.c`;
 `brd_diag_lang_for` в core, коды и сообщения, тесты `test_brd_diag`
-(**102/102**), acceptance-файлы `.bat`/`.reg`/`.ini`/`.service`,
-`diag_configs/` и `invalid_tokens.cmake`/`diag_build/Dockerfile`/
-`invalid_tokens.mk`. Golden/подсветка не менялись; `gate.bat` — Debug
-**64/64** + perf **3/3**. Остался D5 (YAML/Markdown/LaTeX). Release и
-ручная GUI-приёмка не запускались.
+(**105/105**), acceptance-файлы всех групп. Golden/подсветка не менялись;
+`gate.bat` — Debug **64/64** + perf **4/4**. Release и ручная GUI-приёмка
+не запускались.

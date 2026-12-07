@@ -123,6 +123,9 @@ const BrdDiagImpl *brd_diag_ssh_impl(void);
 const BrdDiagImpl *brd_diag_cmake_impl(void);
 const BrdDiagImpl *brd_diag_docker_impl(void);
 const BrdDiagImpl *brd_diag_make_impl(void);
+const BrdDiagImpl *brd_diag_yaml_impl(void);
+const BrdDiagImpl *brd_diag_md_impl(void);
+const BrdDiagImpl *brd_diag_latex_impl(void);
 
 /* Test seam: tag_kind() relies on the alphabetical order of k_tags. */
 bool brd_diag_markup_tags_sorted(void);

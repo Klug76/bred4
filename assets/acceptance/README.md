@@ -93,6 +93,10 @@ do not modify the repository. Test executables are built into `build/` (Debug),
 - `invalid_tokens.cmake`, `diag_build/Dockerfile`, `invalid_tokens.mk` —
   build-файлы: незакрытые `(`/`if`/`$(`, `FROM` не первым, битый JSON-массив.
   Чистые образцы — `assets/lex/build/cmake_demo.cmake` и `Dockerfile`.
+- `invalid_tokens.yaml`, `invalid_tokens.md`, `invalid_tokens.tex` —
+  YAML (tab/flow/quote), Markdown (unclosed fence) и LaTeX (env/brace/math).
+  Чистые образцы — `assets/lex/data/sample.yaml`,
+  `assets/acceptance/md_acceptance.md`, `assets/lex/web/sample.tex`.
 
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.

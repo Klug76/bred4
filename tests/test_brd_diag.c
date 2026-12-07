@@ -2063,6 +2063,12 @@ UTEST_F(DiagFixture, acceptance_assets)
           BRD_DIAG_DOCKER_FROM_NOT_FIRST },
         { "invalid_tokens.mk", BRD_DIAG_MAKE, 2,
           BRD_DIAG_MAKE_UNCLOSED_CONDITIONAL },
+        { "invalid_tokens.yaml", BRD_DIAG_YAML, 3,
+          BRD_DIAG_YAML_TAB_INDENT },
+        { "invalid_tokens.md", BRD_DIAG_MD, 1,
+          BRD_DIAG_MD_UNCLOSED_FENCE },
+        { "invalid_tokens.tex", BRD_DIAG_LATEX, 3,
+          BRD_DIAG_LATEX_UNCLOSED_ENV },
     };
     for (size_t i = 0; i < sizeof(mcases) / sizeof(mcases[0]); i++) {
         char *mtext = read_asset(mcases[i].name);
@@ -2658,6 +2664,9 @@ UTEST(diag, lang_mapping)
     EXPECT_EQ(BRD_DIAG_CMAKE, brd_diag_lang_for(BRD_LANG_CMAKE));
     EXPECT_EQ(BRD_DIAG_DOCKER, brd_diag_lang_for(BRD_LANG_DOCKER));
     EXPECT_EQ(BRD_DIAG_MAKE, brd_diag_lang_for(BRD_LANG_MAKE));
+    EXPECT_EQ(BRD_DIAG_YAML, brd_diag_lang_for(BRD_LANG_YAML));
+    EXPECT_EQ(BRD_DIAG_MD, brd_diag_lang_for(BRD_LANG_MD));
+    EXPECT_EQ(BRD_DIAG_LATEX, brd_diag_lang_for(BRD_LANG_LATEX));
     EXPECT_EQ(BRD_DIAG_NONE, brd_diag_lang_for(BRD_LANG_CPP));
 }
 
@@ -2818,6 +2827,121 @@ UTEST_F(DiagFixture, make_unclosed_variable)
     ASSERT_TRUE(scan_all(utest_fixture->doc));
     ASSERT_EQ(1, count_code(utest_fixture->doc,
                             BRD_DIAG_MAKE_UNCLOSED_CONDITIONAL));
+}
+
+UTEST_F(DiagFixture, yaml_valid_and_errors)
+{
+    const char *valid =
+        "key: value\n"
+        "list:\n"
+        "  - one\n"
+        "  - two\n"
+        "flow: [a, b, {c: d}]\n"
+        "quoted: \"a # b\"\n"
+        "block: |\n"
+        "  plain text\n"
+        "next: ok\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_YAML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "\tkey: value\n",
+                               BRD_DIAG_YAML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_YAML_TAB_INDENT));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "key: [a, b\n",
+                               BRD_DIAG_YAML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_YAML_UNCLOSED_FLOW));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "key: [a}\n",
+                               BRD_DIAG_YAML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_YAML_MISMATCHED_FLOW));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "key: \"unterminated\n",
+                               BRD_DIAG_YAML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_YAML_UNTERMINATED_STRING));
+}
+
+UTEST_F(DiagFixture, md_fence)
+{
+    const char *valid =
+        "# Title\n"
+        "```c\n"
+        "int x;\n"
+        "```\n"
+        "text\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_MD, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "```c\nint x;\n",
+                               BRD_DIAG_MD, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MD_UNCLOSED_FENCE));
+}
+
+UTEST_F(DiagFixture, latex_valid_and_errors)
+{
+    const char *valid =
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "\\section{Test}\n"
+        "Text with $a^2 + b^2$ and \\[ x = y \\].\n"
+        "\\begin{itemize}\n"
+        "  \\item One\n"
+        "\\end{itemize}\n"
+        "\\begin{verbatim}\n"
+        "$ not math { not brace \\begin{itemize}\n"
+        "\\end{verbatim}\n"
+        "\\verb|{ $ %|\n"
+        "\\end{document}\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, valid, BRD_DIAG_LATEX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *envs =
+        "\\begin{itemize}\n"
+        "\\begin{center}\n"
+        "\\end{itemize}\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, envs, BRD_DIAG_LATEX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_MISMATCHED_ENV));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_UNCLOSED_ENV));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "\\section{Unclosed\n$ x\n",
+                               BRD_DIAG_LATEX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_UNCLOSED_BRACE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_UNCLOSED_MATH));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "}\n\\end{foo}\n",
+                               BRD_DIAG_LATEX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_STRAY_BRACE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_UNEXPECTED_ENV_END));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+        "\\begin{verbatim}\n$ { \\end{itemize}\n", BRD_DIAG_LATEX, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_UNCLOSED_ENV));
+    ASSERT_EQ(0, count_code(utest_fixture->doc,
+                            BRD_DIAG_LATEX_UNCLOSED_BRACE));
 }
 
 UTEST_MAIN();

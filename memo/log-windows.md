@@ -229,3 +229,10 @@
 **Тесты/гейт.** `test_brd_diag` **102/102** (cmake valid/blocks/syntax/bracket, docker valid/JSON/heredoc/continuation/from, make valid/conditional/variable), acceptance `invalid_tokens.cmake`, `diag_build/Dockerfile`, `invalid_tokens.mk`. `gate.bat` — **64/64** + perf **3/3**.
 
 **Ограничения.** CMake: bracket open/close через границу чанка не распознаётся; block-команды только в позиции команды. Docker: один активный heredoc, `# escape=` не учитывается; JSON проверяется только для instruction-форм, начинающихся с `[`. Make: продолжение строк пропускается, recipe-тело не проверяется, `define`-тело не сканируется на переменные. Warnings не эмитим.
+## 2026-12-07 — Диагностика YAML/Markdown/LaTeX (D5)
+
+**Реализовано.** `brd_diag_yaml.c`: табы в ведущем отступе, flow `[]/{}` с учётом вложенности, кавычки на value-позиции/в flow, block scalars `|`/`>` пропускаются до дедента. `brd_diag_md.c`: незакрытый code fence (```` ``` ````/`~~~`, до 3 ведущих пробелов, закрытие не короче открытия). `brd_diag_latex.c`: стек окружений `\begin/\end`, баланс `{}`, математика `$...$`/`$$...$$`/`\(...\)`/`\[...\]`, пропуск `%`-комментариев, `\verb`/`\verb*` и verbatim-like окружений (`verbatim`, `Verbatim`, `lstlisting`, `minted`, `alltt`, `comment`, `filecontents`). Плюс `BRD_DIAG_YAML/MD/LATEX`, 12 кодов/сообщений, `impl_for`, core-мэппинг, CMake.
+
+**Тесты/гейт.** `test_brd_diag` **105/105** (yaml valid/tab/flow/mismatch/quote, md fence, latex valid/env/syntax/verbatim), acceptance `invalid_tokens.yaml`, `invalid_tokens.md`, `invalid_tokens.tex`. `gate.bat` — Debug **64/64** + perf **4/4**.
+
+**Ограничения.** YAML: block scalar определяется эвристически, duplicate keys/indent-depth не проверяются; flow/quote распознаются в value-позиции. Markdown: fence только на верхнем уровне (blockquote/list fences не ловятся). LaTeX: env-имена обрезаются до 31 байта, `\lstinline` не пропускается, `\left/\right` не парсятся. Warnings не эмитим.

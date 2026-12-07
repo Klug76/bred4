@@ -899,7 +899,10 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   без шаблона и незакрытые кавычки; CMake — скобки команд, кавычки,
   bracket-args и блоки (`if/foreach/while/function/macro/block`); Dockerfile —
   инструкции, `FROM`-порядок, JSON-форма, `\`-продолжение и heredoc;
-  Makefile — условия, `define/endef` и `$(...)`/`${...}`.
+  Makefile — условия, `define/endef` и `$(...)`/`${...}`; YAML — табы в
+  отступе, flow-скобки и кавычки (block scalars пропускаются); Markdown —
+  незакрытый code fence; LaTeX — стек окружений, скобки и математические
+  разделители (`$`, `$$`, `\(`, `\[`; verbatim/`\verb` пропускаются).
   Per-type `[diagnostics]`
   (`Highlight errors`, `Show error tooltips`) решает
   `win_main.diag_policy_apply`; выключение — detach пасса. Чанк скана 16 КиБ,

@@ -292,6 +292,9 @@ set(BRED4_CORE_SOURCES
   src/core/diag/brd_diag_cmake.c
   src/core/diag/brd_diag_docker.c
   src/core/diag/brd_diag_make.c
+  src/core/diag/brd_diag_yaml.c
+  src/core/diag/brd_diag_md.c
+  src/core/diag/brd_diag_latex.c
   src/core/diag/brd_json_dom.c
   src/core/diag/brd_schema.c
   src/core/diag/brd_schema_data.c
