@@ -43,11 +43,13 @@ LANG_GIT_REBASE = 21
 LANG_DOCKER = 22
 LANG_MAKE = 23
 LANG_CONF = 24
+LANG_DECK = 25
 
 F_ICASE = 1
 F_PREPROC = 2
 F_TRIPLE = 4
 F_ANGLE = 8
+F_CMD = 16
 
 JS_KEYWORDS = {
     "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
@@ -541,7 +543,7 @@ table tagged task this throughout timeprecision timeunit tran tranif0
 tranif1 type unique unique0 until until_with untyped use vectored wait
 wait_order weak weak0 weak1 while wildcard with within xnor xor
 """.split()}
-SV_KEYWORDS.update({k: K_TYPE for k in SV_TYPES})
+SV_KEYWORDS.update({k: K_TYPE for k in sorted(SV_TYPES)})
 SV_KEYWORDS.update({"null": K_CONST, "this": K_CONST, "super": K_CONST,
                     "true": K_CONST, "false": K_CONST})
 
@@ -767,6 +769,16 @@ LANGS = [
         "name": "SURFER", "kind": LANG_CONF, "flags": 0,
         "line_comments": ["#"], "block": None,
         "quotes": "\"", "keywords": SURFER_KEYWORDS,
+    },
+    {
+        "name": "LSDYNA", "kind": LANG_DECK, "flags": 0,
+        "line_comments": [], "block": None,
+        "quotes": "\"", "keywords": {},
+    },
+    {
+        "name": "LSPREPOST", "kind": LANG_DECK, "flags": F_CMD,
+        "line_comments": [], "block": None,
+        "quotes": "\"", "keywords": {},
     },
 ]
 

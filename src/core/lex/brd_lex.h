@@ -53,6 +53,7 @@ typedef enum {
     BRD_LEX_MODE_SH,
     BRD_LEX_MODE_SWIFT,
     BRD_LEX_MODE_CONF,
+    BRD_LEX_MODE_DECK,
 } BrdLexMode;
 
 typedef enum {
@@ -117,7 +118,8 @@ typedef struct {
 } BrdLexTable;
 
 enum { BRD_LEX_F_ICASE = 1u, BRD_LEX_F_PREPROC = 2u,
-       BRD_LEX_F_TRIPLE = 4u, BRD_LEX_F_ANGLE = 8u };
+       BRD_LEX_F_TRIPLE = 4u, BRD_LEX_F_ANGLE = 8u,
+       BRD_LEX_F_CMD = 16u };
 
 typedef struct {
     uint32_t start;

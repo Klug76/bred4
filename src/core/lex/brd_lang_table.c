@@ -184,6 +184,13 @@ static const char *const s_surfer_ext[] = { "sucl", "scr", NULL };
 static const char *const s_surfer_head[] = { "variable_add ", "scope_select ", "item_focus ", "load_file ", "run_command_file ", NULL };
 static const BrdLangAutoPair s_surfer_auto[] = { { "\"", "\"", 1, 1, 0 } };
 
+static const char *const s_lsdyna_ext[] = { "k", "dyn", "dyna", NULL };
+static const char *const s_lsdyna_head[] = { "*keyword", NULL };
+
+static const char *const s_lsprepost_ext[] = { "cfile", NULL };
+static const char *const s_lsprepost_head[] = { "$# ls-prepost command file", NULL };
+static const BrdLangAutoPair s_lsprepost_auto[] = { { "\"", "\"", 1, 1, 0 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, NULL, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
@@ -225,6 +232,8 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_SYSTEMVERILOG, "systemverilog", "SystemVerilog", s_systemverilog_ext, NULL, NULL, NULL, NULL, s_systemverilog_brackets, 29, s_systemverilog_auto, 4 },
     { BRD_LANG_TCL, "tcl", "Tcl", s_tcl_ext, NULL, NULL, s_tcl_first, NULL, s_tcl_brackets, 3, s_tcl_auto, 4 },
     { BRD_LANG_SURFER, "surfer", "Surfer Script", s_surfer_ext, NULL, NULL, NULL, s_surfer_head, NULL, 0, s_surfer_auto, 1 },
+    { BRD_LANG_LSDYNA, "lsdyna", "LS-DYNA", s_lsdyna_ext, NULL, NULL, NULL, s_lsdyna_head, NULL, 0, NULL, 0 },
+    { BRD_LANG_LSPREPOST, "lsprepost", "LS-PrePost", s_lsprepost_ext, NULL, NULL, NULL, s_lsprepost_head, NULL, 0, s_lsprepost_auto, 1 },
 };
 
 const size_t brd_lang_entry_count =
@@ -234,6 +243,7 @@ static const uint8_t s_group_programming[] = { BRD_LANG_CPP, BRD_LANG_CS, BRD_LA
 static const uint8_t s_group_scripting[] = { BRD_LANG_PYTHON, BRD_LANG_PHP, BRD_LANG_PS, BRD_LANG_SH, BRD_LANG_BAT, BRD_LANG_TCL };
 static const uint8_t s_group_web[] = { BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_CSS, BRD_LANG_MD };
 static const uint8_t s_group_data[] = { BRD_LANG_JSON, BRD_LANG_YAML, BRD_LANG_INI, BRD_LANG_CSV, BRD_LANG_SCSV, BRD_LANG_TSV, BRD_LANG_REG, BRD_LANG_SURFER };
+static const uint8_t s_group_cad[] = { BRD_LANG_LSDYNA, BRD_LANG_LSPREPOST };
 static const uint8_t s_group_build[] = { BRD_LANG_CMAKE, BRD_LANG_MAKE, BRD_LANG_DOCKER, BRD_LANG_WINSCP, BRD_LANG_NGINX, BRD_LANG_APACHE, BRD_LANG_SAMBA, BRD_LANG_SYSTEMD, BRD_LANG_SSH };
 static const uint8_t s_group_shaders[] = { BRD_LANG_HLSL, BRD_LANG_SHADERLAB };
 static const uint8_t s_group_vcs[] = { BRD_LANG_DIFF, BRD_LANG_GIT_COMMIT, BRD_LANG_GIT_REBASE };
@@ -243,6 +253,7 @@ const BrdLangGroupEntry brd_lang_groups[] = {
     { "scripting", "Scripting", s_group_scripting, 6 },
     { "web", "Web & Markup", s_group_web, 4 },
     { "data", "Data & Config", s_group_data, 8 },
+    { "cad", "CAD & CAE", s_group_cad, 2 },
     { "build", "Build & Ops", s_group_build, 9 },
     { "shaders", "Shaders", s_group_shaders, 2 },
     { "vcs", "Diffs & VCS", s_group_vcs, 3 },

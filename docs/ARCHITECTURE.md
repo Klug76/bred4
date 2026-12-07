@@ -198,7 +198,7 @@ find-хит, reload-анкоры и clipboard-движок через
    в allow-list `check_fs_policy_mac.cmake`.
 
    Список типов файлов один на оба бэкенда — `win_dlg_filters.{h,c}`: пункты
-   `All supported files`, `Text files`, семь групп из `brd_lang_groups` и
+   `All supported files`, `Text files`, восемь групп из `brd_lang_groups` и
    `All files`; шаблоны собираются из расширений реестра через `brd_lang_exts`,
    поэтому новый язык попадает в диалоги без второго списка. Legacy берёт полный
    `spec`, native — `compact_spec` (до 12 основных расширений на пункт): shell
@@ -712,14 +712,15 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 40; A-таблицы — 30 (JSON, INI, BAT, HTML, JS, TS,
+- Языки: B-таблицы — 42; A-таблицы — 30 (JSON, INI, BAT, HTML, JS, TS,
   C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++,
   Python, Registry, CMake, Shell, Swift, Diff, Git Commit, Git Rebase,
   Docker, Makefile, SystemVerilog, Tcl); CSV/SCSV/TSV — flat-сканер столбцов
   в B (без VM), WinSCP — B-тир с автоопределением по первым строкам, см. §12.2.
   nginx, Apache, Samba, systemd, ssh и Surfer Script — B-тир: CONF-сканер
   директив (nginx/Apache/ssh/Surfer) и INI-сканер с секциями/спецификаторами
-  (Samba/systemd), см. §12.2.
+  (Samba/systemd), см. §12.2. LS-DYNA и LS-PrePost — B-тир: deck-сканер
+  (`*`-секции, `&param`, `$`/`c`-комментарии, `LS_DECK`), см. §12.2.
   B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
   пропускается по `BrdFile.is_binary`.
@@ -779,6 +780,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   → TAG, ключ → KEYWORD, `%m`/`%i`/`%h` → VARIABLE, числа,
   `yes/no/on/off/auto` → CONST. A-грамматик нет; `lex_valid_to` не
   используется.
+- **LS-DYNA / LS-PrePost** — `BRD_LEX_MODE_DECK`: `$`-комментарий в начале
+  строки, `*`-секция → KEYWORD, `&param` → VARIABLE, числа со знаком и
+  экспонентой. `.cfile` (`F_CMD`) красит первый токен строки как FUNCTION,
+  `c`/`C`-комментарии — только вне deck; `LS_DECK` переключается `*`/`*END`,
+  заголовки и данные внутри deck остаются plain. A-грамматик нет;
+  `lex_valid_to` не используется.
 - Капы: строка 32 КБ — A её не сканирует, `pad[row] = pad[row+1]` (стек не
   меняется), рендер идёт через B-срез; документ 16 МБ — подсветка off с причиной
   (`lex_off`), `pad` обнуляется, снятие — повторный attach.
@@ -935,8 +942,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   type-политики. Смена языка при Save As/Reload As пересчитывается (Save As с
   новым расширением заново запускает автоопределение); `lang` переживает
   перезапуск (MRU v2, recovery v4; старые версии отвергаются).
-- UI: View → Syntax (Auto/Off/40 языков; меню Win32 — 64 слота,
-  занято 40), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/42 языка; меню Win32 — 64 слота,
+  занято 42), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка + Diagnostics); подпись типа — `.txt @ CMake`

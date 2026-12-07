@@ -55,6 +55,8 @@ typedef enum {
     BRD_LANG_SYSTEMVERILOG,
     BRD_LANG_TCL,
     BRD_LANG_SURFER,
+    BRD_LANG_LSDYNA,
+    BRD_LANG_LSPREPOST,
     BRD_LANG_COUNT
 } BrdLang;
 

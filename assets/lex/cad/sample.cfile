@@ -1,0 +1,36 @@
+$# LS-PrePost command file (synthetic sample for Bred4)
+$# Fictional paths, IDs and values only.
+
+c Load a synthetic keyword deck
+openc keyword ".\demo\plate.k"
+
+c Select geometry and fit the view
+genselect target geomobject
+occfilter clear
+occfilter add Face
+ac
+Message 1
+Message 0
+
+c Save the session and a keyword fragment
+save outversion 9
+save keyword ".\demo\plate_out.k"
+
+KEYWORD INPUT 1
+*PART
+$#                                                                         title
+Synthetic plate
+$#     pid     secid       mid     eosid      hgid      grav    adpopt      tmid
+1         1         1
+*SECTION_SHELL_TITLE
+Synthetic shell
+$#   secid    elform      shrf       nip     propt   qr/irid     icomp     setyp
+1         2       1.0         2
+*END
+
+keyword updatekind
+PART_PART
+
+state +2
+geomag savemodel visibleiges ".\demo\plate.iges"
+exit

@@ -241,3 +241,20 @@ CAD & CAE.
   index, fold по `*KEYWORD`.
 - Проверка 80-колоночного формата LS-DYNA.
 - `.key` и `.inc`.
+
+## 12. Статус (2026-12-07)
+
+Реализовано в B-тире: `lsdyna` (`.k/.dyn/.dyna`) и `lsprepost` (`.cfile`) в
+группе `cad` / «CAD & CAE»; `BRD_LEX_MODE_DECK` + `F_CMD`, `LS_DECK`,
+`&param`, `$`/`c`-комментарии, `Message`-исключение, срезы через
+`EmitCtx.base == 0`. Синтетические образцы — `assets/lex/cad/`, путь добавлен
+в `test_asset_paths.h`. Счётчики: B 42, A 30, групп 8.
+
+Проверки: `test_brd_lex` **53/53**, `gate.bat` — Debug **63/63** + perf
+**3/3**, `gen_lang_table.py --check`, `gen_lex_tables.py --check`,
+`gen_lex_vm.py --all --check` чистые. Попутно устранена недетерминированность
+B-таблицы SystemVerilog: `SV_TYPES` — множество, теперь обходится
+`sorted(SV_TYPES)`; таблица перегенерирована, `--check` стабилен.
+
+Не делалось: диагностика `.cfile`, ручная GUI-приёмка (нужно разрешение на
+запуск `bred4.exe`), Release-сборка.

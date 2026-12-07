@@ -1593,6 +1593,156 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
     (void)in_block;
 }
 
+static int deck_number(const uint8_t *s, int i, int len)
+{
+    int j = i;
+    if (j < len && (s[j] == '+' || s[j] == '-')) j++;
+    int digits = 0;
+    while (j < len && is_digit(s[j])) { j++; digits++; }
+    int dot = 0;
+    if (j < len && s[j] == '.') {
+        dot = 1;
+        j++;
+        while (j < len && is_digit(s[j])) { j++; digits++; }
+    }
+    if (!digits) return i;
+    if (j < len && (s[j] == 'e' || s[j] == 'E')) {
+        int k = j + 1;
+        if (k < len && (s[k] == '+' || s[k] == '-')) k++;
+        if (k < len && is_digit(s[k])) {
+            j = k + 1;
+            while (j < len && is_digit(s[j])) j++;
+        }
+    } else if (dot && j + 1 < len && (s[j] == '+' || s[j] == '-')
+               && is_digit(s[j + 1])) {
+        j += 2;
+        while (j < len && is_digit(s[j])) j++;
+    }
+    return j;
+}
+
+static int deck_string_end(const uint8_t *s, int i, int len)
+{
+    int j = i + 1;
+    while (j < len) {
+        if (s[j] == '"') return j + 1;
+        j++;
+    }
+    return len;
+}
+
+static int deck_output_message(const uint8_t *s, int i, int len)
+{
+    if (i + 7 > len || memcmp(s + i, "Message", 7) != 0) return 0;
+    int j = i + 7;
+    while (j < len && is_space(s[j])) j++;
+    return j < len && is_digit(s[j]);
+}
+
+static void scan_deck(const BrdLexTable *t, uint16_t *state,
+                      const uint8_t *s, int len, EmitCtx *e)
+{
+    int cmd = (t->flags & BRD_LEX_F_CMD) != 0;
+    int first = e->base == 0;
+    int deck = cmd && (*state & LS_DECK) != 0;
+    int set_deck = 0;
+    int i = 0;
+
+    while (i < len) {
+        uint8_t c = s[i];
+        if (is_space(c)) {
+            i++;
+            continue;
+        }
+
+        if (first && c == '$') {
+            emit(e, i, len, BRD_LEX_K_COMMENT);
+            e->line_comment = 1;
+            return;
+        }
+        if (first && cmd && (c == 'c' || c == 'C')
+            && (i + 1 == len || is_space(s[i + 1])) && !deck) {
+            emit(e, i, len, BRD_LEX_K_COMMENT);
+            e->line_comment = 1;
+            return;
+        }
+
+        if (c == '*') {
+            int j = i + 1;
+            while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                               || s[j] == '_'))
+                j++;
+            emit(e, i, j, BRD_LEX_K_KEYWORD);
+            if (cmd && first) {
+                if (starts_with_icase(s, len, i, "*end", 4) && j == i + 4)
+                    set_deck = -1;
+                else
+                    set_deck = 1;
+            }
+            i = j;
+            first = 0;
+            continue;
+        }
+
+        if (first && cmd && is_alpha(c)
+            && deck_output_message(s, i, len))
+            return;
+
+        if (c == '&') {
+            int j = i + 1;
+            if (j < len && (is_alpha(s[j]) || s[j] == '_')) {
+                j++;
+                while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                                   || s[j] == '_'))
+                    j++;
+                emit(e, i, j, BRD_LEX_K_VARIABLE);
+                i = j;
+                first = 0;
+                continue;
+            }
+        }
+
+        if (quote_ok(t, c)) {
+            int j = deck_string_end(s, i, len);
+            emit(e, i, j, BRD_LEX_K_STRING);
+            i = j;
+            first = 0;
+            continue;
+        }
+
+        if (is_digit(c)
+            || (c == '.' && i + 1 < len && is_digit(s[i + 1]))
+            || ((c == '+' || c == '-') && i + 1 < len
+                && (is_digit(s[i + 1]) || s[i + 1] == '.'))) {
+            int j = deck_number(s, i, len);
+            if (j > i) {
+                emit(e, i, j, BRD_LEX_K_NUMBER);
+                i = j;
+                first = 0;
+                continue;
+            }
+        }
+
+        if (first && cmd && !deck && (is_alpha(c) || c == '_')) {
+            int j = i + 1;
+            while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                               || s[j] == '_'))
+                j++;
+            emit(e, i, j, BRD_LEX_K_FUNCTION);
+            i = j;
+            first = 0;
+            continue;
+        }
+
+        first = 0;
+        i++;
+    }
+
+    if (cmd && e->base == 0 && set_deck != 0)
+        *state = set_deck > 0 ? (uint16_t)(*state | LS_DECK)
+                              : (uint16_t)(*state & ~LS_DECK);
+}
+
 void scan_line(const BrdLexTable *t, uint16_t *state,
                const uint8_t *s, int len, EmitCtx *e)
 {
@@ -1609,6 +1759,9 @@ void scan_line(const BrdLexTable *t, uint16_t *state,
         break;
     case BRD_LEX_MODE_CONF:
         scan_conf(t, state, s, len, e);
+        break;
+    case BRD_LEX_MODE_DECK:
+        scan_deck(t, state, s, len, e);
         break;
     case BRD_LEX_MODE_REG:
         scan_reg(t, s, len, e);

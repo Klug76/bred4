@@ -648,6 +648,26 @@ LANGS = [
             ("\"", "\""),
         ],
     },
+    {
+        "id": "lsdyna",
+        "exts": ["k", "dyn", "dyna"],
+        "files": [],
+        "first": [],
+        "head": ["*keyword"],
+        "brackets": [],
+        "auto": [],
+    },
+    {
+        "id": "lsprepost",
+        "exts": ["cfile"],
+        "files": [],
+        "first": [],
+        "head": ["$# ls-prepost command file"],
+        "brackets": [],
+        "auto": [
+            ("\"", "\""),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -691,6 +711,8 @@ DISPLAY = {
     "systemverilog": "SystemVerilog",
     "tcl": "Tcl",
     "surfer": "Surfer Script",
+    "lsdyna": "LS-DYNA",
+    "lsprepost": "LS-PrePost",
 }
 
 # Menu grouping of the selectable languages: ordered (id, label, members).
@@ -704,6 +726,7 @@ GROUPS = [
     ("web", "Web & Markup", ["html", "xml", "css", "md"]),
     ("data", "Data & Config",
      ["json", "yaml", "ini", "csv", "scsv", "tsv", "reg", "surfer"]),
+    ("cad", "CAD & CAE", ["lsdyna", "lsprepost"]),
     ("build", "Build & Ops", ["cmake", "make", "docker", "winscp", "nginx",
                               "apache", "samba", "systemd", "ssh"]),
     ("shaders", "Shaders", ["hlsl", "shaderlab"]),

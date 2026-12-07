@@ -15,6 +15,7 @@ group directories and the role directories); nothing here is a build input.
   - `scripting/` — Python, PHP, PowerShell, Shell, Batch;
   - `web/` — HTML, XML, CSS, Markdown;
   - `data/` — JSON, YAML, INI, CSV/SCSV/TSV, Registry;
+  - `cad/` — LS-DYNA (`sample.k`) and LS-PrePost (`sample.cfile`), synthetic;
   - `build/` — CMake, Makefile, Docker, WinSCP, nginx, Apache, Samba,
     systemd, SSH config;
   - `shaders/` — HLSL, ShaderLab;

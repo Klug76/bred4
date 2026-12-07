@@ -43,4 +43,6 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_SYSTEMVERILOG] = &brd_lex_table_systemverilog,
     [BRD_LANG_TCL] = &brd_lex_table_tcl,
     [BRD_LANG_SURFER] = &brd_lex_table_surfer,
+    [BRD_LANG_LSDYNA] = &brd_lex_table_lsdyna,
+    [BRD_LANG_LSPREPOST] = &brd_lex_table_lsprepost,
 };

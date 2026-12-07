@@ -18,7 +18,7 @@ static bool asset_find_path(const char *name, char *out, size_t cap)
     };
     static const char *subdirs[] = {
         "", "lex/programming/", "lex/scripting/", "lex/web/", "lex/data/",
-        "lex/build/", "lex/vcs/", "render/", "perf/", "encodings/"
+        "lex/cad/", "lex/build/", "lex/vcs/", "render/", "perf/", "encodings/"
     };
 
     for (size_t r = 0; r < sizeof(roots) / sizeof(roots[0]); r++) {

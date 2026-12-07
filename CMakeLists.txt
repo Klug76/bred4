@@ -237,6 +237,8 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_systemverilog.c
   src/core/lex/types/brd_lex_tables_tcl.c
   src/core/lex/types/brd_lex_tables_surfer.c
+  src/core/lex/types/brd_lex_tables_lsdyna.c
+  src/core/lex/types/brd_lex_tables_lsprepost.c
   src/core/lex/brd_lex_vm_blob.c
   src/core/lex/brd_lex_inflate.c
   src/core/lex/miniz/miniz_tinfl.c

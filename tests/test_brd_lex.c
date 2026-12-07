@@ -70,6 +70,14 @@ static bool open_cstr(struct LexFixture *fx, const char *text, BrdLang lang)
     return open_text(fx, text, strlen(text), lang);
 }
 
+static void close_open(struct LexFixture *fx)
+{
+    if (fx->doc) brd_doc_close(fx->doc);
+    if (fx->file) brd_file_close(fx->file);
+    fx->doc = NULL;
+    fx->file = NULL;
+}
+
 static int lex_row(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                    const BrdLexSpan **out, BrdLexTier *tier)
 {
@@ -292,6 +300,13 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_TCL, brd_lang_from_path("x.tm"));
     EXPECT_EQ(BRD_LANG_SURFER, brd_lang_from_path("x.sucl"));
     EXPECT_EQ(BRD_LANG_SURFER, brd_lang_from_path("surfer.scr"));
+    EXPECT_EQ(BRD_LANG_LSDYNA, brd_lang_from_path("x.k"));
+    EXPECT_EQ(BRD_LANG_LSDYNA, brd_lang_from_path("x.K"));
+    EXPECT_EQ(BRD_LANG_LSDYNA, brd_lang_from_path("x.dyn"));
+    EXPECT_EQ(BRD_LANG_LSDYNA, brd_lang_from_path("x.DYN"));
+    EXPECT_EQ(BRD_LANG_LSDYNA, brd_lang_from_path("x.dyna"));
+    EXPECT_EQ(BRD_LANG_LSPREPOST, brd_lang_from_path("x.cfile"));
+    EXPECT_EQ(BRD_LANG_LSPREPOST, brd_lang_from_path("x.CFILE"));
     EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
@@ -353,6 +368,8 @@ UTEST(lex, lang_from_name_and_files)
                  brd_lang_display_name(BRD_LANG_SYSTEMVERILOG));
     EXPECT_STREQ("Tcl", brd_lang_display_name(BRD_LANG_TCL));
     EXPECT_STREQ("Surfer Script", brd_lang_display_name(BRD_LANG_SURFER));
+    EXPECT_STREQ("LS-DYNA", brd_lang_display_name(BRD_LANG_LSDYNA));
+    EXPECT_STREQ("LS-PrePost", brd_lang_display_name(BRD_LANG_LSPREPOST));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -457,6 +474,14 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_TCL, brd_lang_sniff("#!/bin/tclsh", 13));
     EXPECT_EQ(BRD_LANG_SURFER, brd_lang_sniff("variable_add tb.sig\n", 20));
     EXPECT_EQ(BRD_LANG_SURFER, brd_lang_sniff("item_focus a\n", 13));
+    EXPECT_EQ(BRD_LANG_LSDYNA,
+              brd_lang_sniff("*KEYWORD\n", sizeof("*KEYWORD\n") - 1));
+    EXPECT_EQ(BRD_LANG_LSDYNA,
+              brd_lang_sniff("$ note\n*KEYWORD\n",
+                             sizeof("$ note\n*KEYWORD\n") - 1));
+    EXPECT_EQ(BRD_LANG_LSPREPOST,
+              brd_lang_sniff("$# LS-PrePost command file\n",
+                             sizeof("$# LS-PrePost command file\n") - 1));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -944,6 +969,8 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_SYSTEMVERILOG, "module m;\n  logic a;\nendmodule\n" },
         { BRD_LANG_TCL, "set x 1\nputs $x\n" },
         { BRD_LANG_SURFER, "variable_add tb.sig\nitem_focus a\n" },
+        { BRD_LANG_LSDYNA, "*KEYWORD\n*END\n" },
+        { BRD_LANG_LSPREPOST, "genselect target geomobject\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -1141,6 +1168,253 @@ UTEST_F(LexFixture, surfer_commands)
     n = lex_row(doc, 2, 0, 64, &spans, &tier);
     ASSERT_TRUE(n > 0);
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, lsdyna_deck)
+{
+    const char *text =
+        "$ synthetic deck\n"
+        "*KEYWORD I10=Y\n"
+        "*TITLE\n"
+        "Demo plate\n"
+        "*PARAMETER\n"
+        "r  thick,2.0\n"
+        "*CONTROL_TERMINATION\n"
+        " 2.00000-3\n"
+        "*mat_add_erosion\n"
+        " 3,888\n"
+        "*DATABASE_GLSTAT\n"
+        "&dt,,,1\n"
+        "*SET_NODE_LIST\n"
+        "1,2,3,4\n"
+        "*END\n";
+    ASSERT_TRUE(open_cstr(utest_fixture, text, BRD_LANG_LSDYNA));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+
+    int n = lex_whole(doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 1, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(0, kind_at(spans, n, 9));
+
+    n = lex_whole(doc, 3, &spans);
+    EXPECT_EQ(0, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 5, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(0, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 9));
+
+    n = lex_whole(doc, 7, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 1));
+
+    n = lex_whole(doc, 8, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 11, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 13, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 2));
+
+    n = lex_whole(doc, 14, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, lsprepost_commands)
+{
+    const char *text =
+        "$# synthetic command file\n"
+        "c comment line\n"
+        "genselect target geomobject\n"
+        "Message 1\n"
+        "message 1\n"
+        "closewin 1\n"
+        "line param 0 0 0 2.0 0 0\n"
+        "geomag savemodel visibleiges \".\\demo\\plate.iges\"\n"
+        "KEYWORD INPUT 1\n"
+        "*PART\n"
+        "$# card title\n"
+        "Synthetic plate\n"
+        "1 1 1\n"
+        "*END\n"
+        "keyword updatekind\n"
+        "PART_PART\n"
+        "&ref 1\n"
+        "state +2\n";
+    ASSERT_TRUE(open_cstr(utest_fixture, text, BRD_LANG_LSPREPOST));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+
+    int n = lex_whole(doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 1, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 2, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 3, &spans);
+    EXPECT_EQ(0, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 4, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 8));
+
+    n = lex_whole(doc, 5, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 6, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 11));
+
+    n = lex_whole(doc, 7, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 29));
+
+    n = lex_whole(doc, 8, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 14));
+
+    n = lex_whole(doc, 9, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 10, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 11, &spans);
+    EXPECT_EQ(0, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 12, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 13, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 14, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 15, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 16, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 5));
+
+    n = lex_whole(doc, 17, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 6));
+}
+
+UTEST_F(LexFixture, deck_comment_scope)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "Demo $5 plate\n"
+        "*KEYWORD\n",
+        BRD_LANG_LSDYNA));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+
+    int n = lex_whole(doc, 0, &spans);
+    EXPECT_EQ(0, kind_at(spans, n, 5));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 6));
+
+    n = lex_whole(doc, 1, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    close_open(utest_fixture);
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "save keyword x $ y\n",
+        BRD_LANG_LSPREPOST));
+    n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(0, kind_at(spans, n, 15));
+
+    close_open(utest_fixture);
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "C upper comment\n"
+        "closewin 1\n"
+        "KEYWORD INPUT 1\n"
+        "*PART\n"
+        "c data line\n"
+        "*END\n",
+        BRD_LANG_LSPREPOST));
+    doc = utest_fixture->doc;
+    n = lex_whole(doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 1, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 2, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 3, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 4, &spans);
+    EXPECT_EQ(0, kind_at(spans, n, 0));
+
+    n = lex_whole(doc, 5, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, deck_slice_start)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "*KEYWORD\n"
+        "genselect target geomobject\n",
+        BRD_LANG_LSDYNA));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 1, 8, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(0, kind_at(spans, n, 1));
+
+    close_open(utest_fixture);
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "genselect target geomobject\n",
+        BRD_LANG_LSPREPOST));
+    doc = utest_fixture->doc;
+    n = lex_row(doc, 0, 10, 16, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(0, kind_at(spans, n, 10));
 }
 
 UTEST_F(LexFixture, reg_kinds)

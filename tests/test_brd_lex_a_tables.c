@@ -414,6 +414,8 @@ UTEST(lex_a_tables, unsupported_languages)
         BRD_LANG_SYSTEMD,
         BRD_LANG_SSH,
         BRD_LANG_SURFER,
+        BRD_LANG_LSDYNA,
+        BRD_LANG_LSPREPOST,
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
         ASSERT_TRUE(brd_lex_vm_grammar(unsupported[i]) == NULL);

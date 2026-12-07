@@ -25,6 +25,7 @@
 #define LS_MLDQ         0x200u
 #define LS_MLTRIPLE     0x400u
 #define LS_CONF_CONT    0x800u
+#define LS_DECK         0x1000u
 
 /* How a string marks a delimiter as content: a backslash, a doubled
  * delimiter, or PowerShell's backtick (double quotes) plus doubling. */
