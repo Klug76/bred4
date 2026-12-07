@@ -1294,6 +1294,25 @@ endif()
 target_compile_definitions(bench_search PRIVATE FLO_DEBUG_MODE=0
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
+# A'-plan cost probes (not in ctest): defrag/second-pass, gap/lines/payload
+# growth, and document-level defrag counters. The pool probe includes
+# flo_pool.c for FloHeader/FloPool internals, so it must not link core.
+add_executable(probe_pool_prepare EXCLUDE_FROM_ALL
+  tests/probe_pool_prepare.c src/core/brd_gap.c src/core/brd_alloc.c
+  src/core/brd_oom.c ${VMEM_SRC})
+target_include_directories(probe_pool_prepare PRIVATE src src/core tests)
+target_compile_definitions(probe_pool_prepare PRIVATE FLO_DEBUG_MODE=0)
+
+add_executable(probe_pool_prepare_dbg EXCLUDE_FROM_ALL
+  tests/probe_pool_prepare.c src/core/brd_gap.c src/core/brd_alloc.c
+  src/core/brd_oom.c ${VMEM_SRC})
+target_include_directories(probe_pool_prepare_dbg PRIVATE src src/core tests)
+target_compile_definitions(probe_pool_prepare_dbg PRIVATE FLO_DEBUG_MODE=2)
+
+add_executable(probe_doc_pool EXCLUDE_FROM_ALL
+  tests/probe_doc_pool.c ${VMEM_SRC})
+target_link_libraries(probe_doc_pool PRIVATE bred4_core)
+
 if (WIN32)
   add_executable(bench_decode_mem_win32 tests/bench_decode_mem_win32.c ${VMEM_SRC})
   target_link_libraries(bench_decode_mem_win32 PRIVATE bred4_core psapi)
