@@ -830,6 +830,9 @@ target_compile_definitions(test_brd_snapshot PRIVATE
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
+add_test(NAME test_brd_doc_perf COMMAND test_brd_doc "--filter=DocPerf*")
+set_tests_properties(test_brd_doc_perf PROPERTIES
+  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 target_compile_definitions(test_brd_doc PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_executable(test_brd_doc_stress tests/test_brd_doc_stress.c ${VMEM_SRC})

@@ -5,6 +5,10 @@ DebugAsan 64/64, тосты и trim+retry уже влиты). Документ �
 его можно передать другой машине/сессии. Правлен по аудиту
 `audit_plan_history_store_2026-12-07.md` (B1–B4, D1–D6, N1–N6).
 
+Статус 2026-12-07: этапы A и B реализованы на mac (Debug 65/65,
+DebugAsan 53/53, UBSan 53/53, perf 2/2); приёмка Windows — по
+`win_accept_history_store_2026-12-07.md`.
+
 ## 1. Контекст
 
 - A′ (fallible pool + prepare/commit) и тосты при отказе правок сделаны.

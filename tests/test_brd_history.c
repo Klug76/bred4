@@ -69,20 +69,23 @@ UTEST_F(HistFixture, PushAndUndoSingleInsert)
 UTEST_F(HistFixture, ReserveRefusesGrowthAtCapacity)
 {
     BrdHistory *h = &utest_fixture->hist;
-    for (int i = 0; i < 64; i++)
+    h->max_bytes = 3u * 1024u * 1024u;
+    for (int i = 0; i < HIST_CHUNK_OPS; i++)
         brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
                          (const uint8_t *)"x", 1, i, 0, i, 1);
-    ASSERT_EQ(64, h->capacity);
+    ASSERT_EQ(HIST_CHUNK_OPS, h->pos);
+    ASSERT_EQ(1, h->chunk_count);
     int pos = h->pos;
 
     brd_alloc_fail_at(1);
     ASSERT_FALSE(brd_history_reserve(h, 1));
     brd_alloc_fail_at(0);
     ASSERT_EQ(pos, h->pos);
-    ASSERT_EQ(64, h->count);
+    ASSERT_EQ(HIST_CHUNK_OPS, h->count);
+    ASSERT_EQ(1, h->chunk_count);
 
     ASSERT_TRUE(brd_history_reserve(h, 1));
-    ASSERT_EQ(128, h->capacity);
+    ASSERT_EQ(2, h->chunk_count);
 }
 
 UTEST_F(HistFixture, UndoRedoRoundTrip)
@@ -428,8 +431,8 @@ UTEST_F(HistFixture, StandalonePushIsItsOwnGroup)
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_ENTER, 1, 0, NULL, 0, 1, 0, 2, 0);
 
-    ASSERT_TRUE(h->ops[0].group_start);
-    ASSERT_TRUE(h->ops[1].group_start);
+    ASSERT_TRUE(brd_history_op(h, 0)->group_start);
+    ASSERT_TRUE(brd_history_op(h, 1)->group_start);
 }
 
 UTEST_F(HistFixture, GroupMarksOnlyItsFirstPush)
@@ -444,9 +447,9 @@ UTEST_F(HistFixture, GroupMarksOnlyItsFirstPush)
     brd_history_end_group(h);
 
     ASSERT_EQ(3, h->pos);
-    ASSERT_TRUE (h->ops[0].group_start);
-    ASSERT_FALSE(h->ops[1].group_start);
-    ASSERT_FALSE(h->ops[2].group_start);
+    ASSERT_TRUE (brd_history_op(h, 0)->group_start);
+    ASSERT_FALSE(brd_history_op(h, 1)->group_start);
+    ASSERT_FALSE(brd_history_op(h, 2)->group_start);
 }
 
 UTEST_F(HistFixture, NestedGroupsOnlyOutermostMarks)
@@ -464,9 +467,9 @@ UTEST_F(HistFixture, NestedGroupsOnlyOutermostMarks)
     brd_history_end_group(h);
 
     ASSERT_EQ(3, h->pos);
-    ASSERT_TRUE (h->ops[0].group_start);
-    ASSERT_FALSE(h->ops[1].group_start);
-    ASSERT_FALSE(h->ops[2].group_start);
+    ASSERT_TRUE (brd_history_op(h, 0)->group_start);
+    ASSERT_FALSE(brd_history_op(h, 1)->group_start);
+    ASSERT_FALSE(brd_history_op(h, 2)->group_start);
 }
 
 UTEST_F(HistFixture, EmptyGroupIsHarmless)
@@ -477,7 +480,7 @@ UTEST_F(HistFixture, EmptyGroupIsHarmless)
 
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
-    ASSERT_TRUE(h->ops[0].group_start);
+    ASSERT_TRUE(brd_history_op(h, 0)->group_start);
 }
 
 UTEST_F(HistFixture, EndGroupSealsAgainstFollowingPush)
@@ -492,7 +495,7 @@ UTEST_F(HistFixture, EndGroupSealsAgainstFollowingPush)
                      BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
 
     ASSERT_EQ(2, h->pos);
-    ASSERT_TRUE(h->ops[1].group_start);
+    ASSERT_TRUE(brd_history_op(h, 1)->group_start);
 }
 
 UTEST_F(HistFixture, BeginGroupSealsAgainstPrecedingPush)
@@ -506,8 +509,8 @@ UTEST_F(HistFixture, BeginGroupSealsAgainstPrecedingPush)
     brd_history_end_group(h);
 
     ASSERT_EQ(2, h->pos);
-    ASSERT_TRUE(h->ops[0].group_start);
-    ASSERT_TRUE(h->ops[1].group_start);
+    ASSERT_TRUE(brd_history_op(h, 0)->group_start);
+    ASSERT_TRUE(brd_history_op(h, 1)->group_start);
 }
 
 UTEST_F(HistFixture, GroupRoundTripsAsOneActionViaUndoRedo)
@@ -553,15 +556,15 @@ UTEST_F(HistFixture, GroupRangeAnnotatesFirstOp)
                      0, 3, 0, 3);
     brd_history_end_group(h);
 
-    ASSERT_TRUE (h->ops[0].group_start);
-    ASSERT_TRUE (h->ops[0].has_range);
-    ASSERT_EQ(0, h->ops[0].range_row0);
-    ASSERT_EQ(3, h->ops[0].range_col0);
-    ASSERT_EQ(2, h->ops[0].range_row1);
-    ASSERT_EQ(2, h->ops[0].range_col1);
-    ASSERT_FALSE(h->ops[0].range_is_insert);
-    ASSERT_FALSE(h->ops[1].has_range);
-    ASSERT_FALSE(h->ops[2].has_range);
+    ASSERT_TRUE (brd_history_op(h, 0)->group_start);
+    ASSERT_TRUE (brd_history_op(h, 0)->has_range);
+    ASSERT_EQ(0, brd_history_op(h, 0)->range_row0);
+    ASSERT_EQ(3, brd_history_op(h, 0)->range_col0);
+    ASSERT_EQ(2, brd_history_op(h, 0)->range_row1);
+    ASSERT_EQ(2, brd_history_op(h, 0)->range_col1);
+    ASSERT_FALSE(brd_history_op(h, 0)->range_is_insert);
+    ASSERT_FALSE(brd_history_op(h, 1)->has_range);
+    ASSERT_FALSE(brd_history_op(h, 2)->has_range);
 }
 
 UTEST_F(HistFixture, EmptyGroupRangeDoesNotLeakIntoNextGroup)
@@ -572,8 +575,8 @@ UTEST_F(HistFixture, EmptyGroupRangeDoesNotLeakIntoNextGroup)
 
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
-    ASSERT_TRUE (h->ops[0].group_start);
-    ASSERT_FALSE(h->ops[0].has_range);
+    ASSERT_TRUE (brd_history_op(h, 0)->group_start);
+    ASSERT_FALSE(brd_history_op(h, 0)->has_range);
 }
 
 UTEST_F(HistFixture, NestedPlainGroupInsideRangeGroupKeepsTheRange)
@@ -586,9 +589,9 @@ UTEST_F(HistFixture, NestedPlainGroupInsideRangeGroupKeepsTheRange)
       brd_history_end_group(h);
     brd_history_end_group(h);
 
-    ASSERT_TRUE(h->ops[0].has_range);
-    ASSERT_EQ(1, h->ops[0].range_row0);
-    ASSERT_EQ(3, h->ops[0].range_row1);
+    ASSERT_TRUE(brd_history_op(h, 0)->has_range);
+    ASSERT_EQ(1, brd_history_op(h, 0)->range_row0);
+    ASSERT_EQ(3, brd_history_op(h, 0)->range_row1);
 }
 
 /* ── selection snapshots ─────────────────────────────────────────────── */
@@ -625,10 +628,10 @@ UTEST_F(HistFixture, PreSelLivesOnlyOnGroupStartOp)
                      1, 2, 1, 3);
     brd_history_end_group(h);
 
-    ASSERT_TRUE(h->ops[0].group_start);
-    ASSERT_TRUE(snap_is(&h->ops[0].pre_sel, &pre));
-    ASSERT_TRUE(snap_is_zero(&h->ops[0].post_sel));
-    ASSERT_TRUE(snap_is_zero(&h->ops[1].pre_sel));
+    ASSERT_TRUE(brd_history_op(h, 0)->group_start);
+    ASSERT_TRUE(snap_is(&brd_history_op(h, 0)->pre_sel, &pre));
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 0)->post_sel));
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 1)->pre_sel));
 }
 
 UTEST_F(HistFixture, CoalesceInsideGroupKeepsPreSel)
@@ -645,7 +648,7 @@ UTEST_F(HistFixture, CoalesceInsideGroupKeepsPreSel)
     brd_history_end_group(h);
 
     ASSERT_EQ(1, h->pos);          /* the second delete merged in */
-    ASSERT_TRUE(snap_is(&h->ops[0].pre_sel, &pre));   /* untouched */
+    ASSERT_TRUE(snap_is(&brd_history_op(h, 0)->pre_sel, &pre));   /* untouched */
 }
 
 UTEST_F(HistFixture, PostSelAttachesToTopEntry)
@@ -656,7 +659,7 @@ UTEST_F(HistFixture, PostSelAttachesToTopEntry)
 
     BrdOpSelSnap post = make_snap(true);
     brd_history_set_group_post(h, &post);
-    ASSERT_TRUE(snap_is(&h->ops[0].post_sel, &post));
+    ASSERT_TRUE(snap_is(&brd_history_op(h, 0)->post_sel, &post));
 }
 
 UTEST_F(HistFixture, PostSelWithoutLiveSelectionIsNoOpForRestore)
@@ -667,7 +670,7 @@ UTEST_F(HistFixture, PostSelWithoutLiveSelectionIsNoOpForRestore)
 
     BrdOpSelSnap post = make_snap(false);
     brd_history_set_group_post(h, &post);
-    ASSERT_TRUE(snap_is_zero(&h->ops[0].post_sel));
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 0)->post_sel));
 }
 
 UTEST_F(HistFixture, PreSelDefaultsToNoneWithoutCapture)
@@ -685,9 +688,9 @@ UTEST_F(HistFixture, PreSelDefaultsToNoneWithoutCapture)
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 0, (const uint8_t *)"z", 1, 0, 0, 0, 1);
 
-    ASSERT_TRUE(snap_is_zero(&h->ops[0].pre_sel));
-    ASSERT_TRUE(snap_is_zero(&h->ops[1].pre_sel));
-    ASSERT_TRUE(snap_is_zero(&h->ops[2].pre_sel));
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 0)->pre_sel));
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 1)->pre_sel));
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 2)->pre_sel));
 }
 
 UTEST_F(HistFixture, EmptyRangeGroupClearsPendingPre)
@@ -699,9 +702,9 @@ UTEST_F(HistFixture, EmptyRangeGroupClearsPendingPre)
 
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
-    ASSERT_TRUE (h->ops[0].group_start);
-    ASSERT_FALSE(h->ops[0].has_range);
-    ASSERT_TRUE(snap_is_zero(&h->ops[0].pre_sel));
+    ASSERT_TRUE (brd_history_op(h, 0)->group_start);
+    ASSERT_FALSE(brd_history_op(h, 0)->has_range);
+    ASSERT_TRUE(snap_is_zero(&brd_history_op(h, 0)->pre_sel));
 }
 
 UTEST_F(HistFixture, StateIdsAreFreshAndTrackTheTopEntry)
@@ -711,7 +714,7 @@ UTEST_F(HistFixture, StateIdsAreFreshAndTrackTheTopEntry)
 
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
-    uint64_t first = h->ops[0].state_id;
+    uint64_t first = brd_history_op(h, 0)->state_id;
     ASSERT_TRUE(first != 0);
     ASSERT_EQ(first, h->state_seq);
 
@@ -719,8 +722,8 @@ UTEST_F(HistFixture, StateIdsAreFreshAndTrackTheTopEntry)
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
     ASSERT_EQ(1, h->count);
-    ASSERT_TRUE(h->ops[0].state_id > first);
-    uint64_t grown = h->ops[0].state_id;
+    ASSERT_TRUE(brd_history_op(h, 0)->state_id > first);
+    uint64_t grown = brd_history_op(h, 0)->state_id;
 
     /* undo/redo move pos only: the entry keeps its id */
     BrdUndoOp op;
@@ -729,14 +732,14 @@ UTEST_F(HistFixture, StateIdsAreFreshAndTrackTheTopEntry)
     ASSERT_EQ(grown, op.state_id);
     ASSERT_TRUE(brd_history_redo(h, &op));
     ASSERT_EQ(1, h->pos);
-    ASSERT_EQ(grown, h->ops[0].state_id);
+    ASSERT_EQ(grown, brd_history_op(h, 0)->state_id);
 
     /* a new branch after undo gets a fresh id, never the old one */
     ASSERT_TRUE(brd_history_undo(h, &op));
     brd_history_push(utest_fixture->pool, h,
                      BRD_OP_INSERT, 0, 0, (const uint8_t *)"c", 1, 0, 0, 0, 1);
     ASSERT_EQ(1, h->count);
-    ASSERT_TRUE(h->ops[0].state_id > grown);
+    ASSERT_TRUE(brd_history_op(h, 0)->state_id > grown);
 }
 
 /* ── prepared plans ─────────────────────────────────────────────────── */
@@ -850,7 +853,7 @@ UTEST_F(HistFixture, PreparedPlanHonorsBeginGroupSeal)
     brd_history_end_group(h);
 
     ASSERT_EQ(2, h->pos);
-    ASSERT_TRUE(h->ops[1].group_start);
+    ASSERT_TRUE(brd_history_op(h, 1)->group_start);
     BrdUndoOp op;
     ASSERT_TRUE(brd_history_undo(h, &op));
     ASSERT_TRUE(op_text_eq(&op, "b"));
@@ -904,7 +907,7 @@ UTEST_F(HistFixture, AbortCoalescingRestoresPayload)
     brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
                      (const uint8_t *)"a", 1, 0, 0, 0, 1);
 
-    BrdUndoOp *op = &h->ops[0];
+    BrdUndoOp *op = brd_history_op(h, 0);
     uint32_t old_len = op->text_len;
     size_t b0 = 0, by0 = 0;
     flo_live_state(utest_fixture->pool, &b0, &by0);
@@ -1006,7 +1009,7 @@ UTEST_F(HistFixture, PrepareKeepsRedoTail)
     brd_history_push_plan(utest_fixture->pool, h, &p, 1, &plan);
     ASSERT_EQ(2, h->pos);
     ASSERT_EQ(2, h->count);
-    ASSERT_TRUE(op_text_eq(&h->ops[1], "c"));
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, 1), "c"));
     ASSERT_FALSE(brd_history_redo(h, &redone));
 }
 
@@ -1018,23 +1021,103 @@ UTEST_F(HistFixture, InitStampsDefaultCap)
 UTEST_F(HistFixture, ReserveRefusesPastCap)
 {
     BrdHistory *h = &utest_fixture->hist;
-    h->max_bytes = 64u * 1024u;
-    int cap_entries = (int)(h->max_bytes / sizeof(BrdUndoOp));
-    ASSERT_EQ(327, cap_entries);
-
-    for (int i = 0; i < cap_entries; i++)
+    h->max_bytes = 2u * 1024u * 1024u;      /* exactly two chunks */
+    for (int i = 0; i < 2 * HIST_CHUNK_OPS; i++)
         brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
                          (const uint8_t *)"x", 1, i, 0, i, 1);
-    ASSERT_EQ(cap_entries, h->pos);
-    ASSERT_EQ(cap_entries, h->capacity);
+    ASSERT_EQ(2 * HIST_CHUNK_OPS, h->pos);
+    ASSERT_EQ(2, h->chunk_count);
     ASSERT_TRUE(brd_history_heap_bytes(h) <= h->max_bytes);
 
     uint64_t mark = brd_oom_mark();
     ASSERT_FALSE(brd_history_reserve(h, 1));
     ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
-    ASSERT_EQ(cap_entries, h->pos);
-    ASSERT_EQ(cap_entries, h->count);
+    ASSERT_EQ(2 * HIST_CHUNK_OPS, h->pos);
+    ASSERT_EQ(2 * HIST_CHUNK_OPS, h->count);
     ASSERT_TRUE(brd_history_heap_bytes(h) <= h->max_bytes);
+}
+
+
+/* 4095/4096/4097 straddle the first chunk boundary; trim advances head
+ * instead of copying entries. */
+UTEST_F(HistFixture, ChunkBoundariesAndTrimAcross)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    h->max_bytes = 3u * 1024u * 1024u;
+    for (int i = 0; i < HIST_CHUNK_OPS + 1; i++)
+        brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
+                         (const uint8_t *)"x", 1, i, 0, i, 1);
+    ASSERT_EQ(HIST_CHUNK_OPS + 1, h->pos);
+    ASSERT_EQ(2, h->chunk_count);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));      /* entry 4096: chunk 1 */
+    ASSERT_TRUE(op_text_eq(&op, "x"));
+    ASSERT_TRUE(brd_history_undo(h, &op));      /* entry 4095: chunk 0 */
+    ASSERT_TRUE(op_text_eq(&op, "x"));
+    ASSERT_TRUE(brd_history_redo(h, &op));
+    ASSERT_TRUE(brd_history_redo(h, &op));
+    ASSERT_EQ(HIST_CHUNK_OPS + 1, h->pos);
+
+    ASSERT_EQ(HIST_CHUNK_OPS - 1,
+              brd_history_trim_to(utest_fixture->pool, h,
+                                  HIST_CHUNK_OPS - 1));
+    ASSERT_EQ(2, h->pos);
+    ASSERT_EQ(2, h->count);
+    ASSERT_EQ(2, h->chunk_count);
+    ASSERT_EQ(HIST_CHUNK_OPS - 1, h->head);
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, 0), "x"));
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, 1), "x"));
+
+    ASSERT_EQ(2, brd_history_trim_to(utest_fixture->pool, h, 2));
+    ASSERT_EQ(0, h->count);
+    ASSERT_EQ(0, h->chunk_count);
+    ASSERT_EQ(0, h->head);
+    ASSERT_EQ((uint64_t)0, brd_history_heap_bytes(h));
+    ASSERT_FALSE(brd_history_undo(h, &op));
+}
+
+/* Coalescing targets an entry in the previous chunk. */
+UTEST_F(HistFixture, CoalesceIntoPreviousChunk)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    h->max_bytes = 3u * 1024u * 1024u;
+    for (int i = 0; i < HIST_CHUNK_OPS; i++)
+        brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
+                         (const uint8_t *)"x", 1, i, 0, i, 1);
+    ASSERT_EQ(1, h->chunk_count);
+
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT,
+                     HIST_CHUNK_OPS - 1, 1, (const uint8_t *)"y", 1,
+                     HIST_CHUNK_OPS - 1, 1, HIST_CHUNK_OPS - 1, 2);
+    ASSERT_EQ(HIST_CHUNK_OPS, h->pos);
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, HIST_CHUNK_OPS - 1), "xy"));
+}
+
+/* Dropping the redo tail releases whole tail chunks and returns memory. */
+UTEST_F(HistFixture, RedoTailDropReleasesTailChunks)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    h->max_bytes = 3u * 1024u * 1024u;
+    for (int i = 0; i < HIST_CHUNK_OPS + 1; i++)
+        brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
+                         (const uint8_t *)"x", 1, i, 0, i, 1);
+    ASSERT_EQ(2, h->chunk_count);
+
+    BrdUndoOp op;
+    for (int i = 0; i < 200; i++)
+        ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ(HIST_CHUNK_OPS - 199, h->pos);
+
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 9000, 0,
+                     (const uint8_t *)"z", 1, 9000, 0, 9000, 1);
+    ASSERT_EQ(1, h->chunk_count);
+    ASSERT_EQ(HIST_CHUNK_OPS - 198, h->pos);
+    ASSERT_EQ(HIST_CHUNK_OPS - 198, h->count);
+    ASSERT_EQ((uint64_t)sizeof(BrdHistChunk)
+              + (uint64_t)sizeof(BrdHistChunk *),
+              brd_history_heap_bytes(h));
+    ASSERT_TRUE(op_text_eq(brd_history_op(h, h->pos - 1), "z"));
 }
 
 UTEST_MAIN()

@@ -167,4 +167,16 @@ undo/redo retry не делают (trim во время применения op 
 Win `win_edit_note_failure` (дедуп 7 с), TTY `tty_app_note_edit_failure`,
 mac `coreEdit` + notice в слоте pending; `api` не показывается.
 Открыто: Windows commit-замер, частичные многошаговые команды и
-группы undo/redo (принято), `BrdHistory.ops` вне бюджета.
+группы undo/redo (принято).
+
+**История undo — бюджет и чанки (07.12):** `BrdHistory` — записи в чанках
+`HIST_CHUNK_OPS` (4096 × 200 Б) за таблицей указателей, payload'ы — в пуле документа
+(cross-reclaim). Cap `BRD_HIST_BYTES_MAX` = 32 Миб/документ (дефолт в `brd_history_init`;
+debug — `brd_doc_debug_set_history_cap`); один чанк — запас роста, потому что
+обрезка записей сама число чанков не меняет. На пределе
+`doc_hist_budget` режет старейшие группы (и за saved baseline: dirty sticky по id
+состояний), отказ — только при открытой группе,
+source `history`/kind `BRD_OOM_KIND_HISTORY` + тосты. Trim — сдвиг `head` и освобождение чанков
+(без memmove), пустые хвостовые чанки освобождаются при дропе redo-tail.
+Записи: `brd_history_fits`/`brd_history_trim_need`/`brd_history_heap_bytes`,
+`brd_history_op`/`_const`/`_top`. Перф-сэмпл — `test_brd_doc_perf` (`DocPerf*`, label perf).

@@ -567,7 +567,7 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
     brd_history_seal(&doc->hist);
     free(payload);
 
-    BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
+    BrdUndoOp *op = brd_history_top(&doc->hist);
     const uint8_t *pp = op->text_handle
                       ? (const uint8_t *)*op->text_handle : NULL;
     *ei = brd_ei_block(matches[0].row, (int)matches[0].col,

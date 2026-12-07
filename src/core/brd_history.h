@@ -72,7 +72,7 @@
  * State ids: every push assigns the entry an id of the content state
  * AFTER it (BrdUndoOp.state_id); coalescing refreshes the id of the entry
  * it merges into. Ids are never reused: a new edit after undo gets a fresh
- * one. The current state id is ops[pos-1].state_id (0 at pos == 0), so
+ * one. The current state id is the entry at pos - 1 (0 at pos == 0), so
  * undo/redo move it without touching the entries. The dirty rule compares
  * it with the saved/loaded baseline; no content comparison or hashing.
  */
@@ -172,17 +172,30 @@ typedef struct {
                                       * refreshed when a push coalesces     */
 } BrdUndoOp;
 
-/* Byte cap for the entry array itself (payloads live in the doc pool and
- * are bounded by its pressure trim). brd_history_init() stamps it; the
- * doc-level tests override it with brd_doc_debug_set_history_cap(). */
+/* Byte cap for the entry store (payloads live in the doc pool and are
+ * bounded by its pressure trim; the table of chunk pointers is not
+ * counted, which leaves under 1 KiB of slack). brd_history_init()
+ * stamps it; the doc-level tests override it with
+ * brd_doc_debug_set_history_cap(). */
 #define BRD_HIST_BYTES_MAX (32u * 1024u * 1024u)
 
+/* Entries live in fixed chunks reached through the pointer table.
+ * Trimming from the bottom only advances `head` and releases whole
+ * chunks, so entries are never copied and an entry pointer stays valid
+ * until its chunk is released (trim, redo-tail release, free). */
+#define HIST_CHUNK_OPS 4096
+
 typedef struct {
-    BrdUndoOp *ops;         /* malloc'd array                    */
+    BrdUndoOp op[HIST_CHUNK_OPS];
+} BrdHistChunk;
+
+typedef struct {
+    BrdHistChunk **chunks;  /* malloc'd table of chunk pointers  */
+    int        chunk_count;
+    int        head;        /* logical 0 = chunks[0].op[head]     */
     int        count;       /* total entries (including redo)    */
-    int        capacity;
-    uint64_t   max_bytes;   /* cap for the array bytes            */
-    int        pos;         /* ops[0..pos-1] = undo; [pos..] = redo */
+    uint64_t   max_bytes;   /* cap for the chunk storage         */
+    int        pos;         /* [0..pos-1] = undo; [pos..] = redo  */
     uint64_t   state_seq;   /* monotonic state id generator; 0 = none */
     uint64_t   base_state_id; /* content state at pos 0 after a trim */
     uint64_t   payload_bytes; /* live payload bytes in the pool     */
@@ -202,14 +215,24 @@ typedef struct {
 void brd_history_init(BrdHistory *h);
 void brd_history_free(FloPool *pool, BrdHistory *h);
 
+/* Entry accessors: `i` is a logical index in [0, count); brd_history_top
+ * is the entry at pos - 1. Pointers stay valid until the entry's whole
+ * chunk is released. */
+BrdUndoOp       *brd_history_op(BrdHistory *h, int i);
+const BrdUndoOp *brd_history_op_const(const BrdHistory *h, int i);
+BrdUndoOp       *brd_history_top(BrdHistory *h);
+
 /* Would `extra` further entries fit under max_bytes? The doc-level budget
- * asks the store instead of knowing its geometry (entries now, chunks in
- * the chunked layout).
- */
+ * asks the store instead of knowing its geometry. */
 bool brd_history_fits(const BrdHistory *h, int extra);
 
-/* Bytes the entry array currently holds. This is what the budget tests
- * assert on. */
+/* Minimal number of front entries to cut so that `extra` further entries
+ * fit; zero when they already fit. The caller turns it into a
+ * group-boundary cut. */
+int  brd_history_trim_need(const BrdHistory *h, int extra);
+
+/* Bytes the chunk storage holds (chunks plus the used table slots). This
+ * is what the budget tests assert on. */
 uint64_t brd_history_heap_bytes(const BrdHistory *h);
 
 /* Drop whole groups [0, cut) from the bottom. `cut` must be a group
@@ -227,7 +250,7 @@ void brd_history_begin_group(BrdHistory *h);
 void brd_history_begin_group_pre(BrdHistory *h, const BrdOpSelSnap *pre);
 void brd_history_end_group(BrdHistory *h);
 
-/* Drop the redo tail (ops[pos..count-1]), freeing its pool payloads. The
+/* Drop the redo tail ([pos..count-1]), freeing its pool payloads. The
  * caller has already undone the entry it wants to forget (a canceled
  * transaction) and must not leave it redoable. Call with no open group. */
 void brd_history_discard_redo(FloPool *pool, BrdHistory *h);

@@ -385,7 +385,7 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     brd_history_seal(&doc->hist);
     free(payload);
 
-    BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
+    BrdUndoOp *op = brd_history_top(&doc->hist);
     const uint8_t *pool_payload =
         op->text_handle ? (const uint8_t *)*op->text_handle : NULL;
     *ei = brd_ei_series(matches[0].row, (int)matches[0].col, count,
@@ -518,7 +518,7 @@ bool brd_doc_replace_spans(BrdDoc *doc,
     brd_history_seal(&doc->hist);
     free(payload);
 
-    BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
+    BrdUndoOp *op = brd_history_top(&doc->hist);
     const uint8_t *pool_payload =
         op->text_handle ? (const uint8_t *)*op->text_handle : NULL;
     *ei = brd_ei_series(spans[0].row, (int)spans[0].col, count,

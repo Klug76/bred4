@@ -13,6 +13,7 @@
  */
 
 #include "utest.h"
+#include "test_timing.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
@@ -28,6 +29,7 @@
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
+#include <time.h>
 #ifndef __STDC_NO_THREADS__
 #include <threads.h>
 #endif
@@ -4278,15 +4280,14 @@ UTEST_F(DocFixture, TrimHistoryFreesOnlyEnoughGroups)
 UTEST_F(DocFixture, HistoryCapTrimsOldestGroups)
 {
     BrdDoc *doc = utest_fixture->doc;
-    brd_doc_debug_set_history_cap(doc, 64u * 1024u);
-    int cap_entries = (int)(64u * 1024u / sizeof(BrdUndoOp));
-    ASSERT_EQ(327, cap_entries);
-
-    for (int i = 0; i < cap_entries + 5; i++)
+    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
+    for (int i = 0; i < 4104; i++)
         trim_push_group(doc, "a");
-    ASSERT_EQ(cap_entries, brd_doc_history_pos(doc));
+    int pos = brd_doc_history_pos(doc);
+    ASSERT_TRUE(pos >= 4000);
+    ASSERT_TRUE(pos <= 4096);
     ASSERT_TRUE(brd_history_heap_bytes(&doc->hist) <= doc->hist.max_bytes);
-    ASSERT_TRUE(doc->hist.trimmed_groups >= 5);
+    ASSERT_TRUE(doc->hist.trimmed_groups >= 8);
 }
 
 /* An opened file that was never saved stamps saved_state_id == 0; the cap
@@ -4296,22 +4297,22 @@ UTEST_F(DocFixture, HistoryCapTrimCrossesSavedBaseline)
     BrdDoc *doc = utest_fixture->doc;
     doc->saved_state_id = 0;
     doc->has_saved = true;
-    brd_doc_debug_set_history_cap(doc, 64u * 1024u);
-    int cap_entries = (int)(64u * 1024u / sizeof(BrdUndoOp));
+    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
 
-    for (int i = 0; i < cap_entries + 3; i++)
+    for (int i = 0; i < 4104; i++)
         trim_push_group(doc, "a");
-    ASSERT_EQ(cap_entries, brd_doc_history_pos(doc));
+    ASSERT_TRUE(brd_doc_history_pos(doc) >= 4000);
     ASSERT_TRUE(doc->hist.base_state_id != 0);
-    ASSERT_TRUE(doc->hist.trimmed_groups >= 3);
+    ASSERT_TRUE(doc->hist.trimmed_groups >= 8);
 
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     bool more = false;
     BrdGroupRange range;
     BrdOpSelSnap pre;
-    for (int guard = 0; guard < cap_entries + 10; guard++)
-        if (!brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre)) break;
+    for (int guard = 0; guard < 5000; guard++)
+        if (!brd_doc_undo(doc, &ei, &nr, &nc, &more, &range, &pre))
+            break;
     ASSERT_EQ(0, brd_doc_history_pos(doc));
     ASSERT_TRUE(brd_doc_state_id(doc) != doc->saved_state_id);
 }
@@ -4321,16 +4322,20 @@ UTEST_F(DocFixture, HistoryCapTrimCrossesSavedBaseline)
 UTEST_F(DocFixture, HistoryCapRefusalIsAtomic)
 {
     BrdDoc *doc = utest_fixture->doc;
-    brd_doc_debug_set_history_cap(doc, 64u * 1024u);
-    int cap_entries = (int)(64u * 1024u / sizeof(BrdUndoOp));
+    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
 
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     brd_doc_begin_group(doc);
-    for (int i = 0; i < cap_entries; i++)
-        ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"x",
-                                         1, &ei, &nr, &nc));
-    ASSERT_EQ(cap_entries, brd_doc_history_pos(doc));
+    int applied = 0;
+    for (int i = 0; i < 5000; i++) {
+        if (!brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"x", 1,
+                                  &ei, &nr, &nc))
+            break;
+        applied++;
+    }
+    ASSERT_EQ(4096, applied);
+    ASSERT_EQ(4096, brd_doc_history_pos(doc));
 
     uint32_t ver = doc->content_version;
     int lines = doc->line_count;
@@ -4340,8 +4345,8 @@ UTEST_F(DocFixture, HistoryCapRefusalIsAtomic)
     ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
     ASSERT_EQ(ver, doc->content_version);
     ASSERT_EQ(lines, doc->line_count);
-    ASSERT_EQ(cap_entries, doc->hist.count);
-    ASSERT_EQ(cap_entries, doc->hist.pos);
+    ASSERT_EQ(4096, doc->hist.count);
+    ASSERT_EQ(4096, doc->hist.pos);
     brd_doc_end_group(doc);
 }
 
@@ -4729,6 +4734,61 @@ UTEST(BrdOomJournal, NoopEditLeavesJournalClean)
     ASSERT_FALSE(brd_doc_backspace(fd.doc, 0, 0, 1, &ei, &nr, &nc));
     ASSERT_EQ(BRD_OOM_KIND_NONE, brd_oom_unrecovered_since(mark));
     fresh_doc_close(&fd);
+    flo_pool_destroy(pool);
+}
+
+
+/* Perf sample (label perf): a new undo entry at the history cap must not
+ * cost more than the same edit on a shallow history. Chunked storage
+ * keeps the trim O(1); a monolithic array would memmove the whole
+ * history here. */
+UTEST(DocPerf, HistoryCapEditCost)
+{
+    FloPool *pool = flo_pool_create(16, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+    brd_doc_debug_set_history_cap(doc, 2u * 1024u * 1024u);
+
+    enum { N = 20000 };
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+
+    clock_t t0 = clock();
+    for (int i = 0; i < N; i++) {
+        brd_doc_begin_group(doc);
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
+                                         (const uint8_t *)"a", 1,
+                                         &ei, &nr, &nc));
+        brd_doc_end_group(doc);
+    }
+    clock_t t1 = clock();
+    double shallow = (double)(t1 - t0) * 1000.0 / CLOCKS_PER_SEC / N;
+
+    for (int i = 0; i < 6000 && brd_doc_history_pos(doc) < 4000; i++) {
+        brd_doc_begin_group(doc);
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
+                                         (const uint8_t *)"a", 1,
+                                         &ei, &nr, &nc));
+        brd_doc_end_group(doc);
+    }
+    ASSERT_TRUE(brd_doc_history_pos(doc) >= 4000);
+
+    t0 = clock();
+    for (int i = 0; i < N; i++) {
+        brd_doc_begin_group(doc);
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
+                                         (const uint8_t *)"a", 1,
+                                         &ei, &nr, &nc));
+        brd_doc_end_group(doc);
+    }
+    t1 = clock();
+    double deep = (double)(t1 - t0) * 1000.0 / CLOCKS_PER_SEC / N;
+
+    printf("history cap edit: shallow %.4f ms, at cap %.4f ms\n",
+           shallow, deep);
+    TIMING_ASSERT(deep < 3.0 * shallow + 0.5);
+    brd_doc_close(doc);
     flo_pool_destroy(pool);
 }
 

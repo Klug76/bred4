@@ -1,11 +1,103 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <limits.h>
 #include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_history.h"
 
-#define HIST_CAP_INIT  64
+static int hist_capacity(const BrdHistory *h)
+{
+    return h->chunk_count * HIST_CHUNK_OPS - h->head;
+}
+
+static BrdUndoOp *hist_at(const BrdHistory *h, int i)
+{
+    int phys = h->head + i;
+    return &h->chunks[phys / HIST_CHUNK_OPS]->op[phys % HIST_CHUNK_OPS];
+}
+
+BrdUndoOp *brd_history_op(BrdHistory *h, int i)
+{
+    return hist_at(h, i);
+}
+
+const BrdUndoOp *brd_history_op_const(const BrdHistory *h, int i)
+{
+    return hist_at(h, i);
+}
+
+BrdUndoOp *brd_history_top(BrdHistory *h)
+{
+    return hist_at(h, h->pos - 1);
+}
+
+/* Free whole chunks past the last live entry. Trim only moves from the
+ * front, so a dropped redo tail is the one place where tail chunks
+ * become dead; free() cannot fail, hence this is legal in the commit
+ * phase. */
+static void hist_release_tail(BrdHistory *h)
+{
+    while (h->chunk_count > 0) {
+        int k = h->chunk_count - 1;
+        long first = (long)k * HIST_CHUNK_OPS - h->head;
+        bool empty = first < 0 ? h->count == 0
+                               : (long)h->count <= first;
+        if (!empty) break;
+        free(h->chunks[k]);
+        h->chunk_count--;
+    }
+    if (h->chunk_count == 0) h->head = 0;
+}
+
+static void hist_free_chunks(BrdHistory *h)
+{
+    for (int i = 0; i < h->chunk_count; i++)
+        free(h->chunks[i]);
+    free(h->chunks);
+    h->chunks = NULL;
+    h->chunk_count = 0;
+    h->head = 0;
+}
+
+/* Grow the chunk table so `entries` entries fit after `head`. The cap is
+ * counted in chunk bytes; a partial failure leaves the history usable. */
+static bool hist_chunks_reserve(BrdHistory *h, int entries)
+{
+    if (entries > INT_MAX - h->head) {
+        brd_oom_report("history", "brd_history.grow_chunks.cap", 0, NULL);
+        return false;
+    }
+    int need_phys = h->head + entries;
+    int need_chunks = (need_phys + HIST_CHUNK_OPS - 1) / HIST_CHUNK_OPS;
+    if (need_chunks <= h->chunk_count) return true;
+
+    size_t max_chunks = (size_t)(h->max_bytes / sizeof(BrdHistChunk));
+    if ((size_t)need_chunks > max_chunks) {
+        brd_oom_report("history", "brd_history.grow_chunks.cap",
+                       (size_t)need_chunks * sizeof(BrdHistChunk), NULL);
+        return false;
+    }
+
+    BrdHistChunk **t = (BrdHistChunk **)brd_realloc(
+        h->chunks, (size_t)need_chunks * sizeof(*h->chunks));
+    if (!t) {
+        brd_oom_report("malloc", "brd_history.grow_chunks.table",
+                       (size_t)need_chunks * sizeof(*h->chunks), NULL);
+        return false;
+    }
+    h->chunks = t;
+    for (int i = h->chunk_count; i < need_chunks; i++) {
+        h->chunks[i] = (BrdHistChunk *)brd_calloc(1, sizeof(BrdHistChunk));
+        if (!h->chunks[i]) {
+            brd_oom_report("malloc", "brd_history.grow_chunks",
+                           sizeof(BrdHistChunk), NULL);
+            return false;
+        }
+        h->chunk_count = i + 1;
+    }
+    return true;
+}
 
 void brd_history_init(BrdHistory *h)
 {
@@ -17,11 +109,11 @@ void brd_history_init(BrdHistory *h)
 void brd_history_free(FloPool *pool, BrdHistory *h)
 {
     for (int i = 0; i < h->count; i++) {
-        BrdUndoOp *op = &h->ops[i];
+        BrdUndoOp *op = hist_at(h, i);
         if (op->text_handle && *op->text_handle)
             flo_free(pool, *op->text_handle);
     }
-    free(h->ops);
+    hist_free_chunks(h);
     memset(h, 0, sizeof(*h));
 }
 
@@ -31,20 +123,28 @@ int brd_history_trim_to(FloPool *pool, BrdHistory *h, int cut)
     if (cut > h->pos) cut = h->pos;
     if (cut <= 0) return 0;
 
-    uint64_t base = h->ops[cut - 1].state_id;
+    uint64_t base = hist_at(h, cut - 1)->state_id;
     uint64_t removed_bytes = 0;
     int groups = 0;
     for (int i = 0; i < cut; i++) {
-        BrdUndoOp *op = &h->ops[i];
+        BrdUndoOp *op = hist_at(h, i);
         if (op->group_start) groups++;
         removed_bytes += op->text_len;
         if (op->text_handle && *op->text_handle)
             flo_free(pool, *op->text_handle);
     }
-    memmove(h->ops, h->ops + cut,
-            (size_t)(h->count - cut) * sizeof(*h->ops));
+    h->head  += cut;
     h->count -= cut;
     h->pos   -= cut;
+    while (h->head >= HIST_CHUNK_OPS) {
+        free(h->chunks[0]);
+        h->chunk_count--;
+        if (h->chunk_count > 0)
+            memmove(h->chunks, h->chunks + 1,
+                    (size_t)h->chunk_count * sizeof(h->chunks[0]));
+        h->head -= HIST_CHUNK_OPS;
+    }
+    hist_release_tail(h);
     h->base_state_id = base;
     h->payload_bytes -= removed_bytes;
     h->trimmed_groups += (uint32_t)groups;
@@ -56,7 +156,7 @@ int brd_history_trim_to(FloPool *pool, BrdHistory *h, int cut)
 void brd_history_seal(BrdHistory *h)
 {
     if (h->pos > 0)
-        h->ops[h->pos - 1].sealed = true;
+        hist_at(h, h->pos - 1)->sealed = true;
     h->last_col_end = -1;
 }
 
@@ -99,7 +199,7 @@ void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1
 void brd_history_set_group_post(BrdHistory *h, const BrdOpSelSnap *post)
 {
     if (post && h->pos > 0)
-        h->ops[h->pos - 1].post_sel = *post;
+        hist_at(h, h->pos - 1)->post_sel = *post;
 }
 
 void brd_history_end_group(BrdHistory *h)
@@ -116,39 +216,22 @@ void brd_history_end_group(BrdHistory *h)
 void brd_history_discard_redo(FloPool *pool, BrdHistory *h)
 {
     for (int i = h->pos; i < h->count; i++) {
-        BrdUndoOp *op = &h->ops[i];
+        BrdUndoOp *op = hist_at(h, i);
         h->payload_bytes -= op->text_len;
         if (op->text_handle && *op->text_handle)
             flo_free(pool, *op->text_handle);
     }
     h->count = h->pos;
+    hist_release_tail(h);
     h->last_col_end = -1;
     if (h->pos > 0)
-        h->ops[h->pos - 1].sealed = true;
+        hist_at(h, h->pos - 1)->sealed = true;
 }
 
 static bool hist_grow_min(BrdHistory *h, int need)
 {
-    if (need <= h->capacity) return true;
-    size_t cap_entries = (size_t)(h->max_bytes / sizeof(BrdUndoOp));
-    if (cap_entries == 0 || (size_t)need > cap_entries) {
-        brd_oom_report("history", "brd_history.grow_ops.cap",
-                       (size_t)need * sizeof(BrdUndoOp), NULL);
-        return false;
-    }
-    int nc = h->capacity > HIST_CAP_INIT ? h->capacity : HIST_CAP_INIT;
-    if ((size_t)nc > cap_entries) nc = (int)cap_entries;
-    while ((size_t)nc < (size_t)need)
-        nc = (size_t)nc * 2 >= cap_entries ? (int)cap_entries : nc * 2;
-    BrdUndoOp *r = (BrdUndoOp *)brd_realloc(h->ops, (size_t)nc * sizeof(BrdUndoOp));
-    if (!r) {
-        brd_oom_report("malloc", "brd_history.grow_ops",
-                       (size_t)nc * sizeof(BrdUndoOp), NULL);
-        return false;
-    }
-    h->ops      = r;
-    h->capacity = nc;
-    return true;
+    if (need <= hist_capacity(h)) return true;
+    return hist_chunks_reserve(h, need);
 }
 
 static bool hist_grow(BrdHistory *h)
@@ -173,17 +256,35 @@ bool brd_history_reserve(BrdHistory *h, int n)
     return hist_grow_min(h, h->pos + n);
 }
 
+/* Entry budget: one chunk stays free as allocation headroom. A trim
+ * that cuts entries never changes the chunk count by itself, so at the
+ * cap the budget must already leave a spare chunk; then cutting a few
+ * entries is enough to keep growing. */
+static int hist_entry_budget(const BrdHistory *h)
+{
+    size_t max_chunks = (size_t)(h->max_bytes / sizeof(BrdHistChunk));
+    if (max_chunks == 0) return 0;
+    uint64_t budget = (uint64_t)(max_chunks - 1) * (uint64_t)HIST_CHUNK_OPS;
+    return budget > (uint64_t)INT_MAX ? INT_MAX : (int)budget;
+}
+
+int brd_history_trim_need(const BrdHistory *h, int extra)
+{
+    if (!h || extra <= 0) return 0;
+    long long over = (long long)h->pos + extra - hist_entry_budget(h);
+    return over > 0 ? (int)over : 0;
+}
+
 bool brd_history_fits(const BrdHistory *h, int extra)
 {
-    if (!h || extra <= 0) return true;
-    size_t cap_entries = (size_t)(h->max_bytes / sizeof(BrdUndoOp));
-    return cap_entries != 0 && (size_t)(h->pos + extra) <= cap_entries;
+    return brd_history_trim_need(h, extra) == 0;
 }
 
 uint64_t brd_history_heap_bytes(const BrdHistory *h)
 {
     if (!h) return 0;
-    return (uint64_t)h->capacity * (uint64_t)sizeof(BrdUndoOp);
+    return (uint64_t)h->chunk_count * (uint64_t)sizeof(BrdHistChunk)
+         + (uint64_t)h->chunk_count * (uint64_t)sizeof(BrdHistChunk *);
 }
 
 /* Coalescing decision shared by the unprepared push and prepare_plan. */
@@ -217,7 +318,7 @@ static void hist_prev_from_history(const BrdHistory *h, HistPrev *p)
 {
     memset(p, 0, sizeof *p);
     if (h->pos <= 0) return;
-    const BrdUndoOp *op = &h->ops[h->pos - 1];
+    const BrdUndoOp *op = hist_at(h, h->pos - 1);
     p->valid      = true;
     p->sealed     = op->sealed;
     p->row        = op->row;
@@ -253,9 +354,9 @@ static void hist_push_commit(FloPool     *pool,
     }
 #endif
 
-    /* Drop the redo tail (ops[pos..count-1]) */
+    /* Drop the redo tail ([pos..count-1]) */
     for (int i = h->pos; i < h->count; i++) {
-        BrdUndoOp *op = &h->ops[i];
+        BrdUndoOp *op = hist_at(h, i);
         h->payload_bytes -= op->text_len;
         if (op->text_handle && *op->text_handle)
             flo_free(pool, *op->text_handle);
@@ -271,7 +372,7 @@ static void hist_push_commit(FloPool     *pool,
         if (prep && (!prep->coalesce || prep->prev_index != h->pos - 1))
             hist_prep_mismatch();
 
-        BrdUndoOp *prev_op = &h->ops[h->pos - 1];
+        BrdUndoOp *prev_op = hist_at(h, h->pos - 1);
         if (!prep) {
             flo_realloc(pool, *prev_op->text_handle,
                         (size_t)(prev_op->text_len + text_len), 0);
@@ -300,6 +401,7 @@ static void hist_push_commit(FloPool     *pool,
         prev_op->state_id        = ++h->state_seq;
         if (type == BRD_OP_INSERT)
             h->last_col_end = col + (int)text_len;
+        hist_release_tail(h);
         return;
     }
 
@@ -310,7 +412,7 @@ static void hist_push_commit(FloPool     *pool,
     if (prep) {
         /* prepare_plan reserved the capacity: growing here would allocate
          * in the commit phase, after the document already changed. */
-        if (h->pos >= h->capacity) {
+        if (h->pos >= hist_capacity(h)) {
             brd_oom_report("api", "brd_history.push_plan.unreserved", 0, NULL);
             abort();
         }
@@ -318,7 +420,7 @@ static void hist_push_commit(FloPool     *pool,
         hist_grow_or_abort(h);
     }
 
-    BrdUndoOp *op = &h->ops[h->pos];
+    BrdUndoOp *op = hist_at(h, h->pos);
     op->type              = type;
     op->row               = row;
     op->col               = col;
@@ -376,6 +478,7 @@ static void hist_push_commit(FloPool     *pool,
     h->last_type    = type;
     h->last_row     = row;
     h->last_col_end = (type == BRD_OP_INSERT) ? col + (int)text_len : col;
+    hist_release_tail(h);
 }
 
 void brd_history_push(FloPool     *pool,
@@ -395,7 +498,7 @@ void brd_history_push(FloPool     *pool,
 static void **hist_prep_handle(BrdHistory *h, const BrdHistPlan *plan,
                                int index)
 {
-    if (index < h->pos) return h->ops[index].text_handle;
+    if (index < h->pos) return hist_at(h, index)->text_handle;
     int k = index - h->pos;
     if (k < 0 || k >= plan->count) return NULL;
     return plan->item[k].handle;
@@ -512,7 +615,7 @@ void brd_history_push_merge(FloPool *pool, BrdHistory *h,
 {
     brd_history_push(pool, h, BRD_OP_MERGE, row, col,
                      NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca);
-    h->ops[h->pos - 1].head_eol = restore_head_eol;
+    hist_at(h, h->pos - 1)->head_eol = restore_head_eol;
 }
 
 void brd_history_push_enter(FloPool *pool, BrdHistory *h,
@@ -522,20 +625,20 @@ void brd_history_push_enter(FloPool *pool, BrdHistory *h,
 {
     brd_history_push(pool, h, BRD_OP_ENTER, row, col,
                      NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca);
-    h->ops[h->pos - 1].head_eol = head_eol;
+    hist_at(h, h->pos - 1)->head_eol = head_eol;
 }
 
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out)
 {
     if (h->pos == 0) return false;
-    *out = h->ops[--h->pos];
+    *out = *hist_at(h, --h->pos);
     return true;
 }
 
 bool brd_history_redo(BrdHistory *h, BrdUndoOp *out)
 {
     if (h->pos >= h->count) return false;
-    *out = h->ops[h->pos++];
+    *out = *hist_at(h, h->pos++);
     return true;
 }
 
@@ -551,5 +654,5 @@ void brd_history_redo_restore(BrdHistory *h)
 
 bool brd_history_redo_group_boundary(const BrdHistory *h)
 {
-    return h->pos >= h->count || h->ops[h->pos].group_start;
+    return h->pos >= h->count || hist_at(h, h->pos)->group_start;
 }

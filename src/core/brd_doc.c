@@ -1,7 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <limits.h>
 #include <stdatomic.h>
 #include "brd_alloc.h"
 #include "brd_oom.h"
@@ -97,7 +96,7 @@ static int hist_cut_limit(BrdDoc *doc, bool respect_saved)
     int max_cut = h->pos;
     if (h->group_depth > 0 && h->group_marked) {
         int i = h->pos - 1;
-        while (i >= 0 && !h->ops[i].group_start) i--;
+        while (i >= 0 && !brd_history_op(h, i)->group_start) i--;
         if (i >= 0) max_cut = i;
     }
 
@@ -106,7 +105,7 @@ static int hist_cut_limit(BrdDoc *doc, bool respect_saved)
         if (doc->saved_state_id != 0
             && h->base_state_id != doc->saved_state_id) {
             for (int i = 0; i < h->pos; i++) {
-                if (h->ops[i].state_id == doc->saved_state_id) {
+                if (brd_history_op(h, i)->state_id == doc->saved_state_id) {
                     saved_pos = i + 1;
                     break;
                 }
@@ -119,7 +118,7 @@ static int hist_cut_limit(BrdDoc *doc, bool respect_saved)
 
     /* Only a group boundary may be cut. */
     while (max_cut > 0 && max_cut < h->count
-           && !h->ops[max_cut].group_start)
+           && !brd_history_op(h, max_cut)->group_start)
         max_cut--;
     return max_cut > 0 ? max_cut : 0;
 }
@@ -142,11 +141,11 @@ int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
     uint64_t acc = 0;
     int cut = 0;
     for (int i = 0; i < max_cut; i++) {
-        if (i > 0 && h->ops[i].group_start && acc >= need) {
+        if (i > 0 && brd_history_op(h, i)->group_start && acc >= need) {
             cut = i;
             break;
         }
-        acc += h->ops[i].text_len;
+        acc += brd_history_op(h, i)->text_len;
     }
     if (cut == 0) cut = max_cut;
     return brd_history_trim_to(doc->pool, h, cut);
@@ -158,11 +157,9 @@ int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
 static bool doc_hist_budget(BrdDoc *doc, int n)
 {
     BrdHistory *h = &doc->hist;
-    if (brd_history_fits(h, n)) return true;
+    int need_cut = brd_history_trim_need(h, n);
+    if (need_cut <= 0) return true;
 
-    uint64_t cap64 = h->max_bytes / sizeof(BrdUndoOp);
-    int cap_entries = cap64 > (uint64_t)INT_MAX ? INT_MAX : (int)cap64;
-    int need_cut = h->pos + n - cap_entries;
     int max_cut = hist_cut_limit(doc, false);
     if (max_cut < need_cut) {
         brd_oom_report("history", "brd_doc.history.cap",
@@ -172,7 +169,7 @@ static bool doc_hist_budget(BrdDoc *doc, int n)
 
     int cut = 0;
     for (int i = need_cut; i < max_cut; i++) {
-        if (i > 0 && h->ops[i].group_start) { cut = i; break; }
+        if (i > 0 && brd_history_op(h, i)->group_start) { cut = i; break; }
     }
     if (cut == 0) cut = max_cut;
     brd_history_trim_to(doc->pool, h, cut);
@@ -1737,7 +1734,7 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
         cells_bump(doc, prev, added);
 
         brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
-        doc->hist.ops[doc->hist.pos - 1].head_eol = prev_eol_before;
+        brd_history_top(&doc->hist)->head_eol = prev_eol_before;
         brd_history_seal(&doc->hist);
         DOC_COMMIT_END(doc);
 
@@ -1849,7 +1846,7 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
         cells_bump(doc, row, added);
 
         brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
-        doc->hist.ops[doc->hist.pos - 1].head_eol = head_eol_before;
+        brd_history_top(&doc->hist)->head_eol = head_eol_before;
         brd_history_seal(&doc->hist);
         DOC_COMMIT_END(doc);
 
@@ -2741,7 +2738,7 @@ retry_gaps:
 
     brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
     {
-        BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
+        BrdUndoOp *op = brd_history_top(&doc->hist);
         op->row1          = r1;
         op->prefix_insert = !outdent;
         op->prefix_len    = outdent ? 0 : (uint8_t)prefix_len;
@@ -2799,7 +2796,7 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
     cells_bump(doc, row + 1, 0);
 
     brd_history_push_plan(doc->pool, &doc->hist, &push, 1, &plan);
-    doc->hist.ops[doc->hist.pos - 1].head_eol = doc->paste_eol;
+    brd_history_top(&doc->hist)->head_eol = doc->paste_eol;
     brd_history_seal(&doc->hist);
     DOC_COMMIT_END(doc);
 
