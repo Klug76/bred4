@@ -143,6 +143,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_view.c
   src/core/brd_edit_state.c
   src/core/brd_edit_find.c
+  src/core/brd_edit_persist.c
   src/core/brd_unicode_tables.c
   src/core/brd_eaw.c
   src/core/brd_invis.c
