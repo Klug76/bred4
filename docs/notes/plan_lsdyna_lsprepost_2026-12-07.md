@@ -250,9 +250,12 @@ CAD & CAE.
 `EmitCtx.base == 0`. Синтетические образцы — `assets/lex/cad/`, путь добавлен
 в `test_asset_paths.h`. Счётчики: B 42, A 30, групп 8.
 
-Проверки: `test_brd_lex` **53/53**, `gate.bat` — Debug **63/63** + perf
+Проверки: `test_brd_lex` **54/54**, `gate.bat` — Debug **63/63** + perf
 **3/3**, `gen_lang_table.py --check`, `gen_lex_tables.py --check`,
-`gen_lex_vm.py --all --check` чистые. Попутно устранена недетерминированность
+`gen_lex_vm.py --all --check` чистые. Реальные приватные `solve1s_freeformat.k`
+и `lspost.cfile` проверены через `bench_lex --dump`: язык определяется,
+`Message N` не красится как команда, цифры внутри `keywordbyi10fmt` не
+выделяются как число. Попутно устранена недетерминированность
 B-таблицы SystemVerilog: `SV_TYPES` — множество, теперь обходится
 `sorted(SV_TYPES)`; таблица перегенерирована, `--check` стабилен.
 

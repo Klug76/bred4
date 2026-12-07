@@ -1417,6 +1417,19 @@ UTEST_F(LexFixture, deck_slice_start)
     EXPECT_EQ(0, kind_at(spans, n, 10));
 }
 
+UTEST_F(LexFixture, deck_ident_numbers)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "save keywordbyi10fmt 0\n",
+        BRD_LANG_LSPREPOST));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 0));
+    EXPECT_EQ(0, kind_at(spans, n, 15));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 21));
+}
+
 UTEST_F(LexFixture, reg_kinds)
 {
     ASSERT_TRUE(open_cstr(utest_fixture,

@@ -1734,6 +1734,16 @@ static void scan_deck(const BrdLexTable *t, uint16_t *state,
             continue;
         }
 
+        if (is_alpha(c) || c == '_') {
+            int j = i + 1;
+            while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                               || s[j] == '_'))
+                j++;
+            i = j;
+            first = 0;
+            continue;
+        }
+
         first = 0;
         i++;
     }
