@@ -50,7 +50,9 @@
  * as slots fill; that covers per-line gap buffers + undo payloads on
  * multi-million-line documents. The prototype shipped 128 (65k slots),
  * which mass edits (replace-all) on large files could exhaust. */
+#ifndef FLO_MAX_STATIC_CAP
 #define FLO_MAX_STATIC_CAP    16384
+#endif
 
 #define FLO_MAGIC             0xbeafc0c0u
 
@@ -175,6 +177,13 @@ static inline FloHeader *fhdr_next(const FloHeader *h)
     return (FloHeader *)((char *)h + h->block_size);
 }
 
+/* size + header + rounding must not wrap: otherwise the block would be
+ * smaller than the request and the caller would write past its end. */
+static bool size_within_limit(size_t size)
+{
+    return size <= SIZE_MAX - sizeof(FloHeader) - (FLO_GRANULARITY - 1);
+}
+
 /* O(1) invariants, checked in every configuration. */
 static void pool_basic_check(FloPool *pool)
 {
@@ -277,16 +286,22 @@ static void **pool_alloc_slot(FloPool *pool, void *flo_ptr)
 /* Free a slot */
 static void pool_free_slot(FloPool *pool, void **slot)
 {
-    FLO_VERIFY(slot && *slot);
+    FLO_CHECK(slot != NULL);
+    uintptr_t s  = (uintptr_t)slot;
+    uintptr_t lo = (uintptr_t)pool->pp_array;
+    size_t    span = (size_t)pool->static_page_count * FLO_PAGE_SIZE;
+    FLO_CHECK(s >= lo && s < lo + span);
+    FLO_CHECK((s - lo) % sizeof(void *) == 0);
+    FLO_CHECK(*slot != NULL);   /* double free */
     *slot = NULL;
 
-    int pos = (int)(slot - pool->pp_array);
+    int pos  = (int)((s - lo) / sizeof(void *));
     int next = pos + 1;
     if (next >= pool->static_page_count * FLO_PP_PAGE_SIZE) next = 0;
     if (pool->current_pp == next) pool->current_pp = pos;
 
     int n_page = pos / FLO_PP_PAGE_SIZE;
-    FLO_VERIFY(n_page >= 0 && n_page < pool->static_page_count);
+    FLO_CHECK(n_page >= 0 && n_page < pool->static_page_count);
     ++pool->avail_in_static_page[n_page];
 }
 
@@ -563,6 +578,11 @@ static void pool_free_flo_header(FloPool *pool, FloHeader *hdr)
     FloHeader *next = fhdr_next(hdr);
     fhdr_set_prev(next, prev);
 
+    /* Every configuration: a stale pointer must fail CHECK_MAGIC, not
+     * silently merge a freed block twice. */
+    hdr->magic  = 0;
+    hdr->magic2 = 0;
+
 #if FLO_DEBUG_MODE > 0
     memset(hdr, 0xfe, trash);   /* poison freed memory */
 #endif
@@ -618,6 +638,7 @@ static bool pool_realloc_impl(FloPool *pool, void *ptr,
 {
     ++pool->reallocs_in_whole;
 
+    FLO_CHECK(ptr != NULL && flo_is_ptr_in_area(pool, ptr));
     FloHeader *hdr = (FloHeader *)ptr - 1;
     CHECK_MAGIC(pool->current_header);
     CHECK_MAGIC(hdr);
@@ -630,6 +651,11 @@ static bool pool_realloc_impl(FloPool *pool, void *ptr,
     }
 
     if (!pool_debug_alloc_point(pool)) return false;
+
+    if (!size_within_limit(size)) {
+        brd_oom_report("flo", "size_overflow", size, NULL);
+        return false;
+    }
 
     /* Growing */
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
@@ -787,6 +813,11 @@ void **flo_try_alloc(FloPool *pool, size_t size, size_t reserved)
     pool->alloc_sum += (int64_t)size;
     ++pool->allocs_in_whole;
 
+    if (!size_within_limit(size)) {
+        brd_oom_report("flo", "size_overflow", size, NULL);
+        return NULL;
+    }
+
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
     FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved);
     if (!hdr) {
@@ -827,6 +858,11 @@ bool flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
     pool->alloc_sum += (int64_t)size;
     ++pool->allocs_in_whole;
 
+    if (!size_within_limit(size)) {
+        brd_oom_report("flo", "size_overflow", size, NULL);
+        return false;
+    }
+
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
     FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved);
     if (!hdr) {
@@ -849,6 +885,7 @@ void flo_alloc_dynamic(FloPool *pool, void **back_ptr,
 
 void flo_free(FloPool *pool, void *ptr)
 {
+    FLO_CHECK(ptr != NULL && flo_is_ptr_in_area(pool, ptr));
     FloHeader *hdr = (FloHeader *)ptr - 1;
     CHECK_MAGIC(pool->current_header);
     CHECK_MAGIC(hdr);
@@ -888,6 +925,7 @@ size_t flo_avail(FloPool *pool)
 
 bool flo_squeeze(FloPool *pool)
 {
+    pool_basic_check(pool);
     /* If there is fragmentation on the left, defragment everything first */
     if (pool->total_avail_size > fhdr_avail_size(pool->current_header)) {
         pool->left_avail_size  = 0;

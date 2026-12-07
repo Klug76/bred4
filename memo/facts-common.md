@@ -169,6 +169,13 @@ mac `coreEdit` + notice в слоте pending; `api` не показываетс
 Открыто: Windows commit-замер, частичные многошаговые команды и
 группы undo/redo (принято).
 
+**Детерминизм Release пула (08.12):** исчерпание — отчёт + отказ на
+падающей операции в любой конфигурации; misuse (двойной free, чужой
+указатель/слот, переполнение размера) — abort `FloPool invariant` (входной guard
+указателя до `ptr-1`, magic в 0 при free, guard размера, вход `flo_squeeze`); self-test/отрава/
+инъекции остаются mode 2. Тихий пул проверяют `test_flo_pool_silent`
+(`FLO_DEBUG_MODE=0`, `FLO_MAX_STATIC_CAP=4`) и `test_flo_abort_*` (`check_flo_abort.cmake`).
+
 **История undo — бюджет и чанки (07.12):** `BrdHistory` — записи в чанках
 `HIST_CHUNK_OPS` (1024 × 200 Б) за таблицей указателей, payload'ы — в пуле документа
 (cross-reclaim). Cap `BRD_HIST_BYTES_MAX` = 32 Миб/документ (дефолт в `brd_history_init`;

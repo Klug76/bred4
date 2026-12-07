@@ -198,3 +198,17 @@ flo-области нет ни одного теста.
 
 Порядок 1→2→3, п.4 входит в 3 (документация контракта). План
 реализации — `plan_release_oom_2026-12-08.md`.
+
+## 9. Статус
+
+Реализовано 08.12 по плану `plan_release_oom_2026-12-08.md` (с правками
+аудита плана P1–P8): входной guard указателя в `flo_free`/
+`pool_realloc_impl`, `FLO_CHECK` в `pool_free_slot` (через `uintptr_t`),
+обнуление magic при free, guard переполнения размера, `pool_basic_check`
+в `flo_squeeze`, контракт в `flo_pool.h`. Тихий пул проверяют
+`test_flo_pool_silent` (реальное исчерпание, переполнение, слоты при
+`FLO_MAX_STATIC_CAP=4`, squeeze, отказ `try_realloc`) и
+`test_flo_abort_{double_free,foreign_handle}` (`check_flo_abort.cmake`).
+Гейты mac: Debug 68/68, DebugAsan 56/56, UBSan 56/56, perf 2/2.
+R6: API `flo_alloc_dynamic`/`flo_alloc_static` оставлено (единственный
+пользователь — тест), `flo_free_handle` не вводился.

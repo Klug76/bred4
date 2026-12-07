@@ -817,6 +817,34 @@ endif()
 
 bred4_add_test(test_core)
 bred4_add_test(test_flo_pool)
+# The shipped pool (FLO_DEBUG_MODE=0): the ordinary test core always
+# runs mode 2, so these targets build flo_pool.c exactly like the
+# product and cover the deterministic failure paths in every config.
+add_executable(test_flo_pool_silent tests/test_flo_pool_silent.c
+               src/core/flo_pool.c src/core/brd_oom.c ${VMEM_SRC})
+target_include_directories(test_flo_pool_silent PRIVATE src tests)
+target_compile_definitions(test_flo_pool_silent PRIVATE
+  FLO_DEBUG_MODE=0 FLO_MAX_STATIC_CAP=4)
+bred4_warnings_as_errors(test_flo_pool_silent)
+add_test(NAME test_flo_pool_silent COMMAND test_flo_pool_silent)
+set_tests_properties(test_flo_pool_silent PROPERTIES
+  TIMEOUT 120 LABELS "fast;core")
+bred4_asan_test_env(test_flo_pool_silent)
+
+add_executable(test_flo_abort tests/test_flo_abort.c
+               src/core/flo_pool.c src/core/brd_oom.c ${VMEM_SRC})
+target_include_directories(test_flo_abort PRIVATE src tests)
+target_compile_definitions(test_flo_abort PRIVATE FLO_DEBUG_MODE=0)
+bred4_warnings_as_errors(test_flo_abort)
+foreach(flo_abort_case double_free foreign_handle)
+  add_test(NAME test_flo_abort_${flo_abort_case}
+           COMMAND ${CMAKE_COMMAND}
+                   -DHELPER=$<TARGET_FILE:test_flo_abort>
+                   -DCASE=${flo_abort_case}
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_flo_abort.cmake)
+  set_tests_properties(test_flo_abort_${flo_abort_case} PROPERTIES
+    TIMEOUT 60 LABELS "fast;core")
+endforeach()
 bred4_add_test(test_brd_oom)
   bred4_add_test(test_brd_file)
   bred4_add_test(test_brd_sesc)

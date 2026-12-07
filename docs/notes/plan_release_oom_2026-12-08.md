@@ -2,7 +2,10 @@
 
 Источник: `audit_release_oom_2026-12-08.md` (находки R1–R6, предложение
 §4–§5). Пункт 3 аудита аллокаций (`audit_alloc_flo_2026-12-07.md` §5.4,
-§7). Документ самодостаточен: его можно передать другой машине/сессии.
+§7). Правлен по аудиту `audit_plan_release_oom_2026-12-08.md` (P1–P8).
+Документ самодостаточен: его можно передать другой машине/сессии.
+Статус 08.12: реализовано (A+B+C); гейты mac: Debug 68/68,
+DebugAsan 56/56, UBSan 56/56, perf 2/2 — см. `audit_release_oom_2026-12-08.md` §9.
 
 ## 1. Контекст
 
@@ -42,6 +45,22 @@
 
 ## 3. Этап A (S): безусловные проверки
 
+### 3.0 Входная проверка указателя (P1)
+
+`flo_free` (`flo_pool.c:850`) и `pool_realloc_impl` (`flo_pool.c:616`)
+читают `(FloHeader *)ptr - 1` до любой проверки: чужая ручка (адрес
+слота static-зоны) или мусорный указатель могут увести чтение в
+guard-страницу и дать SIGSEGV без сообщения. Первой строкой обеих
+функций:
+
+```c
+    FLO_CHECK(ptr != NULL && flo_is_ptr_in_area(pool, ptr));
+```
+
+`flo_is_ptr_in_area` объявлена в `flo_pool.h:145`; 2 сравнения на
+free/realloc. После неё `foreign_handle` падает с `FloPool invariant:`,
+а `double_free` — на `CHECK_MAGIC`/обнулённом magic.
+
 ### 3.1 `pool_free_slot` (`flo_pool.c:278–291`)
 
 `FLO_VERIFY` → `FLO_CHECK`; сравнение слота с массивом — через
@@ -54,7 +73,7 @@ static void pool_free_slot(FloPool *pool, void **slot)
     uintptr_t lo = (uintptr_t)pool->pp_array;
     size_t    span = (size_t)pool->static_page_count * FLO_PP_PAGE_SIZE
                      * sizeof(void *);
-    FLO_CHECK(slot != NULL);
+    FLO_CHECK(slot != NULL);      /* порядок: NULL до арифметики (P6) */
     FLO_CHECK(s >= lo && s < lo + span);
     FLO_CHECK((s - lo) % sizeof(void *) == 0);
     FLO_CHECK(*slot != NULL);   /* двойное освобождение */
@@ -123,6 +142,9 @@ static bool size_within_limit(size_t size)
   размера) — отчёт/abort в любой конфигурации; self-test/отрава/
   инъекции — только `FLO_DEBUG_MODE > 0`; `flo_free` требует
   `back_ptr`-слот static-зоны.
+- Контракт `back_ptr` (P7): блоки `flo_try_alloc_dynamic` с внешним
+  `back_ptr` через `flo_free` не освобождаются — теперь это abort, а не
+  тихая запись мимо массива слотов; в дереве таких путей нет.
 
 **Цена.** `pool_free_slot`: 3 сравнения + 2 записи; magic clear: 2
 записи; guard: 1 сравнение; `flo_squeeze`: 5 сравнений. На keystroke
@@ -137,7 +159,7 @@ add_executable(test_flo_pool_silent tests/test_flo_pool_silent.c
                src/core/flo_pool.c src/core/brd_oom.c ${VMEM_SRC})
 target_include_directories(test_flo_pool_silent PRIVATE src tests)
 target_compile_definitions(test_flo_pool_silent PRIVATE
-  FLO_DEBUG_MODE=0 FLO_MAX_STATIC_CAP=4)
+  FLO_DEBUG_MODE=0 FLO_MAX_STATIC_CAP=4)   /* на цель: все её TU (P5) */
 bred4_warnings_as_errors(test_flo_pool_silent)
 add_test(NAME test_flo_pool_silent COMMAND test_flo_pool_silent)
 set_tests_properties(test_flo_pool_silent PROPERTIES
@@ -153,13 +175,15 @@ bred4_asan_test_env(test_flo_pool_silent)
    до NULL (ограничить, напр. 64); у падающей попытки —
    `unrecovered_since(mark) == MEMORY`; `flo_avail` до и после неудачной
    попытки равны; освободить всё → `flo_live_state` = 0; новая
-   аллокация проходит (цепочка цела).
+   аллокация проходит (цепочка цела). Указатель при освобождении брать
+   из `*handle`, не из сохранённого `ptr` (defrag мог сдвинуть, P3).
 2. **Переполнение размера**: `flo_try_alloc(pool, SIZE_MAX - 4, 0)` →
    NULL + MEMORY; `flo_try_realloc` растущего блока на `SIZE_MAX - 4` →
    false, данные целы; пул после — рабочий.
 3. **Исчерпание слотов** (с `FLO_MAX_STATIC_CAP=4`): 1-байтные блоки в
-   цикле до NULL (ограничить 20000); MEMORY в журнале; освободить всё →
-   снова работает, census 0.
+   цикле до NULL (ограничить 20000); MEMORY в журнале; в момент отказа
+   `flo_avail(pool) > 64 КиБ` — доказательство, что отказали слоты, а не
+   область (P4); освободить всё → снова работает, census 0.
 4. **Squeeze**: несколько блоков, освободить каждый второй,
    `flo_squeeze` → true; новая аллокация проходит; освободить всё,
    census 0.
@@ -182,7 +206,7 @@ bred4_asan_test_env(test_flo_pool_silent)
 ```cmake
 execute_process(COMMAND ${HELPER} ${CASE}
                 RESULT_VARIABLE rc ERROR_VARIABLE err OUTPUT_QUIET)
-if (rc EQUAL 0)
+if ("${rc}" STREQUAL "0")   # при сигнале rc — строка (P2)
   message(FATAL_ERROR "${CASE}: expected an abort, exit code 0")
 endif ()
 if (NOT err MATCHES "FloPool invariant:")
@@ -271,7 +295,8 @@ endforeach()
 3. C: ARCHITECTURE/facts/аудиты; гейты; Windows-приёмка.
 
 Готово, когда:
-- двойной free и чужой слот падают в mode 0 с `FloPool invariant:`;
+- двойной free падает на `CHECK_MAGIC`, чужой слот — на входной
+  проверке указателя; оба — с `FloPool invariant:` в mode 0;
 - реальное исчерпание в mode 0: NULL/false + отчёт, пул после отказа
   пригоден (тест 4.2.1);
 - переполнение размера — отказ с отчётом, блок не уменьшается;

@@ -38,6 +38,21 @@
 #  endif
 #endif
 
+/* Failure contract (every configuration):
+ *   - exhaustion reports through brd_oom_report("flo", ...) and the
+ *     failing try-call returns NULL/false with the pool left valid; the
+ *     fatal wrappers abort right there;
+ *   - misuse aborts with "FloPool invariant": a NULL or foreign data
+ *     pointer, a double free, a foreign slot or a size request that
+ *     would wrap. These checks are O(1) and stay on in Release
+ *     (test_flo_pool_silent runs the shipped mode);
+ *   - structural self-tests, freed-memory poisoning and the failure
+ *     injection seams exist only at FLO_DEBUG_MODE > 0 (the ordinary
+ *     test core builds with 2).
+ * flo_free expects the block's back_ptr to be a slot in the static
+ * area: a block from flo_try_alloc_dynamic is freed here only when its
+ * back_ptr is such a slot. */
+
 /* ── Platform hook: virtual memory operations ────────────────────────── */
 
 typedef struct VMemOps {
