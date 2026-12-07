@@ -70,10 +70,13 @@ FloPool *flo_pool_create (size_t max_flo_mb, const VMemOps *vmem);
 /* Destroy the pool and release all virtual address space. */
 void     flo_pool_destroy(FloPool *pool);
 
-/* POOL EXHAUSTION IS FATAL: a failed flo_alloc/flo_realloc (flo area
- * exhausted, static slots full, commit refused) reports through the
- * brd_oom hook and aborts the process in every configuration. Callers
- * never see a pool failure and need no failure paths. */
+/* Pool exhaustion has two contracts:
+ *   • flo_alloc/flo_realloc (fatal) report through the brd_oom hook and
+ *     abort in every configuration — the pre-A' behavior, kept for the
+ *     paths that are not converted yet;
+ *   • flo_try_alloc/flo_try_realloc return NULL/false and leave the pool
+ *     valid. A failed call never leaves a partial block: the caller may
+ *     retry, trim, or refuse its operation. */
 
 /* ── Allocation ───────────────────────────────────────────────────────── */
 
@@ -89,13 +92,18 @@ void     flo_pool_destroy(FloPool *pool);
  * Returns void** — a stable handle in the static area. */
 void   **flo_alloc        (FloPool *pool, size_t size, size_t reserved);
 
+/* Fallible variant: NULL on exhaustion (flo area, slots, commit). */
+void   **flo_try_alloc    (FloPool *pool, size_t size, size_t reserved);
+
 /* Allocate only a slot in the static area (without a flo block).
- * Used for external persistent pointers. */
+ * Used for external persistent pointers. NULL on exhaustion. */
 void   **flo_alloc_static (FloPool *pool);
 
 /* Allocate a flo block for an existing back_ptr slot.
- * Links slot ↔ block via back_ptr. */
+ * Links slot ↔ block via back_ptr. The fatal variant aborts on failure. */
 void     flo_alloc_dynamic(FloPool *pool, void **back_ptr, size_t size, size_t reserved);
+bool     flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
+                               size_t size, size_t reserved);
 
 /* ── Freeing ──────────────────────────────────────────────────────────── */
 
@@ -110,16 +118,19 @@ void     flo_free  (FloPool *pool, void *ptr);
  * 'reserved' has the same TOTAL-size semantics as in flo_alloc(). */
 void     flo_realloc (FloPool *pool, void *ptr, size_t size, size_t reserved);
 
-/* Same, but zeroes added bytes. */
-void     flo_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved);
+/* Fallible variants: false on exhaustion; the old block and its
+ * data_size are untouched (a down-size never fails). */
+bool     flo_try_realloc (FloPool *pool, void *ptr, size_t size, size_t reserved);
+bool     flo_try_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved);
 
 /* ── Utilities ────────────────────────────────────────────────────────── */
 
 /* How many bytes are available in the flo area. */
 size_t   flo_avail  (FloPool *pool);
 
-/* Defragment + decommit unused pages. */
-void     flo_squeeze(FloPool *pool);
+/* Defragment + decommit unused pages. False means the compaction stopped
+ * early (commit refused); the pool stays valid, handles stay valid. */
+bool     flo_squeeze(FloPool *pool);
 
 /* Report to stderr: statistics + optional block dump. */
 void     flo_report (FloPool *pool, bool detailed);
@@ -132,6 +143,14 @@ void     flo_live_state(const FloPool *pool,
 
 void     flo_check_magic   (void *ptr);
 bool     flo_is_ptr_in_area(FloPool *pool, const void *ptr);
+
+/* Test seams (FLO_DEBUG_MODE > 0; no-ops otherwise).
+ * flo_debug_fail_at: the ordinal-th allocation point (try alloc/grow or
+ * static slot) fails once; down-size and free are not counted.
+ * flo_debug_noalloc: allocation/growth calls abort until disabled; a
+ * commit phase must only free, shrink, or write. */
+void     flo_debug_fail_at (FloPool *pool, unsigned ordinal);
+void     flo_debug_noalloc (FloPool *pool, bool on);
 
 /* Full self-test of pool structure integrity.
  * detailed=true — additionally dumps each block to stderr. */

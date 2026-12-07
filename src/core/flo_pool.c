@@ -62,18 +62,25 @@
 #define FLO_ROUND2(x, align) \
     (((size_t)(x) + (size_t)(align) - 1u) & ~((size_t)(align) - 1u))
 
-#if FLO_DEBUG_MODE > 0
-#  define FLO_VERIFY(expr) \
+/* Unconditional invariants: cheap checks that must hold in Release too,
+ * because a failed allocation must never leave a corrupt chain (the
+ * fatal OOM path used to be the only way out). */
+#define FLO_CHECK(expr) \
     do { if (!(expr)) { \
-        fprintf(stderr, "FloPool assert: %s  (%s:%d)\n", #expr, __FILE__, __LINE__); \
+        fprintf(stderr, "FloPool invariant: %s  (%s:%d)\n", \
+                #expr, __FILE__, __LINE__); \
         abort(); \
     }} while(0)
+
+#if FLO_DEBUG_MODE > 0
+#  define FLO_VERIFY(expr) FLO_CHECK(expr)
 #else
 #  define FLO_VERIFY(expr) ((void)(expr))
 #endif
 
 #define CHECK_MAGIC(h) \
-    FLO_VERIFY(FLO_MAGIC == (h)->magic && FLO_MAGIC == (h)->magic2)
+    FLO_CHECK((h) != NULL && FLO_MAGIC == (h)->magic \
+              && FLO_MAGIC == (h)->magic2)
 
 /* ══════════════════════════════════════════════════════════════════════
  * FloHeader — internal header before each data block
@@ -130,6 +137,11 @@ struct FloPool {
     int64_t    defragments_in_whole;
     int64_t    defragment_moves;
     int64_t    realloc_moves;
+
+#if FLO_DEBUG_MODE > 0
+    unsigned   debug_fail_at;
+    bool       debug_noalloc;
+#endif
 };
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -163,27 +175,57 @@ static inline FloHeader *fhdr_next(const FloHeader *h)
     return (FloHeader *)((char *)h + h->block_size);
 }
 
+/* O(1) invariants, checked in every configuration. */
+static void pool_basic_check(FloPool *pool)
+{
+    FLO_CHECK(pool != NULL);
+    FLO_CHECK(pool->current_header >= pool->first_header);
+    FLO_CHECK(pool->current_header <= pool->last_header);
+    FLO_CHECK(pool->left_avail_size + pool->right_avail_size
+              == pool->total_avail_size);
+    CHECK_MAGIC(pool->current_header);
+}
+
+/* One allocation point for the test seams: try-alloc/grow and static
+ * slots call this; free and down-size never do. */
+static bool pool_debug_alloc_point(FloPool *pool)
+{
+#if FLO_DEBUG_MODE > 0
+    if (pool->debug_noalloc) {
+        fprintf(stderr, "FloPool: allocation in a noalloc region\n");
+        abort();
+    }
+    if (pool->debug_fail_at) {
+        if (--pool->debug_fail_at == 0) return false;
+    }
+#else
+    (void)pool;
+#endif
+    return true;
+}
+
 /* ══════════════════════════════════════════════════════════════════════
  * Static area: slot management
  * ══════════════════════════════════════════════════════════════════════ */
 
-/* Commit one more static area page */
-static void pool_grow_static(FloPool *pool)
+/* Commit one more static area page. False means no slot can be served. */
+static bool pool_grow_static(FloPool *pool)
 {
     if ((size_t)pool->static_page_count >= pool->max_static_pages) {
         brd_oom_report("flo", "static_slots", 0, "static area full");
-        abort();
+        return false;
     }
 
     void *page = (char *)pool->pp_array
                + (size_t)pool->static_page_count * FLO_PAGE_SIZE;
     if (!pool->vmem->commit(page, FLO_PAGE_SIZE)) {
         brd_oom_report("flo", "commit_static_page", FLO_PAGE_SIZE, NULL);
-        abort();
+        return false;
     }
 
     pool->avail_in_static_page[pool->static_page_count] = FLO_PP_PAGE_SIZE;
     ++pool->static_page_count;
+    return true;
 }
 
 /* Find a free slot, write flo_ptr into it, return the slot address */
@@ -206,7 +248,7 @@ static void **pool_alloc_slot(FloPool *pool, void *flo_ptr)
         if (!pool->avail_in_static_page[n_page]) {
             if (++n_page >= pool->static_page_count) n_page = 0;
             if (n_page == start_page) {
-                pool_grow_static(pool);
+                if (!pool_grow_static(pool)) return NULL;
                 n_page = pool->static_page_count - 1;
                 pool->current_pp = n_page * FLO_PP_PAGE_SIZE;
             } else {
@@ -277,11 +319,12 @@ static void pool_page_range(const FloPool *pool,
     *p2_out = p2;
 }
 
-static void pool_commit_pages(FloPool *pool,
-                               const void *prev_used, const void *from,
-                               size_t cb, const void *next_block)
+static bool pool_commit_pages(FloPool *pool,
+                              const void *prev_used, const void *from,
+                              size_t cb, const void *next_block)
 {
-    if ((const char *)prev_used + FLO_PAGE_SIZE > (const char *)next_block) return;
+    if ((const char *)prev_used + FLO_PAGE_SIZE > (const char *)next_block)
+        return true;
     int p1, p2;
     pool_page_range(pool, prev_used, from, cb, next_block, &p1, &p2);
     if (p1 < p2) {
@@ -289,9 +332,10 @@ static void pool_commit_pages(FloPool *pool,
         size_t cc  = (size_t)(p2 - p1) * FLO_PAGE_SIZE;
         if (!pool->vmem->commit(addr, cc)) {
             brd_oom_report("flo", "commit_flo_pages", cc, NULL);
-            abort();
+            return false;
         }
     }
+    return true;
 }
 
 static void pool_decommit_pages(FloPool *pool,
@@ -320,14 +364,15 @@ void flo_self_test(FloPool *pool, bool detailed);   /* defined below */
  * Mechanism (key porting detail):
  *   Before the physical memmove, update *back_ptr of each moved block to
  *   the new address. This works because back_ptr points into the static
- *   area, which never moves.
+ *   area, which never moves. The destination pages are committed first;
+ *   a refused commit returns false before any chain/back_ptr mutation.
  *
  * next_inout / avail_size_inout — updated in-place.
  */
-static void pool_defragment(FloPool *pool,
-                             FloHeader **next_inout,
-                             size_t *avail_size_inout,
-                             size_t solid_size)
+static bool pool_defragment(FloPool *pool,
+                            FloHeader **next_inout,
+                            size_t *avail_size_inout,
+                            size_t solid_size)
 {
 #if FLO_DEBUG_MODE > 1
     flo_self_test(pool, false);
@@ -349,42 +394,50 @@ static void pool_defragment(FloPool *pool,
     int64_t moved_bytes = 0;
 
     while (solid_size > avail_size) {
-        /* Trim current_header to the minimum */
-        pool->current_header->block_size = fhdr_used_size(pool->current_header);
+        size_t cur_used = fhdr_used_size(pool->current_header);
+        FloHeader *head = (FloHeader *)((char *)pool->current_header + cur_used);
 
-        /* Chain destination */
-        FloHeader *head = fhdr_next(pool->current_header);
+        /* First pass: find the chain end and its used size without
+         * touching the chain. */
+        FloHeader *last = next;
+        size_t chain_used_size = fhdr_used_size(last);
+        while (fhdr_avail_size(last) == 0) {
+            last = fhdr_next(last);
+            chain_used_size += fhdr_used_size(last);
+        }
+        FloHeader *next_next = fhdr_next(last);
 
-        /* Fix prev_offset of the first block in the chain */
-        next->prev_offset = (size_t)((char *)head - (char *)pool->current_header);
-
-        /* Collect a tightly-packed chain of blocks */
-        FloHeader *chain           = next;
-        size_t     chain_used_size = fhdr_used_size(next);
-
-        for (;;) {
-            /* Update back_ptr early: new address = current - avail_size */
-            *(next->back_ptr) = (char *)(next + 1) - avail_size;
-
-            if (fhdr_avail_size(next) != 0)
-                break;   /* end of tight chain */
-
-            next = fhdr_next(next);
-            chain_used_size += fhdr_used_size(next);
+        /* Commit the destination pages; on failure nothing has been
+         * mutated yet, so the caller can refuse the allocation. */
+        size_t move_now = avail_size < chain_used_size
+                        ? avail_size : chain_used_size;
+        if (!pool_commit_pages(pool, head, head, move_now, next)) {
+            /* A previous step may have moved the prefix; restore the
+             * chain link before reporting the failure. */
+            fhdr_set_prev(next, pool->current_header);
+            return false;
         }
 
-        FloHeader *next_next = fhdr_next(next);
+        /* Second pass: mutate the chain; nothing below can fail. */
+        pool->current_header->block_size = cur_used;
+        next->prev_offset =
+            (size_t)((char *)head - (char *)pool->current_header);
+
+        FloHeader *p = next;
+        for (;;) {
+            *(p->back_ptr) = (char *)(p + 1) - avail_size;
+            if (fhdr_avail_size(p) != 0)
+                break;   /* end of tight chain */
+            p = fhdr_next(p);
+        }
 
         /* Last block in the chain absorbs the gap */
-        next->block_size += avail_size;
+        last->block_size += avail_size;
 
-        /* Commit destination pages and move */
-        size_t move_now = avail_size < chain_used_size ? avail_size : chain_used_size;
-        pool_commit_pages(pool, head, head, move_now, chain);
-        memmove(head, chain, chain_used_size);
+        memmove(head, next, chain_used_size);
         moved_bytes += (int64_t)chain_used_size;
 
-        pool->current_header = (FloHeader *)((char *)next - avail_size);
+        pool->current_header = (FloHeader *)((char *)last - avail_size);
         next       = next_next;
         avail_size = fhdr_avail_size(pool->current_header);
     }
@@ -398,6 +451,7 @@ static void pool_defragment(FloPool *pool,
 #if FLO_DEBUG_MODE > 1
     flo_self_test(pool, false);
 #endif
+    return true;
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -415,10 +469,7 @@ static FloHeader *pool_make_flo_header(FloPool *pool,
                  pool->total_avail_size, pool->left_avail_size,
                  pool->right_avail_size);
         brd_oom_report("flo", "make_flo_header", new_used_size, detail);
-        fprintf(stderr, "FloPool: OOM — requested %zu, available %zu\n",
-                new_used_size, pool->total_avail_size);
-        flo_report(pool, false);
-        abort();
+        return NULL;
     }
 
     size_t solid_size = new_used_size > FLO_MIN_SOLID ? new_used_size : FLO_MIN_SOLID;
@@ -439,32 +490,37 @@ static FloHeader *pool_make_flo_header(FloPool *pool,
     if (solid_size > pool->right_avail_size)
         solid_size = pool->right_avail_size;
 
-    if (solid_size > avail_size)
-        pool_defragment(pool, &next, &avail_size, solid_size);
+    if (solid_size > avail_size) {
+        if (!pool_defragment(pool, &next, &avail_size, solid_size))
+            return NULL;
+    }
 
-    /* Deduct from available */
+    bool   keep_reserve = pool->reserve_in_header
+                       && avail_size >= pool->reserve_in_header + new_used_size;
+    size_t cur_used     = fhdr_used_size(pool->current_header);
+    size_t gap          = keep_reserve ? pool->reserve_in_header : 0;
+    FloHeader *new_hdr  = (FloHeader *)((char *)pool->current_header
+                                        + cur_used + gap);
+
+    if (!pool_commit_pages(pool,
+                           (char *)pool->current_header + cur_used,
+                           new_hdr, new_used_size, next))
+        return NULL;
+
+    /* Commit succeeded: mutate the accounting and the chain. */
     pool->total_avail_size -= new_used_size;
     pool->right_avail_size -= new_used_size;
 
-    size_t cur_used = fhdr_used_size(pool->current_header);
-
-    /* Keep a reserve in current_header if it fits */
-    if (pool->reserve_in_header &&
-        avail_size >= pool->reserve_in_header + new_used_size)
-    {
-        pool->current_header->block_size = pool->reserve_in_header + cur_used;
-        pool->left_avail_size  += pool->reserve_in_header;
-        pool->right_avail_size -= pool->reserve_in_header;
-        avail_size             -= pool->reserve_in_header;
+    if (keep_reserve) {
+        pool->current_header->block_size = gap + cur_used;
+        pool->left_avail_size  += gap;
+        pool->right_avail_size -= gap;
+        avail_size             -= gap;
     } else {
         pool->current_header->block_size = cur_used;
     }
 
-    FloHeader *new_hdr = fhdr_next(pool->current_header);
-
-    pool_commit_pages(pool,
-                      (char *)pool->current_header + cur_used,
-                      new_hdr, new_used_size, next);
+    FLO_CHECK(new_hdr == fhdr_next(pool->current_header));
 
     fhdr_set_prev(new_hdr, pool->current_header);
     pool->current_header = new_hdr;
@@ -538,47 +594,49 @@ static void pool_realloc_down(FloPool *pool, FloHeader *hdr, size_t size)
     }
 }
 
-static void pool_realloc_up_inplace(FloPool *pool, FloHeader *hdr,
-                                     size_t size, size_t add_used, bool zero)
+static bool pool_realloc_up_inplace(FloPool *pool, FloHeader *hdr,
+                                    size_t size, size_t add_used, bool zero)
 {
+    size_t old_data = hdr->data_size;
+    size_t add_data = size - old_data;
+    char  *tail     = (char *)(hdr + 1) + old_data;
+
+    if (!pool_commit_pages(pool, tail, tail, add_data, fhdr_next(hdr)))
+        return false;
+
     pool->total_avail_size -= add_used;
     if (hdr < pool->current_header) pool->left_avail_size  -= add_used;
     else                            pool->right_avail_size -= add_used;
 
-    size_t old_data  = hdr->data_size;
-    hdr->data_size   = size;
-    size_t add_data  = size - old_data;
-    char  *tail      = (char *)(hdr + 1) + old_data;
-    pool_commit_pages(pool, tail, tail, add_data, fhdr_next(hdr));
+    hdr->data_size = size;
     if (zero) memset(tail, 0, add_data);
+    return true;
 }
 
-static void pool_realloc_impl(FloPool *pool, void *ptr,
-                               size_t size, size_t reserved, bool zero)
+static bool pool_realloc_impl(FloPool *pool, void *ptr,
+                              size_t size, size_t reserved, bool zero)
 {
     ++pool->reallocs_in_whole;
 
     FloHeader *hdr = (FloHeader *)ptr - 1;
-#if FLO_DEBUG_MODE > 0
     CHECK_MAGIC(pool->current_header);
     CHECK_MAGIC(hdr);
-#endif
 
-    if (size == hdr->data_size) return;
+    if (size == hdr->data_size) return true;
 
     if (size < hdr->data_size) {
         pool_realloc_down(pool, hdr, size);
-        return;
+        return true;
     }
+
+    if (!pool_debug_alloc_point(pool)) return false;
 
     /* Growing */
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
     size_t add_used = new_used - fhdr_used_size(hdr);
 
-    if (new_used <= hdr->block_size) {
-        pool_realloc_up_inplace(pool, hdr, size, add_used, zero);
-        return;
-    }
+    if (new_used <= hdr->block_size)
+        return pool_realloc_up_inplace(pool, hdr, size, add_used, zero);
 
     /* Need to move.
      * Save back_ptr BEFORE calling make_flo_header: it may trigger
@@ -588,6 +646,7 @@ static void pool_realloc_impl(FloPool *pool, void *ptr,
     size_t  old_data_sz  = hdr->data_size;
 
     FloHeader *new_hdr = pool_make_flo_header(pool, size, new_used, reserved);
+    if (!new_hdr) return false;
 
     /* back_ptr may have been updated by defragmentation — get the actual old_header */
     FloHeader *old_hdr = (FloHeader *)(*back_ptr) - 1;
@@ -603,6 +662,7 @@ static void pool_realloc_impl(FloPool *pool, void *ptr,
 
     new_hdr->back_ptr = back_ptr;
     *back_ptr = new_data;
+    return true;
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -689,7 +749,12 @@ FloPool *flo_pool_create(size_t max_flo_mb, const VMemOps *vmem)
     pool->right_avail_size = fhdr_avail_size(pool->first_header);
 
     /* Commit the first static area page */
-    pool_grow_static(pool);
+    if (!pool_grow_static(pool)) {
+        vmem->release(virt_mem, total_reserve);
+        free(pool->avail_in_static_page);
+        free(pool);
+        return NULL;
+    }
 
     return pool;
 }
@@ -709,55 +774,111 @@ void flo_pool_destroy(FloPool *pool)
     free(pool);
 }
 
-void **flo_alloc(FloPool *pool, size_t size, size_t reserved)
+static void pool_fatal_alloc(void)
 {
+    fprintf(stderr, "FloPool: fatal allocation failure\n");
+    abort();
+}
+
+void **flo_try_alloc(FloPool *pool, size_t size, size_t reserved)
+{
+    if (!pool_debug_alloc_point(pool)) return NULL;
+
     pool->alloc_sum += (int64_t)size;
     ++pool->allocs_in_whole;
 
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
     FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved);
+    if (!hdr) {
+        pool_basic_check(pool);
+        return NULL;
+    }
 
     void **slot = pool_alloc_slot(pool, hdr + 1);
+    if (!slot) {
+        pool_free_flo_header(pool, hdr);
+        pool_basic_check(pool);
+        return NULL;
+    }
+
     hdr->back_ptr = slot;
+    pool_basic_check(pool);
+    return slot;
+}
+
+void **flo_alloc(FloPool *pool, size_t size, size_t reserved)
+{
+    void **slot = flo_try_alloc(pool, size, reserved);
+    if (!slot) pool_fatal_alloc();
     return slot;
 }
 
 void **flo_alloc_static(FloPool *pool)
 {
+    if (!pool_debug_alloc_point(pool)) return NULL;
     return pool_alloc_slot(pool, NULL);
 }
 
-void flo_alloc_dynamic(FloPool *pool, void **back_ptr, size_t size, size_t reserved)
+bool flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
+                           size_t size, size_t reserved)
 {
+    if (!pool_debug_alloc_point(pool)) return false;
+
     pool->alloc_sum += (int64_t)size;
     ++pool->allocs_in_whole;
 
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
     FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved);
+    if (!hdr) {
+        pool_basic_check(pool);
+        return false;
+    }
 
     hdr->back_ptr = back_ptr;
     *back_ptr     = hdr + 1;
+    pool_basic_check(pool);
+    return true;
+}
+
+void flo_alloc_dynamic(FloPool *pool, void **back_ptr,
+                       size_t size, size_t reserved)
+{
+    if (!flo_try_alloc_dynamic(pool, back_ptr, size, reserved))
+        pool_fatal_alloc();
 }
 
 void flo_free(FloPool *pool, void *ptr)
 {
     FloHeader *hdr = (FloHeader *)ptr - 1;
-#if FLO_DEBUG_MODE > 0
     CHECK_MAGIC(pool->current_header);
     CHECK_MAGIC(hdr);
-#endif
     pool_free_slot(pool, hdr->back_ptr);
     pool_free_flo_header(pool, hdr);
+    pool_basic_check(pool);
+}
+
+bool flo_try_realloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
+{
+    bool ok = pool_realloc_impl(pool, ptr, size, reserved, false);
+    if (!ok) pool_basic_check(pool);
+    return ok;
+}
+
+bool flo_try_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
+{
+    bool ok = pool_realloc_impl(pool, ptr, size, reserved, true);
+    if (!ok) pool_basic_check(pool);
+    return ok;
 }
 
 void flo_realloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
 {
-    pool_realloc_impl(pool, ptr, size, reserved, false);
+    if (!flo_try_realloc(pool, ptr, size, reserved)) pool_fatal_alloc();
 }
 
 void flo_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
 {
-    pool_realloc_impl(pool, ptr, size, reserved, true);
+    if (!flo_try_recalloc(pool, ptr, size, reserved)) pool_fatal_alloc();
 }
 
 size_t flo_avail(FloPool *pool)
@@ -765,7 +886,7 @@ size_t flo_avail(FloPool *pool)
     return pool->total_avail_size;
 }
 
-void flo_squeeze(FloPool *pool)
+bool flo_squeeze(FloPool *pool)
 {
     /* If there is fragmentation on the left, defragment everything first */
     if (pool->total_avail_size > fhdr_avail_size(pool->current_header)) {
@@ -775,7 +896,8 @@ void flo_squeeze(FloPool *pool)
 
         size_t     avail = fhdr_avail_size(pool->first_header);
         FloHeader *next  = fhdr_next(pool->first_header);
-        pool_defragment(pool, &next, &avail, pool->total_avail_size);
+        if (!pool_defragment(pool, &next, &avail, pool->total_avail_size))
+            return false;
     }
 
     /* Decommit the free tail (leave one page as a buffer) */
@@ -785,6 +907,7 @@ void flo_squeeze(FloPool *pool)
         pool_decommit_pages(pool, start, start + FLO_PAGE_SIZE,
                             avail - FLO_PAGE_SIZE, pool->last_header);
     }
+    return true;
 }
 
 void flo_check_magic(void *ptr)
@@ -797,6 +920,26 @@ bool flo_is_ptr_in_area(FloPool *pool, const void *ptr)
 {
     return (const char *)pool->first_header + sizeof(FloHeader) <= (const char *)ptr
         && (const char *)ptr < (const char *)pool->last_header;
+}
+
+void flo_debug_fail_at(FloPool *pool, unsigned ordinal)
+{
+#if FLO_DEBUG_MODE > 0
+    pool->debug_fail_at = ordinal;
+#else
+    (void)pool;
+    (void)ordinal;
+#endif
+}
+
+void flo_debug_noalloc(FloPool *pool, bool on)
+{
+#if FLO_DEBUG_MODE > 0
+    pool->debug_noalloc = on;
+#else
+    (void)pool;
+    (void)on;
+#endif
 }
 
 /* ══════════════════════════════════════════════════════════════════════

@@ -288,4 +288,239 @@ UTEST_F(PoolFixture, LiveStateCountsLiveBlocks)
     ASSERT_EQ(0u, bytes);
 }
 
+/* ── fallible API, atomicity, failure injection ─────────────────────── */
+
+/* Faulting VMemOps: delegates to the platform backend and fails exactly
+ * the N-th commit call. */
+static const VMemOps *g_fault_base;
+static unsigned g_commit_calls;
+static unsigned g_commit_fail_at;
+
+static void *fv_reserve(size_t size) { return g_fault_base->reserve(size); }
+static void  fv_release(void *base, size_t size) { g_fault_base->release(base, size); }
+static bool  fv_commit(void *addr, size_t size)
+{
+    ++g_commit_calls;
+    if (g_commit_fail_at && g_commit_calls == g_commit_fail_at) {
+        g_commit_fail_at = 0;
+        return false;
+    }
+    return g_fault_base->commit(addr, size);
+}
+static void  fv_decommit(void *addr, size_t size) { g_fault_base->decommit(addr, size); }
+
+static const VMemOps g_fault_vmem = {
+    .reserve  = fv_reserve,
+    .release  = fv_release,
+    .commit   = fv_commit,
+    .decommit = fv_decommit,
+};
+
+static FloPool *fault_pool_create(size_t mb)
+{
+    g_fault_base     = test_vmem_ops();
+    g_commit_calls   = 0;
+    g_commit_fail_at = 0;
+    return flo_pool_create(mb, &g_fault_vmem);
+}
+
+static void fault_arm(unsigned ordinal)
+{
+    g_commit_calls   = 0;
+    g_commit_fail_at = ordinal;
+}
+
+UTEST(TryApi, AllocFailureIsAtomic)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    flo_debug_fail_at(pool, 1);
+    ASSERT_TRUE(flo_try_alloc(pool, 256, 0) == NULL);
+    flo_self_test(pool, false);
+
+    void **h = flo_try_alloc(pool, 256, 0);
+    ASSERT_TRUE(h != NULL && *h != NULL);
+    fill(*h, 256, 0x5A);
+    ASSERT_TRUE(check_fill(*h, 256, 0x5A));
+    flo_free(pool, *h);
+    flo_pool_destroy(pool);
+}
+
+UTEST(TryApi, AllocFailureAtSecondOrdinal)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    flo_debug_fail_at(pool, 2);
+    void **a = flo_try_alloc(pool, 256, 0);
+    ASSERT_TRUE(a != NULL && *a != NULL);
+    ASSERT_TRUE(flo_try_alloc(pool, 256, 0) == NULL);
+    flo_self_test(pool, false);
+
+    flo_free(pool, *a);
+    flo_pool_destroy(pool);
+}
+
+UTEST(TryApi, ReallocFailureKeepsBlock)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    void **h = NULL;
+    FLO_ALLOC(pool, &h, 1024);
+    fill(*h, 1024, 0xAB);
+
+    flo_debug_fail_at(pool, 1);
+    ASSERT_FALSE(flo_try_realloc(pool, *h, 4096, 0));
+    ASSERT_TRUE(check_fill(*h, 1024, 0xAB));
+    flo_self_test(pool, false);
+
+    ASSERT_TRUE(flo_try_realloc(pool, *h, 4096, 0));
+    ASSERT_TRUE(check_fill(*h, 1024, 0xAB));
+    flo_free(pool, *h);
+    flo_pool_destroy(pool);
+}
+
+UTEST(TryApi, ReallocDownDoesNotConsumeFailure)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    void **h = NULL;
+    FLO_ALLOC(pool, &h, 4096);
+    fill(*h, 4096, 0xCD);
+
+    flo_debug_fail_at(pool, 1);
+    ASSERT_TRUE(flo_try_realloc(pool, *h, 1024, 0));
+    ASSERT_TRUE(check_fill(*h, 1024, 0xCD));
+    ASSERT_TRUE(flo_try_alloc(pool, 64, 0) == NULL);   /* still armed */
+    flo_self_test(pool, false);
+
+    flo_free(pool, *h);
+    flo_pool_destroy(pool);
+}
+
+UTEST(TryApi, AllocDynamicFailureLeavesSlotEmpty)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    void **slot = flo_alloc_static(pool);
+    ASSERT_TRUE(slot != NULL);
+    ASSERT_TRUE(*slot == NULL);
+
+    flo_debug_fail_at(pool, 1);
+    ASSERT_FALSE(flo_try_alloc_dynamic(pool, slot, 256, 0));
+    ASSERT_TRUE(*slot == NULL);
+    flo_self_test(pool, false);
+
+    ASSERT_TRUE(flo_try_alloc_dynamic(pool, slot, 256, 0));
+    ASSERT_TRUE(*slot != NULL);
+    flo_free(pool, *slot);
+    flo_pool_destroy(pool);
+}
+
+UTEST(CommitFailure, CreateFailsCleanly)
+{
+    g_fault_base = test_vmem_ops();
+
+    g_commit_calls   = 0;
+    g_commit_fail_at = 3;   /* first static page */
+    FloPool *pool = flo_pool_create(1, &g_fault_vmem);
+    ASSERT_TRUE(pool == NULL);
+
+    g_commit_calls   = 0;
+    g_commit_fail_at = 1;   /* first sentinel */
+    pool = flo_pool_create(1, &g_fault_vmem);
+    ASSERT_TRUE(pool == NULL);
+    g_commit_fail_at = 0;
+}
+
+UTEST(CommitFailure, AllocLeavesPoolUsable)
+{
+    FloPool *pool = fault_pool_create(4);
+    ASSERT_TRUE(pool != NULL);
+
+    fault_arm(1);
+    /* Large enough to cross the already committed sentinel pages. */
+    ASSERT_TRUE(flo_try_alloc(pool, 65536, 0) == NULL);
+    flo_self_test(pool, false);
+
+    void **h = flo_try_alloc(pool, 65536, 0);
+    ASSERT_TRUE(h != NULL && *h != NULL);
+    fill(*h, 64, 0x77);
+    flo_free(pool, *h);
+    flo_pool_destroy(pool);
+}
+
+UTEST(CommitFailure, ReallocUpKeepsData)
+{
+    FloPool *pool = fault_pool_create(4);
+    ASSERT_TRUE(pool != NULL);
+    void **h = NULL;
+    FLO_ALLOC(pool, &h, 1024);
+    fill(*h, 1024, 0xAB);
+
+    fault_arm(1);
+    ASSERT_FALSE(flo_try_realloc(pool, *h, 65536, 0));
+    ASSERT_TRUE(check_fill(*h, 1024, 0xAB));
+    flo_self_test(pool, false);
+
+    ASSERT_TRUE(flo_try_realloc(pool, *h, 65536, 0));
+    ASSERT_TRUE(check_fill(*h, 1024, 0xAB));
+    flo_free(pool, *h);
+    flo_pool_destroy(pool);
+}
+
+UTEST(CommitFailure, SqueezeStopsAndPoolStaysValid)
+{
+    enum { N = 4000 };
+    FloPool *pool = fault_pool_create(4);
+    ASSERT_TRUE(pool != NULL);
+
+    void ***hs = (void ***)calloc(N, sizeof *hs);
+    ASSERT_TRUE(hs != NULL);
+    for (int i = 0; i < N; i++) {
+        hs[i] = flo_try_alloc(pool, 512, 0);
+        ASSERT_TRUE(hs[i] != NULL && *hs[i] != NULL);
+        memset(*hs[i], i & 0xff, 8);
+    }
+    for (int i = 0; i < N; i += 2) {
+        flo_free(pool, *hs[i]);
+        hs[i] = NULL;
+    }
+
+    fault_arm(1);
+    bool compacted = flo_squeeze(pool);
+    flo_self_test(pool, false);
+    if (!compacted) {
+        ASSERT_TRUE(flo_squeeze(pool));
+        flo_self_test(pool, false);
+    }
+
+    for (int i = 1; i < N; i += 2)
+        if (hs[i]) flo_free(pool, *hs[i]);
+    free(hs);
+    flo_pool_destroy(pool);
+}
+
+UTEST(NoallocGuard, FreeAndShrinkAllowed)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    void **a = NULL, **b = NULL;
+    FLO_ALLOC(pool, &a, 4096);
+    FLO_ALLOC(pool, &b, 4096);
+    fill(*a, 4096, 0x11);
+    fill(*b, 4096, 0x22);
+
+    flo_debug_noalloc(pool, true);
+    flo_free(pool, *b);
+    ASSERT_TRUE(flo_try_realloc(pool, *a, 1024, 0));
+    flo_debug_noalloc(pool, false);
+
+    ASSERT_TRUE(check_fill(*a, 1024, 0x11));
+    flo_self_test(pool, false);
+    flo_free(pool, *a);
+    flo_pool_destroy(pool);
+}
+
 UTEST_MAIN()
