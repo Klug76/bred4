@@ -301,4 +301,7 @@ freelist, освобождение всех страниц на `brd_doc_close`.
 ARCHITECTURE §3 и `pool_budget.md`. Открыты остальные пункты §7: классы
 блоков и `flo_free_handle`, детерминизм OOM в Release (`FLO_VERIFY` —
 no-op при `FLO_DEBUG_MODE=0`), slab для `BrdGap` ctrl, byte-budget
-wrap/deriv, печать без 2× текста.
+wrap/deriv, печать без 2× текста. Детерминизм OOM в Release разобран
+отдельно (`audit_release_oom_2026-12-08.md`): ветка исчерпания уже
+безусловна с A′, остались проверки misuse (двойной free, чужой
+handle, переполнение размера) и отдельная mode-0 цель тестов; S.
