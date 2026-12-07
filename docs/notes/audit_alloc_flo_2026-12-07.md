@@ -291,3 +291,14 @@ freelist, освобождение всех страниц на `brd_doc_close`.
 - `brd_history.h` описывает `text_handle` как «flo_pool → payload»,
   но фактически это адрес слота в static-зоне; для 4.1 это важно
   зафиксировать явно.
+
+## 9. Статус
+
+Пункт 4.1 (`BrdHistory.ops`) закрыт 08.12: бюджет в байтах
+(`BRD_HIST_BYTES_MAX`, 32 МиБ на документ) и чанковое хранение
+(`HIST_CHUNK_OPS` = 1024) — см. `audit_plan_history_store_2026-12-07.md`
+и `docs/ARCHITECTURE.md` §3. Цифры слотов (§8) поправлены в
+ARCHITECTURE §3 и `pool_budget.md`. Открыты остальные пункты §7: классы
+блоков и `flo_free_handle`, детерминизм OOM в Release (`FLO_VERIFY` —
+no-op при `FLO_DEBUG_MODE=0`), slab для `BrdGap` ctrl, byte-budget
+wrap/deriv, печать без 2× текста.
