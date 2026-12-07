@@ -756,3 +756,10 @@ strict perf.
 **Фикс.** В `BrdTtyApp` добавлен `vp_reveal[2]`; `app_layout` заполняет его из `vp` с `cells+1`. На `vp_reveal` переведены caret/text/paste/cut/tab/move/cmd/finish/restore_persist/apply_foreign/goto_line; `brd_edit_wrap_sync` и `brd_edit_set_wrap` остаются на layout-vp (`vp`), рендер/hit-test — тоже. `brd_edit_swap_doc` пока на layout-vp (отдельный край, не трогал).
 
 **Тесты.** `test_tty_app` 1/1 после фикса; полный Debug `ctest -LE perf` 62/62; DebugAsan 50/50. Probe-прогон без `+1` дал ожидаемый `FAILED`.
+## 2026-12-07 — core B2/B4: pool-guard, const-аудиторы, find doc_id, paste_eol
+
+**B2.** В debug (`FLO_DEBUG_MODE > 0`) `brd_doc_insert_bytes`, `brd_doc_insert_block` и `brd_history_push` проверяют источник через `flo_is_ptr_in_area`; нарушение контракта даёт `brd_oom_report("api", ...)` + `abort`. `brd_doc_recount_escapes`, `brd_doc_validate`, `brd_doc_verify` принимают `BrdDoc*` — убран const-обман (они и так паркуют gap/меняют scratch). Generation-токен `BrdLineBytes` отложен.
+
+**B4.** `find_hit`/`find_total` теперь валидны только при совпадении `doc_id` и `content_version` (как `BrdFindCountCache`); добавлены `find_hit_doc_id`/`find_total_doc_id`. Static asserts: `sizeof(BrdLine) == 16 + 2*sizeof(void*)` и `sizeof(BrdOpSelSnap) == 52`. `brd_doc_set_paste_eol` с валидацией; прямые записи `doc->paste_eol` в win/tty/mac заменены, тест `PasteEolSetterValidates`.
+
+**Тесты.** Debug `ctest -LE perf` 62/62; DebugAsan 50/50. Swift-сборка (MacSession) прошла. Windows/Release не запускались, `bred4` не запускался.

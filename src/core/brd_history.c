@@ -171,6 +171,13 @@ void brd_history_push(FloPool     *pool,
                       int caret_rb, int caret_cb,
                       int caret_ra, int caret_ca)
 {
+#if FLO_DEBUG_MODE > 0
+    if (text && text_len && flo_is_ptr_in_area(pool, text)) {
+        brd_oom_report("api", "brd_history.push.pool_src", text_len, NULL);
+        abort();
+    }
+#endif
+
     /* Drop the redo tail (ops[pos..count-1]) */
     for (int i = h->pos; i < h->count; i++) {
         BrdUndoOp *op = &h->ops[i];

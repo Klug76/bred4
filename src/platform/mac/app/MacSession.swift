@@ -85,7 +85,7 @@ final class MacSession {
             close()
             return nil
         }
-        if eolPolicy != BRD_EOL_NONE { doc.pointee.paste_eol = eolPolicy }
+        if eolPolicy != BRD_EOL_NONE { _ = brd_doc_set_paste_eol(doc, eolPolicy) }
         state = EditState(doc: doc, clipboard: SystemClipboard())
         autoLanguage = Self.detectLanguage(path: self.path, doc: doc,
                                            isBinary: file?.pointee.is_binary ?? false)

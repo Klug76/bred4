@@ -71,8 +71,8 @@ typedef struct {
      * the version matches, otherwise it reports BRD_FIND_TOTAL_UNKNOWN. */
     BrdFindMatch find_hit;
     int32_t  find_total, find_rank;
-    uint32_t find_hit_version;
-    uint32_t find_total_version;
+    uint32_t find_hit_version, find_hit_doc_id;
+    uint32_t find_total_version, find_total_doc_id;
     bool     find_hit_valid;
     bool     find_total_valid;
     /* Range-relative count cache keyed by the whole query identity; the

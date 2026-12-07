@@ -187,7 +187,7 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     memset(&s->disk, 0, sizeof s->disk);
     /* paste_eol: CRLF for a fresh document (win parity); a loaded doc
      * keeps the first EOL brd_doc_from_file detected. */
-    if (!file) doc->paste_eol = BRD_EOL_CRLF;
+    if (!file) (void)brd_doc_set_paste_eol(doc, BRD_EOL_CRLF);
     for (int i = 0; i < 2; i++) {
         a->pane_tag[i].app = a;
         a->pane_tag[i].idx = i;

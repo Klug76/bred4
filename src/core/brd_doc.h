@@ -72,6 +72,9 @@ typedef struct {
     BrdDeriv  *deriv;        /* lazy derived caches; NULL until needed */
 } BrdLine;
 
+_Static_assert(sizeof(BrdLine) == 16 + 2 * sizeof(void *),
+               "BrdLine layout: 16 bytes + two pointers");
+
 /* A match span as reported by brd_search and consumed by
  * brd_doc_replace_matches. Columns are byte offsets. A pattern may carry
  * '\n' (multi-line search): the match then starts on `row` with `len`
@@ -285,7 +288,7 @@ uint64_t     brd_doc_text_bytes(BrdDoc *doc);
 
 /* O(n) escape count over the current document, for tests/debug. The
  * live counter is doc->escape_count, maintained by every edit. */
-uint32_t     brd_doc_recount_escapes(const BrdDoc *doc);
+uint32_t     brd_doc_recount_escapes(BrdDoc *doc);
 
 /* Strict internal-text audit: canonical UTF-8 plus only U+DC00..DCFF
  * escapes, and doc->escape_count must match the walk. Release-safe.
@@ -302,10 +305,10 @@ typedef struct {
     bool     counter_mismatch;
 } BrdDocAudit;
 
-bool         brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out);
+bool         brd_doc_validate(BrdDoc *doc, BrdDocAudit *out);
 
 /* Debug-only invariant check; aborts on violation, no-op in Release. */
-void         brd_doc_verify(const BrdDoc *doc, const char *where);
+void         brd_doc_verify(BrdDoc *doc, const char *where);
 
 /* Free old undo groups until `target_free` bytes are available. Stops at
  * the saved baseline and at the open group; returns trimmed groups. */
@@ -333,6 +336,9 @@ uint32_t     brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir);
 /* Change the tab stop width (clamped to >= 1): every line's cells and
  * deriv caches go stale, checkpoints are dropped, max_cells is re-primed. */
 void         brd_doc_set_tab_size(BrdDoc *doc, int tab_size);
+
+/* EOL used for new line breaks. Rejects values outside the BrdEol range. */
+bool         brd_doc_set_paste_eol(BrdDoc *doc, BrdEol eol);
 
 /* Indent with spaces, tabs, or the detected dominant style (Auto). */
 void         brd_doc_set_indent_mode(BrdDoc *doc, BrdIndentMode mode);

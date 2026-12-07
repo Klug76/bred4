@@ -134,6 +134,20 @@ int brd_doc_trim_history(BrdDoc *doc, uint64_t target_free)
     return brd_history_trim_to(doc->pool, h, cut);
 }
 
+#if FLO_DEBUG_MODE > 0
+/* The insert source must never point into the pool: a gap resize or a
+ * defragmentation can move it while the bytes are being copied. */
+static void verify_insert_source(BrdDoc *doc, const void *src, size_t len,
+                                 const char *site)
+{
+    if (!src || !len || !doc || !doc->pool) return;
+    if (flo_is_ptr_in_area(doc->pool, src)) {
+        brd_oom_report("api", site, len, NULL);
+        abort();
+    }
+}
+#endif
+
 bool doc_budget_pool(BrdDoc *doc, uint64_t extra_bytes)
 {
     if (!doc || !doc->pool) return false;
@@ -532,6 +546,13 @@ void brd_doc_set_indent_mode(BrdDoc *doc, BrdIndentMode mode)
     if (!doc) return;
     if ((int)mode < BRD_INDENT_AUTO || (int)mode > BRD_INDENT_TABS) return;
     doc->indent_mode = (uint8_t)mode;
+}
+
+bool brd_doc_set_paste_eol(BrdDoc *doc, BrdEol eol)
+{
+    if (!doc || eol > BRD_EOL_CRLF) return false;
+    doc->paste_eol = eol;
+    return true;
 }
 
 static int leading_indent_kind(const uint8_t *p, uint32_t len)
@@ -1066,18 +1087,18 @@ uint32_t brd_doc_leading_ws(BrdDoc *doc, int row, uint8_t *dst, uint32_t cap,
     return i;
 }
 
-uint32_t brd_doc_recount_escapes(const BrdDoc *doc)
+uint32_t brd_doc_recount_escapes(BrdDoc *doc)
 {
     if (!doc) return 0;
     uint32_t n = 0;
     for (int i = 0; i < doc->line_count; i++) {
-        BrdLineBytes b = brd_doc_line_bytes((BrdDoc *)doc, i);
+        BrdLineBytes b = brd_doc_line_bytes(doc, i);
         n += count_escapes_in(b.ptr, b.len);
     }
     return n;
 }
 
-bool brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out)
+bool brd_doc_validate(BrdDoc *doc, BrdDocAudit *out)
 {
     BrdDocAudit a = { 0, -1, 0, 0, NULL, false };
     if (!doc) {
@@ -1088,7 +1109,7 @@ bool brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out)
 
     uint32_t sum = 0;
     for (int r = 0; r < doc->line_count; r++) {
-        BrdLineBytes lb = brd_doc_line_bytes((BrdDoc *)doc, r);
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
         BrdTextAudit ta;
         if (!brd_sesc_audit(lb.ptr, lb.len, &ta)) {
             a.escapes = sum + ta.escapes;
@@ -1109,7 +1130,7 @@ bool brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out)
     return !a.counter_mismatch;
 }
 
-void brd_doc_verify(const BrdDoc *doc, const char *where)
+void brd_doc_verify(BrdDoc *doc, const char *where)
 {
 #if FLO_DEBUG_MODE > 0
     BrdDocAudit a;
@@ -1126,11 +1147,11 @@ void brd_doc_verify(const BrdDoc *doc, const char *where)
     /* incremental accounting keeps the scalar exact: unknown or stale
      * rows are skipped, a published one must match a full walk */
     for (int r = 0; r < doc->line_count; r++) {
-        BrdLine *line = brd_doc_line((BrdDoc *)doc, r);
+        BrdLine *line = brd_doc_line(doc, r);
         if ((line->flags & BRD_LF_CELLS_STALE)
             || line->cells == BRD_CELLS_UNKNOWN)
             continue;
-        BrdLineBytes lb = brd_doc_line_bytes((BrdDoc *)doc, r);
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
         uint32_t walk = cells_walk(lb.ptr, lb.len, doc->tab_size);
         if (walk != line->cells) {
             fprintf(stderr,
@@ -1286,6 +1307,7 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     if (len == 0) return true;
 #if FLO_DEBUG_MODE > 0
     text_verify(src, len, "insert");
+    verify_insert_source(doc, src, len, "brd_doc.insert_bytes.pool_src");
 #endif
     if (!doc_budget_pool(doc, (uint64_t)len + 256u)) return false;
     if (len >= 4096u
@@ -2036,6 +2058,10 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
                           BrdEditInfo *ei, int *new_row, int *new_col)
 {
     *ei = (BrdEditInfo){0};
+#if FLO_DEBUG_MODE > 0
+    verify_insert_source(doc, blob, blob_len,
+                         "brd_doc.insert_block.pool_src");
+#endif
     uint64_t extra = 0;
     if (!blob_result_extra(doc, row, blob, blob_len, &extra)) return false;
     if (!doc_budget_exact(doc, brd_doc_text_bytes(doc) + extra)) return false;

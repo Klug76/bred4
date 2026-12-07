@@ -24,6 +24,9 @@
  *         "limit"  — a growth guard refused the edit: the document size
  *                    cap or the pool free floor would be exceeded. The
  *                    mutation returns false before changing anything.
+ *         "api"    — an internal API contract was violated (currently a
+ *                    pool pointer passed as an insert source). The
+ *                    caller aborts after this report.
  * site:   name of the failing allocation; bytes: requested size (0 when
  *         not applicable, e.g. slot exhaustion); detail: extra formatted
  *         info or NULL.

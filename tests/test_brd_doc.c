@@ -4094,6 +4094,18 @@ UTEST_F(DocFixture, TrimHistoryFreesOnlyEnoughGroups)
     ASSERT_EQ((uint64_t)3, doc->hist.payload_bytes);
 }
 
+UTEST_F(DocFixture, PasteEolSetterValidates)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(brd_doc_set_paste_eol(doc, BRD_EOL_LF));
+    ASSERT_EQ(BRD_EOL_LF, doc->paste_eol);
+    ASSERT_TRUE(brd_doc_set_paste_eol(doc, BRD_EOL_CRLF));
+    ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
+    ASSERT_FALSE(brd_doc_set_paste_eol(doc, (BrdEol)4));
+    ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
+    ASSERT_FALSE(brd_doc_set_paste_eol(NULL, BRD_EOL_LF));
+}
+
 UTEST_F(DocFixture, BudgetRejectsOversizedSpanReplace)
 {
     BrdDoc *doc = utest_fixture->doc;

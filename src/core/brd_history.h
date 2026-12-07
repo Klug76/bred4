@@ -85,6 +85,9 @@ typedef struct {
     uint8_t data[BRD_SEL_SNAP_BYTES];
 } BrdOpSelSnap;
 
+_Static_assert(sizeof(BrdOpSelSnap) == BRD_SEL_SNAP_BYTES,
+               "BrdOpSelSnap must stay the platform snapshot size");
+
 typedef enum {
     BRD_OP_INSERT      = 0,
     BRD_OP_DELETE_FWD  = 1,

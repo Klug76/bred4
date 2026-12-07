@@ -5580,12 +5580,14 @@ bool brd_edit_paste(BrdEditState *st, bool plain, uint64_t now_us,
 static bool find_fresh(const BrdEditState *st)
 {
     return st->view.doc && st->find_hit_valid
+        && st->find_hit_doc_id == st->view.doc->doc_id
         && st->find_hit_version == st->view.doc->content_version;
 }
 
 static bool find_total_fresh(const BrdEditState *st)
 {
     return st->view.doc && st->find_total_valid
+        && st->find_total_doc_id == st->view.doc->doc_id
         && st->find_total_version == st->view.doc->content_version;
 }
 
@@ -5798,9 +5800,11 @@ static bool es_find_run(BrdEditState *st, const BrdFindQuery *q,
     st->find_hit         = hit;
     st->find_hit_valid   = true;
     st->find_hit_version = doc->content_version;
+    st->find_hit_doc_id  = doc->doc_id;
     st->find_total       = stats.total;
     st->find_rank        = stats.rank;
     st->find_total_version = doc->content_version;
+    st->find_total_doc_id  = doc->doc_id;
     st->find_total_valid   = true;
     return true;
 }
@@ -5865,12 +5869,14 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
             st->find_hit_valid     = false;
             st->find_total         = 0;
             st->find_total_version = doc->content_version;
+            st->find_total_doc_id  = doc->doc_id;
             st->find_total_valid   = true;
             brd_find_count_cache_store(doc, q, &st->find_count_cache, 0);
         } else if (exact >= 0) {
             /* the forward miss ran to the range end: the total is exact */
             st->find_total         = exact;
             st->find_total_version = doc->content_version;
+            st->find_total_doc_id  = doc->doc_id;
             st->find_total_valid   = true;
             brd_find_count_cache_store(doc, q, &st->find_count_cache, exact);
         }
@@ -5888,6 +5894,7 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
     st->find_hit         = hit;
     st->find_hit_valid   = true;
     st->find_hit_version = doc->content_version;
+    st->find_hit_doc_id  = doc->doc_id;
     st->find_rank        = rank;
     if (out) {
         int32_t cached = 0;
@@ -5916,6 +5923,7 @@ bool brd_edit_find_total(BrdEditState *st, const BrdFindQuery *q,
     if (find_fresh(st)) {
         st->find_total         = total;
         st->find_total_version = st->view.doc->content_version;
+        st->find_total_doc_id  = st->view.doc->doc_id;
         st->find_total_valid   = true;
     }
     *out_total = total;

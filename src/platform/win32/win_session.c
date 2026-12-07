@@ -357,7 +357,7 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
     s->meta.mru_encoding = BRD_ENC_AUTO;
     s->meta.encoding = BRD_ENC_UTF8;
     s->meta.eol_policy = BRD_EOL_NONE;
-    if (doc) doc->paste_eol = BRD_EOL_CRLF;
+    if (doc) (void)brd_doc_set_paste_eol(doc, BRD_EOL_CRLF);
     attach_language(s, NULL, NULL, false);
 }
 
@@ -419,7 +419,7 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.dirty = true;
     s->meta.saved_once = true;
     if (doc && info->eol_policy != BRD_EOL_NONE)
-        doc->paste_eol = info->eol_policy;
+        (void)brd_doc_set_paste_eol(doc, info->eol_policy);
     attach_language(s, s->meta.path, s->meta.lang,
                     file && file->is_binary);
 }
@@ -436,7 +436,7 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
     s->meta.bom = bom;
     s->meta.eol_policy = eol;
     if (eol != BRD_EOL_NONE && s->doc)
-        s->doc->paste_eol = eol;
+        (void)brd_doc_set_paste_eol(s->doc, eol);
     WinFileStat st;
     if (win_file_stat_ex(s->meta.path, &st))
         s->meta.disk = st;

@@ -509,4 +509,13 @@ P1 аудита. B-фаза — ещё 2–3 дня; C — отдельный э
   (`cells = floor + 1`); caret/text/paste/finish/restore/apply_foreign
   используют его, wrap-sync/set_wrap остаются на layout-vp. Probe:
   `RightEdgeCaretStaysVisible` падал без `+1` и проходит с ним.
-- Остались B2–B5, C–D; приложение `bred4` не запускалось.
+- **B2 сделан частично:** debug-проверка `flo_is_ptr_in_area` в
+  `insert_bytes`/`insert_block`/`history_push` (source "api", abort);
+  `brd_doc_validate`/`recount_escapes`/`verify` принимают `BrdDoc*`.
+  Generation-токен для `BrdLineBytes` отложен (M).
+- **B4 сделан:** find hit/total кэши проверяют `doc_id`; static asserts
+  на `BrdLine`/`BrdOpSelSnap`; `brd_doc_set_paste_eol` + миграция
+  win/tty/mac; тест сеттера.
+- **B3** (`_Atomic`) не начат: нужна проверка MSVC/Windows. **B5**
+  (viewport API) не начат — B1 закрыл симптом локально.
+- Остались B3/B5, C–D; приложение `bred4` не запускалось.
