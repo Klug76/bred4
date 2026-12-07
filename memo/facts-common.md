@@ -187,3 +187,18 @@ source `history`/kind `BRD_OOM_KIND_HISTORY` + тосты. Trim — сдвиг `
 (без memmove), пустые хвостовые чанки освобождаются при дропе redo-tail.
 Записи: `brd_history_fits`/`brd_history_trim_need`/`brd_history_heap_bytes`,
 `brd_history_op`/`_const`/`_top`. Перф-сэмпл — `test_brd_doc_perf` (`DocPerf*`, label perf).
+
+**Бюджеты derived-кэшей (08.12):** wrap и deriv — вне пула (malloc, derived,
+evictable), ограничены байтами и деградируют без `brd_oom_report`. `BrdWrap`
+(на панель): `BRD_WRAP_BYTES_MAX` = 64 МиБ, счётчик `brd_wrap_bytes` (списки
+точек + scratch; fixed-блоки и Fenwick не в счёте), debug-шов
+`brd_wrap_debug_set_byte_budget`; на пределе фоновый скан не ставит разрывы
+(строка остаётся estimate), latch `scan_blocked` докладывает `done` и снимается,
+когда байты снова влезают (invalidate/reset/смена ширины); видимые строки
+меряются мимо бюджета — мягкость осознанная. `BrdDeriv` (на документ):
+`BRD_DERIV_BYTES_MAX` = 64 МиБ, счётчик `BrdDoc.deriv_bytes`/`brd_doc_deriv_bytes`,
+debug-шов `brd_deriv_debug_set_byte_budget`; `brd_doc_deriv_evict` срабатывает по
+`deriv_count > watermark || deriv_bytes > budget`, строки > 64 КиБ не эвиктятся
+(оконные карты ограничены, байты могут остаться выше бюджета). Тесты:
+`test_brd_wrap` (`byte_budget_*`), `test_brd_grid` (`deriv_bytes_counts_live_maps`,
+`deriv_byte_budget_*`).
