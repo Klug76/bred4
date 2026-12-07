@@ -670,3 +670,13 @@ strict perf.
 **Mac-линия в этом диапазоне.** `PrintGeometry.swift` переведён на core `brd_print_geom_fit` (Swift-хелпер `cells()` удалён — это был ожидавший mac-прогона S0), `EditState.caretInViewport` + флаги `revealCaretOnFocus`/wrap-тогл (каретка за экраном не выдёргивается при возврате фокуса), `MacSession` мапит SV/Tcl на новые diag-движки, правка комментария в PrintPainter.
 
 **Проверка на mac.** `./build.sh Debug` чист (`build.sh` сбросил 421 Swift-объект после правок core-заголовков), `ctest --test-dir build -LE perf` 62/62, strict perf 1/1; `./build.sh DebugAsan` + `ctest --test-dir build/DebugAsan -LE perf` 50/50 (самый долгий — `test_brd_doc_stress` 23.1 с). Ожидавший mac-прогона S0 закрыт; Release не собирался (только по указанию). Незакоммиченный `docs/mac_end_session.md` оставлен как есть.
+
+## 2026-12-07 — mac PrintPainter на core-хелперах + живая приёмка печати
+
+**Сделано.** `PrintPainter.swift` переведён на `brd_print_row_clusters`: ряд по-прежнему `brd_print_row_at` (нужны `start_cell`/`end_cell`), кластеры и стили — из core, `styles` берётся из `BrdDisplayCluster.style`; удалены собственный `applyStyles`, прямой `brd_glyphs_build` и `brd_print_layout_line_bytes`. Бридж `bred4core.h` получил `core/brd_print_row.h`. План и аудит — `docs/notes/plan_print_mac_row_helpers_2026-12-07.md`, `docs/notes/audit_plan_print_mac_row_helpers_2026-12-07.md` (четыре уточнения: include в бридж, early continue на пустом срезе, новый тест, const-указатель в Swift).
+
+**Тест.** Новый `testWrappedRowSpans` в `test_print_mac`: узкая сетка 20 колонок, блок-комментарий CS через continuation-row; в цвете зелёная заливка, в монохроме нейтральная. Первая версия падала на `row.start_cell` — проверяла визуальный ряд 1 вместо 2 (`/*` занимает свою строку); исправлено.
+
+**Гейты.** `./build.sh Debug` (421 Swift-объект пересобран после правки заголовка) чист; `ctest -LE perf` 62/62; strict perf 1/1; `./build.sh DebugAsan` — C-часть не менялась, `ctest -LE perf` 50/50.
+
+**Живая приёмка (с разрешения автора, CUA).** `open -n build/bred4.app --args …`: `print_wrap_pages.txt` → File → Print…, «Page 1 of 10», PDF через «Save as PDF» — 10 стр. A4, `pdftotext` корректен; `brd_print_row.c` → 3 стр. A4, превью цветное, цветной PDF — 48 850 хроматических пикселей из 60 850 чернильных (pdftoppm+PPM), ч-б PDF — 0 хроматических. Экземпляры закрыты штатно, временные PDF удалены.

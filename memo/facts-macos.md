@@ -131,6 +131,16 @@ ctest --test-dir build -LE perf --output-on-failure
   disabled (`validateMenuItem` + `printController.isActive`); Cancel →
   `done success=false`, повторный Print работает, `flo exit: 0`.
 
+- **Painter на core-хелперах строк (07.12):** `PrintPainter` собирает
+  ряд `brd_print_row_clusters`, стиль берёт из `BrdDisplayCluster.style`;
+  собственный `applyStyles` и прямой `brd_glyphs_build` удалены, бридж
+  `bred4core.h` включает `core/brd_print_row.h` (план/аудит —
+  `docs/notes/{plan,audit_plan}_print_mac_row_helpers_2026-12-07.md`).
+  Новый кейс `testWrappedRowSpans` (20 колонок, блок-комментарий через
+  continuation-row) держит line-scoping и срез; гейт Debug 62/62 +
+  strict perf, Asan 50/50. Живьём: A4 PDF 10 стр. (txt) и 3 стр. (C),
+  цветных пикселей 48 850 из 60 850 чернильных, ч-б — 0 хроматических.
+
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
   (`on_caret`, `on_doc_note`, `clip_get/clip_set`), clipboard-бэкендом,
