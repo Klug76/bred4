@@ -245,7 +245,9 @@ typedef struct {
     uint64_t   text_bytes;
     uint32_t   text_bytes_version;
     uint8_t    lex_off;          /* BrdLexAttachResult when A/B is off  */
-    uint64_t   max_bytes;        /* growth cap; BRD_MAX_DOC_BYTES      */
+    uint64_t   max_bytes;        /* growth cap; BRD_MAX_DOC_BYTES;
+                                  * exact on bulk paths, a pool-pressure
+                                  * soft cap for single edits        */
     uint64_t   pool_floor;       /* free pool kept for undo/layout     */
 } BrdDoc;
 

@@ -98,7 +98,8 @@ glyphs, 2 — `brd_edit_*`. Ребро вверх разрешено тольк�
 (8 записей: grid/wrap/deriv/search/bracket/diag/lex → `brd_doc.h`,
 mru → `brd_view_persist.h`); новое — осознанно добавить в
 `tests/check_core_layers.cmake`. Include нормализуются (`core/` префикс
-и basename), неоднозначный basename — fatal. Debug 63/63, Asan 51/51.
+и basename), неоднозначный basename — fatal. Debug 64/64, Asan 52/52,
+UBSan 52/52.
 
 **UBSan и выравнивание пула (07.12, D2):** `BRED4_UBSAN`
 (`-fsanitize=undefined -fno-sanitize-recover=all`, clang/gcc; MSVC и

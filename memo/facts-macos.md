@@ -143,8 +143,8 @@ ctest --test-dir build -LE perf --output-on-failure
   `bred4core.h` включает `core/brd_print_row.h` (план/аудит —
   `docs/notes/{plan,audit_plan}_print_mac_row_helpers_2026-12-07.md`).
   Новый кейс `testWrappedRowSpans` (20 колонок, блок-комментарий через
-  continuation-row) держит line-scoping и срез; гейт Debug 62/62 +
-  strict perf, Asan 50/50. Живьём: A4 PDF 10 стр. (txt) и 3 стр. (C),
+  continuation-row) держит line-scoping и срез; гейт Debug 64/64 +
+  strict perf, Asan 52/52. Живьём: A4 PDF 10 стр. (txt) и 3 стр. (C),
   цветных пикселей 48 850 из 60 850 чернильных, ч-б — 0 хроматических.
 
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
@@ -170,7 +170,7 @@ ctest --test-dir build -LE perf --output-on-failure
   `clamp_scroll`, `ensure_caret_visible`, `wrap_caret_cell/visual`,
   `sel_snap_of` и линкуется в тот же `bred4.exe` — без префикса
   duplicate symbol, который mac-гейт не видит. Переносы сверены
-  byte-identical; Debug 62/62, DebugAsan 50/50 (07.12).
+  byte-identical; Debug 64/64, DebugAsan 52/52 (07.12, после C1–D3).
 
 - **Swift↔C импорт:** opaque typedef (`FloPool`) → `OpaquePointer`;
   `BrdDoc`/`BrdFile` — нормальные типы; C-enum (`BrdEncHint`) — глобальные
@@ -378,11 +378,12 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 07.12):** Debug
-  `ctest -LE perf` 62/62 + strict perf; DebugAsan `ctest --test-dir
-  build/DebugAsan -LE perf` 50/50 (Swift-таргетов в Asan-дереве нет;
-  `test_print_mac` в Asan не входит); Release `build/Release` — сборка
-  чистая, 62/62, strict perf (07.12; `test_brd_doc_stress` 3.74 с);
+- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 07.12, после C1–D3):**
+  Debug `ctest -LE perf` 64/64 + strict perf; DebugAsan
+  `ctest --test-dir build/DebugAsan -LE perf` 52/52, UBSan-дерево
+  52/52 (Swift-таргетов в санитайзер-деревьях нет; `test_print_mac`
+  там не входит); Release `build/Release` — сборка чистая, 62/62,
+  strict perf (07.12, до C1–D3; `test_brd_doc_stress` 3.74 с);
   ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
   ./build/test_*_mac`; OOM — `MacLog` (os_log + stderr) через

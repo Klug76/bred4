@@ -651,15 +651,19 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   build/DebugAsan -LE perf` (30.11: `BRED4_ASAN` под clang/gcc, C+tty
   набор без Swift-таргетов, `ASAN_OPTIONS=detect_leaks=0` через CMake
   ENVIRONMENT); утечки Swift↔C — `leaks --atExit -- ./build/test_*_mac`.
-- ctest — 55 записей (2026-11-17): 52 блокирующие (31 core-бинарник, включая
-  `test_brd_doc`/`test_brd_doc_stress`; 18 Win32-целей — glyphs/render/edit/matrix/
-  monkey/monkey_split/monkey_block/recovery/MRU/prefs/find_store/find/file_io/
-  session/doc_load/file_type/lex_notice/split — и статические
-  `core_pure`/`fs_policy`/`test_hermetic`) и 3 perf-записи
-  (`test_render_win32_perf`, `test_render_win32_perf_big`,
-  `test_edit_win32_perf`).
-- Метки: `fast` (51 запись), `slow` (только `test_brd_doc_stress`: мега-строки и
-  paste storm, ~38 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
+- ctest (2026-12-07, mac Debug): 65 записей, 64 блокирующие
+  (`-LE perf`): 62 `fast` + 2 `slow` (`test_brd_doc_stress`,
+  `test_brd_soak`); метки `core` 56, `policy` 7 (`core_pure`,
+  `core_layers`, `fs_policy`, `print_gdi_policy`, `fs_policy_mac`,
+  `fs_policy_tty`, `test_hermetic`), `tty` 9, `win32` 1. Asan/UBSan
+  деревья — 52 блокирующих (Swift-таргетов там нет). Win32-линия
+  добавляет свои 18 целей (glyphs/render/edit/matrix/monkey/...);
+  её число проверяется `build.bat Debug` на Windows. Perf-записи
+  (`test_render_win32_perf*`, `test_edit_win32_perf`,
+  `test_perf_mac_strict`) в блокирующий гейт не входят.
+- Метки: `fast` (62), `slow` (`test_brd_doc_stress`: мега-строки и paste
+  storm, ~13.5 с Debug / ~23 с ASan; `test_brd_soak`: детерминированный
+  edit/reload, <1 с), `core`, `win32`, `policy`, `perf`.
   Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
   (`Release`, `Asan`). `build.bat` собирает всё,

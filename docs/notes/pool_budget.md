@@ -107,3 +107,32 @@ available 83544`). Закрыто:
 bred4_dbg.log через `brd_oom`-хук с атрибуцией flo/malloc). Остаются: п.3.2
 (детерминизм Release), п.3.4 (трим истории), п.3.5 (дефраг), тихие остатки из
 аудита 20.10 (deriv-эвикция, scratch — PLAN.md Backlog).
+## 6. Статус 07.12 (после core-аудита, C1–D3)
+
+**Бюджет роста.** `BrdDoc.max_bytes` = 256 МиБ внутренних байт
+(`BRD_MAX_DOC_BYTES`): bulk-пути (`insert_block`, `replace_matches/spans/
+block`, `indent_range`) проверяют точный результат, одиночные правки —
+soft cap через `pool_floor` (free/64, 64 КиБ…16 МиБ) и `doc_budget_pool`.
+Загруженный документ выше cap открывается и сохраняется, но не растёт.
+`BrdLineBytes` — borrowed, живёт до следующего doc/pool вызова.
+
+**Trim (п.3.4 закрыт).** `BrdHistory.base_state_id`/`payload_bytes`/
+`trimmed_groups`, `brd_history_trim_to`, `brd_doc_trim_history`: режутся
+только целые группы, не переходя saved-baseline, текущую позицию,
+redo-tail и открытую группу; `doc_budget_pool` вызывает trim при
+давлении на пул. Если saved стал базой (`saved_pos == 0`), новые группы
+не режутся до следующего save — осознанное ограничение. Оставшиеся
+undo/redo работают; `brd_doc_state_id` на позиции 0 даёт базовое
+состояние.
+
+**A1.** Replace-all не переполняет `uint32_t`: `removed/added/out_len`
+считаются в `uint64_t`, результат и payload проверяются до мутации.
+**A2/A3-тесты:** `test_brd_doc` (лимит/trim), `test_brd_search`
+(oversized replace), `test_brd_soak` (детерминированный edit/undo/
+reload с validate).
+
+**Остаётся backlog'ом:** UI-тосты «document too large»/«old undo lost»
+(платформа видит общий `false`), точный live-счётчик текста (сейчас
+осознанный soft cap), дефрагментация пула и сигнализирующие аллокации
+(п.3.1/3.5), детерминизм Release (п.3.2). `FLO_GRANULARITY` теперь
+`_Alignof(FloHeader)` — заголовки выровнены (UBSan, D2).
