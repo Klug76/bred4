@@ -158,6 +158,20 @@ ctest --test-dir build -LE perf --output-on-failure
   в core, контракт «unknown ≠ EOL»); хвосты T5.4 закрыты все: clipboard
   — core `brd_clip` (30.11), Asan — `BRED4_ASAN` под clang (30.11).
 
+- **Ядро правки после C1 (07.12):** `brd_edit_state.c` больше нет.
+  Публичный `brd_edit_state.h` + `brd_edit_state_internal.h` (общие
+  хелперы и `EsTxn`); TU: `brd_edit_core.c` (txn/typing/deletes/commands/
+  lifecycle), `brd_edit_move.c` (helpers/caret/scroll/reveal/movement),
+  `brd_edit_wrap.c`, `brd_edit_block.c`, `brd_edit_clip.c`
+  (clipboard+paste), `brd_edit_find.c`, `brd_edit_persist.c`. Хелпер,
+  выходящий за пределы TU, обязан иметь префикс `es_`: Win32-слой
+  (`win_edit_view.c`) определяет глобальные `wrap_on`,
+  `edit_cell_of_col`, `scroll_to_rows/cells`, `col_of_cell`,
+  `clamp_scroll`, `ensure_caret_visible`, `wrap_caret_cell/visual`,
+  `sel_snap_of` и линкуется в тот же `bred4.exe` — без префикса
+  duplicate symbol, который mac-гейт не видит. Переносы сверены
+  byte-identical; Debug 62/62, DebugAsan 50/50 (07.12).
+
 - **Swift↔C импорт:** opaque typedef (`FloPool`) → `OpaquePointer`;
   `BrdDoc`/`BrdFile` — нормальные типы; C-enum (`BrdEncHint`) — глобальные
   константы; expression-макросы (`BRD_MAX_FILE_SIZE`) не импортируются
