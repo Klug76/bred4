@@ -136,3 +136,14 @@
 **План.** `docs/notes/plan_latex_2026-12-07.md`: реестр/enum/генерация; вендоринг (manifest + third_party); A-блоб + `blob_for` + CMake; B-таблица; синтетический корпус `tests/assets/lex_a/src/corpus/latex.tex` с oracle/golden (стартовые пороги 99/98); тесты реестра, структурный, golden, B-fallback, скобки; перегенерация md-блоба; доки (42→43, A 30→31, B 42→43) и memo. Оценка ≈1,5–2 рабочих дня.
 
 **Статус.** Код не менялся; это план. Следующий шаг — аудит плана, реализация после явного go. Гейты: `build.bat Debug`, `test.bat fast/full`, `gate.bat`, `gen_* --check`; Release и запуск `bred4.exe` — по разрешению.
+## 2026-12-07 — LaTeX: аудит плана A-тира
+
+**Проверено.** Реестр/enum (42→43, append-only), `langdefs`/`GROUPS`, B-таблица (`LANG_PLAIN`), A-генератор и `blob_for`, CMake, `make_lex_a_golden`, `test_brd_lex_a*`, `test_brd_lex`, `test_brd_bracket`, фильтры, TTY/Win32-ёмкости, README/ARCHITECTURE/PLAN/REQUIREMENTS/memo, лицензия и pinned manifest. Грамматика `jlelong/vscode-latex-basics` commit `6bab82bd…` (MIT) компилируется: 537 989 comp / 2 375 440 raw; oracle снимается на этой машине.
+
+**P1.** `meta.function.environment.*` через общий `scope_class` маппится в FUNCTION (7); у `list`/`tikz`/`frame`/`general` нет `contentName`, поэтому тело `itemize` и т.п. красилось бы жёлтым `#DCDCAA`. Фикс — ранний возврат 0 для `meta.function.environment` в двух копиях `scope_class` (`gen_lex_vm.py`, `make_lex_a_golden.py`); других грамматик scope нет. Нужен прямой A-тест «plain в itemize == 0», `gen_lex_vm --all --check` и `make_lex_a_golden --check`.
+
+**P2.** Модель §5 плана уточнена по oracle: `\begin`/`\end` — `support.function.be` (7), не KEYWORD; `\cite`/`\ref` — `keyword.control` (3); `\frac` — CONST (5); `\left(` — PUNCT (9). Оценка md-блоба исправлена: фактическая Δ при встраивании LaTeX — **69 703 comp / 392 848 raw** (md 1 658 373/7 430 816 → 1 728 076/7 823 664), `fence=4/248` не меняется; прежняя оценка 538 КБ/2,37 МБ относилась к standalone-блоку LaTeX. В доки добавлены `memo/facts-common:30` (31 язык, ~4,5 МиБ), `ARCHITECTURE:1002`, `PLAN:440`, `REQUIREMENTS:64`, `lex_a/README` (oracle 35→36). В гейты добавлены `make_lex_a_golden.py --check` и `bench_lex --profile` (perf, не гейт). Манифест — только с pinned commit; sha256: LaTeX `7221ab8d…`, TeX `4d42253b…`, config `84349263…`, LICENSE `62b9b932…`.
+
+**Правки плана.** `docs/notes/plan_latex_2026-12-07.md` §2 (`%!tex`), §3.1 (исключение окружений), §5 (классы), §6 (md Δ), §7 (прямой тест, perf), §8 (счётчики/доки), §9 (гейты), §10 (ограничения), §13 (статус). Аудит — `docs/notes/audit_plan_latex_2026-12-07.md`.
+
+**Статус.** Код не менялся; это аудит. Реализация — после явного go. Гейты: `build.bat Debug`, `test.bat fast/full`, `gate.bat`, `gen_lang_table/gen_lex_tables/gen_lex_vm/make_lex_a_golden --check`; Release и запуск `bred4.exe` — по разрешению.

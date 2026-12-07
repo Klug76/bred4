@@ -33,9 +33,9 @@
 - `id: "latex"`, `exts: ["tex", "ltx", "ctx", "sty", "cls", "bbx", "cbx"]`,
   `files: []`, `first: []`;
 - `head`: `["\\documentclass", "\\usepackage", "\\begin{document}",
-  "\\ProvidesPackage", "\\ProvidesClass", "\\NeedsTeXFormat", "% !tex"]` —
-  sniff для файлов без полезного расширения; `% !TeX` magic comment тоже
-  маркер;
+  "\\ProvidesPackage", "\\ProvidesClass", "\\NeedsTeXFormat", "% !tex",
+  "%!tex"]` — sniff для файлов без полезного расширения; `% !TeX` magic
+  comment тоже маркер (с пробелом и без);
 - `brackets`: курированный набор из upstream
   `latex-language-configuration.json`: `{}`, `[]`, `()`,
   `\left(`→`\right)`, `\left[`→`\right]`, `\left\{`→`\right\}`,
@@ -107,6 +107,20 @@ Haskell/Lua/Ruby/Rust/Scala/Java/gnuplot/asymptote/dot/asy,
 Блоб ленивый: разжатие 2,37 МБ — только при первом attach LaTeX; на процесс
 кэшируется. 538 КБ сжатых — уровень cpp (580 КБ), память приемлема.
 
+### 3.1 Класс содержимого окружений
+
+`scope_class` (`tools/gen_lex_vm.py` и его копия в
+`tools/make_lex_a_golden.py`) маппит `meta.function*` в FUNCTION (7). В
+LaTeX-грамматике `meta.function.environment.{list,tikz,frame,mpost,general}`
+стоят как `name` без `contentName`, поэтому текст внутри `itemize`/`tikz` и
+т.п. получил бы цвет функции (жёлтый `#DCDCAA` в dark) — это видимый дефект,
+а не оттенок. Добавить в оба `scope_class` ранний возврат 0 для
+`meta.function.environment`; других грамматик это не касается (проверено
+grep: scope встречается только в LaTeX). Проверки: прямой A-тест «текст в
+`itemize` не окрашен» (§7), `gen_lex_vm.py --all --check` (существующие блобы
+не меняются) и `make_lex_a_golden.py --check` (существующие golden не
+меняются).
+
 ## 4. B-фолбэк
 
 `tools/lexdefs.py`: запись `LATEX`, `kind = LANG_PLAIN`, `flags = 0`,
@@ -127,19 +141,23 @@ Haskell/Lua/Ruby/Rust/Scala/Java/gnuplot/asymptote/dot/asy,
 | Конструкция | Scope | Класс |
 |---|---|---|
 | `%`-комментарий | `comment.line.percentage.*` | 1 COMMENT |
-| `\begin`/`\end`, `\\`, `\if...` | `keyword.control.*` | 3 KEYWORD |
-| команды (`\section`, `\cite`, `\frac`, …) | `support.function.*` | 7 FUNCTION |
+| `\begin`/`\end` | `support.function.be.*` | 7 FUNCTION |
+| `\cite`, `\ref`, `\label`, `\\`, `\if...` | `keyword.control.*` | 3 KEYWORD |
+| прочие команды (`\section`, `\textit`, …) | `support.function.*` | 7 FUNCTION |
 | имена окружений, параметры | `variable.parameter.*` | 8 VARIABLE |
 | математика `$...$`, `\[...\]`, equation/align | `support.class.math.*` | 6 TYPE |
 | числа/константы внутри | `constant.numeric.*` | 4 NUMBER |
-| `\ref`/`\cite`/метки | `constant.other.reference.*` | 5 CONST |
+| математические команды (`\frac`, `\int`) | `constant.other.general.math.*`, `constant.character.math.*` | 5 CONST |
+| имена меток/ссылок в `\ref{}`/`\cite{}` | `constant.other.reference.*` | 5 CONST |
 | скобки и пунктуация | `punctuation.*` | 9 PUNCT |
 | verbatim, raw | `markup.raw.*` | 14 MARKUP |
 | URL | `markup.underline.link` | 8 VARIABLE |
 | minted/lstlisting | embedded scope | классы вложенного языка |
+| содержимое list/tikz/… окружений | `meta.function.environment.*` | 0 (plain, §3.1) |
 
-`\left(`/`\right)` и `\bigl`-варианты получают punctuation-класс; пары скобок
-в реестре дают навигацию.
+`\left(`/`\right)` и `\bigl`-варианты получают
+`punctuation.math.bracket.pair.big` → PUNCT; `\langle`/`\rangle` —
+`constant.character.math` → CONST. Пары скобок в реестре дают навигацию.
 
 ## 6. Побочный эффект: markdown-блоб
 
@@ -148,11 +166,15 @@ Haskell/Lua/Ruby/Rust/Scala/Java/gnuplot/asymptote/dot/asy,
 `external_missing={'text.tex.latex': 1}`; после вендоринга md-блоб при
 генерации встроит LaTeX:
 
-- md: 1 658 373 comp / 7 430 816 raw → ожидаемо ≈2,20 МБ comp / ≈9,8 МБ raw;
+- md: 1 658 373 comp / 7 430 816 raw → **1 728 076 comp / 7 823 664 raw**
+  (Δ **69 703 comp / 392 848 raw**). Это существенно меньше блоба LaTeX:
+  md уже встраивает Python/HTML/JS/TS/CSS/XML/YAML/Shell, и LaTeX-сборка
+  переиспользует их, добавляя в основном собственные правила;
 - `gen_lex_vm.py --all --check` станет красным, пока md не перегенерирован;
 - golden-фикстура markdown (`tests/assets/lex_a/src/highlighting-tests/
   markdown.md`) не содержит ```tex, поэтому ожидаем неизменный markdown
-  golden; прогон `lex_a_golden.markdown` обязателен;
+  golden; прогон `lex_a_golden.markdown` обязателен. Замер сборки md
+  подтверждает неизменный `fence=4/248`;
 - бонус: ```tex в markdown начнёт подсвечиваться; отдельный тест в v1 не
   добавляем (нет фикстуры/oracle).
 
@@ -195,9 +217,15 @@ ELECTRON_RUN_AS_NODE=1 "C:\...\Code.exe" tools/gen_lex_a_oracle.js \
   `all_languages_smoke` (`"\\documentclass{article}\n\\begin{document}\n"`),
   `latex_b_tier` на мега-строке с `% note` (COMMENT в B);
 - `tests/test_brd_lex_a.c::coverage` подхватит язык автоматически;
+- `tests/test_brd_lex_a.c`: прямой тест §3.1 — `brd_lex_vm_text_flat` на
+  `\begin{itemize}\n  plain\n\end{itemize}\n`, `kind_at("plain") == 0`
+  (без исключения `meta.function.environment` тест падает с FUNCTION);
 - `tests/test_brd_bracket.c`: пара тестов на `\left(`↔`\right)` и
   longest-first (`\left(` не должен матчиться как `(`);
-- `tests/test_dlg_filters_win32.c`: прогнать (расширения попадут в filters).
+- `tests/test_dlg_filters_win32.c`: прогнать (расширения попадут в filters);
+- `bench_lex --profile` на синтетическом `.tex` ~1 МБ (Debug и Release) —
+  не гейт, цифры в memo; `bench_lex --attach latex 1` дополнительно проверяет
+  attach/скан.
 
 ## 8. Документация и memo
 
@@ -205,14 +233,21 @@ ELECTRON_RUN_AS_NODE=1 "C:\...\Code.exe" tools/gen_lex_a_oracle.js \
 - `docs/ARCHITECTURE.md` §12.1: B 42 → 43, A 30 → 31; в A-список добавить
   LaTeX и абзац про `text.tex.latex` (includes `text.tex`, embedded
   minted/lstlisting, missing R/Julia/… остаются plain); §12.5:
-  Auto/Off 42 → 43, занято 42 → 43.
-- `docs/PLAN.md` M7.6: B 42 → 43, A 30 → 31, LaTeX в A-списке.
+  Auto/Off 42 → 43, занято 42 → 43; §12.7 (строка ~1002):
+  «30 A-языков, 32 фикстуры; 67/67 кейсов» → 31/33 и фактический счёт
+  кейсов после гейта.
+- `docs/PLAN.md` M7.6: B 42 → 43, A 30 → 31, LaTeX в A- и B-списки; строка
+  ~440 «Golden 65/65 (30 фикстур)» → фактический счёт после гейта
+  (сейчас 32 фикстуры, будет 33).
 - `docs/REQUIREMENTS.md`: статус B 43 / A 31, A-языков 30 → 31
-  (golden-фикстур 32 → 33: у html и cpp по две), упомянуть LaTeX.
+  (golden-фикстур 32 → 33: у html и cpp по две), строка ~64 «Golden:
+  30 фикстур» — тот же фактический счёт, упомянуть LaTeX.
+- `memo/facts-common.md`: строка ~30 «~3,9 МиБ сжатых данных на 30 языков»
+  → 31 язык и ~4,5 МиБ (LaTeX 0,54 МБ + дельта md 0,07 МБ); строка ~38
+  «A/B — 30, B — 42» → 31/43 + LaTeX в перечне.
+- `tests/assets/lex_a/README.md`: корпус — `latex.tex`; oracle — 35 → 36
+  файлов; упомянуть LaTeX golden.
 - `assets/README.md`: `web/` — добавить LaTeX (`sample.tex`).
-- `tests/assets/lex_a/README.md`: корпус/oracle/golden — LaTeX.
-- `memo/facts-common.md`: «A/B — 30, B — 42» → «A/B — 31, B — 43», LaTeX в
-  перечне (`A, .tex/.ltx/.ctx/.sty/.cls/.bbx/.cbx`).
 - `memo/log-windows.md`: запись `## 2026-12-07 — LaTeX: план A-тира`
   (черновик в temp, затем `cat >>`).
 - Не трогать: `archive/`, старые `handoff_*`/`audit_*`,
@@ -228,6 +263,8 @@ MSYS_NO_PATHCONV=1 cmd /c gate.bat
 python -I tools/gen_lang_table.py --check
 python -I tools/gen_lex_tables.py --check
 python -I tools/gen_lex_vm.py --all --check
+python -I tools/make_lex_a_golden.py --check
+build/bench_lex --profile <large .tex>      # perf, не гейт
 ```
 
 Release и запуск `bred4.exe` — только по явному разрешению. Ручная приёмка:
@@ -244,6 +281,9 @@ Release и запуск `bred4.exe` — только по явному разр�
 - minted/lstlisting: подсвечиваются Python, Shell, JS/TS, CSS, HTML, XML и
   YAML; C/C++ (`source.cpp.embedded.latex`), R/Julia/Haskell/Lua/Ruby/Rust/
   Scala/Java/gnuplot/asymptote/dot/asy — plain.
+- `\begin`/`\end` красятся как FUNCTION (`support.function.be`), а не
+  KEYWORD — так устроена грамматика; содержимое `itemize`/`tikz`/… после
+  §3.1 остаётся plain.
 - `\begin`/`\end` не валидируются: диагностики нет, несбалансированное
   окружение подсветку не ломает (но и не сигнализирует).
 - B-фолбэк: `\%` красится как комментарий, команды/математика не красятся;
@@ -259,9 +299,11 @@ Release и запуск `bred4.exe` — только по явному разр�
 1. Реестр (`langdefs`, enum, генерация, B-таблица, CMake) + тесты реестра —
    2–3 ч.
 2. Вендоринг грамматики, manifest/third_party, A-блоб, `blob_for`, CMake,
-   структурный тест — 3–4 ч.
-3. Корпус, oracle, golden, пороги, golden-тест — 3–4 ч.
-4. Перегенерация md-блоба и полный регресс — 1–2 ч.
+   структурный тест, исключение `meta.function.environment` в двух
+   `scope_class` — 4–5 ч.
+3. Корпус, oracle, golden, пороги, golden-тест, прямой тест содержимого
+   окружения — 3–4 ч.
+4. Перегенерация md-блоба, полный регресс, `bench_lex --profile` — 2–3 ч.
 5. Документация, memo, `--check`-генераторы, гейты — 2–3 ч.
 
 Итого ≈1,5–2 рабочих дня. Логические коммиты: (1) реестр + B-фолбэк,
@@ -282,6 +324,7 @@ Release и запуск `bred4.exe` — только по явному разр�
 
 План. Код не менялся. Пробы: грамматика LaTeX скачана в temp и успешно
 компилируется A-генератором (см. §3); oracle-скрипт на этой машине снял
-пробный дамп `text.tex.latex` (12 строк). Временные файлы —
-`C:\Users\admin\AppData\Local\Temp\bred4_tex_probe`, в репозиторий не входят.
-Следующий шаг по ритму — аудит плана, затем реализация после явного go.
+пробный дамп `text.tex.latex` (12 строк); md-блоб с LaTeX измерен (§6).
+Временные файлы — `C:\Users\admin\AppData\Local\Temp\bred4_tex_probe`,
+в репозиторий не входят. Аудит — `docs/notes/audit_plan_latex_2026-12-07.md`
+(F1–F8 и F15 внесены в план). Следующий шаг — реализация после явного go.
