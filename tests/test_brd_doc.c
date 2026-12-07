@@ -2847,8 +2847,8 @@ static bool ei_is_zero(const BrdEditInfo *ei)
  * the full edit (and one undo restores the original) or no edit at all:
  * zeroed *ei, unchanged content/scalars, no history entry. Stops once an
  * injection count exceeds the allocations the edit makes. */
-static bool check_oom_atomic(FloPool *pool, const char *text,
-                             const char *what, OomOp op)
+static bool check_fail_atomic(FloPool *pool, const char *text,
+                              const char *what, OomOp op, bool pool_seam)
 {
     OomResult refr = { false, { 0 } };
     BrdDoc *ref = fresh_doc(pool, text);
@@ -2883,9 +2883,11 @@ static bool check_oom_atomic(FloPool *pool, const char *text,
         int lines = d->line_count;
 
         OomResult r = { false, { 0 } };
-        brd_alloc_fail_at(k);
+        if (pool_seam) flo_debug_fail_at(pool, k);
+        else           brd_alloc_fail_at(k);
         op(d, &r);
-        brd_alloc_fail_at(0);
+        if (pool_seam) flo_debug_fail_at(pool, 0);
+        else           brd_alloc_fail_at(0);
 
         size_t alen = 0;
         uint8_t *after = serialize_doc(d, &alen);
@@ -2963,6 +2965,18 @@ static bool check_oom_atomic(FloPool *pool, const char *text,
     }
     free(expected);
     return ok;
+}
+
+static bool check_oom_atomic(FloPool *pool, const char *text,
+                             const char *what, OomOp op)
+{
+    return check_fail_atomic(pool, text, what, op, false);
+}
+
+static bool check_pool_fail_atomic(FloPool *pool, const char *text,
+                                   const char *what, OomOp op)
+{
+    return check_fail_atomic(pool, text, what, op, true);
 }
 
 /* Sweep the allocations of one undo. Every outcome must be "op applied
@@ -3135,6 +3149,26 @@ UTEST_F(DocFixture, OomSingleLineEditsAreAtomic)
                                  op_overwrite));
     ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef",
                                  "insert-external", op_insert_external));
+}
+
+UTEST_F(DocFixture, PoolOomSingleLineEditsAreAtomic)
+{
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "enter", op_enter));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "backspace", op_backspace));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "ab\ncd",
+                                       "backspace-merge", op_backspace_merge));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "delete", op_delete_fwd));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "ab\ncd",
+                                       "delete-merge", op_delete_merge));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "insert", op_insert));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "overwrite", op_overwrite));
+    ASSERT_TRUE(check_pool_fail_atomic(utest_fixture->pool, "abcdef",
+                                       "insert-external", op_insert_external));
 }
 
 UTEST_F(DocFixture, OomRangeEditsAreAtomic)
