@@ -28,17 +28,23 @@ static void gap_move_to(BrdGap *g, uint32_t pos)
 
 /* ── internal: grow the gap by at least `need` more bytes ──────────── */
 
-static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
+uint32_t brd_gap_grow_bytes(const BrdGap *g, uint32_t need)
 {
     uint32_t cur = g->gap_end - g->gap_start;
-    if (cur >= need) return true;
-
-    uint32_t add    = need - cur;
+    if (cur >= need) return 0;
+    uint32_t add = need - cur;
     if (add < BRD_GAP_GROW) add = BRD_GAP_GROW;
     /* Typing into a mega line grew the block by 256 bytes at a time and
      * relocated the whole line on every step: reserve 1/8 of the block so
      * a burst of keystrokes costs one move. */
     if (add < g->capacity / 8) add = g->capacity / 8;
+    return add;
+}
+
+static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
+{
+    uint32_t add = brd_gap_grow_bytes(g, need);
+    if (add == 0) return true;
     if (g->capacity > UINT32_MAX - add) return false;
     uint32_t new_cap = g->capacity + add;
     uint32_t rlen    = g->capacity - g->gap_end;   /* right text length */

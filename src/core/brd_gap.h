@@ -62,6 +62,10 @@ BrdGap   *brd_gap_create_parts(FloPool *pool,
  * does not allocate. */
 bool      brd_gap_reserve(FloPool *pool, BrdGap *g, uint32_t add);
 
+/* Bytes brd_gap_reserve would add for `add` more bytes; 0 when the
+ * current gap already has room. */
+uint32_t  brd_gap_grow_bytes(const BrdGap *g, uint32_t add);
+
 void      brd_gap_destroy(FloPool *pool, BrdGap *g);
 
 /* Insert len bytes at logical position pos (see CLIENT RULES for src).

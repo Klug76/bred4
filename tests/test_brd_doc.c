@@ -4549,4 +4549,67 @@ UTEST(DocAllocFailure, FromFileReturnsNull)
     flo_pool_destroy(pool);
 }
 
+UTEST(DocPoolPressure, TrimRetryCompletesEdit)
+{
+    enum { LONG_LEN = 64 * 1024, INS_LEN = 128 * 1024 };
+    uint8_t *text = (uint8_t *)malloc(LONG_LEN + 6);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', LONG_LEN);
+    memcpy(text + LONG_LEN, "\nshort", 6);
+    BrdFile *file = make_file(text, LONG_LEN + 6);
+    free(text);
+    ASSERT_TRUE(file != NULL);
+
+    FloPool *pool = flo_pool_create(2, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(2, doc->line_count);
+    brd_doc_debug_set_budget(doc, 64u * 1024 * 1024, 0);
+
+    uint8_t *ins = (uint8_t *)malloc(INS_LEN);
+    ASSERT_TRUE(ins != NULL);
+    memset(ins, 'b', INS_LEN);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, ins, INS_LEN,
+                                     &ei, &nr, &nc));
+    free(ins);
+    ASSERT_EQ(1, doc->hist.count);
+    ASSERT_EQ((uint64_t)INS_LEN, doc->hist.payload_bytes);
+
+    size_t free_now = flo_avail(pool);
+    ASSERT_TRUE(free_now > 64 * 1024);
+    void **ballast = flo_try_alloc(pool, free_now - 32 * 1024, 0);
+    ASSERT_TRUE(ballast != NULL);
+    ASSERT_TRUE(flo_avail(pool) < 64 * 1024);
+
+    /* Activating the clean 64 KiB line cannot fit; the retry trims the
+     * 128 KiB history payload first and repeats the activation. */
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, LONG_LEN,
+                                     (const uint8_t *)"X", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(1, doc->hist.count);
+    ASSERT_EQ((uint64_t)1, doc->hist.payload_bytes);
+    ASSERT_TRUE(doc->hist.trimmed_groups >= 1);
+    ASSERT_EQ((uint32_t)LONG_LEN + 1, brd_doc_line_len(doc, 0));
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 1);
+    ASSERT_EQ((uint32_t)INS_LEN + 5, lb.len);
+    ASSERT_TRUE(lb.ptr[0] == 'b' && lb.ptr[INS_LEN - 1] == 'b');
+    ASSERT_TRUE(lb.ptr[INS_LEN] == 's');
+
+    ASSERT_TRUE(undo_one_action(doc));
+    ASSERT_EQ((uint32_t)LONG_LEN, brd_doc_line_len(doc, 0));
+    ASSERT_EQ(0, doc->hist.pos);
+
+    flo_free(pool, *ballast);
+    brd_doc_close(doc);
+    brd_file_close(file);
+    size_t live = 1, bytes = 1;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
+    flo_pool_destroy(pool);
+}
+
 UTEST_MAIN()

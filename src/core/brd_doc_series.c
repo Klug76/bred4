@@ -316,8 +316,8 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     uint64_t result_bytes = text_before - old_total
                           + (uint64_t)count * (uint64_t)rep_len;
     if (!doc_budget_exact(doc, result_bytes)) return false;
-    if (!doc_budget_pool(doc, payload_len + (uint64_t)count * 256u))
-        return false;
+    uint64_t pool_need = payload_len + (uint64_t)count * 256u;
+    if (!doc_budget_pool(doc, pool_need)) return false;
 
     uint8_t *payload = (uint8_t *)brd_malloc((size_t)payload_len);
     if (!payload) {
@@ -365,12 +365,14 @@ bool brd_doc_replace_matches(BrdDoc *doc,
         .caret_ra = caret_row, .caret_ca = caret_col,
     };
     BrdHistPlan plan;
-    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
-                                  false, &plan)) {
+    if (!doc_hist_prepare_plan(doc, &push, 1, false, &plan)) {
         free(payload);
         return false;
     }
-    if (!apply_replace_series(doc, payload, (uint32_t)payload_len, true)) {
+    if (!apply_replace_series(doc, payload, (uint32_t)payload_len, true)
+        && !(doc_pool_retry(doc, pool_need)
+             && apply_replace_series(doc, payload, (uint32_t)payload_len,
+                                     true))) {
         brd_history_prep_abort(doc->pool, &doc->hist, &plan);
         free(payload);
         return false;
@@ -434,8 +436,8 @@ bool brd_doc_replace_spans(BrdDoc *doc,
     if (text_before < old_total) return false;
     uint64_t result_bytes = text_before - old_total + rep_len;
     if (!doc_budget_exact(doc, result_bytes)) return false;
-    if (!doc_budget_pool(doc, payload_len + (uint64_t)count * 256u))
-        return false;
+    uint64_t pool_need = payload_len + (uint64_t)count * 256u;
+    if (!doc_budget_pool(doc, pool_need)) return false;
 #if FLO_DEBUG_MODE > 0
     for (int32_t i = 0; i < count; i++)
         if (spans[i].new_len)
@@ -493,12 +495,14 @@ bool brd_doc_replace_spans(BrdDoc *doc,
         .caret_ra = caret_row, .caret_ca = caret_col,
     };
     BrdHistPlan plan;
-    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
-                                  false, &plan)) {
+    if (!doc_hist_prepare_plan(doc, &push, 1, false, &plan)) {
         free(payload);
         return false;
     }
-    if (!apply_replace_spans(doc, payload, (uint32_t)payload_len, true)) {
+    if (!apply_replace_spans(doc, payload, (uint32_t)payload_len, true)
+        && !(doc_pool_retry(doc, pool_need)
+             && apply_replace_spans(doc, payload, (uint32_t)payload_len,
+                                    true))) {
         brd_history_prep_abort(doc->pool, &doc->hist, &plan);
         free(payload);
         return false;

@@ -447,7 +447,8 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
     uint64_t new_lines = 0;
     for (uint32_t i = 0; i < nrun; i++)
         new_lines += (uint64_t)runs[i].new_count;
-    if (!doc_budget_pool(doc, (uint64_t)need + new_lines * 256u)) {
+    uint64_t pool_need = (uint64_t)need + new_lines * 256u;
+    if (!doc_budget_pool(doc, pool_need)) {
         free(runs);
         return false;
     }
@@ -547,12 +548,13 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
         .caret_ra = caret_row, .caret_ca = caret_col,
     };
     BrdHistPlan plan;
-    if (!brd_history_prepare_plan(doc->pool, &doc->hist, &push, 1,
-                                  false, &plan)) {
+    if (!doc_hist_prepare_plan(doc, &push, 1, false, &plan)) {
         free(payload);
         return false;
     }
-    if (!apply_replace_block(doc, payload, (uint32_t)need, true)) {
+    if (!apply_replace_block(doc, payload, (uint32_t)need, true)
+        && !(doc_pool_retry(doc, pool_need)
+             && apply_replace_block(doc, payload, (uint32_t)need, true))) {
         brd_history_prep_abort(doc->pool, &doc->hist, &plan);
         free(payload);
         return false;

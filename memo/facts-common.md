@@ -154,6 +154,11 @@ prepare активирует строки, `brd_gap_reserve`, `doc_lines_reserve
 резервируют capacity, merge/delete — `doc_lines_shrink`. Undo/redo
 готовят capacity по op; `insert_range_content` — delete→insert→shrink
 (F1). Отказ — `false`, содержимое и история не меняются; abort только
-инвариант. Открыто: UI-тосты, Windows commit-замер, частичные
-многошаговые команды и группы undo/redo (принято), `BrdHistory.ops`
-вне бюджета.
+инвариант. Trim+retry: при отказе prepare-шага `doc_pool_retry` отрезает
+историю до `pool_floor + need` (need — реальный размер упавшей
+аллокации) и шаг повторяется один раз; trim вернул 0 групп — без
+повтора. Обёртки: `doc_activate_line`, `doc_gap_reserve`,
+`doc_hist_prepare_plan`, retry структурных prepare в публичных правках;
+undo/redo retry не делают (trim во время применения op опасен).
+Открыто: UI-тосты, Windows commit-замер, частичные многошаговые
+команды и группы undo/redo (принято), `BrdHistory.ops` вне бюджета.

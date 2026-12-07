@@ -25,6 +25,11 @@ void doc_commit_end(BrdDoc *doc);
 void doc_drop_line_deriv(BrdDoc *doc, BrdLine *line);
 void doc_max_cells_rows_shift(BrdDoc *doc, int at, int delta);
 bool activate_line(BrdDoc *doc, int row);
+bool doc_pool_retry(BrdDoc *doc, uint64_t need);
+bool doc_activate_line(BrdDoc *doc, int row);
+bool doc_gap_reserve(BrdDoc *doc, int row, uint32_t add);
+bool doc_hist_prepare_plan(BrdDoc *doc, const BrdHistPush *pushes, int n,
+                           bool begin_group, BrdHistPlan *plan);
 uint32_t cells_walk(const uint8_t *text, uint32_t len, int tab_size);
 int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
                          uint32_t edit_byte, const uint8_t *old_text,

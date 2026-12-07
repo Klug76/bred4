@@ -417,14 +417,26 @@ prepare/push/abort с `begin_group`; все публичные правки
 `brd_gap_insert_bytes` — capacity-only, `lines_resize` удалён;
 `brd_doc_new/from_file` fallible; TTY NULL-doc; документация.
 
+**Trim+retry (07.12).** `doc_pool_retry(doc, need)` отрезает историю
+до `pool_floor + need` и возвращает true только если trim снял хотя бы
+одну группу; need — реальный размер упавшей аллокации (для
+`doc_gap_reserve` — `brd_gap_grow_bytes`, для активации — длина строки,
+для history — payload + ops). Повторяется только упавший prepare-шаг
+(структурный prepare, `brd_history_prepare_plan`, apply_replace_*),
+один раз; уже подготовленные ресурсы сохраняются. Undo/redo retry не
+делают: trim во время применения op сдвигает индексы/освобождает
+payload, на который смотрит apply. Тест:
+`DocPoolPressure.TrimRetryCompletesEdit` (длинная чистая строка,
+отсекаемая история, реальное исчерпание пула).
+
 **Отклонения/остаток:** `flo_reserve` не вводился (coalescing —
-realloc+shrink-back, обосновано замером); trim+retry после отказа
-prepare не автоматизирован (до prepare работает `doc_budget_pool`);
-`brd_history_push` и обёртки оставлены для тестов; pool-sweep не
-покрывает replace-block отдельно; нет тестов TTY/print NULL; soak
-без инъекций пула. Windows-гейт (`gate.bat`) и Release — за
-Windows-машиной/по указанию. UI-тосты на `false` — backlog.
+realloc+shrink-back, обосновано замером); `brd_history_push` и обёртки
+оставлены для тестов; pool-sweep не покрывает replace-block отдельно;
+нет тестов TTY/print NULL; soak без инъекций пула; retry у undo/redo
+отсутствует. Windows-гейт пройден 07.12: Debug 63/63 + perf 3/3,
+`test_brd_doc` 141/141 после фикса утечки `BrdFile` в OOM-хелпере;
+Release — по указанию. UI-тосты на `false` — backlog.
 
 **Гейты:** Debug `ctest -LE perf` 64/64; DebugAsan 52/52; UBSan 52/52;
-`test_brd_doc` 140, `test_brd_gap` 22, `test_brd_history` 49,
-`test_brd_search` 47.
+`test_brd_doc` 141 (включая `DocPoolPressure.TrimRetryCompletesEdit`),
+`test_brd_gap` 22, `test_brd_history` 49, `test_brd_search` 47.
