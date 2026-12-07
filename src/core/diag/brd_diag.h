@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "core/brd_doc.h"
+#include "core/lex/brd_lang.h"
 
 /*
  * brd_diag.h — structural diagnostics over a document.
@@ -22,6 +23,8 @@ typedef enum {
     BRD_DIAG_CSV,
     BRD_DIAG_SYSTEMVERILOG,
     BRD_DIAG_TCL,
+    BRD_DIAG_BAT,
+    BRD_DIAG_REG,
     BRD_DIAG_LANG_COUNT
 } BrdDiagLang;
 
@@ -97,6 +100,22 @@ typedef enum {
     BRD_DIAG_TCL_UNCLOSED_BRACE,
     BRD_DIAG_TCL_UNCLOSED_BRACKET,
     BRD_DIAG_TCL_UNTERMINATED_STRING,
+    BRD_DIAG_BAT_UNCLOSED_BLOCK,
+    BRD_DIAG_BAT_STRAY_CLOSE,
+    BRD_DIAG_BAT_ELSE_WITHOUT_IF,
+    BRD_DIAG_BAT_FOR_WITHOUT_DO,
+    BRD_DIAG_BAT_FOR_SINGLE_PERCENT,
+    BRD_DIAG_BAT_IF_WITHOUT_COMMAND,
+    BRD_DIAG_BAT_GOTO_MISSING_LABEL,
+    BRD_DIAG_BAT_CALL_MISSING_LABEL,
+    BRD_DIAG_REG_MISSING_HEADER,
+    BRD_DIAG_REG_UNCLOSED_SECTION,
+    BRD_DIAG_REG_INVALID_LINE,
+    BRD_DIAG_REG_INVALID_TYPE,
+    BRD_DIAG_REG_INVALID_DWORD,
+    BRD_DIAG_REG_INVALID_HEX,
+    BRD_DIAG_REG_UNCLOSED_STRING,
+    BRD_DIAG_REG_CONTINUATION_EOF,
 } BrdDiagCode;
 
 typedef struct {
@@ -126,6 +145,9 @@ void     brd_diag_free(BrdDiag *diag);
 
 /* True when a validator implementation is registered for the language. */
 bool     brd_diag_supports(BrdDiagLang lang);
+
+/* BrdLang -> validator; BRD_DIAG_NONE when the language has none. */
+BrdDiagLang brd_diag_lang_for(BrdLang lang);
 
 /* Advances the pass by at most `byte_budget` input bytes (at least one
  * byte). Returns true when the document has been fully processed. */

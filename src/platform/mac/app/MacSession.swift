@@ -258,17 +258,7 @@ final class MacSession {
     }
 
     private static func diagLang(for lang: BrdLang) -> BrdDiagLang {
-        if lang == BRD_LANG_JSON { return BRD_DIAG_JSON }
-        if lang == BRD_LANG_HTML { return BRD_DIAG_HTML }
-        if lang == BRD_LANG_XML { return BRD_DIAG_XML }
-        if lang == BRD_LANG_CSS { return BRD_DIAG_CSS }
-        if lang == BRD_LANG_CSV || lang == BRD_LANG_SCSV
-            || lang == BRD_LANG_TSV {
-            return BRD_DIAG_CSV
-        }
-        if lang == BRD_LANG_SYSTEMVERILOG { return BRD_DIAG_SYSTEMVERILOG }
-        if lang == BRD_LANG_TCL { return BRD_DIAG_TCL }
-        return BRD_DIAG_NONE
+        return brd_diag_lang_for(lang)
     }
 
     private static func diagMode(for lang: BrdLang, path: String?) -> UInt32 {

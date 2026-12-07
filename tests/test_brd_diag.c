@@ -2041,6 +2041,12 @@ UTEST_F(DiagFixture, acceptance_assets)
           BRD_DIAG_XML_MULTIPLE_ROOTS },
         { "invalid_tokens.xml", BRD_DIAG_XML, 3,
           BRD_DIAG_XML_INVALID_ENTITY },
+        { "valid.bat", BRD_DIAG_BAT, 0, 0 },
+        { "invalid_tokens.bat", BRD_DIAG_BAT, 7,
+          BRD_DIAG_BAT_UNCLOSED_BLOCK },
+        { "valid.reg", BRD_DIAG_REG, 0, 0 },
+        { "invalid_tokens.reg", BRD_DIAG_REG, 6,
+          BRD_DIAG_REG_UNCLOSED_STRING },
     };
     for (size_t i = 0; i < sizeof(mcases) / sizeof(mcases[0]); i++) {
         char *mtext = read_asset(mcases[i].name);
@@ -2248,6 +2254,249 @@ UTEST_F(DiagFixture, tcl_budget_deterministic)
     ASSERT_TRUE(s1 != NULL);
 
     ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_TCL, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, bat_valid)
+{
+    const char *text =
+        "@echo off\n"
+        "if exist \"file.txt\" (\n"
+        "  echo found\n"
+        ") else (\n"
+        "  echo missing\n"
+        ")\n"
+        "for %%i in (a b) do echo %%i\n"
+        "for /l %%i in (1 1 3) do (\n"
+        "  echo %%i\n"
+        ")\n"
+        "if 1==1 (echo one) & echo two\n"
+        "if 1==1 (echo (nested)) else (echo other)\n"
+        ":done\n"
+        "goto done\n"
+        "goto :eof\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, bat_blocks)
+{
+    const char *text =
+        ")\n"
+        "if exist x (\n"
+        "  echo open\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_BAT_STRAY_CLOSE));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_BAT_UNCLOSED_BLOCK));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 0, BRD_DIAG_BAT_STRAY_CLOSE));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_BAT_UNCLOSED_BLOCK));
+}
+
+UTEST_F(DiagFixture, bat_else_and_for)
+{
+    const char *text =
+        "else echo bad\n"
+        "if 1==1 (echo a)\n"
+        "else echo bad\n"
+        "for %%i in (a b) do echo ok\n"
+        "for %i in (a) do echo %i\n"
+        "for %%i in (a b)\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(2, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_ELSE_WITHOUT_IF));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_FOR_SINGLE_PERCENT));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_FOR_WITHOUT_DO));
+}
+
+UTEST_F(DiagFixture, bat_if_without_command)
+{
+    const char *text =
+        "if exist x\n"
+        "if 1==1\n"
+        "if exist y echo ok\n"
+        "if 1==1 echo ok\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(2, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_IF_WITHOUT_COMMAND));
+}
+
+UTEST_F(DiagFixture, bat_labels)
+{
+    const char *text =
+        "@echo off\n"
+        ":one\n"
+        "goto two\n"
+        "call :three\n"
+        "goto :eof\n"
+        "goto %dynamic%\n"
+        "if 1==1 echo goto ignored\n"
+        ":four\n"
+        "goto one\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_GOTO_MISSING_LABEL));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_CALL_MISSING_LABEL));
+}
+
+UTEST_F(DiagFixture, bat_incremental_matches_fresh)
+{
+    const char *text = ":one\ngoto one\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(utest_fixture->doc, 0, 4,
+                                     (const uint8_t *)"x", 1, &ei, &nr,
+                                     &nc));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_GOTO_MISSING_LABEL));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, ":onex\ngoto one\n",
+                               BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_GOTO_MISSING_LABEL));
+}
+
+UTEST_F(DiagFixture, bat_budget_deterministic)
+{
+    const char *text =
+        "if exist x (\n"
+        "  goto missing\n"
+        ")\n"
+        "for %i in (a) do echo %i\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, reg_valid)
+{
+    const char *text =
+        "Windows Registry Editor Version 5.00\n"
+        "\n"
+        "; comment\n"
+        "[HKEY_CURRENT_USER\\Software\\Bred4]\n"
+        "\"name\"=\"value\"\n"
+        "\"path\"=\"C:\\\\Temp\"\n"
+        "\"num\"=dword:00000001\n"
+        "\"short\"=dword:1\n"
+        "\"bin\"=hex:01,02,03\n"
+        "\"exp\"=hex(2):41,00,42,00\n"
+        "\"qword\"=hex(b):01,00,00,00,00,00,00,00\n"
+        "@=\"default\"\n"
+        "\"delete\"=-\n"
+        "\"long\"=hex:01,02,\\\n"
+        "  03,04\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_REG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, reg_header_and_section)
+{
+    const char *text =
+        "[HKEY_CURRENT_USER\\X]\n"
+        "\"a\"=\"b\"\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_REG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_MISSING_HEADER));
+
+    const char *open = "Windows Registry Editor Version 5.00\n"
+                       "[HKEY_CURRENT_USER\\X\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, open, BRD_DIAG_REG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_UNCLOSED_SECTION));
+}
+
+UTEST_F(DiagFixture, reg_values)
+{
+    const char *text =
+        "Windows Registry Editor Version 5.00\n"
+        "[HKEY_CURRENT_USER\\X]\n"
+        "\"unclosed\"=\"abc\n"
+        "\"noseparator\"\n"
+        "\"badtype\"=foo\n"
+        "\"baddword\"=dword:xyz\n"
+        "\"longdword\"=dword:123456789\n"
+        "\"badhex\"=hex:0g\n"
+        "\"badhex2\"=hex:1\n"
+        "\"badtype2\"=hex(99):01\n"
+        "\"valuelinewithout\"\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_REG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_UNCLOSED_STRING));
+    ASSERT_EQ(2, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_INVALID_LINE));
+    ASSERT_EQ(2, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_INVALID_TYPE));
+    ASSERT_EQ(2, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_INVALID_DWORD));
+    ASSERT_EQ(2, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_INVALID_HEX));
+}
+
+UTEST_F(DiagFixture, reg_continuation_eof)
+{
+    const char *text =
+        "Windows Registry Editor Version 5.00\n"
+        "[HKEY_CURRENT_USER\\X]\n"
+        "\"x\"=hex:01,\\\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_REG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_REG_CONTINUATION_EOF));
+}
+
+UTEST_F(DiagFixture, reg_budget_deterministic)
+{
+    const char *text =
+        "Windows Registry Editor Version 5.00\n"
+        "[HKEY_CURRENT_USER\\X]\n"
+        "\"a\"=dword:xyz\n"
+        "\"b\"=hex:01,\\\n"
+        "  02\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_REG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_REG, 0));
     ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
     uint32_t n2 = 0;
     BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);

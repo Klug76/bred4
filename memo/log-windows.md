@@ -199,3 +199,16 @@
 **Архитектура.** Попутно вынести `BrdLang → BrdDiagLang` в core (`brd_diag_lang_for`), сейчас мэппинг дублирован в win/mac/tty; общий block-stack helper — после D1.
 
 **План.** `docs/notes/plan_diag_manual_2026-12-07.md`: D1 подробно (коды, парсер, тесты `bat_*`, acceptance `invalid_tokens.bat`), D2–D5 очередями, гейты. Код не менялся; следующий шаг — аудит, затем реализация D1 после явного go.
+## 2026-12-07 — Диагностика BAT/CMD и Registry (D1/D2)
+
+**Аудит.** `docs/notes/audit_plan_diag_manual_2026-12-07.md`: F1 (закрывающая `)` перед `&`/`&&`/`||`/`|` в строке с opener — иначе ложный unclosed на `if ... (echo a) & echo b`), F2/F3 (`dword:` 1–8 hex, `hex(N)` 0..f в т.ч. `hex(b)`, `[-HKEY...]`), F4 (переполнение BAT-стека), F5 (`brd_diag_lang_for` в core), F6 (EOF-проход меток с `emit`/cap), F7 (заголовок `.reg` — ошибка после ведущих комментариев). F1–F7 внесены в план.
+
+**D1 — BAT/CMD.** `src/core/diag/brd_diag_bat.c`: строчный парсер (`REM`/`::`, `@`, кавычки, `%`/`!` как непрозрачные слова, `^`), локальный стек скобок с block/arg, глобальный стек блоков в состоянии (чекпоинт). Проверки: unclosed/stray block, `else` без `)`, `for` без `do`, `for %i`, `if` без команды (`exist/defined/errorlevel` формы), `goto`/`call :label` по меткам через EOF-проход (`BRD_DIAG_SPAN_EOF`, cap 512 меток). Строка с `^` в конце пропускается — логическое склеивание не делаем (ограничение v1).
+
+**D2 — Registry.** `src/core/diag/brd_diag_reg.c`: заголовок `Windows Registry Editor Version 5.00`/`REGEDIT4` (после пустых/`;`), секции `[...]`, `name=value`/`@=`, строки с `\"`/`\\`, `dword:` 1–8 hex, `hex:`/`hex(N):` пары байт, `-`, `\`-продолжение; unclosed string/section, continuation EOF. Корень секции не валидируется (осознанно).
+
+**Интеграция.** `BrdDiagLang` +8 кодов BAT/REG, `impl_for`, сообщения, `brd_diag_lang_for` в core; win/tty/mac используют core-мэппинг (убрано тройное дублирование). CMake: два новых файла. `BrdDiag` не менялся.
+
+**Тесты/гейт.** `test_brd_diag` **93/93** (bat_valid/blocks/else_for/if/labels/incremental/budget, reg_valid/header/values/continuation/budget), `test_session_win32` `.bat/.reg` — 37/37; acceptance `valid.bat`/`invalid_tokens.bat`, `valid.reg`/`invalid_tokens.reg` + README. `gate.bat` — **64/64** + perf **3/3**; `core_layers`/`hermetic` зелёные. Подсветка и golden не менялись.
+
+**Ограничения.** BAT: `^`-продолжение строк не склеивается (такая строка не диагностируется), закрывающая `)` после команды в многострочном блоке (`echo a)`) не ловится; динамические `goto %x%` пропускаются. REG: семантика путей/типов и root не проверяются, `hex(N)` принимает 0..f. Warnings не эмитим — `BRD_DIAG_SEV_WARN` нигде не отрисовывается. Release и ручная GUI-приёмка не запускались.

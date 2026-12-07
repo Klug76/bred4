@@ -19,25 +19,8 @@
 #include "platform/tty/tty_scan.h"
 #include "platform/tty/tty_file_error.h"
 
-/* The BrdLang → BrdDiagLang mapping and mode rules mirror
- * win_session.c (diag_lang_for/diag_mode_for); the JSON schema layer
- * stays win-side until T4. */
-
-static BrdDiagLang diag_lang_for(BrdLang lang)
-{
-    switch (lang) {
-    case BRD_LANG_JSON: return BRD_DIAG_JSON;
-    case BRD_LANG_HTML: return BRD_DIAG_HTML;
-    case BRD_LANG_XML:  return BRD_DIAG_XML;
-    case BRD_LANG_CSS:  return BRD_DIAG_CSS;
-    case BRD_LANG_CSV:
-    case BRD_LANG_SCSV:
-    case BRD_LANG_TSV:  return BRD_DIAG_CSV;
-    case BRD_LANG_SYSTEMVERILOG: return BRD_DIAG_SYSTEMVERILOG;
-    case BRD_LANG_TCL:  return BRD_DIAG_TCL;
-    default:            return BRD_DIAG_NONE;
-    }
-}
+/* The JSON schema layer stays win-side until T4; the BrdLang → BrdDiagLang
+ * mapping itself lives in core (brd_diag_lang_for). */
 
 static bool eq_ci(const char *a, const char *b)
 {
@@ -100,7 +83,7 @@ static uint32_t diag_mode_for(BrdLang lang, BrdDiagLang dlang,
 
 static void diag_attach(BrdTtyApp *a, BrdLang lang, const char *path)
 {
-    BrdDiagLang dlang = diag_lang_for(lang);
+    BrdDiagLang dlang = brd_diag_lang_for(lang);
     uint32_t mode = diag_mode_for(lang, dlang, path);
     if (brd_diag_supports(dlang))
         brd_diag_attach_limit(a->sess.doc, dlang, mode,

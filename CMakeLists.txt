@@ -283,6 +283,8 @@ set(BRED4_CORE_SOURCES
   src/core/diag/brd_diag_csv.c
   src/core/diag/brd_diag_sv.c
   src/core/diag/brd_diag_tcl.c
+  src/core/diag/brd_diag_bat.c
+  src/core/diag/brd_diag_reg.c
   src/core/diag/brd_json_dom.c
   src/core/diag/brd_schema.c
   src/core/diag/brd_schema_data.c

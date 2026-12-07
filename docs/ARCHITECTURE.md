@@ -876,7 +876,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   SystemVerilog — баланс блоков (`module/endmodule`, `begin/end`,
   `case/endcase`, `fork/join*`, `generate/endgenerate`), скобок,
   комментариев и строк (preprocessor-строки и escaped identifiers
-  пропускаются); Tcl — braced words, command substitutions и quoted words.
+  пропускаются); Tcl — braced words, command substitutions и quoted words;
+  Batch/CMD — блоки `if/else/for`, `for %i`/`do`, `if` без команды и
+  `goto`/`call :label` по меткам (файловый EOF-проход); Registry —
+  заголовок, секции, `name=value`, типы `dword:`/`hex:`/`hex(N):`.
   Per-type `[diagnostics]`
   (`Highlight errors`, `Show error tooltips`) решает
   `win_main.diag_policy_apply`; выключение — detach пасса. Чанк скана 16 КиБ,
@@ -979,8 +982,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `[diagnostics]`/`tooltip`: `type.<ext>@<syntax>=on|off` (Highlight errors),
   `tooltip.<ext>@<syntax>=on|off` (Show error tooltips); default = on,
   extensionless → `.txt`. Capability языка — registry в core, mapping
-  `BrdLang → BrdDiagLang` — `win_session` (JSON, HTML, XML; JSON-режим по
-  пути).
+  `BrdLang → BrdDiagLang` — core `brd_diag_lang_for` (JSON-режим по пути
+  остаётся платформенным).
 
 ### 12.6 T7 — парные скобки
 

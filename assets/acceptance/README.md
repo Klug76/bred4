@@ -76,6 +76,13 @@ do not modify the repository. Test executables are built into `build/` (Debug),
   HTML/XML diagnostics use the same red wavy underlines, the status bar
   `N err`, and F8 / Shift+F8; asserted headlessly in `tests/test_brd_diag.c`.
 
+- `valid.bat` / `invalid_tokens.bat` — Batch/CMD structural probes:
+  unclosed block, `for %i`, `for` without `do`, `if` without command,
+  `else` without a matching `if`, missing `goto`/`call` labels. Expected
+  errors are asserted in `tests/test_brd_diag.c`.
+- `valid.reg` / `invalid_tokens.reg` — Registry probes: unclosed string,
+  missing `=`, bad type, short/long DWORD, odd hex data, unclosed section.
+
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.
 - `odd_malayalam.bin` — 3-byte `0A 0D 41` malformed UTF-16 LE repro kept for

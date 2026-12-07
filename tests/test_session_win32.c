@@ -532,6 +532,42 @@ UTEST_F(SessionFixture, DiagnosticsCsv)
     ASSERT_EQ(BRD_DIAG_CSV_COMMA, (int)utest_fixture->s.diag_mode);
 }
 
+UTEST_F(SessionFixture, DiagnosticsBat)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.bat", path));
+    ASSERT_TRUE(write_all(path, "@echo off\n:start\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "@echo off\n:start\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_BAT, (int)brd_lex_lang(doc));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_BAT, (int)utest_fixture->s.diag_lang);
+}
+
+UTEST_F(SessionFixture, DiagnosticsReg)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.reg", path));
+    ASSERT_TRUE(write_all(path,
+        "Windows Registry Editor Version 5.00\n"
+        "[HKEY_CURRENT_USER\\X]\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool,
+        "Windows Registry Editor Version 5.00\n"
+        "[HKEY_CURRENT_USER\\X]\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_REG, (int)brd_lex_lang(doc));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_REG, (int)utest_fixture->s.diag_lang);
+}
+
 UTEST_F(SessionFixture, DiagnosticsSchemaBuiltin)
 {
     WCHAR path[MAX_PATH];

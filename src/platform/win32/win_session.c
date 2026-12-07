@@ -53,22 +53,6 @@ static uint32_t json_mode_for_path(const char *path)
     return BRD_DIAG_JSON_STRICT;
 }
 
-static BrdDiagLang diag_lang_for(BrdLang lang)
-{
-    switch (lang) {
-    case BRD_LANG_JSON: return BRD_DIAG_JSON;
-    case BRD_LANG_HTML: return BRD_DIAG_HTML;
-    case BRD_LANG_XML: return BRD_DIAG_XML;
-    case BRD_LANG_CSS: return BRD_DIAG_CSS;
-    case BRD_LANG_CSV: return BRD_DIAG_CSV;
-    case BRD_LANG_SCSV: return BRD_DIAG_CSV;
-    case BRD_LANG_TSV: return BRD_DIAG_CSV;
-    case BRD_LANG_SYSTEMVERILOG: return BRD_DIAG_SYSTEMVERILOG;
-    case BRD_LANG_TCL: return BRD_DIAG_TCL;
-    default: return BRD_DIAG_NONE;
-    }
-}
-
 static uint32_t diag_mode_for(BrdLang lang, BrdDiagLang dlang,
                               const char *path_utf8)
 {
@@ -206,7 +190,7 @@ static void schema_key_for(WinSession *s, const char *path_utf8, char *out,
 
 static void diag_sync(WinSession *s, BrdLang lang, const char *path_utf8)
 {
-    s->diag_lang = diag_lang_for(lang);
+    s->diag_lang = brd_diag_lang_for(lang);
     s->diag_schema_key[0] = 0;
     if (s->diag_lang != BRD_DIAG_NONE)
         s->diag_mode = diag_mode_for(lang, s->diag_lang, path_utf8);

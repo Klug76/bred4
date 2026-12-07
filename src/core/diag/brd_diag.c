@@ -481,6 +481,8 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
     case BRD_DIAG_CSV: return brd_diag_csv_impl();
     case BRD_DIAG_SYSTEMVERILOG: return brd_diag_systemverilog_impl();
     case BRD_DIAG_TCL: return brd_diag_tcl_impl();
+    case BRD_DIAG_BAT: return brd_diag_bat_impl();
+    case BRD_DIAG_REG: return brd_diag_reg_impl();
     default: return NULL;
     }
 }
@@ -488,6 +490,24 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
 bool brd_diag_supports(BrdDiagLang lang)
 {
     return impl_for(lang) != NULL;
+}
+
+BrdDiagLang brd_diag_lang_for(BrdLang lang)
+{
+    switch (lang) {
+    case BRD_LANG_JSON: return BRD_DIAG_JSON;
+    case BRD_LANG_HTML: return BRD_DIAG_HTML;
+    case BRD_LANG_XML: return BRD_DIAG_XML;
+    case BRD_LANG_CSS: return BRD_DIAG_CSS;
+    case BRD_LANG_CSV:
+    case BRD_LANG_SCSV:
+    case BRD_LANG_TSV: return BRD_DIAG_CSV;
+    case BRD_LANG_SYSTEMVERILOG: return BRD_DIAG_SYSTEMVERILOG;
+    case BRD_LANG_TCL: return BRD_DIAG_TCL;
+    case BRD_LANG_BAT: return BRD_DIAG_BAT;
+    case BRD_LANG_REG: return BRD_DIAG_REG;
+    default: return BRD_DIAG_NONE;
+    }
 }
 
 bool brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode)
@@ -705,6 +725,38 @@ const char *brd_diag_message(uint16_t code)
         return "Unclosed bracket";
     case BRD_DIAG_TCL_UNTERMINATED_STRING:
         return "Unterminated string";
+    case BRD_DIAG_BAT_UNCLOSED_BLOCK:
+        return "Unclosed block";
+    case BRD_DIAG_BAT_STRAY_CLOSE:
+        return "Unexpected ')'";
+    case BRD_DIAG_BAT_ELSE_WITHOUT_IF:
+        return "ELSE without a matching IF block";
+    case BRD_DIAG_BAT_FOR_WITHOUT_DO:
+        return "FOR without DO";
+    case BRD_DIAG_BAT_FOR_SINGLE_PERCENT:
+        return "FOR variable needs '%%' in a batch file";
+    case BRD_DIAG_BAT_IF_WITHOUT_COMMAND:
+        return "IF without a command";
+    case BRD_DIAG_BAT_GOTO_MISSING_LABEL:
+        return "GOTO target label not found";
+    case BRD_DIAG_BAT_CALL_MISSING_LABEL:
+        return "CALL target label not found";
+    case BRD_DIAG_REG_MISSING_HEADER:
+        return "Missing registry file header";
+    case BRD_DIAG_REG_UNCLOSED_SECTION:
+        return "Unclosed section name";
+    case BRD_DIAG_REG_INVALID_LINE:
+        return "Expected a section or value line";
+    case BRD_DIAG_REG_INVALID_TYPE:
+        return "Invalid registry value type";
+    case BRD_DIAG_REG_INVALID_DWORD:
+        return "Invalid DWORD value";
+    case BRD_DIAG_REG_INVALID_HEX:
+        return "Invalid hexadecimal data";
+    case BRD_DIAG_REG_UNCLOSED_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_REG_CONTINUATION_EOF:
+        return "Continuation at end of file";
     default:
         return "Error";
     }
