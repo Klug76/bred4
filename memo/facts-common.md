@@ -138,4 +138,5 @@ WinRT `MakeDocument`). Контракт `brd_print.h`: create читает ис�
 use-функции — одна нитка за раз; destruction — после последнего use.
 Потоковые тесты — `test_brd_doc` (`threads.DocIdsUniqueAcrossThreads`,
 `threads.LexAttachConcurrent`). Остаток — `g_walk`-счётчики
-`brd_wrap.c`/`brd_grid.c` (B3b).
+`brd_wrap.c`/`brd_grid.c` (B3b) и TSan-гейт; оба в `PLAN.md`
+§Backlog («Инженерный долг», 07.12).

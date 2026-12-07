@@ -132,4 +132,5 @@ B3 выполнен 07.12:
 - Гейты: Debug 63/63 + perf 3/3; DebugAsan 63/63.
   Release/ReleaseStatic не запускались (по указанию автора).
 - Остаток: `g_walk`-счётчики (`brd_wrap.c`/`brd_grid.c`) — B3b;
-  TSan-гейт.
+  TSan-гейт. Оба отложены в `PLAN.md` §Backlog («Инженерный долг»,
+  07.12) с триггерами.

@@ -1504,6 +1504,26 @@ live-обновлением превью, A4 доезжает до PDF, прав
   65, лист целиком) в Recent-меню + `toolTip` полного пути, alert открытия
   тоже с brief-путём. Аудит и цифры — `memo/facts-common.md` (24.11).
 
+### Инженерный долг (после B3, 07.12)
+
+- **B3b — атомарность debug-счётчиков `g_walk`.** `brd_wrap.c`/`brd_grid.c`
+  держат файловые `BrdWrapWalkStats`/`BrdGridWalkStats`; инкременты не
+  синхронизированы, читают их только диагностические геттеры
+  (`brd_wrap_debug_walk_stats`, `brd_grid_debug_walk_stats`) из тестов и
+  `prof:`. Гонка узкая: print worker заходит в `brd_wrap_ensure_line` через
+  `brd_print_row_at`, но обмеренная раскладка возвращается раньше записи, а
+  `brd_grid` на print-пуле не используется; эффект — только диагностика.
+  Закрытие: `_Atomic uint64_t` на поля + геттеры через relaxed-load (структурный
+  `*out = g_walk` над атомиками не компилируется) либо спрятать счётчики под
+  `FLO_DEBUG_MODE`. Триггер — первый TSan-прогон или наблюдаемый шум. **S**.
+- **TSan-гейт (mac clang).** `BRED4_TSAN` по образцу UBSan:
+  `-fsanitize=thread` на C/CXX, MSVC и комбинации с ASan/UBSan →
+  `FATAL_ERROR`, Swift-таргеты не создаются, `build.sh TSan`,
+  `ctest -LE perf` + фильтр `threads.*` в `test_brd_doc`. Windows-печать
+  (GDI `job_thread`, WinRT pool) вне гейта: у MSVC TSan нет, там покрытие —
+  атомики B3, контракт `brd_print.h` и код-ревью. Ожидаемый первый шум —
+  `g_walk` (B3b) и тестовые швы; suppressions документировать. **S–M**.
+
 ## Стратегия тестов (сквозная)
 
 - **`build.bat`**: собирает все цели и запускает только тривиальный `test_core`; это не

@@ -85,3 +85,7 @@
 **Тесты.** `test_brd_doc`: `threads.DocIdsUniqueAcrossThreads` (4 потока × 500 документов, уникальность и ненулевые id, пул на поток) и `threads.LexAttachConcurrent` (4 потока × 20 документов, JSON/CPP/BAT/MD, close→join→`brd_lex_vm_debug_reset_cache`); 8 прогонов Debug и 3 Asan без флейков; при `__STDC_NO_THREADS__` — skip.
 
 **Гейты.** Debug `gate.bat` 63/63 + perf 3/3; `build.bat DebugAsan` + `test.bat full Asan` 63/63. Release/ReleaseStatic не запускались (по указанию автора). `bred4.exe` не запускался.
+
+## 2026-12-07 — B3b и TSan-гейт отложены в backlog
+
+**Решение автора.** B3b (атомарность debug-счётчиков `g_walk` в `brd_wrap.c`/`brd_grid.c`) и TSan-гейт (mac clang) после B3 не делаем сейчас. Оба записаны в `docs/PLAN.md` §Backlog, подраздел «Инженерный долг» (07.12), с оценками и триггерами: B3b — первый TSan-прогон или наблюдаемый шум, S; TSan — отдельный `BRED4_TSAN` по образцу UBSan, `build.sh TSan`, прогон `ctest -LE perf` + `threads.*`, S–M; Windows-печать (GDI job thread, WinRT pool) остаётся вне TSan-гейта — у MSVC TSan нет, покрытие там дают атомики B3, контракт `brd_print.h` и код-ревью. Ссылки обновлены в `plan_b3_atomics_2026-12-07.md` §7 и `memo/facts-common.md`.
