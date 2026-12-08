@@ -228,6 +228,21 @@ struct LayoutEntry {
 
 static std::shared_ptr<PrintJobContext> s_sess;   /* UI thread only */
 
+/* Data callbacks currently inside the context. Shutdown waits for them
+ * before the process tears COM/CRT down (F23). */
+static std::atomic<int> g_callbacks{ 0 };
+
+struct CallbackScope {
+    CallbackScope()
+    {
+        g_callbacks.fetch_add(1, std::memory_order_relaxed);
+    }
+    ~CallbackScope()
+    {
+        g_callbacks.fetch_sub(1, std::memory_order_acq_rel);
+    }
+};
+
 /* ── small helpers ──────────────────────────────────────────────────── */
 
 namespace {
@@ -881,6 +896,7 @@ public:
         IPrintDocumentPackageTarget *doc_package_target,
         IPrintPreviewPageCollection **out_collection) override
     {
+        CallbackScope scope;
         return hr_guard("GetPreviewPageCollection", [&]() -> HRESULT {
             return get_preview_page_collection(doc_package_target,
                                                out_collection);
@@ -924,6 +940,7 @@ public:
                                 IPrintDocumentPackageTarget *doc_package_target)
         override
     {
+        CallbackScope scope;
         return hr_guard("MakeDocument", [&]() -> HRESULT {
             return make_document(print_task_options, doc_package_target);
         });
@@ -1076,6 +1093,7 @@ public:
     IFACEMETHODIMP Paginate(UINT32 current_job_page,
                             IInspectable *print_task_options) override
     {
+        CallbackScope scope;
         return hr_guard("Paginate", [&]() -> HRESULT {
             return paginate(current_job_page, print_task_options);
         });
@@ -1120,6 +1138,7 @@ public:
     IFACEMETHODIMP MakePage(UINT32 desired_job_page, FLOAT width,
                             FLOAT height) override
     {
+        CallbackScope scope;
         return hr_guard("MakePage", [&]() -> HRESULT {
             return make_page(desired_job_page, width, height);
         });
@@ -2017,6 +2036,22 @@ void win_print_winrt_session_abort(void)
     std::shared_ptr<PrintJobContext> sess = s_sess;
     if (sess)
         print_session_teardown(sess, "document replaced", false);
+}
+
+void win_print_winrt_shutdown(void)
+{
+    win_print_winrt_session_abort();
+    const auto deadline = std::chrono::steady_clock::now()
+        + std::chrono::seconds(5);
+    while (g_callbacks.load(std::memory_order_acquire) > 0
+           && std::chrono::steady_clock::now() < deadline)
+        Sleep(10);
+    const int left = g_callbacks.load(std::memory_order_relaxed);
+    if (left > 0)
+        win_log(WIN_LOG_WARN,
+                "print: %d data callbacks still running at shutdown", left);
+    else
+        win_log(WIN_LOG_DEBUG, "print: shutdown wait complete");
 }
 
 /* ── direct print (CLI, no flyout) ──────────────────────────────────── */

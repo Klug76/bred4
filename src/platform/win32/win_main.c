@@ -1603,6 +1603,7 @@ static void app_shutdown(void)
         DestroyWindow(g_main);
         g_main = NULL;
     }
+    win_print_shutdown();
     win_session_destroy(&g_session);
 
     if (g_pool) {

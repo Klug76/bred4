@@ -1593,6 +1593,11 @@ void win_print_winrt_session_abort(void)
     g_winrt_calls++;
 }
 
+void win_print_winrt_shutdown(void)
+{
+    g_winrt_calls++;
+}
+
 bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
                             const BrdPrintColors *colors, float font_px,
                             const BrdPrintStyle *style, const WCHAR *printer,
@@ -1626,6 +1631,11 @@ bool win_print_gdi_dialog_message(MSG *msg)
 }
 
 void win_print_gdi_session_abort(void)
+{
+    g_gdi_calls++;
+}
+
+void win_print_gdi_shutdown(void)
 {
     g_gdi_calls++;
 }

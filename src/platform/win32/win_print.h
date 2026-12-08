@@ -53,6 +53,10 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
  * replace hook so src_doc is never read after its document is freed. */
 void win_print_session_abort(void);
 
+/* App shutdown: stops the active session and waits (bounded, 5 s) for
+ * in-flight print callbacks before the process tears COM/CRT down. */
+void win_print_shutdown(void);
+
 /* Silent direct print to a named installed printer (CLI/automation;
  * probe A mechanics — no flyout, no dialogs). Same painter: light
  * palette, lex spans, footer per style (N / M with absolute N, M the
@@ -103,6 +107,7 @@ bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                           void (*style_changed)(void *ud, const BrdPrintStyle *s),
                           void *ud);
 void win_print_winrt_session_abort(void);
+void win_print_winrt_shutdown(void);
 bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
                             const BrdPrintColors *colors, float font_px,
                             const BrdPrintStyle *style, const WCHAR *printer,

@@ -27,6 +27,7 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                         void (*style_changed)(void *ud, const BrdPrintStyle *s),
                         void *ud);
 void win_print_gdi_session_abort(void);
+void win_print_gdi_shutdown(void);
 bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
                           const BrdPrintColors *colors, float font_px,
                           const BrdPrintStyle *style, const WCHAR *printer,

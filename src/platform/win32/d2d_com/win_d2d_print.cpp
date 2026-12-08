@@ -139,7 +139,18 @@ BrdPrintMachine *brd_print_machine_create(void)
 void brd_print_machine_destroy(BrdPrintMachine *m)
 {
     if (!m) return;
-    if (m->ctl) m->ctl->Release();
+    {
+        std::lock_guard<std::mutex> g(m->lock);
+        if (m->ctl) {
+            /* A context can die with a job still open at shutdown; Close
+             * flushes what reached the spool instead of truncating it. */
+            win_log(WIN_LOG_WARN,
+                    "print: machine destroyed with an open control");
+            m->ctl->Close();
+            m->ctl->Release();
+            m->ctl = NULL;
+        }
+    }
     {
         std::lock_guard<std::mutex> g(m->cancel_mutex);
         m->job_open = false;

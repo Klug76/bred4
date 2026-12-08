@@ -1028,6 +1028,14 @@ void win_print_gdi_session_abort(void)
     DestroyWindow(s->dlg);
 }
 
+void win_print_gdi_shutdown(void)
+{
+    /* The window teardown already waits bounded for the worker and the
+     * last-holder handshake frees the session; aborting here only makes
+     * a live job see the cancel flag before the process exits. */
+    win_print_gdi_session_abort();
+}
+
 bool win_print_gdi_dialog_message(MSG *msg)
 {
     PrintSession *s = g_sess;

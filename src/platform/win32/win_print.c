@@ -78,6 +78,12 @@ void win_print_session_abort(void)
     win_print_gdi_session_abort();
 }
 
+void win_print_shutdown(void)
+{
+    win_print_winrt_shutdown();
+    win_print_gdi_shutdown();
+}
+
 bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                       const BrdPrintColors *colors, float font_px,
                       const BrdPrintStyle *style, const WCHAR *printer,
