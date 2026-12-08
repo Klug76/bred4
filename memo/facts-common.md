@@ -236,3 +236,31 @@ estimate и молча испортить пагинацию (нужен отк�
 подготовка = blob + копия тела (фикс — прямой клон без blob, S), кэш геометрий
 держит до 4 клонов (фикс — общий клон + wrap-per-geometry, M), измерение
 раскладки на UI без отмены (split snapshot/measure, M).
+
+**TTY-печать (09.12, T17)**: печать br4 — свой PDF 1.4-writer + `lp`
+(план `plan_tty_print_2026-12-09.md`, аудит `audit_plan_tty_print_2026-12-09.md`,
+отчёт пробы `print_probe_tty_2026-12-09.md`); ядро печати не менялось
+(`brd_print*`). **Шрифт** — DejaVu Sans Mono 2.37 в `assets/fonts/`
+(+`LICENSE-DejaVu.txt`), в бинарнике блобом (`tools/gen_font_blob.py` →
+`tty_print_font_blob.c`, 2.1 МБ исходник, sha256 `b4a6c3e4…c582`);
+ридер — только cmap fmt 4/12 + hmtx + head (контуры не парсятся: FontFile2
+уходит as-is); непокрытые глифы (CJK/emoji) — `□` U+25A1 на клетку,
+escape — `×`, таб — пустая клетка (пейнтер; из brd_glyphs таб приходит
+U+0009). **PDF** — Type0/Identity-H, DW = advance пробела в 1000-й системе
+(602 при upm 2048), W-исключения по hmtx, ToUnicode bfchar-чанки по 100,
+без сжатия; текст `1 0 0 1 x y Tm <gid> Tj` на кластер (marks — тем же x).
+**Геометрия** — A4 595.28×841.89 pt, поля 56.69/42.52 pt, footer 6 pt;
+`print_font_pt` 6..24 (default 10 → 80 колонок × 63 ряда).
+**Отправка** — `tty_print_exec` (fork+execv, без shell): `lp -t <base>
+[-d <printer>] <tmp>`, `lpstat -d` для default; temp-PDF —
+`tty_file_temp_write/cleanup` (FS-owner, mkstemp в TMPDIR).
+**UI** — File → Print... (минибуферы Printer [default] → Pages [All]:
+`A|A-B|A-`), Print to PDF... (default `<имя>.pdf`); страница Print в
+Settings (B&W, Page numbers, Print Size ←/→); ключи `[print]
+print_monochrome/print_page_numbers/print_font_pt` — settings.ini общий
+с GUI, tty переписывает `[tty]`+`[print]`, чужие секции сохраняет.
+Хоткея нет (Ctrl+P — Find Previous, `tty_keys.c:125`). Тесты
+`test_print_tty` (21 кейс) и +4 print-кейса `test_tty_app`; CMake-макросы
+tty-тестов линкуют `bred4_glyphs_test` (иначе `brd_print_row_clusters`
+не резолвится), `bred4_tty` — `bred4_glyphs`. Гейты: Debug `ctest -LE perf`
+69/69, Asan 57/57.

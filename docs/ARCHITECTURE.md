@@ -1106,7 +1106,7 @@ core:            brd_print + BrdPrintStyle + BrdPrintPageRange (C17, без wind
 page painter:    command list поверх общего D2D row/glyph engine (один источник
                  глифов с экраном; второго layout/глиф-кода нет)
 print frontend:  WinRT print UI (B) | NSPrintOperation (mac, отдельный этап)
-                 | CUPS (tty — backlog)
+                 | tty: свой PDF-writer + lp (T17, сделано 09.12)
 ```
 
 **Файловая раскладка (решение 01.12):** `win_d2d_wrap.cpp` не расширяется —
@@ -1212,7 +1212,25 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   системный UI > A4.
 - Не в v1: печать выделения, номера строк, пользовательские поля/Page
   Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь Win10+
-  (GDI — только бэкенд Win7), tty (libcups — backlog).
+  (GDI — только бэкенд Win7).
+- tty (СДЕЛАНО 09.12, T17; план — `plan_tty_print_2026-12-09.md`):
+  свой PDF 1.4-writer (`tty_print_pdf.c`: Type0/Identity-H,
+  CIDFontType2, FontFile2 без модификаций, ToUnicode bfchar-чанки,
+  поток без сжатия) поверх core-кластеров (`brd_print_row_clusters`);
+  шрифт — вендоренный DejaVu Sans Mono 2.37 блобом в бинарнике
+  (`tty_print_font_blob.c`, `tools/gen_font_blob.py`; ридер —
+  cmap fmt 4/12 + hmtx + head, `assets/fonts/` — провенанс и лицензия);
+  непокрытые глифы (CJK/emoji) — `□` U+25A1 на клетку, escape — `×`;
+  геометрия A4 portrait 20/15 мм, `print_font_pt` 6..24 pt (default 10 →
+  80 колонок), footer `N / M` (win-паритет 6 pt); отправка — exec-сейм
+  `lp`/`lpstat` (fork+execv, без shell; temp-PDF в TMPDIR, `-t` — имя
+  файла), Print to PDF — atomic-запись; UI — минибуферы
+  Printer [default] → Pages [All] (`A|A-B|A-`) и путь PDF, пункты File
+  menu-only (Ctrl+P занят Find Previous), страница Print в Settings
+  (`[print] print_monochrome/print_page_numbers/print_font_pt` — те же
+  ключи, что win/mac, merge-паттерн settings.ini). Ядро не менялось;
+  синхронный job на главном цикле (снапшот старта — core-контракт),
+  Asan-чисто.
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:

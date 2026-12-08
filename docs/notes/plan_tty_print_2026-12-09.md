@@ -1,8 +1,7 @@
 # План: tty-слайс печати (br4) — свой PDF-писатель + CUPS через lp
 
-Дата: 2026-12-09 (ред. 2: план одобрен, решения автора — §9, ответ на
-аудит — §10; реализация не начинается до явного go — «Ритм работы»,
-memo/facts-common.md).
+Дата: 2026-12-09 (ред. 3: реализовано P0–P4 в тот же день по явному go;
+решения автора — §9, ответ на аудит — §10, итог — §11).
 Контекст: ARCHITECTURE §13 (печать frontend B; «tty — libcups — backlog» —
 этот план заменяет формулировку), REQUIREMENTS T16 (win-слайс закрыт 02–03.12;
 mac-слайс закрыт 03.12 — `plan_print_mac_2026-12-03.md`), roadmap TTY
@@ -241,7 +240,7 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 
 ## 5. Этапы и гейты
 
-### P0 — проба (вне git, `~/bred4-probes/print-tty`; mac + CentOS 7)
+### P0 — проба (вне git, `~/bred4-probes/print-tty`; mac + CentOS 7) — СДЕЛАНО 09.12 (mac; CentOS — за автором)
 
 1. **Сверка метрик**: head/hhea/hmtx вендорного DejaVu Sans Mono против
    чисел §3.4 (advance/ascent/descent, upm); при расхождении пересчитать
@@ -259,7 +258,7 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
    пересборка `head.checkSumAdjustment`. Отчёт —
    `docs/notes/print_probe_tty_2026-12-XX.md`.
 
-### P1 — TTF-ридер + PDF-writer (pure C, тесты без ОС)
+### P1 — TTF-ридер + PDF-writer (pure C, тесты без ОС) — СДЕЛАНО 09.12
 
 - `tools/gen_test_font.py` (синтетический шрифт с fmt 4 + fmt 12 cmap,
   композитом, notdef), `tty_print_font`, `tty_print_pdf`, блоб-генератор.
@@ -267,7 +266,7 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
   (`test_print_tty` не делает ОС-вызовов — идёт и в CI/Linux);
   `test_brd_print` не меняется.
 
-### P2 — job-оркестрация + exec-сейм
+### P2 — job-оркестрация + exec-сейм — СДЕЛАНО 09.12
 
 - Палитра, геометрия на реальных метриках, snapshot→measure→страницы→
   PDF→lp; tmp-файлы (`mkstemp`-паттерн tty_file_io, unlink на успех);
@@ -275,7 +274,7 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 - Гейт: `ctest -LE perf`; тест в Asan-дереве (C, Swift-таргетов не
   требует) и в UBSan-наборе.
 
-### P3 — UI: меню, минибуферы, настройки, хоткей
+### P3 — UI: меню, минибуферы, настройки, хоткей — СДЕЛАНО 09.12
 
 - Пункты меню (без хоткея, §3.7) + гейты пустого документа; промпты
   Printer/Pages/File; `[print]` roundtrip (ini + Settings-страница);
@@ -284,7 +283,7 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 - Гейт: расширенный `test_tty_app` (промпты/гейты/настройки), ctest
   зелёный; живая приёмка в Terminal.app — за автором.
 
-### P4 — приёмка и доки
+### P4 — приёмка и доки — СДЕЛАНО 09.12 (CentOS/реальный принтер — за автором)
 
 - mac: Print to PDF → `pdfinfo`/`pdftotext` (кириллица, footer `N / M`,
   диапазон `2-3` → 2 листа, footer абсолютный); mono=off — цвета.
@@ -402,3 +401,29 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 | F9 measure NULL на latch | **Принято**: путь «Print: internal error» в §3.5 |
 | F10 GB11-компоненты | **Принято**: одна руна на кластер v1, suffix-sum в P1 |
 | F11 CJK-расхождение платформ | Остаётся принятым (§9.5), фиксация в roadmap §3.1 |
+
+## 11. Итог реализации (09.12)
+
+Реализовано P0–P4. Файлы: `assets/fonts/` (TTF + лицензия),
+`tools/gen_font_blob.py`, `tools/gen_test_font.py`,
+`src/platform/tty/tty_print_{font,pdf,exec,font_blob}.{h,c}`,
+`src/platform/tty/tty_print.{h,c}` (job + parse_pages),
+`tty_file_io` (temp-шов), `tty_app`/`tty_keys`/`tty_menu`/`tty_prompt`/
+`tty_session`/`tty_settings` (UI и `[print]`), `tests/test_print_tty.c` +
+`tests/test_print_tty_font_data.{c,h}`, `tests/test_tty_app.c`.
+Ядро не менялось; CMake — tty-исходники + линковка `bred4_glyphs(_test)`
+(без неё `brd_print_row_clusters` не резолвился во всех tty-целях).
+
+Пробой P0 пойманы и исправлены два дефекта: DW/W в font units вместо
+1000-й системы (pdftext «перекрытие») и переполнение `uint16_t` в
+бинарном поиске cmap fmt 4 на границе сегмента (`hi = mid - 1` при
+mid=0). Метрики F4 подтверждены (80 колонок × 63 ряда при 10 pt).
+Отклонения от плана: P0-CentOS (реальный `lp`) не выполнен здесь — за
+автором, отчёт `print_probe_tty_2026-12-09.md`; подпись пункта Pages —
+`Pages [All]:` (фактическая), хоткея нет (menu-only, §9.7).
+
+Гейты: `./build.sh Debug`; `ctest -LE perf` 69/69 (Debug);
+`./build.sh DebugAsan` + `ctest -LE perf` 57/57; `test_print_tty` 21/21,
+`test_tty_app` 150/150 (3 старых теста обновлены под новую геометрию
+меню/диалога). Ручная приёмка на реальном принтере (mac/CentOS) —
+за автором.

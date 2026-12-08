@@ -144,6 +144,18 @@ SchemaStore (npm-поля из открытых источников). Текс�
 полей конкретных схем — при добавлении новых. Валидатор использует поднабор
 draft-07; сетевых загрузок нет, локальный `$schema` — только файлы пользователя.
 
+## Шрифт печати (`assets/fonts/`)
+
+`DejaVuSansMono.ttf` — **DejaVu Fonts 2.37** (30.07.2016): база —
+Bitstream Vera, дополнения DejaVu под лицензией Bitstream Vera (ре-дистрибуция
+и модификация разрешены, уведомление сохраняется); текст лицензии —
+`assets/fonts/LICENSE-DejaVu.txt`. Источник —
+`github.com/dejavu-fonts/dejavu-fonts`, тег `version_2_37`; sha256
+`b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582`.
+Встраивается в бинарник `br4` блобом
+(`src/platform/tty/tty_print_font_blob.c`, генерируется
+`tools/gen_font_blob.py`) и уходит в PDF как FontFile2 без модификаций.
+
 ## Темы
 
 Одна встроенная тема (H4) из open-source набора; автор и лицензия указываются при
