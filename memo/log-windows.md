@@ -132,3 +132,14 @@
 **Файл.** `docs/notes/handoff_print_macos_2026-12-08.md` — самодостаточный чек-лист mac-машины: синхронизация (`git pull --rebase`, полная пересборка через `./build.sh Debug`), baseline Debug 64/64 + strict perf, точечный прогон core S2/S6 (`test_brd_print` 37, `test_brd_snapshot` 9, `test_brd_soak`, `test_print_mac`), DebugAsan 52/52 (Swift в Asan нет), S5 (F11 `@MainActor`/`canSpawnSeparateThread`, F16 мёртвая проверка версии, F13+H6–H8, F12 abort/deinit), F4 (base/extras → `BrdPrintSnapshot` + `measure`, tab-контракт, destroy-порядок, Swift-тест общего клона), гейты, ловушки (stale Swift objects, CMake path, PDFKit CJK, `flo exit`, Q10), возврат на Windows с повторным Release-гейтом.
 
 **GUI-приёмка mac.** Оставлена в прежнем виде (M8.5: sheet, Page Setup, range, Cancel→повторный Print, тёмная тема, Split, PDFKit/pdftotext, `flo exit: 0`; физический принтер Q10). WSB/mac-аналог в mac-хендоффе не упоминается; из общего handoff §2.1/§3 соответствующий открытый пункт убран — mac GUI без изменений. `AGENTS.md` не менялся.
+## 2026-12-09 — Печать S7: импорт-гейт, футер «N / M», шов has_text
+
+**Вход.** Хвост S7 плана `plan_print_fixes_2026-12-08.md` — последняя незакрытая стадия печати, кроме отложенного F21. Сверка с кодом до правок: пункт «персист `[print]`» уже покрыт `PrintStyleRoundTrip` (`test_prefs_win32`), контракт `brd_print.h` (мемоизация/потоки) переписан ещё в S6, а строка «открытые находки» в `facts-windows.md` устарела — H1/H2/H4 и mac-abort закрыты в S1/S4/S5.
+
+**Импорт-гейт.** `tests/check_winrt_imports.cmake` + ctest `print_winrt_imports` (метка `fast;policy`): dumpbin по собранному exe, запрещены статические `api-ms-win-core-winrt` и `combase.dll` (фронтенд резолвит combase в рантайме; статический импорт ломает загрузку на Win7). dumpbin вычисляется из каталога `CMAKE_LINKER`, поэтому тест работает из ctest без vcvars; Debug-exe чист до и после правок. Ctest-записей: fast 65→66, full 67→68.
+
+**Футер.** Формат «N / M» вынесен в `brd_print_footer_text` (общий для `draw_footer` и тестов). Тесты: `footer_text` — точные строки `1 / 1`, `2 / 10`, `12 / 120`, NULL/cap=0 и truncation (MSVC `swprintf` возвращает −1 → 0); `paint_page_footer_toggle` расширен — с включёнными номерами в полосе футера есть чернила, с выключенными ноль.
+
+**Шов.** `HasTextShim` в `test_session_win32`: `win_session_has_text(NULL)` и пустая сессия → false, после вставки символа → true; этим швом меню File→Print серое на пустом документе.
+
+**Гейты.** `build.bat Debug` чисто (`/W4 /WX`); fast **66/66**; `gate.bat` Debug **68/68** + perf **4/4**. Во время работы mac запушил tty-P1 (`cac455e`: TTF-ридер + PDF-writer, `src/platform/tty`, сборка только `NOT WIN32`, вендоренный DejaVu Sans Mono); после rebase пересборка и повторный гейт — снова **68/68 + perf 4/4**. Release/ReleaseStatic не запускались (по указанию). Открыт F21 (сериализация WinRT-превью, нужен дизайн-вход); ручная приёмка §3 хендоффа остаётся.
