@@ -39,6 +39,9 @@ final class PrintJob {
     private var baseKey: LayoutKey?
     private var extras: [(key: LayoutKey, layout: OpaquePointer)] = []
     private var current: OpaquePointer?
+    private var spansPage: UInt64 = 0
+    private var spansPtr: UnsafeMutablePointer<BrdPrintSpanStyle>?
+    private var spansCount: UInt32 = 0
 
     init(doc: UnsafeMutablePointer<BrdDoc>, fontName: String, fontPt: CGFloat,
          style: BrdPrintStyle) {
@@ -59,6 +62,7 @@ final class PrintJob {
         let geom = g.brdGeom(tabSize: tabSize)
         let key = LayoutKey(geom)
         if let cached = layout(for: key) {
+            if current != cached { clearPageSpans() }
             current = cached
             geometry = g
             pageCount = brd_print_page_count(cached)
@@ -84,6 +88,7 @@ final class PrintJob {
             extras.append((key, fresh))
         }
         current = fresh
+        clearPageSpans()
         geometry = g
         pageCount = brd_print_page_count(fresh)
         onRelayout?(geom, ms)
@@ -101,8 +106,34 @@ final class PrintJob {
         return snap
     }
 
+    /* Syntax spans of one page of the current layout. The core rebuilds
+     * the array on every call, while the panel preview redraws the same
+     * page repeatedly, so the job keeps the last page's spans. */
+    func pageSpans(_ page: UInt64)
+        -> (spans: UnsafeMutablePointer<BrdPrintSpanStyle>?, count: UInt32) {
+        guard let layout = current else { return (nil, 0) }
+        if spansPage == page { return (spansPtr, spansCount) }
+        clearPageSpans()
+        var out: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
+        var count: UInt32 = 0
+        if brd_print_page_spans(layout, page, &out, &count) == BRD_PRINT_SPANS_OK {
+            spansPtr = out
+            spansCount = count
+        }
+        spansPage = page
+        return (spansPtr, spansCount)
+    }
+
+    private func clearPageSpans() {
+        free(spansPtr)
+        spansPtr = nil
+        spansCount = 0
+        spansPage = 0
+    }
+
     func destroy() {
         precondition(Thread.isMainThread, "PrintJob is main-thread only")
+        clearPageSpans()
         if let base = base { brd_print_layout_destroy(base) }
         for extra in extras { brd_print_layout_destroy(extra.layout) }
         base = nil

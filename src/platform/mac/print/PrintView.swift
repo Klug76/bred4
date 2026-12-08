@@ -70,14 +70,23 @@ final class PrintView: NSView {
         guard first <= last else { return }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
+        let color = !job.style.monochrome
         for page in first...last {
             ctx.saveGState()
             ctx.scaleBy(x: 1 / s, y: 1 / s)
             ctx.translateBy(x: 0, y: CGFloat(page - 1) * g.imgH)
+            var spans: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
+            var spanCount: UInt32 = 0
+            if color {
+                let cached = job.pageSpans(UInt64(page))
+                spans = cached.spans
+                spanCount = cached.count
+            }
             PrintPainter.drawPage(ctx: ctx, context: .init(
                 layout: layout, page: UInt64(page),
                 totalPages: job.pageCount, geometry: g,
-                style: job.style, fontName: job.fontName, fontPt: job.fontPt))
+                style: job.style, fontName: job.fontName, fontPt: job.fontPt,
+                spans: spans, spanCount: spanCount))
             ctx.restoreGState()
         }
     }

@@ -4,10 +4,11 @@ import CoreGraphics
 import Foundation
 
 /* Draws one printable page into an imageable-local y-up context measured
- * in PrintPageGeometry units. Rows and their lex styles come from the core
- * print-row helper (the same walk as the D2D and GDI printers), and the
- * shared CoreTextGrid painter places the clusters, so wrap rows sit
- * identically on paper and on screen. */
+ * in PrintPageGeometry units. Rows come from the core print-row helper
+ * (the same walk as the D2D and GDI printers), lex spans arrive in the
+ * page context (the job caches them per layout/page), and the shared
+ * CoreTextGrid painter places the clusters, so wrap rows sit identically
+ * on paper and on screen. */
 enum PrintPainter {
     struct PageContext {
         let layout: OpaquePointer
@@ -17,6 +18,8 @@ enum PrintPainter {
         let style: BrdPrintStyle
         let fontName: String
         let fontPt: CGFloat
+        let spans: UnsafeMutablePointer<BrdPrintSpanStyle>?
+        let spanCount: UInt32
     }
 
     static func drawPage(ctx: CGContext, context: PageContext) {
@@ -30,16 +33,8 @@ enum PrintPainter {
         let ink = context.style.monochrome ? CGColor(gray: 0, alpha: 1)
                                           : theme.fg
 
-        var spans: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
-        var spanCount: UInt32 = 0
-        if !context.style.monochrome {
-            let r = brd_print_page_spans(context.layout, context.page,
-                                         &spans, &spanCount)
-            if r != BRD_PRINT_SPANS_OK {
-                spanCount = 0
-            }
-        }
-        defer { free(spans) }
+        let spans = context.style.monochrome ? nil : context.spans
+        let spanCount = context.style.monochrome ? 0 : context.spanCount
 
         let metrics = GridMetrics.make(fontName: context.fontName,
                                        size: context.fontPt,

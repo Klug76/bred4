@@ -22,6 +22,7 @@ struct TestPrintMac {
         testSnapshotVersion()
         testJobLRU()
         testJobLRURefresh()
+        testSpansCache()
         testJobVersion()
         testViewContract()
         testSettingsPrint()
@@ -107,10 +108,20 @@ struct TestPrintMac {
         ctx.scaleBy(x: 1 / s, y: 1 / s)
         let style = BrdPrintStyle(monochrome: monochrome,
                                   page_numbers: pageNumbers)
+        var spans: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
+        var spanCount: UInt32 = 0
+        if !monochrome {
+            if brd_print_page_spans(layout, page, &spans, &spanCount)
+                != BRD_PRINT_SPANS_OK {
+                spanCount = 0
+            }
+        }
+        defer { free(spans) }
         PrintPainter.drawPage(ctx: ctx, context: .init(
             layout: layout, page: page, totalPages: total,
             geometry: geometry, style: style,
-            fontName: "Menlo", fontPt: 12))
+            fontName: "Menlo", fontPt: 12,
+            spans: spans, spanCount: spanCount))
         guard let image = ctx.makeImage() else { return nil }
         return NSBitmapImageRep(cgImage: image)
     }
@@ -593,6 +604,70 @@ struct TestPrintMac {
         MacTest.expect(job.update(geometry: c), "lru c was evicted")
         MacTest.expect(relayouts == afterFour + 1,
                        "evicted geometry relayouts")
+    }
+
+    /* The job keeps the last page's syntax spans: the panel preview
+     * redraws the same page, and the core would rebuild the array on
+     * every call. Another page or a new layout drops the cache. */
+    static func testSpansCache() {
+        var text = ""
+        for i in 0..<120 { text += "int v\(i) = \(i); // comment \(i)\n" }
+        guard let f = makeFixture(text) else {
+            MacTest.expect(false, "spans cache fixture"); return
+        }
+        defer { close(f) }
+        _ = brd_lex_attach_ex(f.doc, BRD_LANG_CS)
+        let job = makeJob(f, style: BrdPrintStyle(monochrome: false,
+                                                  page_numbers: true))
+        defer { job.destroy() }
+        let g = geometry()
+        MacTest.expect(job.update(geometry: g), "spans cache layout")
+        MacTest.expect(job.pageCount >= 3, "spans cache needs three pages")
+
+        let first = job.pageSpans(1)
+        MacTest.expect(first.count > 0, "page 1 has syntax spans")
+        let again = job.pageSpans(1)
+        MacTest.expect(again.spans == first.spans && again.count == first.count,
+                       "same page reuses the cached spans")
+
+        let last = job.pageSpans(job.pageCount)
+        MacTest.expect(last.count > 0 && last.count != first.count,
+                       "another page rebuilds the spans")
+
+        /* A geometry switch drops the cache: the narrow page holds fewer
+         * source lines, so its span set differs. */
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let narrow = PrintPageGeometry(
+            paper: paper,
+            imageable: CGRect(x: 18, y: 41,
+                              width: 20 * metrics.cellW
+                                  / PrintPageGeometry.units + 0.5,
+                              height: 783),
+            metrics: metrics)
+        MacTest.expect(job.update(geometry: narrow), "spans cache relayout")
+        let narrowFirst = job.pageSpans(1)
+        MacTest.expect(narrowFirst.count > 0 && narrowFirst.count != first.count,
+                       "new layout rebuilds the spans")
+        let narrowAgain = job.pageSpans(1)
+        MacTest.expect(narrowAgain.spans == narrowFirst.spans,
+                       "new layout caches its own spans")
+
+        if let layout = job.layout {
+            let cachedStart = CFAbsoluteTimeGetCurrent()
+            for _ in 0..<100 { _ = job.pageSpans(1) }
+            let cachedMs = (CFAbsoluteTimeGetCurrent() - cachedStart) * 1000
+            var direct: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
+            var count: UInt32 = 0
+            let directStart = CFAbsoluteTimeGetCurrent()
+            for _ in 0..<100 {
+                _ = brd_print_page_spans(layout, 1, &direct, &count)
+                free(direct)
+            }
+            let directMs = (CFAbsoluteTimeGetCurrent() - directStart) * 1000
+            print("print spans: cached100="
+                  + "\(String(format: "%.2f", cachedMs))ms direct100="
+                  + "\(String(format: "%.2f", directMs))ms")
+        }
     }
 
     static func testJobVersion() {
