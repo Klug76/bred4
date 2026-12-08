@@ -169,6 +169,10 @@ struct PrintJobContext {
     std::mutex                                   work_mutex;  /* layout + lex
                                                               * scratch      */
     ComPtr<PrintDocumentSource>                  source;
+    /* Preview calls come from the pool and the UI. They rely on the
+     * target's COM/apartment serialization: a mutex taken around them
+     * deadlocks under STA reentrancy (S3 audit); the threading model of
+     * the target is still unverified. */
     ComPtr<IPrintPreviewDxgiPackageTarget>       preview;
     std::atomic<bool>                            cancel{ false };
     std::atomic<bool>                            closed{ false };
@@ -290,12 +294,20 @@ bool dims_from_options(IInspectable *options, PageDims *out)
 {
     if (!options || !out) return false;
     ComPtr<wgp::IPrintTaskOptionsCore> core;
-    if (FAILED(options->QueryInterface(IID_PPV_ARGS(&core))) || !core)
+    HRESULT hr = options->QueryInterface(IID_PPV_ARGS(&core));
+    if (FAILED(hr) || !core) {
+        win_log(WIN_LOG_ERROR, "print: options core hr=0x%08lX",
+                (unsigned long)hr);
         return false;
+    }
     wgp::PrintPageDescription desc;
     memset(&desc, 0, sizeof desc);
-    if (FAILED(core->GetPageDescription(JOB_PAGE_APPLICATION_DEFINED, &desc)))
+    hr = core->GetPageDescription(JOB_PAGE_APPLICATION_DEFINED, &desc);
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "print: page description hr=0x%08lX",
+                (unsigned long)hr);
         return false;
+    }
     dims_from_desc(desc.PageSize.Width, desc.PageSize.Height,
                    desc.ImageableRect.X, desc.ImageableRect.Y,
                    desc.ImageableRect.Width, desc.ImageableRect.Height, out);
@@ -388,25 +400,49 @@ bool key_eq(const float a[6], const float b[6])
     return memcmp(a, b, sizeof(float) * 6) == 0;
 }
 
-std::vector<std::pair<INT32, INT32>> read_ranges(IInspectable *options)
+/* Empty result means "all pages": either no range option (the printer
+ * does not support custom ranges) or an empty custom set. An explicit
+ * COM failure is reported through *failed instead of silently printing
+ * the whole document. */
+std::vector<std::pair<INT32, INT32>> read_ranges(IInspectable *options,
+                                                 bool *failed)
 {
     std::vector<std::pair<INT32, INT32>> out;
+    if (failed) *failed = false;
     if (!options) return out;
     ComPtr<wgp::IPrintTaskOptions2> options2;
     if (FAILED(options->QueryInterface(IID_PPV_ARGS(&options2))) || !options2)
         return out;
     ComPtr<abic::IVector<wgp::PrintPageRange *>> ranges;
-    if (FAILED(options2->get_CustomPageRanges(&ranges)) || !ranges)
+    HRESULT hr = options2->get_CustomPageRanges(&ranges);
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "print: custom page ranges hr=0x%08lX",
+                (unsigned long)hr);
+        if (failed) *failed = true;
         return out;
+    }
+    if (!ranges) return out;
     UINT32 size = 0;
-    ranges->get_Size(&size);
+    if (FAILED(ranges->get_Size(&size))) {
+        if (failed) *failed = true;
+        return out;
+    }
     for (UINT32 i = 0; i < size; ++i) {
         ComPtr<wgp::IPrintPageRange> r;
         INT32 first = 0, last = 0;
-        if (SUCCEEDED(ranges->GetAt(i, &r)) && r
-            && SUCCEEDED(r->get_FirstPageNumber(&first))
-            && SUCCEEDED(r->get_LastPageNumber(&last))
-            && first > 0 && last > 0)
+        hr = ranges->GetAt(i, &r);
+        if (FAILED(hr) || !r) {
+            win_log(WIN_LOG_ERROR, "print: page range get hr=0x%08lX",
+                    (unsigned long)hr);
+            if (failed) *failed = true;
+            return out;
+        }
+        hr = r->get_FirstPageNumber(&first);
+        if (FAILED(hr) || FAILED(r->get_LastPageNumber(&last))) {
+            if (failed) *failed = true;
+            return out;
+        }
+        if (first > 0 && last > 0)
             out.emplace_back(first, last);
     }
     return out;
@@ -864,6 +900,8 @@ public:
         }
         {
             std::lock_guard<std::mutex> g(ctx->layout_mutex);
+            if (ctx->closed.load(std::memory_order_relaxed))
+                return E_FAIL;
             ctx->preview = preview;
         }
         ComPtr<IPrintPreviewPageCollection> self;
@@ -935,8 +973,13 @@ public:
         if (!count)
             return E_UNEXPECTED;
 
+        bool ranges_failed = false;
         const std::vector<std::pair<INT32, INT32>> ranges =
-            read_ranges(print_task_options);
+            read_ranges(print_task_options, &ranges_failed);
+        if (ranges_failed) {
+            win_log(WIN_LOG_ERROR, "print: page ranges unavailable");
+            return E_FAIL;
+        }
         const std::vector<UINT32> pages = job_pages(count, ranges);
         if (pages.empty()) {
             win_log(WIN_LOG_WARN, "print: job has no pages");
@@ -1042,8 +1085,12 @@ public:
         touch_session(ctx);
         log_tid("Paginate", *ctx);
 
-        PageDims dims = dims_a4();
-        dims_from_options(print_task_options, &dims);
+        PageDims dims;
+        if (!print_task_options) {
+            dims = dims_a4();
+        } else if (!dims_from_options(print_task_options, &dims)) {
+            return E_FAIL;
+        }
         /* ensure_layout publishes the entry itself; storing it again
          * here would let an older round overwrite a newer geometry */
         const std::shared_ptr<LayoutEntry> entry = ensure_layout(ctx, dims);
@@ -1625,9 +1672,10 @@ static LRESULT CALLBACK print_ctl_wndproc_impl(HWND wnd, UINT msg, WPARAM wp,
     }
     case kPrintDispatch:
         if (box && *box) {
-            if (!(*box)->dispatch_logged.exchange(true))
-                log_tid("dispatch", **box);
-            dispatch_queue(*box);
+            std::shared_ptr<PrintJobContext> sess = *box;
+            if (!sess->dispatch_logged.exchange(true))
+                log_tid("dispatch", *sess);
+            dispatch_queue(sess);
         }
         return 0;
     case WM_TIMER: {
@@ -1683,12 +1731,8 @@ static bool register_ctl_class(HINSTANCE inst)
 
 /* ── gate ───────────────────────────────────────────────────────────── */
 
-bool win_print_winrt_available(void)
+static bool winrt_gate_init(void)
 {
-    static int state = -1;   /* -1 unknown, 0 no, 1 yes */
-    if (state >= 0)
-        return state == 1;
-    state = 0;
     HMODULE cb = win_load_system_dll(L"combase.dll");
     if (!cb) {
         win_log(WIN_LOG_INFO, "print: no combase (pre-Win8), print UI off");
@@ -1732,9 +1776,18 @@ bool win_print_winrt_available(void)
                 (unsigned long)hr);
         return false;
     }
-    state = 1;
     win_log(WIN_LOG_DEBUG, "print: WinRT gate ok");
     return true;
+}
+
+/* The gate, the interop pointer and the STA are bound to the first
+ * calling thread (the UI thread today); a failure is cached forever. */
+bool win_print_winrt_available(void)
+{
+    static std::once_flag once;
+    static bool available = false;
+    std::call_once(once, []() { available = winrt_gate_init(); });
+    return available;
 }
 
 /* ── session start ──────────────────────────────────────────────────── */
