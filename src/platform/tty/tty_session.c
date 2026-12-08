@@ -16,6 +16,7 @@
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_paint.h"
+#include "platform/tty/tty_print.h"
 #include "platform/tty/tty_scan.h"
 #include "platform/tty/tty_file_error.h"
 
@@ -512,6 +513,38 @@ void tty_session_load_settings(BrdTtyApp *a)
                         }
                         if (digits && v >= 6 && v <= 24)
                             a->settings_print_pt = v;
+                    } else if (l.key_len == 11
+                               && strncmp(l.key, "print_paper", 11) == 0) {
+                        TtyPrintPaper paper;
+                        if (tty_print_paper_from_name(l.value, l.value_len,
+                                                      &paper))
+                            a->settings_print_paper = (uint32_t)paper;
+                    } else if (l.key_len == 17
+                               && strncmp(l.key, "print_orientation", 17) == 0) {
+                        if (l.value_len == 9
+                            && strncmp(l.value, "landscape", 9) == 0)
+                            a->settings_print_landscape = true;
+                        if (l.value_len == 8
+                            && strncmp(l.value, "portrait", 8) == 0)
+                            a->settings_print_landscape = false;
+                    } else if (l.key_len == 17
+                               && (strncmp(l.key, "print_margin_x_mm", 17) == 0
+                                   || strncmp(l.key, "print_margin_y_mm", 17) == 0)) {
+                        uint32_t v = 0;
+                        bool digits = l.value_len > 0;
+                        for (uint32_t i = 0; i < l.value_len && digits; i++) {
+                            char c = l.value[i];
+                            if (c < '0' || c > '9' || v > 100)
+                                digits = false;
+                            else
+                                v = v * 10 + (uint32_t)(c - '0');
+                        }
+                        if (digits && v <= TTY_PRINT_MARGIN_MAX_MM) {
+                            if (l.key[13] == 'x')
+                                a->settings_print_margin_x_mm = v;
+                            else
+                                a->settings_print_margin_y_mm = v;
+                        }
                     }
                     continue;
                 }
@@ -649,13 +682,21 @@ void tty_session_commit_settings(BrdTtyApp *a)
                       a->settings_ambi_narrow ? "narrow" : "default");
     if (sn > 0)
         build_ok = buf_add(&out, &n, &cap, sect, (size_t)sn) && build_ok;
-    char psect[128];
+    char psect[256];
     int ps = snprintf(psect, sizeof psect,
                       "[print]\nprint_monochrome=%s\n"
-                      "print_page_numbers=%s\nprint_font_pt=%u\n",
+                      "print_page_numbers=%s\nprint_font_pt=%u\n"
+                      "print_paper=%s\nprint_orientation=%s\n"
+                      "print_margin_x_mm=%u\nprint_margin_y_mm=%u\n",
                       a->settings_print_bw ? "on" : "off",
                       a->settings_print_pn ? "on" : "off",
-                      (unsigned)a->settings_print_pt);
+                      (unsigned)a->settings_print_pt,
+                      tty_print_paper_name(
+                          (TtyPrintPaper)a->settings_print_paper),
+                      a->settings_print_landscape ? "landscape"
+                                                  : "portrait",
+                      (unsigned)a->settings_print_margin_x_mm,
+                      (unsigned)a->settings_print_margin_y_mm);
     if (ps > 0)
         build_ok = buf_add(&out, &n, &cap, psect, (size_t)ps) && build_ok;
     if (!build_ok || !out) {

@@ -104,6 +104,14 @@ ctest --test-dir build -LE perf --output-on-failure
 ./build/br4 путь/к/файлу
 ```
 
+Headless-печать (без терминала, win `--print` паритет): `./build/br4
+--print файл --printer <имя>` — задание в CUPS; без `--printer` —
+принтер по умолчанию; `--out <pdf>` — свой PDF (можно без принтера);
+`--pages A|A-B|A-`, `--bw/--no-bw`, `--page-numbers/--no-page-numbers`,
+`--encoding …`, `--paper a4|letter|legal`, `--orientation
+portrait|landscape`, `--font-pt N`, `--margin-x-mm/--margin-y-mm N`;
+exit 0/1. Строки MRU/settings CLI не читает и не пишет.
+
 Живая проверка — по чек-листу `docs/notes/handoff_tty_t4_2026-11-21.md` §6:
 F-клавиши (в т.ч. `TERM=linux` — для консоли F1–F5 идут как `ESC[[A..E`),
 мышь, Alt+Enter, F6-сплит, F9/F10-меню, палитра в xterm/VTE.

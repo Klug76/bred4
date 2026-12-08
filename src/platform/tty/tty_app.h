@@ -73,6 +73,10 @@ typedef struct BrdTtyApp {
     bool       settings_print_bw;     /* print: Black & white */
     bool       settings_print_pn;     /* print: page numbers  */
     uint32_t   settings_print_pt;     /* print: font size, pt */
+    uint32_t   settings_print_paper;  /* print: TtyPrintPaper */
+    bool       settings_print_landscape;
+    uint32_t   settings_print_margin_x_mm;
+    uint32_t   settings_print_margin_y_mm;
     char       print_printer[128];    /* the Printer prompt's answer */
     int        settings_sel;          /* Settings dialog row */
     bool       quit, needs_paint, alt_entered, bracketed, failed;

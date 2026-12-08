@@ -431,3 +431,24 @@ mid=0). Метрики F4 подтверждены (80 колонок × 63 ря
 (кадр с меню/документом/статусом, `flo exit: 0`). Остаток — реальный
 бумажный принтер на CentOS 7 (сценарий — `print_probe_tty_2026-12-09.md`
 §5).
+
+### Дополнение 09.12 — CLI-печать и page-опции
+
+Паритет с win CLI и page setup без диалога (решения автора: `--printer`
+опционален, `--out` без принтера — только PDF, бумага/ориентация — ещё
+и строки Settings, поля — опцией). Сделано: `tty_cli.{h,c}` — строгий
+парсер `br4 --print FILE [--printer NAME] [--out PDF] [--pages
+A|A-B|A-] [--bw|--no-bw] [--page-numbers|--no-page-numbers] [--encoding
+…] [--paper a4|letter|legal] [--orientation portrait|landscape]
+[--font-pt N] [--margin-x-mm N] [--margin-y-mm N]`; headless-ветка в
+`tty_main` до alt-screen; auto-кодировка — детектор с ext-hint, явная —
+`brd_file_from_mem_force`; exit 0/1, терминал/MRU/settings/recovery не
+трогаются. Геометрия `TtyPrintOptions`: paper/landscape/margin_x/y_mm
+(A4/Letter/Legal, swap сторон, поля по осям листа), `lp -o media=<Paper>`
+без orientation-requested. Settings: `[print] print_paper/
+print_orientation/print_margin_x_mm/print_margin_y_mm`, строки Paper и
+Orientation в странице Print. Гейты: `test_print_tty` 27/27 (парсер,
+геометрия MediaBox, CLI --out и lp-argv), `test_tty_app` 150/150;
+Debug `ctest -LE perf` 69/69, Asan 57/57; живой CLI на mac: `--out` с
+letter+landscape → 792×612, `--printer Dummy_PDF_Printer` → «request id
+is Dummy_PDF_Printer-4», строгие ошибки (exit 1).

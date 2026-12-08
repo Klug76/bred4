@@ -128,6 +128,10 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     a->settings_print_bw = true;
     a->settings_print_pn = true;
     a->settings_print_pt = 10;
+    a->settings_print_paper = 0;          /* TTY_PAPER_A4 */
+    a->settings_print_landscape = false;
+    a->settings_print_margin_x_mm = 20;
+    a->settings_print_margin_y_mm = 15;
     app_install_signals();
     tty_session_install_new(a);
     tty_session_load_settings(a);

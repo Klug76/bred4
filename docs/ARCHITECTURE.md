@@ -1221,16 +1221,28 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   (`tty_print_font_blob.c`, `tools/gen_font_blob.py`; ридер —
   cmap fmt 4/12 + hmtx + head, `assets/fonts/` — провенанс и лицензия);
   непокрытые глифы (CJK/emoji) — `□` U+25A1 на клетку, escape — `×`;
-  геометрия A4 portrait 20/15 мм, `print_font_pt` 6..24 pt (default 10 →
-  80 колонок), footer `N / M` (win-паритет 6 pt); отправка — exec-сейм
+  геометрия — A4/Letter/Legal × portrait/landscape, поля x/y мм
+  (default 20/15), `print_font_pt` 6..24 pt (default 10 → 80 колонок на
+  A4), footer `N / M` (win-паритет 6 pt); page setup без диалога —
+  опции и ключи `[print] print_paper/print_orientation/
+  print_margin_x_mm/print_margin_y_mm`, Paper/Orientation — строки
+  страницы Print в Settings; при отправке `lp -o media=<Paper>` (без
+  orientation-requested — PDF уже повёрнут); отправка — exec-сейм
   `lp`/`lpstat` (fork+execv, без shell; temp-PDF в TMPDIR, `-t` — имя
   файла), Print to PDF — atomic-запись; UI — минибуферы
   Printer [default] → Pages [All] (`A|A-B|A-`) и путь PDF, пункты File
   menu-only (Ctrl+P занят Find Previous), страница Print в Settings
-  (`[print] print_monochrome/print_page_numbers/print_font_pt` — те же
-  ключи, что win/mac, merge-паттерн settings.ini). Ядро не менялось;
-  синхронный job на главном цикле (снапшот старта — core-контракт),
-  Asan-чисто.
+  (`[print]` — bool-ключи те же, что win/mac, merge-паттерн
+  settings.ini). CLI (win `--print` паритет, 09.12): `tty_cli.c` —
+  строгий парсер в `tty_main` до alt-screen, `br4 --print FILE
+  [--printer] [--out] [--pages] [--bw/--no-bw]
+  [--page-numbers/--no-page-numbers] [--encoding] [--paper]
+  [--orientation] [--font-pt] [--margin-x-mm/--margin-y-mm]`; `--printer`
+  опционален (CUPS default), `--out` без принтера — только PDF, auto-
+  кодировка — детектор с ext-hint, явная — `brd_file_from_mem_force`;
+  exit 0/1, терминал/MRU/settings/recovery не трогаются. Ядро не
+  менялось; синхронный job на главном цикле (снапшот старта —
+  core-контракт), Asan-чисто.
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:

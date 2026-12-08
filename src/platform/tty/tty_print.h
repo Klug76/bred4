@@ -22,30 +22,45 @@ typedef enum {
     TTY_PRINT_SUBMIT    /* lp failed or could not be spawned       */
 } TtyPrintStatus;
 
+typedef enum {
+    TTY_PAPER_A4 = 0,
+    TTY_PAPER_LETTER,
+    TTY_PAPER_LEGAL,
+    TTY_PAPER_COUNT
+} TtyPrintPaper;
+
 typedef struct {
     bool     monochrome;   /* default true: plain black ink         */
     bool     page_numbers; /* default true: footer "N / M"          */
     uint32_t font_pt;      /* 6..24, default 10                     */
     uint32_t first_page;   /* 0 = from the first page               */
     uint32_t last_page;    /* 0 = through the last page             */
+    TtyPrintPaper paper;   /* default A4                            */
+    bool     landscape;    /* default portrait                      */
+    uint32_t margin_x_mm;  /* left/right, default 20, 0..50         */
+    uint32_t margin_y_mm;  /* top/bottom, default 15, 0..50         */
     void (*progress)(void *ud, uint64_t rows_done);
     void *progress_ud;
 } TtyPrintOptions;
 
-/* A4 portrait, 20 mm side and 15 mm vertical margins, footer band
- * reserved by brd_print_geom_fit; units are points (PDF user space). */
+/* Footer band reserved by brd_print_geom_fit; units are points. */
 enum {
-    TTY_PRINT_PAGE_W = 595,   /* 595.28 pt, truncated for integer use */
-    TTY_PRINT_PAGE_H = 842,   /* 841.89 pt */
-    TTY_PRINT_MARGIN_X_X100 = 5669,
-    TTY_PRINT_MARGIN_Y_X100 = 4252,
-    TTY_PRINT_FOOTER_GAP_X100 = 600
+    TTY_PRINT_FOOTER_GAP_X100 = 600,
+    TTY_PRINT_MARGIN_MAX_MM = 50
 };
 
 void tty_print_options_default(TtyPrintOptions *opt);
 
-/* Clamps the options into the supported ranges (font 6..24). */
+/* Clamps the options into the supported ranges (font 6..24, margins
+ * 0..50 mm, a valid paper enum). */
 void tty_print_options_sanitize(TtyPrintOptions *opt);
+
+/* "A4" / "Letter" / "Legal" (also the CUPS media names). */
+const char *tty_print_paper_name(TtyPrintPaper paper);
+
+/* Case-insensitive name lookup; false for an unknown name. */
+bool tty_print_paper_from_name(const char *text, uint32_t len,
+                               TtyPrintPaper *out);
 
 /* The "Pages:" prompt syntax: empty/blank = all pages (0/0), "A" = one
  * page, "A-B" = a range, "A-" = from A; false on anything else. The

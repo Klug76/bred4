@@ -662,6 +662,10 @@ static void print_options(BrdTtyApp *a, TtyPrintOptions *o)
     o->monochrome = a->settings_print_bw;
     o->page_numbers = a->settings_print_pn;
     o->font_pt = a->settings_print_pt;
+    o->paper = (TtyPrintPaper)a->settings_print_paper;
+    o->landscape = a->settings_print_landscape;
+    o->margin_x_mm = a->settings_print_margin_x_mm;
+    o->margin_y_mm = a->settings_print_margin_y_mm;
 }
 
 static void job_title(BrdTtyApp *a, char *out, size_t cap)

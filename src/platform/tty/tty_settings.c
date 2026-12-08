@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_print.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_session.h"
 
@@ -15,13 +16,15 @@
  * invalidation key for it.
  */
 
-#define SETTINGS_ITEMS 8
+#define SETTINGS_ITEMS 10
 #define SETTINGS_SEL_COUNT (SETTINGS_ITEMS + 1)   /* the close row */
 #define SETTINGS_FONT_ROW 7
+#define SETTINGS_PAPER_ROW 8
+#define SETTINGS_ORIENT_ROW 9
 
 static const char *const k_label[SETTINGS_ITEMS] = {
     "Word Wrap", "Show Invisibles", "Line Numbers", "Color", "Ambiwidth",
-    "Print B&W", "Page Numbers", "Print Size",
+    "Print B&W", "Page Numbers", "Print Size", "Paper", "Orientation",
 };
 
 static bool item_on(BrdTtyApp *a, int i)
@@ -50,6 +53,11 @@ static const char *item_value(BrdTtyApp *a, int i)
     case SETTINGS_FONT_ROW:
         snprintf(size, sizeof size, "%u pt", (unsigned)a->settings_print_pt);
         return size;
+    case SETTINGS_PAPER_ROW:
+        return tty_print_paper_name(
+            (TtyPrintPaper)a->settings_print_paper);
+    case SETTINGS_ORIENT_ROW:
+        return a->settings_print_landscape ? "landscape" : "portrait";
     default: return a->settings_ambi_narrow ? "narrow" : "default";
     }
 }
@@ -92,6 +100,13 @@ static void settings_toggle(BrdTtyApp *a, int i)
         a->settings_print_pt = (uint32_t)(v > 24 ? 6 : v);
         break;
     }
+    case SETTINGS_PAPER_ROW:
+        a->settings_print_paper =
+            (a->settings_print_paper + 1) % TTY_PAPER_COUNT;
+        break;
+    case SETTINGS_ORIENT_ROW:
+        a->settings_print_landscape = !a->settings_print_landscape;
+        break;
     default:
         a->settings_ambi_narrow = !a->settings_ambi_narrow;
         break;

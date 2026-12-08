@@ -332,6 +332,7 @@ if (NOT WIN32)
       src/platform/tty/tty_theme.c
       src/platform/tty/tty_clip_exec.c
       src/platform/tty/tty_scan.c
+      src/platform/tty/tty_cli.c
       src/platform/tty/tty_print.c
       src/platform/tty/tty_print_exec.c
       src/platform/tty/tty_print_font.c

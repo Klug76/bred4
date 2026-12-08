@@ -202,9 +202,18 @@ Application — режим при изменении файла на диске 
   (префилл из `lpstat -d`, пусто — CUPS-принтер по умолчанию) и
   Pages [All] (`A`, `A-B`, `A-`; пусто — все страницы); File →
   Print to PDF... — путь (default `<имя документа>.pdf`). B&W, Page
-  numbers и размер шрифта (6..24 pt) — страница Print в Settings
+  numbers, размер шрифта (6..24 pt), Paper (A4/Letter/Legal) и
+  Orientation (portrait/landscape) — страница Print в Settings
   (ключи `[print]` в settings.ini). Горячей клавиши нет: Ctrl+P занят
   Find Previous, пункты только в меню.
+- **Печать из командной строки** (win `--print` паритет + page-опции):
+  `br4 --print <файл> [--printer <имя>] [--out <pdf>] [--pages A|A-B|A-]
+  [--bw|--no-bw] [--page-numbers|--no-page-numbers] [--encoding <enc>]
+  [--paper a4|letter|legal] [--orientation portrait|landscape]
+  [--font-pt N] [--margin-x-mm N] [--margin-y-mm N]`. Без `--printer` —
+  CUPS-принтер по умолчанию; `--out` без принтера — только PDF.
+  Headless: терминал, MRU и settings не трогаются; exit 0/1, строгие
+  ошибки (неизвестный флаг, print-опции без `--print`).
 - **Поиск**: Ctrl+F — find с префиллом (выделение/слово под кареткой/
   последний запрос; Alt+C — Aa, Alt+W — ab, Alt+O — wrap, ↑/↓ —
   история); F3/Shift+F3 и Ctrl+N/Ctrl+P — next/prev (алиасы: F-клавиши

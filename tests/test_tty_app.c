@@ -4572,12 +4572,12 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
     ASSERT_TRUE(row_has(&a, 2, "Settings"));
-    ASSERT_TRUE(row_has(&a, 11, "[ Close ]"));
+    ASSERT_TRUE(row_has(&a, 13, "[ Close ]"));
 
     /* keyboard: Up from the first item wraps onto Close; Enter closes */
     app_feed(&a, "\x1b[A");
     app_step(&a);
-    ASSERT_EQ(8, a.settings_sel);
+    ASSERT_EQ(10, a.settings_sel);
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -4587,7 +4587,7 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     int32_t bx = (a.cur.cols - 40) / 2;
     char seq[40];
-    snprintf(seq, sizeof seq, "\x1b[<0;%d;12M", bx + 31);
+    snprintf(seq, sizeof seq, "\x1b[<0;%d;14M", bx + 31);
     app_feed(&a, seq);
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -5348,11 +5348,17 @@ UTEST(TtyApp, PrintSettingsPersist)
     app_feed(&a, "\x1b[B\x1b[C");                      /* size 14 -> 15 */
     app_step(&a);
     ASSERT_EQ(15u, a.settings_print_pt);
+    app_feed(&a, "\x1b[B\r");                          /* Paper -> Letter */
+    app_step(&a);
+    ASSERT_EQ(1u, a.settings_print_paper);
+    app_feed(&a, "\x1b[B\r");                          /* landscape */
+    app_step(&a);
+    ASSERT_TRUE(a.settings_print_landscape);
     app_feed(&a, "\x1b");                              /* close + commit */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
 
-    char buf[512];
+    char buf[768];
     ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
     ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
     ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
@@ -5360,6 +5366,10 @@ UTEST(TtyApp, PrintSettingsPersist)
     ASSERT_TRUE(strstr(buf, "print_monochrome=on") != NULL);
     ASSERT_TRUE(strstr(buf, "print_page_numbers=on") != NULL);
     ASSERT_TRUE(strstr(buf, "print_font_pt=15") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_paper=Letter") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_orientation=landscape") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_margin_x_mm=20") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_margin_y_mm=15") != NULL);
 
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
@@ -5455,10 +5465,11 @@ UTEST(TtyApp, PrintPromptFlow)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_EQ(0, strcmp(a.msg, "request id is Q-7 (1 file(s))"));
-    ASSERT_EQ(6, g_lp.argc);
+    ASSERT_EQ(8, g_lp.argc);
     ASSERT_EQ(0, strcmp(g_lp.argv[0], "lp"));
     ASSERT_EQ(0, strcmp(g_lp.argv[2], "Untitled"));
     ASSERT_EQ(0, strcmp(g_lp.argv[4], "Office"));
+    ASSERT_EQ(0, strcmp(g_lp.argv[6], "media=A4"));
 
     tty_print_exec_set_backend(NULL);
     tty_app_close(&a);

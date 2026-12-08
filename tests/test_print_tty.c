@@ -7,6 +7,7 @@
 #include "core/brd_file.h"
 #include "core/flo_pool.h"
 #include "core/lex/brd_lex.h"
+#include "platform/tty/tty_cli.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_print_font.h"
@@ -486,14 +487,16 @@ UTEST_F(JobFixture, PrinterArgv)
                                              msg, sizeof msg);
     ASSERT_EQ(TTY_PRINT_OK, st);
     ASSERT_EQ(0, strcmp(msg, "request id is Q-1 (1 file(s))"));
-    ASSERT_EQ(6, g_argc);
+    ASSERT_EQ(8, g_argc);
     ASSERT_EQ(0, strcmp(g_argv[0], "lp"));
     ASSERT_EQ(0, strcmp(g_argv[1], "-t"));
     ASSERT_EQ(0, strcmp(g_argv[2], "doc.txt"));
     ASSERT_EQ(0, strcmp(g_argv[3], "-d"));
     ASSERT_EQ(0, strcmp(g_argv[4], "Office"));
+    ASSERT_EQ(0, strcmp(g_argv[5], "-o"));
+    ASSERT_EQ(0, strcmp(g_argv[6], "media=A4"));
     ASSERT_TRUE(g_spool_pdf_ok);
-    ASSERT_TRUE(access(g_argv[5], F_OK) != 0);   /* spool file removed */
+    ASSERT_TRUE(access(g_argv[7], F_OK) != 0);   /* spool file removed */
     doc_close(doc);
 }
 
@@ -506,9 +509,11 @@ UTEST_F(JobFixture, PrinterDefaultDestination)
     char msg[256];
     ASSERT_EQ(TTY_PRINT_OK, tty_print_to_printer(doc, &o, "", "br4", msg,
                                                  sizeof msg));
-    ASSERT_EQ(4, g_argc);
+    ASSERT_EQ(6, g_argc);
     ASSERT_EQ(0, strcmp(g_argv[1], "-t"));
     ASSERT_EQ(0, strcmp(g_argv[2], "br4"));
+    ASSERT_EQ(0, strcmp(g_argv[3], "-o"));
+    ASSERT_EQ(0, strcmp(g_argv[4], "media=A4"));
     doc_close(doc);
 }
 
@@ -586,6 +591,205 @@ UTEST_F(JobFixture, ColorFollowsSyntax)
     free(buf);
     unlink(path);
     doc_close(doc);
+}
+
+UTEST(TtyPrintOptions, PaperNames)
+{
+    TtyPrintPaper p;
+    ASSERT_TRUE(tty_print_paper_from_name("letter", 6, &p));
+    ASSERT_EQ(TTY_PAPER_LETTER, p);
+    ASSERT_TRUE(tty_print_paper_from_name(" A4 ", 4, &p));
+    ASSERT_EQ(TTY_PAPER_A4, p);
+    ASSERT_TRUE(tty_print_paper_from_name("LEGAL", 5, &p));
+    ASSERT_EQ(TTY_PAPER_LEGAL, p);
+    ASSERT_FALSE(tty_print_paper_from_name("B5", 2, &p));
+    ASSERT_EQ(0, strcmp(tty_print_paper_name(TTY_PAPER_LETTER), "Letter"));
+}
+
+UTEST_F(JobFixture, PaperGeometry)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "x\n");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256], path[512];
+    uint32_t len = 0;
+    uint8_t *buf;
+
+    tmp_file(path, sizeof path, "geo-a4");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/MediaBox [0 0 595.28 841.89]"));
+    free(buf);
+    unlink(path);
+
+    o.paper = TTY_PAPER_LETTER;
+    tmp_file(path, sizeof path, "geo-letter");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/MediaBox [0 0 612.00 792.00]"));
+    free(buf);
+    unlink(path);
+
+    o.landscape = true;
+    tmp_file(path, sizeof path, "geo-land");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/MediaBox [0 0 792.00 612.00]"));
+    free(buf);
+    unlink(path);
+
+    o.margin_x_mm = 0;
+    o.margin_y_mm = 0;
+    tmp_file(path, sizeof path, "geo-margin0");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "1 0 0 1 0.00 "));
+    free(buf);
+    unlink(path);
+
+    doc_close(doc);
+}
+
+UTEST(TtyCli, ParseFull)
+{
+    char *argv[] = {
+        "br4", "--print", "f.txt", "--printer", "P", "--out", "o.pdf",
+        "--pages", "2-3", "--no-bw", "--no-page-numbers", "--encoding",
+        "cp1251", "--paper", "letter", "--orientation", "landscape",
+        "--font-pt", "12", "--margin-x-mm", "10", "--margin-y-mm", "5",
+    };
+    TtyCliPrint cl;
+    char err[256];
+    ASSERT_TRUE(tty_cli_parse((int)(sizeof argv / sizeof argv[0]), argv, &cl,
+                              err, sizeof err));
+    ASSERT_EQ(0, strcmp(cl.file, "f.txt"));
+    ASSERT_EQ(0, strcmp(cl.printer, "P"));
+    ASSERT_EQ(0, strcmp(cl.out, "o.pdf"));
+    ASSERT_EQ(2u, cl.options.first_page);
+    ASSERT_EQ(3u, cl.options.last_page);
+    ASSERT_TRUE(cl.pages_set);
+    ASSERT_FALSE(cl.options.monochrome);
+    ASSERT_FALSE(cl.options.page_numbers);
+    ASSERT_EQ(BRD_ENC_CP1251, cl.encoding);
+    ASSERT_EQ(TTY_PAPER_LETTER, cl.options.paper);
+    ASSERT_TRUE(cl.options.landscape);
+    ASSERT_EQ(12u, cl.options.font_pt);
+    ASSERT_EQ(10u, cl.options.margin_x_mm);
+    ASSERT_EQ(5u, cl.options.margin_y_mm);
+}
+
+UTEST(TtyCli, ParseErrors)
+{
+    TtyCliPrint cl;
+    char err[256];
+    {
+        char *argv[] = { "br4", "--bw", "f" };
+        ASSERT_FALSE(tty_cli_parse(3, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print" };
+        ASSERT_FALSE(tty_cli_parse(2, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--bogus" };
+        ASSERT_FALSE(tty_cli_parse(4, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--printer" };
+        ASSERT_FALSE(tty_cli_parse(4, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "g" };
+        ASSERT_FALSE(tty_cli_parse(4, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--pages", "x" };
+        ASSERT_FALSE(tty_cli_parse(5, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--paper", "b5" };
+        ASSERT_FALSE(tty_cli_parse(5, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--encoding", "latin1" };
+        ASSERT_FALSE(tty_cli_parse(5, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--font-pt", "30" };
+        ASSERT_FALSE(tty_cli_parse(5, argv, &cl, err, sizeof err));
+    }
+    {
+        char *argv[] = { "br4", "--print", "f", "--margin-x-mm", "60" };
+        ASSERT_FALSE(tty_cli_parse(5, argv, &cl, err, sizeof err));
+    }
+}
+
+UTEST(TtyCli, RunOutOnly)
+{
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    char doc[512], pdf[512];
+    snprintf(doc, sizeof doc, "%s/br4_cli_doc_%ld.txt", dir, (long)getpid());
+    snprintf(pdf, sizeof pdf, "%s/br4_cli_out_%ld.pdf", dir, (long)getpid());
+    FILE *f = fopen(doc, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("hello\n", f);
+    fclose(f);
+    unlink(pdf);
+
+    TtyCliPrint cl;
+    memset(&cl, 0, sizeof cl);
+    cl.file = doc;
+    cl.out = pdf;
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    ASSERT_EQ(0, tty_cli_run(&cl));
+
+    uint32_t len = 0;
+    uint8_t *buf = slurp(pdf, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "%PDF-1.4"));
+    free(buf);
+    unlink(pdf);
+    unlink(doc);
+}
+
+UTEST(TtyCli, RunPrinterMedia)
+{
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    char doc[512];
+    snprintf(doc, sizeof doc, "%s/br4_cli_doc_%ld.txt", dir, (long)getpid());
+    FILE *f = fopen(doc, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("hello\n", f);
+    fclose(f);
+
+    fake_reset();
+    tty_print_exec_set_backend(fake_exec);
+    snprintf(g_fake_out, sizeof g_fake_out,
+             "request id is Q-9 (1 file(s))\n");
+    TtyCliPrint cl;
+    memset(&cl, 0, sizeof cl);
+    cl.file = doc;
+    cl.printer = "Office";
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    cl.options.paper = TTY_PAPER_LEGAL;
+    cl.options.landscape = true;
+    int rc = tty_cli_run(&cl);
+    tty_print_exec_set_backend(NULL);
+
+    ASSERT_EQ(0, rc);
+    ASSERT_EQ(8, g_argc);
+    ASSERT_EQ(0, strcmp(g_argv[6], "media=Legal"));
+    ASSERT_TRUE(g_spool_pdf_ok);
+    unlink(doc);
 }
 
 UTEST_MAIN()

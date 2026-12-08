@@ -1,17 +1,29 @@
 #include <stdio.h>
 
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_cli.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
 
 /*
  * br4 — the bred4 terminal front-end. argv[1] opens a file; without it
- * a fresh document starts. Any failure before the alt-screen prints to
- * stderr and exits 1; the clean-exit marker is the `flo exit:` line.
+ * a fresh document starts. An option in argv[1] selects the headless
+ * print command (--print ...), which never enters the terminal. Any
+ * failure before the alt-screen prints to stderr and exits 1; the
+ * clean-exit marker is the `flo exit:` line.
  */
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && argv[1][0] == '-') {
+        TtyCliPrint cl;
+        char err[256];
+        if (!tty_cli_parse(argc, argv, &cl, err, sizeof err)) {
+            fprintf(stderr, "br4: %s\n", err);
+            return 1;
+        }
+        return tty_cli_run(&cl);
+    }
     if (argc > 2) {
         fprintf(stderr, "usage: br4 [file]\n");
         return 2;

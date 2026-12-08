@@ -15,11 +15,15 @@
 #include "platform/tty/tty_print_pdf.h"
 #include "platform/tty/tty_vmem.h"
 
-#define PAGE_W 595.28
-#define PAGE_H 841.89
-#define MARGIN_X 56.69
-#define MARGIN_Y 42.52
 #define FOOTER_GAP 6.00
+#define MM_TO_PT (72.0 / 25.4)
+
+/* Portrait page sizes in points (PDF user space). */
+static const double k_paper_w[TTY_PAPER_COUNT] = { 595.28, 612.00, 612.00 };
+static const double k_paper_h[TTY_PAPER_COUNT] = { 841.89, 792.00, 1008.00 };
+static const char *const k_paper_name[TTY_PAPER_COUNT] = {
+    "A4", "Letter", "Legal"
+};
 
 #define OUT16_CAP 16384u
 #define CLUSTER_CAP 4096u
@@ -53,6 +57,9 @@ void tty_print_options_default(TtyPrintOptions *opt)
     opt->monochrome = true;
     opt->page_numbers = true;
     opt->font_pt = 10;
+    opt->paper = TTY_PAPER_A4;
+    opt->margin_x_mm = 20;
+    opt->margin_y_mm = 15;
 }
 
 void tty_print_options_sanitize(TtyPrintOptions *opt)
@@ -61,6 +68,52 @@ void tty_print_options_sanitize(TtyPrintOptions *opt)
         opt->font_pt = 6;
     if (opt->font_pt > 24)
         opt->font_pt = 24;
+    if ((unsigned)opt->paper >= TTY_PAPER_COUNT)
+        opt->paper = TTY_PAPER_A4;
+    if (opt->margin_x_mm > TTY_PRINT_MARGIN_MAX_MM)
+        opt->margin_x_mm = TTY_PRINT_MARGIN_MAX_MM;
+    if (opt->margin_y_mm > TTY_PRINT_MARGIN_MAX_MM)
+        opt->margin_y_mm = TTY_PRINT_MARGIN_MAX_MM;
+}
+
+const char *tty_print_paper_name(TtyPrintPaper paper)
+{
+    if ((unsigned)paper >= TTY_PAPER_COUNT)
+        paper = TTY_PAPER_A4;
+    return k_paper_name[paper];
+}
+
+bool tty_print_paper_from_name(const char *text, uint32_t len,
+                               TtyPrintPaper *out)
+{
+    int lo = 0;
+    while (lo < (int)len && (text[lo] == ' ' || text[lo] == '\t'))
+        lo++;
+    int hi = (int)len;
+    while (hi > lo && (text[hi - 1] == ' ' || text[hi - 1] == '\t'
+                       || text[hi - 1] == '\r'))
+        hi--;
+    for (int i = 0; i < TTY_PAPER_COUNT; i++) {
+        const char *name = k_paper_name[i];
+        int n = (int)strlen(name);
+        if (n != hi - lo)
+            continue;
+        int k = 0;
+        while (k < n) {
+            char a = text[lo + k];
+            char b = name[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b)
+                break;
+            k++;
+        }
+        if (k == n) {
+            *out = (TtyPrintPaper)i;
+            return true;
+        }
+    }
+    return false;
 }
 
 static uint32_t u16_cp(const uint16_t *s, uint32_t len, uint32_t *used)
@@ -169,31 +222,38 @@ static void paint_cluster(TtyPrintPdf *pdf, const TtyPrintFont *font,
     }
 }
 
+/* One job's sheet geometry: the page orientation is already applied to
+ * page_w/page_h, the margins keep their on-paper meaning (x = left and
+ * right, y = top and bottom). */
+typedef struct {
+    double page_w, page_h;
+    double margin_x, margin_y;
+    double cell_w, line_h, ascent, descent;
+} PrintGeometry;
+
 static void paint_footer(TtyPrintPdf *pdf, const TtyPrintFont *font,
-                         uint64_t page, uint64_t total, double cell_w,
-                         double descent_pt)
+                         uint64_t page, uint64_t total, const PrintGeometry *g)
 {
     char text[48];
     int n = snprintf(text, sizeof text, "%llu / %llu",
                      (unsigned long long)page, (unsigned long long)total);
     if (n < 0)
         return;
-    double x = PAGE_W - MARGIN_X - (double)n * cell_w;
-    double y = MARGIN_Y + FOOTER_GAP + descent_pt;
+    double x = g->page_w - g->margin_x - (double)n * g->cell_w;
+    double y = g->margin_y + FOOTER_GAP + g->descent;
     for (int i = 0; i < n; i++) {
         uint16_t gid = tty_print_font_gid(font, (uint32_t)(unsigned char)text[i]);
         if (gid)
-            tty_print_pdf_glyph(pdf, x + (double)i * cell_w, y, gid,
+            tty_print_pdf_glyph(pdf, x + (double)i * g->cell_w, y, gid,
                                 (uint32_t)(unsigned char)text[i]);
     }
 }
 
 static void paint_row(TtyPrintPdf *pdf, const TtyPrintFont *font,
                       BrdPrintLayout *layout, uint64_t page, uint32_t row,
-                      uint32_t rows_per_page, double cell_w, double line_h,
-                      double ascent_pt, const BrdPrintSpanStyle *spans,
-                      uint32_t span_n, bool mono, uint16_t *out16,
-                      BrdDisplayCluster *cl)
+                      uint32_t rows_per_page, const PrintGeometry *g,
+                      const BrdPrintSpanStyle *spans, uint32_t span_n,
+                      bool mono, uint16_t *out16, BrdDisplayCluster *cl)
 {
     BrdWrapRow wr;
     if (!brd_print_row_at(layout, page, row, &wr))
@@ -204,7 +264,7 @@ static void paint_row(TtyPrintPdf *pdf, const TtyPrintFont *font,
                                         out16, OUT16_CAP, cl, CLUSTER_CAP);
     if (!n)
         return;
-    double y = PAGE_H - MARGIN_Y - (double)row * line_h - ascent_pt;
+    double y = g->page_h - g->margin_y - (double)row * g->line_h - g->ascent;
     for (uint32_t i = 0; i < n; i++) {
         const BrdDisplayCluster *c = &cl[i];
         if (c->kind == BRD_CLUSTER_TAB)
@@ -218,9 +278,43 @@ static void paint_row(TtyPrintPdf *pdf, const TtyPrintFont *font,
                 tty_print_pdf_set_color(pdf, 0, 0, 0);
             }
         }
-        double x = MARGIN_X + (double)c->first_cell * cell_w;
-        paint_cluster(pdf, font, c, out16, x, y, cell_w);
+        double x = g->margin_x + (double)c->first_cell * g->cell_w;
+        paint_cluster(pdf, font, c, out16, x, y, g->cell_w);
     }
+}
+
+/* Fills the sheet-dependent part of the geometry from the options. */
+static TtyPrintStatus page_geometry(const TtyPrintOptions *o,
+                                    const TtyPrintFont *font,
+                                    PrintGeometry *g, char *msg,
+                                    size_t msg_cap)
+{
+    double pt = (double)o->font_pt;
+    g->page_w = k_paper_w[o->paper];
+    g->page_h = k_paper_h[o->paper];
+    if (o->landscape) {
+        double t = g->page_w;
+        g->page_w = g->page_h;
+        g->page_h = t;
+    }
+    g->margin_x = (double)o->margin_x_mm * MM_TO_PT;
+    g->margin_y = (double)o->margin_y_mm * MM_TO_PT;
+    g->cell_w = (double)tty_print_font_advance(
+                    font, tty_print_font_gid(font, 0x20)) * pt
+              / (double)font->units_per_em;
+    g->ascent = (double)font->ascent * pt / (double)font->units_per_em;
+    g->descent = (double)(-font->descent) * pt / (double)font->units_per_em;
+    g->line_h = g->ascent + g->descent;
+    if (g->cell_w <= 0 || g->line_h <= 0) {
+        snprintf(msg, msg_cap, "print: internal error (font metrics)");
+        return TTY_PRINT_LAYOUT;
+    }
+    if (g->page_w - 2 * g->margin_x < g->cell_w
+        || g->page_h - 2 * g->margin_y < g->line_h) {
+        snprintf(msg, msg_cap, "print: margins leave no room on the sheet");
+        return TTY_PRINT_LAYOUT;
+    }
+    return TTY_PRINT_OK;
 }
 
 static TtyPrintStatus render_pdf(BrdDoc *doc, const TtyPrintOptions *opt,
@@ -236,22 +330,14 @@ static TtyPrintStatus render_pdf(BrdDoc *doc, const TtyPrintOptions *opt,
     }
     TtyPrintOptions o = *opt;
     tty_print_options_sanitize(&o);
-
-    double pt = (double)o.font_pt;
-    double cell_w = (double)tty_print_font_advance(
-                        font, tty_print_font_gid(font, 0x20)) * pt
-                  / (double)font->units_per_em;
-    double ascent_pt = (double)font->ascent * pt / (double)font->units_per_em;
-    double descent_pt = (double)(-font->descent) * pt / (double)font->units_per_em;
-    double line_h = ascent_pt + descent_pt;
-    if (cell_w <= 0 || line_h <= 0) {
-        snprintf(msg, msg_cap, "print: internal error (font metrics)");
-        return TTY_PRINT_LAYOUT;
-    }
+    PrintGeometry g;
+    TtyPrintStatus gst = page_geometry(&o, font, &g, msg, msg_cap);
+    if (gst != TTY_PRINT_OK)
+        return gst;
     int tab = doc->tab_size > 0 ? doc->tab_size : 4;
     BrdPrintGeom geom = brd_print_geom_fit(
-        PAGE_W - 2 * MARGIN_X, PAGE_H - 2 * MARGIN_Y, cell_w, line_h,
-        FOOTER_GAP, (uint32_t)tab);
+        g.page_w - 2 * g.margin_x, g.page_h - 2 * g.margin_y, g.cell_w,
+        g.line_h, FOOTER_GAP, (uint32_t)tab);
     BrdPrintHooks hooks = { o.progress_ud, o.progress, NULL };
     BrdPrintLayout *layout = brd_print_layout_create(doc, &geom, &hooks,
                                                      tty_vmem_ops());
@@ -278,8 +364,9 @@ static TtyPrintStatus render_pdf(BrdDoc *doc, const TtyPrintOptions *opt,
         }
     }
 
-    TtyPrintPdf *pdf = tty_print_pdf_create(font, "DejaVuSansMono", PAGE_W,
-                                            PAGE_H, pt);
+    TtyPrintPdf *pdf = tty_print_pdf_create(font, "DejaVuSansMono",
+                                            g.page_w, g.page_h,
+                                            (double)o.font_pt);
     uint16_t *u16 = malloc((size_t)OUT16_CAP * sizeof *u16);
     BrdDisplayCluster *cl = malloc((size_t)CLUSTER_CAP * sizeof *cl);
     if (!pdf || !u16 || !cl) {
@@ -298,12 +385,11 @@ static TtyPrintStatus render_pdf(BrdDoc *doc, const TtyPrintOptions *opt,
             (void)brd_print_page_spans(layout, page, &spans, &span_n);
         for (uint32_t row = 0; row < geom.rows_per_page; row++) {
             paint_row(pdf, font, layout, page, row, geom.rows_per_page,
-                      cell_w, line_h, ascent_pt, spans, span_n,
-                      o.monochrome, u16, cl);
+                      &g, spans, span_n, o.monochrome, u16, cl);
         }
         free(spans);
         if (o.page_numbers)
-            paint_footer(pdf, font, page, pages, cell_w, descent_pt);
+            paint_footer(pdf, font, page, pages, &g);
         tty_print_pdf_page_end(pdf);
     }
     free(u16);
@@ -364,7 +450,11 @@ TtyPrintStatus tty_print_to_printer(BrdDoc *doc, const TtyPrintOptions *opt,
         return TTY_PRINT_IO;
     }
     free(bytes);
-    const char *argv[8];
+    TtyPrintOptions o = *opt;
+    tty_print_options_sanitize(&o);
+    char media[32];
+    snprintf(media, sizeof media, "media=%s", tty_print_paper_name(o.paper));
+    const char *argv[10];
     int n = 0;
     argv[n++] = "lp";
     argv[n++] = "-t";
@@ -373,6 +463,8 @@ TtyPrintStatus tty_print_to_printer(BrdDoc *doc, const TtyPrintOptions *opt,
         argv[n++] = "-d";
         argv[n++] = printer;
     }
+    argv[n++] = "-o";
+    argv[n++] = media;
     argv[n++] = path;
     argv[n] = NULL;
     char out[512];

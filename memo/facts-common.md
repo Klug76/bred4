@@ -266,5 +266,19 @@ tty-тестов линкуют `bred4_glyphs_test` (иначе `brd_print_row_c
 69/69, Asan 57/57. Живая приёмка 09.12 (pty + literal Terminal.app):
 Print to PDF → `Print: saved`, PDF проверен pdfinfo/pdftotext
 (кириллица, CJK→□); Print → реальный CUPS-job `Dummy_PDF_Printer`
-(«request id is …»); `flo exit: 0`. Реальный бумажный принтер — CentOS,
-за автором.
+(«request id is …»); `flo exit: 0`. **CLI и page-опции (09.12)**:
+`tty_cli.c` — `br4 --print FILE [--printer] [--out] [--pages]
+[--bw/--no-bw] [--page-numbers/--no-page-numbers] [--encoding …]
+[--paper a4|letter|legal] [--orientation portrait|landscape]
+[--font-pt N] [--margin-x-mm N] [--margin-y-mm N]` — headless-ветка в
+`tty_main` до alt-screen, без MRU/settings/recovery, exit 0/1, win-
+строгость; auto-кодировка — `brd_detect_no_bom` с ext-hint, явная —
+`brd_file_from_mem_force`; `--printer` опционален (CUPS default),
+`--out` без принтера — только PDF; при отправке `lp -o media=<Paper>`
+(без orientation-requested). Геометрия: A4/Letter/Legal ×
+portrait/landscape, поля x/y мм (default 20/15), swap сторон в
+landscape; ключи `[print] print_paper/print_orientation/
+print_margin_x_mm/print_margin_y_mm` + строки Paper/Orientation в
+Settings (итого 10 строк). Тесты `test_print_tty` 27/27 (+парсер,
+MediaBox, CLI --out/lp-argv), `test_tty_app` 150/150. Реальный бумажный
+принтер — CentOS, за автором.
