@@ -79,9 +79,10 @@ final class PrintController: NSObject {
         }
         operation.printPanel.addAccessoryController(accessory)
 
-        if job.snapshotVersion != doc.pointee.content_version {
-            MacLog.event("print: source changed after snapshot; printing snapshot")
-        }
+        /* Policy (REQUIREMENTS T16, ARCHITECTURE §13): the sheet prints
+         * the snapshot taken when it opens; later edits neither print
+         * nor cancel the job, so there is no version comparison. */
+        MacLog.event("print: snapshot policy, edits after open are not printed")
         let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
         MacLog.event("print: start pages=\(job.pageCount) "
                      + "geometry=\(g.description) ms=\(String(format: "%.1f", ms))")
