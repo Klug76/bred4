@@ -2,8 +2,10 @@ import AppKit
 import Bred4Core
 
 /* Owns the app-level print info (Page Setup writes here) and one active
- * sheet operation. The view/job live until printOperationDidRun; abort
- * only marks the session replaced because AppKit may still call draw. */
+ * sheet operation. The job owns the only snapshot; abort cancels the
+ * sheet and frees the job, so a session that must not outlive its
+ * document cannot keep the sheet busy forever. A late didRun only tears
+ * down the session it belongs to. */
 final class PrintController: NSObject {
     private let pageSetupInfo: NSPrintInfo
     private var active: (operation: NSPrintOperation, view: PrintView,
@@ -14,6 +16,12 @@ final class PrintController: NSObject {
             ?? NSPrintInfo()
         super.init()
         Self.normalize(pageSetupInfo)
+    }
+
+    /* Fallback owner: when AppKit never calls didRun, deallocating the
+     * controller still releases the job and its snapshot. */
+    deinit {
+        active?.job.destroy()
     }
 
     var isActive: Bool { active != nil }
@@ -108,21 +116,27 @@ final class PrintController: NSObject {
                            contextInfo: nil)
     }
 
-    /* AppKit may still call draw while the sheet is alive; the job's
-     * layouts are independent of the document session, so nothing is
-     * freed here. printOperationDidRun owns the teardown. */
+    /* The sheet must not outlive the session (quit, document replaced,
+     * close). AppKit owns the sheet and offers no programmatic cancel,
+     * so the job and the busy flag are dropped here: the view then
+     * refuses to draw (sync fails), and a late didRun finds no active
+     * session. */
     func abort() {
         precondition(Thread.isMainThread, "PrintController is main-thread only")
-        guard active != nil else { return }
-        MacLog.event("print: abort requested")
+        guard let session = active else { return }
+        MacLog.event("print: abort, dropping the sheet's job")
+        active = nil
+        session.job.destroy()
     }
 
     @objc private func printOperationDidRun(_ operation: NSPrintOperation,
                                             success: Bool,
                                             contextInfo: UnsafeMutableRawPointer?) {
         precondition(Thread.isMainThread, "PrintController is main-thread only")
-        active?.job.destroy()
-        active = nil
+        if let session = active, session.operation === operation {
+            session.job.destroy()
+            active = nil
+        }
         MacLog.event("print: done success=\(success)")
     }
 
