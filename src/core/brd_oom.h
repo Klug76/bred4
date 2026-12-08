@@ -45,6 +45,11 @@
  * site:   name of the failing allocation; bytes: requested size (0 when
  *         not applicable, e.g. slot exhaustion); detail: extra formatted
  *         info or NULL. source and site must have static lifetime.
+ *
+ * Threads: brd_oom_report runs on whatever thread hit the failure —
+ * including the print worker inside a page span. The hook is read
+ * atomically and must be thread-safe and logging-only; brd_oom_set_hook
+ * is called before threads start.
  */
 typedef void (*BrdOomFn)(const char *source, const char *site,
                          size_t bytes, const char *detail);

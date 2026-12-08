@@ -15,7 +15,7 @@ typedef struct {
     bool       recovered;
 } OomEntry;
 
-static BrdOomFn g_hook;
+static _Atomic(BrdOomFn) g_hook;
 static _Atomic uint64_t g_seq;
 static atomic_flag g_lock = ATOMIC_FLAG_INIT;
 static OomEntry g_ring[OOM_RING];
@@ -44,7 +44,10 @@ static BrdOomKind oom_classify(const char *source)
     return BRD_OOM_KIND_INTERNAL;
 }
 
-void brd_oom_set_hook(BrdOomFn fn) { g_hook = fn; }
+void brd_oom_set_hook(BrdOomFn fn)
+{
+    atomic_store_explicit(&g_hook, fn, memory_order_release);
+}
 
 uint64_t brd_oom_mark(void)
 {
@@ -63,7 +66,9 @@ void brd_oom_report(const char *source, const char *site,
     e->recovered = false;
     oom_unlock();
 
-    if (g_hook) g_hook(source, site, bytes, detail);
+    const BrdOomFn hook =
+        atomic_load_explicit(&g_hook, memory_order_acquire);
+    if (hook) hook(source, site, bytes, detail);
 }
 
 void brd_oom_recover_since(uint64_t mark)
