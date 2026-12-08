@@ -120,8 +120,10 @@ ctest --test-dir build -LE perf --output-on-failure
   `plan_macos_ui_2026-11-18.md` (M9), `plan_macos_t5_3_2026-11-25.md`
   (перевод на `BrdEditState`, срезы M0–M8).
 
-- **Печать M8.5 mac (03.12):** `print/` — `PrintJob` (base-клон +
-  LRU(2), версия снапшота), `PrintView` (imageable-страйпы,
+- **Печать M8.5 mac (03.12; S5-партия 08.12):** `print/` — `PrintJob`
+  (один общий `BrdPrintSnapshot` на job, layout'ы-per-geometry, LRU(3)
+  по `BrdPrintGeom` с освежением хитов, main-thread only), `PrintView`
+  (imageable-страйпы,
   `knowsPageRange`/`rectForPage`/`draw`), `PrintController`
   (operation-first, `operation.printInfo`, async sheet, Page Setup на
   app-owned `NSPrintInfo`), `PrintAccessoryController` (B&W/Page
@@ -147,6 +149,18 @@ ctest --test-dir build -LE perf --output-on-failure
   игнорируется, File New/Open/Reload/Save/Save As/Page Setup/Print/Close
   disabled (Close All остаётся живым), после Cancel всё возвращается,
   `flo exit: 0 live blocks, 0 bytes`. Остался физический принтер (Q10).
+
+- **Печать S5 (08.12):** main-thread контракт — `precondition(
+  Thread.isMainThread)` в `PrintJob.update/destroy`, `PrintView.sync`,
+  `PrintController`, sheet идёт с `canSpawnSeparateThread=false`.
+  `abort()` (quit / install / closeSession) освобождает job и флаг
+  занятости; поздний `didRun` сверяет операцию по идентичности, `deinit`
+  контроллера — запасной владелец. **`NSPrintOperation` не имеет API
+  отмены** (AppKit владеет sheet): после abort view отказывает в draw
+  (`sync` → false). Политика «снапшот по открытию» (Т16/ARCH §13) — только
+  лог, сравнения версий нет. Геометрия в диагностике считается с
+  `job.tabSize`. Тесты: `testSnapshotApi`, `testJobSharesSnapshot`,
+  `testJobLRURefresh`.
 
 - **Painter на core-хелперах строк (07.12):** `PrintPainter` собирает
   ряд `brd_print_row_clusters`, стиль берёт из `BrdDisplayCluster.style`;
@@ -389,20 +403,22 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 07.12, после C1–D3):**
-  Debug `ctest -LE perf` 64/64 + strict perf; DebugAsan
-  `ctest --test-dir build/DebugAsan -LE perf` 52/52, UBSan-дерево
-  52/52 (Swift-таргетов в санитайзер-деревьях нет; `test_print_mac`
+- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 08.12, после S5):**
+  Debug `ctest -LE perf` 68/68 + strict perf; DebugAsan
+  `ctest --test-dir build/DebugAsan -LE perf` 56/56, UBSan-дерево
+  56/56 (Swift-таргетов в санитайзер-деревьях нет; `test_print_mac`
   там не входит); Release `build/Release` — сборка чистая, 62/62,
   strict perf (07.12, до C1–D3; `test_brd_doc_stress` 3.74 с);
   ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
-  ./build/test_*_mac`; OOM — `MacLog` (os_log + stderr) через
-  `brd_oom_set_hook`, при закрытии сессии — `flo exit: N live blocks`
-  (ненулевое = утечка пула). Решение 07.12: mac-zip остаётся
-  workflow-artifact (`macos-release.yml`), в GitHub release не
-  публикуется; бандл не подписан/не нотаризован, публикация — отдельный
-  этап с подписью.
+  ./build/test_*_mac` (на этой машине процесс «not debuggable», виден
+  только счётчик; `test_print_mac` стабильно 450/74 448 Б до и после
+  S5 — шум harness/PDFKit, `test_render_mac` 0); OOM — `MacLog` (os_log
+  + stderr) через `brd_oom_set_hook`, при закрытии сессии —
+  `flo exit: N live blocks` (ненулевое = утечка пула). Решение 07.12:
+  mac-zip остаётся workflow-artifact (`macos-release.yml`), в GitHub
+  release не публикуется; бандл не подписан/не нотаризован,
+  публикация — отдельный этап с подписью.
 
 - **Снесено в T5.3 (не возвращать):** Swift-машины правки/движения/BLOCK/
   оси (`EditState+Axis.swift`, `axisApply`, `forceCell`, `blockStarted`),
