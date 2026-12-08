@@ -573,7 +573,10 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
         win_log(WIN_LOG_ERROR, "print: relayout without a message window");
         return NULL;
     }
-    auto done = std::make_shared<std::promise<bool>>();
+    /* The task reports the entry it built, not a success flag: a failed
+     * build must not fall through to the previous geometry. */
+    auto done =
+        std::make_shared<std::promise<std::shared_ptr<LayoutEntry>>>();
     auto fut = done->get_future();
     std::weak_ptr<PrintJobContext> weak(ctx);
     {
@@ -582,11 +585,10 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
             auto c = weak.lock();
             if (!c || c->closed.load(std::memory_order_relaxed)
                 || c->cancel.load(std::memory_order_relaxed)) {
-                done->set_value(false);
+                done->set_value(nullptr);
                 return;
             }
-            build_and_publish(c, dims);
-            done->set_value(true);
+            done->set_value(build_and_publish(c, dims));
         });
     }
     if (!PostMessage(wnd, kPrintDispatch, 0, 0)) {
@@ -601,13 +603,13 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
             return NULL;
         if (fut.wait_for(std::chrono::milliseconds(100))
             == std::future_status::ready) {
-            if (!fut.get())
+            const std::shared_ptr<LayoutEntry> entry = fut.get();
+            if (!entry)
                 return NULL;
             if (ctx->closed.load(std::memory_order_relaxed)
                 || ctx->cancel.load(std::memory_order_relaxed))
                 return NULL;
-            std::lock_guard<std::mutex> g(ctx->layout_mutex);
-            return std::atomic_load(&ctx->current);
+            return entry;
         }
     }
     win_log(WIN_LOG_ERROR, "print: relayout wait timed out");
@@ -843,10 +845,11 @@ public:
 
         PageDims dims = dims_a4();
         dims_from_options(print_task_options, &dims);
+        /* ensure_layout publishes the entry itself; storing it again
+         * here would let an older round overwrite a newer geometry */
         const std::shared_ptr<LayoutEntry> entry = ensure_layout(ctx, dims);
         if (!entry || !entry->layout)
             return E_FAIL;
-        std::atomic_store(&ctx->current, entry);
 
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
         {
@@ -1271,7 +1274,9 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
     {
         std::lock_guard<std::mutex> g(ctx->layout_mutex);
         ctx->preview.Reset();
-        ctx->current = NULL;
+        /* readers atomic_load(&current) without this lock: a plain
+         * assignment would publish a torn shared_ptr pair */
+        std::atomic_store(&ctx->current, std::shared_ptr<LayoutEntry>());
         ctx->cache.clear();
     }
 }
