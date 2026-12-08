@@ -1212,6 +1212,12 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 - Не в v1: печать выделения, номера строк, пользовательские поля/Page
   Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь Win10+
   (GDI — только бэкенд Win7), tty (libcups — backlog).
+- Политика правок при открытой печати (решение 08.12): WinRT-путь — по
+  Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
+  старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:
+  правки во время открытого окна/листа не отменяют печать и не
+  переснимают layout (relayout идёт от клона) — печатается то, что было
+  при открытии.
 - Win7 GDI-бэкенд (СДЕЛАНО 04.12, `handoff_print_win7_gdi_plan_2026-12-04.md`):
   диспетчер `win_print.c` за прежними `win_print_*` (выбор раз на процесс,
   `BRED4_PRINT_BACKEND` форсирует); `win_print.cpp` — `win_print_winrt_*`;
