@@ -197,7 +197,12 @@
    `snapshotVersion` из `brd_print_content_version`, LRU-освежение,
    tabSize в диагностике); мёртвую проверку версии в
    `PrintController.swift` убрать по F16; прогон S2-правок включает
-   `brd_snapshot.c` (F5).
+   `brd_snapshot.c` (F5). **Плюс открытый пункт:** выбрать аналог
+   sandbox для GUI-приёмки на macOS. Кандидаты: VM на
+   Virtualization.framework (Tart/UTM/VirtualBuddy) + XCUITest/
+   osascript и `screencapture`; лёгкий вариант — отдельный пользователь
+   с fast user switching; `sandbox-exec` отдельного рабочего стола не
+   даёт. macOS-гость — только на Apple-железе (лицензия).
 2. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
    `brd_print.h` — мемоизация/потоки, владение DC/layout в GDI),
    импорт-гейт `win_print.cpp` (`check_winrt_imports.cmake` по
@@ -215,7 +220,14 @@
 (`PrinterRedirection=Enable`), для приёмки выбирать PDF, не реальный
 принтер; offline-принтер — на хосте. Первый успешный smoke 08.12:
 `winrt-print-ui=True`, `gdi-print-ui=True`, `cli-winrt-ok=True`,
-`cli-gdi-ok=True`, foreground не изменился.
+`cli-gdi-ok=True`, foreground не изменился. **Правила `AGENTS.md` не
+менялись:** запуск — с разрешения; пометка «Windows GUI-приёмку, если
+она допустима, выполнять в этом sandbox» — в README харнеса. Windows
+Sandbox допускает один экземпляр (MS docs); харнес делает fail-fast, а
+другие задачи должны проверять `WindowsSandbox.exe` сами. **macOS-аналог
+не выбран** — кандидаты: VM на Virtualization.framework (Tart/UTM/
+VirtualBuddy) + XCUITest/osascript, либо отдельный пользователь; нужен
+отдельный дизайн (см. §2.1).
 
 - **S1:** закрытие print-окна крестиком во время открытого
   `PrintDlgExW` (не должно падать); смена темы/перекрытие окна во
