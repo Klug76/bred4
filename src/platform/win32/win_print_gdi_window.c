@@ -2,6 +2,7 @@
 #include "win_chrome.h"
 #include "win_log.h"
 #include "win_toast.h"
+#include "win_vmem.h"
 #include "dlg_ids.h"
 #include <errno.h>
 #include <process.h>
@@ -31,6 +32,7 @@ typedef struct {
     bool closing;              /* the window dies after the job stops   */
     HANDLE job_thread;
     HDC job_hdc;               /* deleted on the UI thread after a join */
+    BrdPrintSnapshot *frozen;  /* one clone for every layout of the session */
     BrdPrintLayout *layout;
     WinGdiPageSetup setup;
     WinGdiPagePainter *painter;    /* preview scratch, UI thread only   */
@@ -342,6 +344,7 @@ static void session_free(PrintSession *s)
 {
     if (!s) return;
     if (s->layout) brd_print_layout_destroy(s->layout);
+    if (s->frozen) brd_print_snapshot_release(s->frozen);
     win_gdi_page_painter_destroy(s->painter);
     free(s->palette);
     free(s->job_name);
@@ -494,8 +497,10 @@ static bool apply_setup(PrintSession *s, const WinGdiPageSetup *measured)
         return true;
     win_toast_show(L"Print: preparing the layout...");
     win_log(WIN_LOG_INFO, "print: gdi: relayout for the chosen printer");
-    BrdPrintLayout *layout = win_print_gdi_layout_open(
-        brd_print_layout_doc(s->layout), measured);
+    if (!s->frozen)
+        return false;
+    BrdPrintLayout *layout = win_print_gdi_layout_measure(s->frozen,
+                                                          measured);
     if (!layout) {
         win_toast_show(L"Print layout failed.");
         return false;
@@ -573,8 +578,8 @@ static void print_job_from_dialog(PrintSession *s, PRINTDLGEXW *pd)
     if (win_gdi_page_setup_changed(&job_setup, &s->setup)) {
         win_toast_show(L"Print: preparing the layout...");
         win_log(WIN_LOG_INFO, "print: gdi: relayout for the chosen printer");
-        layout = win_print_gdi_layout_open(brd_print_layout_doc(s->layout),
-                                           &job_setup);
+        layout = s->frozen
+            ? win_print_gdi_layout_measure(s->frozen, &job_setup) : NULL;
         if (!layout) {
             DeleteDC(hdc);
             win_toast_show(L"Print layout failed.");
@@ -968,7 +973,13 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         session_free(s);
         return false;
     }
-    s->layout = win_print_gdi_layout_open(doc, &s->setup);
+    s->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
+    if (!s->frozen) {
+        win_toast_show(L"Print layout failed.");
+        session_free(s);
+        return false;
+    }
+    s->layout = win_print_gdi_layout_measure(s->frozen, &s->setup);
     if (!s->layout) {
         win_toast_show(L"Print layout failed.");
         session_free(s);

@@ -101,6 +101,11 @@ bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
 BrdPrintLayout *win_print_gdi_layout_open(BrdDoc *doc,
                                           const WinGdiPageSetup *setup);
 
+/* The layout over a shared snapshot for the setup, with progress
+ * reporting; relayouts reuse the session's one clone. */
+BrdPrintLayout *win_print_gdi_layout_measure(BrdPrintSnapshot *snapshot,
+                                             const WinGdiPageSetup *setup);
+
 /* Paints page (1-based): fetches the lex spans of the page, begins the
  * page and paints it through the canvas, whose cell must be the
  * setup's. */

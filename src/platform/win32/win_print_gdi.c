@@ -62,18 +62,33 @@ static void layout_progress(void *ud, uint64_t rows)
     }
 }
 
+static BrdPrintHooks layout_hooks(LayoutHook *hook)
+{
+    QueryPerformanceCounter(&hook->t0);
+    QueryPerformanceFrequency(&hook->freq);
+    hook->toast_shown = false;
+    hook->last_logged = 0;
+    const BrdPrintHooks hooks = { hook, layout_progress, NULL };
+    return hooks;
+}
+
 /* The layout of the document for the setup, with progress reporting. */
 BrdPrintLayout *win_print_gdi_layout_open(BrdDoc *doc,
                                           const WinGdiPageSetup *setup)
 {
     LayoutHook hook;
-    QueryPerformanceCounter(&hook.t0);
-    QueryPerformanceFrequency(&hook.freq);
-    hook.toast_shown = false;
-    hook.last_logged = 0;
-    const BrdPrintHooks hooks = { &hook, layout_progress, NULL };
+    const BrdPrintHooks hooks = layout_hooks(&hook);
     return brd_print_layout_create(doc, &setup->grid, &hooks,
                                    win_vmem_ops());
+}
+
+BrdPrintLayout *win_print_gdi_layout_measure(BrdPrintSnapshot *snapshot,
+                                             const WinGdiPageSetup *setup)
+{
+    if (!snapshot || !setup) return NULL;
+    LayoutHook hook;
+    const BrdPrintHooks hooks = layout_hooks(&hook);
+    return brd_print_layout_measure(snapshot, &setup->grid, &hooks);
 }
 
 bool win_print_gdi_paint_page(WinGdiCanvas *canvas, WinGdiPagePainter *painter,
