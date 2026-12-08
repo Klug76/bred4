@@ -95,6 +95,7 @@ typedef struct FloHeader {
     size_t      block_size;   /* total block size (used + reserved) */
     size_t      data_size;    /* size requested by user */
     unsigned    magic2;       /* = FLO_MAGIC */
+    uint16_t    kind;         /* FloBlockKind; lives in the padding */
 } FloHeader;
 
 /* FloHeader size must be a multiple of FLO_GRANULARITY */
@@ -476,7 +477,8 @@ static bool pool_defragment(FloPool *pool,
 static FloHeader *pool_make_flo_header(FloPool *pool,
                                         size_t size,
                                         size_t new_used_size,
-                                        size_t reserved)
+                                        size_t reserved,
+                                        FloBlockKind kind)
 {
     if (new_used_size > pool->total_avail_size) {
         char detail[96];
@@ -550,6 +552,7 @@ static FloHeader *pool_make_flo_header(FloPool *pool,
     new_hdr->magic      = FLO_MAGIC;
     new_hdr->magic2     = FLO_MAGIC;
     new_hdr->data_size  = size;
+    new_hdr->kind       = (uint16_t)kind;
 
     return new_hdr;
 }
@@ -671,7 +674,8 @@ static bool pool_realloc_impl(FloPool *pool, void *ptr,
     void  **back_ptr     = hdr->back_ptr;
     size_t  old_data_sz  = hdr->data_size;
 
-    FloHeader *new_hdr = pool_make_flo_header(pool, size, new_used, reserved);
+    FloHeader *new_hdr = pool_make_flo_header(pool, size, new_used, reserved,
+                                              (FloBlockKind)hdr->kind);
     if (!new_hdr) return false;
 
     /* back_ptr may have been updated by defragmentation — get the actual old_header */
@@ -806,7 +810,8 @@ static void pool_fatal_alloc(void)
     abort();
 }
 
-void **flo_try_alloc(FloPool *pool, size_t size, size_t reserved)
+void **flo_try_alloc_kind(FloPool *pool, size_t size, size_t reserved,
+                          FloBlockKind kind)
 {
     if (!pool_debug_alloc_point(pool)) return NULL;
 
@@ -819,7 +824,8 @@ void **flo_try_alloc(FloPool *pool, size_t size, size_t reserved)
     }
 
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
-    FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved);
+    FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved,
+                                           kind);
     if (!hdr) {
         pool_basic_check(pool);
         return NULL;
@@ -837,11 +843,22 @@ void **flo_try_alloc(FloPool *pool, size_t size, size_t reserved)
     return slot;
 }
 
-void **flo_alloc(FloPool *pool, size_t size, size_t reserved)
+void **flo_try_alloc(FloPool *pool, size_t size, size_t reserved)
 {
-    void **slot = flo_try_alloc(pool, size, reserved);
+    return flo_try_alloc_kind(pool, size, reserved, FLO_KIND_OTHER);
+}
+
+void **flo_alloc_kind(FloPool *pool, size_t size, size_t reserved,
+                      FloBlockKind kind)
+{
+    void **slot = flo_try_alloc_kind(pool, size, reserved, kind);
     if (!slot) pool_fatal_alloc();
     return slot;
+}
+
+void **flo_alloc(FloPool *pool, size_t size, size_t reserved)
+{
+    return flo_alloc_kind(pool, size, reserved, FLO_KIND_OTHER);
 }
 
 void **flo_alloc_static(FloPool *pool)
@@ -864,7 +881,8 @@ bool flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
     }
 
     size_t new_used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
-    FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved);
+    FloHeader *hdr  = pool_make_flo_header(pool, size, new_used, reserved,
+                                           FLO_KIND_OTHER);
     if (!hdr) {
         pool_basic_check(pool);
         return false;
@@ -881,6 +899,12 @@ void flo_alloc_dynamic(FloPool *pool, void **back_ptr,
 {
     if (!flo_try_alloc_dynamic(pool, back_ptr, size, reserved))
         pool_fatal_alloc();
+}
+
+void flo_free_handle(FloPool *pool, void **handle)
+{
+    FLO_CHECK(handle != NULL);
+    flo_free(pool, *handle);
 }
 
 void flo_free(FloPool *pool, void *ptr)
@@ -1036,17 +1060,35 @@ void flo_self_test(FloPool *pool, bool detailed)
  * Report
  * ══════════════════════════════════════════════════════════════════════ */
 
+void flo_live_state_kind(const FloPool *pool,
+                         size_t blocks[FLO_KIND_COUNT],
+                         size_t bytes[FLO_KIND_COUNT])
+{
+    for (int k = 0; k < FLO_KIND_COUNT; k++) {
+        if (blocks) blocks[k] = 0;
+        if (bytes)  bytes[k]  = 0;
+    }
+    if (!pool) return;
+    for (int i = 0; i < pool->static_page_count * FLO_PP_PAGE_SIZE; ++i) {
+        if (!pool->pp_array[i]) continue;
+        FloHeader *hdr = (FloHeader *)pool->pp_array[i] - 1;
+        int k = hdr->kind < FLO_KIND_COUNT ? hdr->kind : FLO_KIND_OTHER;
+        if (blocks) blocks[k]++;
+        if (bytes)  bytes[k] += fhdr_used_size(hdr);
+    }
+}
+
 void flo_live_state(const FloPool *pool, size_t *live_blocks, size_t *live_bytes)
 {
-    size_t blocks = 0, bytes = 0;
-    if (pool)
-        for (int i = 0; i < pool->static_page_count * FLO_PP_PAGE_SIZE; ++i)
-            if (pool->pp_array[i]) {
-                blocks++;
-                bytes += fhdr_used_size((FloHeader *)pool->pp_array[i] - 1);
-            }
-    if (live_blocks) *live_blocks = blocks;
-    if (live_bytes)  *live_bytes  = bytes;
+    size_t blocks[FLO_KIND_COUNT], bytes[FLO_KIND_COUNT];
+    flo_live_state_kind(pool, blocks, bytes);
+    size_t nblocks = 0, nbytes = 0;
+    for (int k = 0; k < FLO_KIND_COUNT; k++) {
+        nblocks += blocks[k];
+        nbytes  += bytes[k];
+    }
+    if (live_blocks) *live_blocks = nblocks;
+    if (live_bytes)  *live_bytes  = nbytes;
 }
 
 void flo_report(FloPool *pool, bool detailed)
@@ -1059,12 +1101,16 @@ void flo_report(FloPool *pool, bool detailed)
 
     size_t live = 0, used_size = 0;
     flo_live_state(pool, &live, &used_size);
+    size_t kblocks[FLO_KIND_COUNT], kbytes[FLO_KIND_COUNT];
+    flo_live_state_kind(pool, kblocks, kbytes);
 
     size_t flo_size = pool->max_flo_pages * FLO_PAGE_SIZE - 2 * sizeof(FloHeader);
 
     fprintf(stderr,
         "__ FloPool report ________________________________\n"
         "  live allocs:     %zu\n"
+        "  live by kind:    lines %zu (%zu B), gap %zu (%zu B), "
+            "undo %zu (%zu B), other %zu (%zu B)\n"
         "  used:            %zu bytes  (%zu%%)\n"
         "  avail:           %zu bytes  (%zu%%)\n"
         "  avail left:      %zu\n"
@@ -1075,6 +1121,10 @@ void flo_report(FloPool *pool, bool detailed)
         "  defrag runs:     %" PRId64 "  (%" PRId64 " bytes moved)\n"
         "__________________________________________________\n",
         live,
+        kblocks[FLO_KIND_LINES], kbytes[FLO_KIND_LINES],
+        kblocks[FLO_KIND_GAP],   kbytes[FLO_KIND_GAP],
+        kblocks[FLO_KIND_UNDO],  kbytes[FLO_KIND_UNDO],
+        kblocks[FLO_KIND_OTHER], kbytes[FLO_KIND_OTHER],
         used_size, flo_size ? used_size * 100 / flo_size : 0,
         pool->total_avail_size, flo_size ? pool->total_avail_size * 100 / flo_size : 0,
         pool->left_avail_size,

@@ -1103,6 +1103,11 @@ struct TestSessionMac {
         MacTest.expectEq(MacLog.poolExitLine(blocks: 2, bytes: 64),
                          "flo exit: 2 live blocks, 64 bytes - LEAK",
                          "leak pool line")
+        MacTest.expectEq(
+            MacLog.poolExitLine(blocks: 2, bytes: 64, kinds: [1, 2, 3, 4]),
+            "flo exit: 2 live blocks, 64 bytes - LEAK"
+                + " (lines 2, gap 3, undo 4, other 1)",
+            "leak pool line with block kinds")
 
         /* Every editing path hands the pool back empty: one session per
          * operation, closed after the edits; the exit report is the gate. */

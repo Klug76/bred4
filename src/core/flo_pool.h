@@ -72,6 +72,18 @@ typedef struct VMemOps {
     void  (*decommit) (void *addr, size_t size);
 } VMemOps;
 
+/* ── Block classes ────────────────────────────────────────────────────── */
+
+/* Who allocated a block. Stored in a uint16_t in the header padding, so
+ * the header stays 48 B; the live census and flo_report break down by it. */
+typedef enum {
+    FLO_KIND_OTHER = 0,
+    FLO_KIND_LINES,   /* document line array  */
+    FLO_KIND_GAP,     /* per-line gap buffer  */
+    FLO_KIND_UNDO,    /* history payloads     */
+    FLO_KIND_COUNT
+} FloBlockKind;
+
 /* ── Pool ─────────────────────────────────────────────────────────────── */
 
 typedef struct FloPool FloPool;   /* opaque — defined in flo_pool.c */
@@ -110,6 +122,13 @@ void   **flo_alloc        (FloPool *pool, size_t size, size_t reserved);
 /* Fallible variant: NULL on exhaustion (flo area, slots, commit). */
 void   **flo_try_alloc    (FloPool *pool, size_t size, size_t reserved);
 
+/* Tagged variants: same contract; the block is attributed to `kind` in
+ * the live census (the untagged calls are FLO_KIND_OTHER). */
+void   **flo_try_alloc_kind(FloPool *pool, size_t size, size_t reserved,
+                            FloBlockKind kind);
+void   **flo_alloc_kind    (FloPool *pool, size_t size, size_t reserved,
+                            FloBlockKind kind);
+
 /* Allocate only a slot in the static area (without a flo block).
  * Used for external persistent pointers. NULL on exhaustion. */
 void   **flo_alloc_static (FloPool *pool);
@@ -125,6 +144,10 @@ bool     flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
 /* Free a block by DATA pointer (i.e. by *handle — passing the handle
  * itself is the classic mistake; it corrupts the slot table). */
 void     flo_free  (FloPool *pool, void *ptr);
+
+/* Free by handle: `handle` is the void ** the pool handed out. Clears
+ * *handle through the slot table (a second call hits the misuse guard). */
+void     flo_free_handle(FloPool *pool, void **handle);
 
 /* ── Reallocation ─────────────────────────────────────────────────────── */
 
@@ -153,6 +176,11 @@ void     flo_report (FloPool *pool, bool detailed);
 /* Live allocation census by the static slots (exit-time leak report). */
 void     flo_live_state(const FloPool *pool,
                         size_t *live_blocks, size_t *live_bytes);
+
+/* The same census split by FloBlockKind (arrays of FLO_KIND_COUNT). */
+void     flo_live_state_kind(const FloPool *pool,
+                             size_t blocks[FLO_KIND_COUNT],
+                             size_t bytes[FLO_KIND_COUNT]);
 
 /* ── Debug ────────────────────────────────────────────────────────────── */
 

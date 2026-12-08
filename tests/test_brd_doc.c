@@ -110,6 +110,35 @@ static void type_text(BrdDoc *doc, int row, int *col, const char *text)
     }
 }
 
+/* ── pool block classes ──────────────────────────────────────────────── */
+
+/* A fresh document owns one LINES block; the first edit activates a line
+ * (GAP) and records history (UNDO) without growing the line array. */
+UTEST_F(DocFixture, PoolKindsFollowDocumentState)
+{
+    size_t kb[FLO_KIND_COUNT], kby[FLO_KIND_COUNT];
+    flo_live_state_kind(utest_fixture->pool, kb, kby);
+    ASSERT_EQ(1u, kb[FLO_KIND_LINES]);
+    ASSERT_EQ(0u, kb[FLO_KIND_GAP]);
+    ASSERT_EQ(0u, kb[FLO_KIND_UNDO]);
+
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    flo_live_state_kind(utest_fixture->pool, kb, kby);
+    ASSERT_EQ(1u, kb[FLO_KIND_LINES]);
+    ASSERT_EQ(1u, kb[FLO_KIND_GAP]);
+    ASSERT_EQ(1u, kb[FLO_KIND_UNDO]);
+
+    /* undo keeps the payload for redo: the UNDO class stays at one */
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    bool more = false;
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more,
+                             NULL, NULL));
+    flo_live_state_kind(utest_fixture->pool, kb, kby);
+    ASSERT_EQ(1u, kb[FLO_KIND_UNDO]);
+}
+
 /* ══════════════════════════════════════════════════════════════════════
  * Insert
  * ══════════════════════════════════════════════════════════════════════ */

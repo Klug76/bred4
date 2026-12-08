@@ -306,8 +306,12 @@ final class MacSession {
             var blocks = 0
             var bytes = 0
             flo_live_state(pool, &blocks, &bytes)
+            var kinds = [Int](repeating: 0, count: Int(FLO_KIND_COUNT.rawValue))
+            kinds.withUnsafeMutableBufferPointer { kp in
+                flo_live_state_kind(pool, kp.baseAddress, nil)
+            }
             exitReport = (blocks, bytes)
-            MacLog.poolExit(blocks: blocks, bytes: bytes)
+            MacLog.poolExit(blocks: blocks, bytes: bytes, kinds: kinds)
             flo_pool_destroy(pool)
         }
         doc = nil

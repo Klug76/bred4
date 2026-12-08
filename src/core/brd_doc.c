@@ -1048,7 +1048,9 @@ BrdDoc *brd_doc_new(FloPool *pool)
     brd_history_init(&doc->hist);
 
     size_t need = sizeof(BrdLine);
-    doc->lines_handle = flo_try_alloc(pool, need, need + 64 * sizeof(BrdLine));
+    doc->lines_handle = flo_try_alloc_kind(pool, need,
+                                           need + 64 * sizeof(BrdLine),
+                                           FLO_KIND_LINES);
     if (!doc->lines_handle) {
         free(doc);
         return NULL;
@@ -1109,7 +1111,8 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
         free(doc);
         return NULL;
     }
-    doc->lines_handle = flo_try_alloc(pool, need, reserved);
+    doc->lines_handle = flo_try_alloc_kind(pool, need, reserved,
+                                           FLO_KIND_LINES);
     if (!doc->lines_handle) {
         free(doc);
         return NULL;
@@ -1139,7 +1142,7 @@ void brd_doc_close(BrdDoc *doc)
     }
     brd_gap_slab_release(&doc->gap_slab);
     if (doc->lines_handle && *doc->lines_handle)
-        flo_free(doc->pool, *doc->lines_handle);
+        flo_free_handle(doc->pool, doc->lines_handle);
     brd_history_free(doc->pool, &doc->hist);
     brd_lex_free(doc->lex);
     brd_diag_free(doc->diag);

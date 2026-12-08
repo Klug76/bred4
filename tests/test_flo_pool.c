@@ -288,6 +288,80 @@ UTEST_F(PoolFixture, LiveStateCountsLiveBlocks)
     ASSERT_EQ(0u, bytes);
 }
 
+/* ── block kinds and handle-free ────────────────────────────────────── */
+
+UTEST_F(PoolFixture, KindsCensusByClass)
+{
+    FloPool *pool = utest_fixture->pool;
+    void **la = flo_try_alloc_kind(pool, 100, 0, FLO_KIND_LINES);
+    void **ga = flo_try_alloc_kind(pool, 200, 0, FLO_KIND_GAP);
+    void **ua = flo_try_alloc_kind(pool, 300, 0, FLO_KIND_UNDO);
+    void **o  = flo_try_alloc(pool, 400, 0);
+    ASSERT_TRUE(la && ga && ua && o);
+
+    size_t kb[FLO_KIND_COUNT], kby[FLO_KIND_COUNT];
+    flo_live_state_kind(pool, kb, kby);
+    ASSERT_EQ(1u, kb[FLO_KIND_LINES]);
+    ASSERT_EQ(1u, kb[FLO_KIND_GAP]);
+    ASSERT_EQ(1u, kb[FLO_KIND_UNDO]);
+    ASSERT_EQ(1u, kb[FLO_KIND_OTHER]);
+    ASSERT_LT(100u, kby[FLO_KIND_LINES]);
+
+    size_t blocks = 0, bytes = 0;
+    flo_live_state(pool, &blocks, &bytes);
+    ASSERT_EQ(4u, blocks);
+    size_t sum_blocks = 0, sum_bytes = 0;
+    for (int k = 0; k < FLO_KIND_COUNT; k++) {
+        sum_blocks += kb[k];
+        sum_bytes  += kby[k];
+    }
+    ASSERT_TRUE(sum_blocks == blocks && sum_bytes == bytes);
+
+    flo_free_handle(pool, la);
+    ASSERT_TRUE(*la == NULL);
+    flo_live_state_kind(pool, kb, kby);
+    ASSERT_EQ(0u, kb[FLO_KIND_LINES]);
+    ASSERT_EQ(1u, kb[FLO_KIND_GAP]);
+
+    flo_free(pool, *ga);
+    flo_free(pool, *ua);
+    flo_free(pool, *o);
+    flo_live_state(pool, &blocks, &bytes);
+    ASSERT_EQ(0u, blocks);
+}
+
+/* A moved block carries its class in the new header. */
+UTEST_F(PoolFixture, KindSurvivesReallocMove)
+{
+    FloPool *pool = utest_fixture->pool;
+    void **a = flo_try_alloc_kind(pool, 64, 0, FLO_KIND_UNDO);
+    void **b = flo_try_alloc(pool, 64, 0);   /* trims a's free tail */
+    ASSERT_TRUE(a && b);
+    ASSERT_TRUE(flo_try_realloc(pool, *a, 256 * 1024, 0));
+
+    size_t kb[FLO_KIND_COUNT], kby[FLO_KIND_COUNT];
+    flo_live_state_kind(pool, kb, kby);
+    ASSERT_EQ(1u, kb[FLO_KIND_UNDO]);
+    ASSERT_EQ(1u, kb[FLO_KIND_OTHER]);
+
+    flo_free(pool, *a);
+    flo_free(pool, *b);
+}
+
+UTEST_F(PoolFixture, FreeHandleClearsSlot)
+{
+    void **h = flo_try_alloc_kind(utest_fixture->pool, 64, 0, FLO_KIND_GAP);
+    ASSERT_TRUE(h != NULL);
+    ASSERT_TRUE(*h != NULL);
+    flo_free_handle(utest_fixture->pool, h);
+    ASSERT_TRUE(*h == NULL);
+
+    size_t blocks = 9, bytes = 9;
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(0u, blocks);
+    ASSERT_EQ(0u, bytes);
+}
+
 /* ── fallible API, atomicity, failure injection ─────────────────────── */
 
 /* Faulting VMemOps: delegates to the platform backend and fails exactly

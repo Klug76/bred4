@@ -26,13 +26,23 @@ enum MacLog {
         return line
     }
 
-    static func poolExitLine(blocks: Int, bytes: Int) -> String {
-        "flo exit: \(blocks) live blocks, \(bytes) bytes"
-            + (blocks > 0 ? " - LEAK" : "")
+    static func poolExitLine(blocks: Int, bytes: Int,
+                             kinds: [Int] = []) -> String {
+        var line = "flo exit: \(blocks) live blocks, \(bytes) bytes"
+        guard blocks > 0 else { return line }
+        line += " - LEAK"
+        if kinds.count == Int(FLO_KIND_COUNT.rawValue) {
+            line += " (lines \(kinds[Int(FLO_KIND_LINES.rawValue)]),"
+                  + " gap \(kinds[Int(FLO_KIND_GAP.rawValue)]),"
+                  + " undo \(kinds[Int(FLO_KIND_UNDO.rawValue)]),"
+                  + " other \(kinds[Int(FLO_KIND_OTHER.rawValue)]))"
+        }
+        return line
     }
 
-    static func poolExit(blocks: Int, bytes: Int) {
-        poolExitSink(poolExitLine(blocks: blocks, bytes: bytes), blocks > 0)
+    static func poolExit(blocks: Int, bytes: Int, kinds: [Int] = []) {
+        poolExitSink(poolExitLine(blocks: blocks, bytes: bytes, kinds: kinds),
+                     blocks > 0)
     }
 
     /* App-level file-lifecycle lines (reload, conflicts, actual encoding).

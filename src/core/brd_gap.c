@@ -136,7 +136,7 @@ BrdGap *brd_gap_create(FloPool *pool, BrdGapSlab *slab,
     BrdGap *g = &slot->gap;
 
     uint32_t cap = len + BRD_GAP_INITIAL;
-    g->handle = flo_try_alloc(pool, cap, 0);
+    g->handle = flo_try_alloc_kind(pool, cap, 0, FLO_KIND_GAP);
     if (!g->handle) {
         slab_put(slab, g);
         return NULL;
@@ -163,7 +163,7 @@ BrdGap *brd_gap_create_parts(FloPool *pool, BrdGapSlab *slab,
 
     uint32_t len = alen + blen;
     uint32_t cap = len + BRD_GAP_INITIAL;
-    g->handle = flo_try_alloc(pool, cap, 0);
+    g->handle = flo_try_alloc_kind(pool, cap, 0, FLO_KIND_GAP);
     if (!g->handle) {
         slab_put(slab, g);
         return NULL;
@@ -183,7 +183,7 @@ void brd_gap_destroy(FloPool *pool, BrdGapSlab *slab, BrdGap *g)
 {
     if (!g) return;
     if (g->handle && *g->handle)
-        flo_free(pool, *g->handle);
+        flo_free_handle(pool, g->handle);
     slab_put(slab, g);
 }
 

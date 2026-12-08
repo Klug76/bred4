@@ -111,7 +111,7 @@ void brd_history_free(FloPool *pool, BrdHistory *h)
     for (int i = 0; i < h->count; i++) {
         BrdUndoOp *op = hist_at(h, i);
         if (op->text_handle && *op->text_handle)
-            flo_free(pool, *op->text_handle);
+            flo_free_handle(pool, op->text_handle);
     }
     hist_free_chunks(h);
     memset(h, 0, sizeof(*h));
@@ -131,7 +131,7 @@ int brd_history_trim_to(FloPool *pool, BrdHistory *h, int cut)
         if (op->group_start) groups++;
         removed_bytes += op->text_len;
         if (op->text_handle && *op->text_handle)
-            flo_free(pool, *op->text_handle);
+            flo_free_handle(pool, op->text_handle);
     }
     h->head  += cut;
     h->count -= cut;
@@ -219,7 +219,7 @@ void brd_history_discard_redo(FloPool *pool, BrdHistory *h)
         BrdUndoOp *op = hist_at(h, i);
         h->payload_bytes -= op->text_len;
         if (op->text_handle && *op->text_handle)
-            flo_free(pool, *op->text_handle);
+            flo_free_handle(pool, op->text_handle);
     }
     h->count = h->pos;
     hist_release_tail(h);
@@ -358,7 +358,7 @@ static void hist_push_commit(FloPool     *pool,
         BrdUndoOp *op = hist_at(h, i);
         h->payload_bytes -= op->text_len;
         if (op->text_handle && *op->text_handle)
-            flo_free(pool, *op->text_handle);
+            flo_free_handle(pool, op->text_handle);
     }
     h->count = h->pos;
 
@@ -466,7 +466,7 @@ static void hist_push_commit(FloPool     *pool,
         if (prep) {
             op->text_handle = prep->handle;
         } else {
-            FLO_ALLOC(pool, &op->text_handle, text_len);
+            op->text_handle = flo_alloc_kind(pool, text_len, 0, FLO_KIND_UNDO);
         }
         memcpy(*op->text_handle, text, text_len);
         h->payload_bytes += text_len;
@@ -551,7 +551,8 @@ bool brd_history_prepare_plan(FloPool *pool, BrdHistory *h,
                 last_col_end = p->col + (int)p->text_len;
         } else {
             if (p->text_len > 0) {
-                pr->handle = flo_try_alloc(pool, p->text_len, 0);
+                pr->handle = flo_try_alloc_kind(pool, p->text_len, 0,
+                                                FLO_KIND_UNDO);
                 if (!pr->handle) goto fail;
             }
             prev.valid      = true;
@@ -604,7 +605,7 @@ void brd_history_prep_abort(FloPool *pool, BrdHistory *h, BrdHistPlan *plan)
             if (handle && *handle)
                 (void)flo_try_realloc(pool, *handle, p->old_len, 0);
         } else if (p->handle) {
-            if (*p->handle) flo_free(pool, *p->handle);
+            if (*p->handle) flo_free_handle(pool, p->handle);
             p->handle = NULL;
         }
     }

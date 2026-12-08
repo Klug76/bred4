@@ -1607,11 +1607,20 @@ static void app_shutdown(void)
 
     if (g_pool) {
         size_t live_blocks = 0, live_bytes = 0;
+        size_t kb[FLO_KIND_COUNT];
         flo_live_state(g_pool, &live_blocks, &live_bytes);
+        flo_live_state_kind(g_pool, kb, NULL);
+        char kinds[128] = "";
+        if (live_blocks)
+            snprintf(kinds, sizeof kinds,
+                     " (lines %Iu, gap %Iu, undo %Iu, other %Iu)",
+                     kb[FLO_KIND_LINES], kb[FLO_KIND_GAP],
+                     kb[FLO_KIND_UNDO], kb[FLO_KIND_OTHER]);
         win_log_set_level(WIN_LOG_INFO);
         win_log(live_blocks ? WIN_LOG_ERROR : WIN_LOG_INFO,
-                "flo exit: %Iu live blocks, %Iu bytes%s",
-                live_blocks, live_bytes, live_blocks ? " - LEAK" : "");
+                "flo exit: %Iu live blocks, %Iu bytes%s%s",
+                live_blocks, live_bytes, live_blocks ? " - LEAK" : "",
+                kinds);
     }
 
     win_toolbar_destroy();
