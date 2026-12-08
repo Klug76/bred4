@@ -123,3 +123,11 @@
 **Гейты.** Debug fast 66/66, полный `-LE perf` 68/68; DebugAsan 56/56; UBSan 56/56; perf 2/2 (strict). Windows `gate.bat` — за приёмкой. Доки: ARCHITECTURE §3 (`BrdLine`/gap), facts-common «Slab `BrdGap` ctrl», audit §9 (пункт снят). Коммит `6fab1bd`.
 
 **Tooling-находка.** Serena (MCP) записала три LF-файла (`brd_gap.h`, `brd_doc_block.c`, `probe_pool_prepare.c`) с CRLF: диф раздулся на весь файл, гейты при этом зелёные (содержимое то же). Поймано по `git diff --stat`, нормализовано `perl -pi -e 's/\r$//'`; CRLF-файлы (brd_doc.c и др.) не трогались.
+
+## 2026-12-08 — Классы блоков пула + `flo_free_handle`
+
+**Код.** `FloBlockKind` (OTHER/LINES/GAP/UNDO/COUNT) — `uint16_t kind` в паддинге `FloHeader` (размер 48 Б не изменился, `_Static_assert` жив). `flo_try_alloc_kind`/`flo_alloc_kind` (старые `flo_*alloc` — OTHER), `flo_live_state_kind`, `flo_free_handle(pool, slot)` — принимает хэндл и делегирует `flo_free(pool, *slot)` (слот обнуляет существующий `pool_free_slot`). `kind` переживает realloc с перемещением (в `pool_make_flo_header` передаётся `hdr->kind`) и дефрагментацию (заголовки переносятся целиком). Теги: массив строк — LINES (2 сайта), буферы `BrdGap` — GAP (2), payload'ы истории — UNDO (prepared `flo_try_alloc_kind`, unprepared `flo_alloc_kind`). Ядро переведено на `flo_free_handle` в строках/gap/undo. `flo_report` печатает `live by kind`; exit-census win/mac/tty при утечке добавляет `(lines X, gap Y, undo Z, other W)`, чистая строка `0 live blocks, 0 bytes` не изменилась.
+
+**Тесты.** `test_flo_pool`: `KindsCensusByClass` (три класса + OTHER, суммы сходятся с `flo_live_state`, `flo_free_handle` обнуляет слот), `KindSurvivesReallocMove`, `FreeHandleClearsSlot`. `test_brd_doc`: `PoolKindsFollowDocumentState` (новый документ = 1 LINES; ввод добавляет GAP+UNDO и не растит LINES; undo оставляет UNDO для redo). `test_session_mac`: leak-строка с классами. Swift-мост: `flo_live_state_kind` через `withUnsafeMutableBufferPointer`, `kinds[Int(FLO_KIND_*.rawValue)]`.
+
+**Гейты.** fast 66/66, Debug 68/68, DebugAsan 56/56, UBSan 56/56, perf 2/2. Windows `gate.bat` — за приёмкой (правился `win_main.c`, layout `FloHeader`; MSVC-сборка не проверялась). Доки: ARCHITECTURE §3, facts-common «Классы блоков пула», audit §9 (пункт снят). Коммит `e7822d7`.

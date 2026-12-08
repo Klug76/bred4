@@ -214,3 +214,14 @@ debug-шов `brd_deriv_debug_set_byte_budget`; `brd_doc_deriv_evict` сраба
 `brd_gap.slab_page`), освобождается целиком в `brd_doc_close`; счётчики
 `brd_gap_slab_bytes`/`brd_gap_slab_live`. Тесты `test_brd_gap` (reuse/growth/release
 и pool-failure).
+
+**Классы блоков пула (08.12):** `FloBlockKind` (OTHER/LINES/GAP/UNDO/COUNT) —
+`uint16_t kind` в паддинге заголовка (размер 48 Б не меняется), переживает realloc
+и дефрагментацию. Теги: массив строк (`LINES`), буферы `BrdGap` (`GAP`), payload'ы
+истории (`UNDO`). API: `flo_try_alloc_kind`/`flo_alloc_kind`, census
+`flo_live_state_kind`, `flo_free_handle(pool, slot)` (хэндл, не данные; ядро
+использует его на строках/gap/undo). `flo_report` печатает разбивку; exit-строка
+win/mac/tty при утечке добавляет `(lines X, gap Y, undo Z, other W)`, чистая строка
+`0 live blocks, 0 bytes` не изменилась. Тесты: `test_flo_pool`
+(`KindsCensusByClass`, `KindSurvivesReallocMove`, `FreeHandleClearsSlot`),
+`test_brd_doc` (`PoolKindsFollowDocumentState`), формат строки — `test_session_mac`.
