@@ -17,13 +17,18 @@ param(
     [int]$TimeoutMin = 90,
     [int]$HeavyMB = 200,
     [switch]$PrepareOnly,
-    [switch]$KeepOut
+    [switch]$KeepOut,
+    [switch]$Smoke,
+    [switch]$NoPrinterRedirection,
+    [switch]$Visible,
+    [switch]$KeepOpen
 )
 
 $ErrorActionPreference = 'Stop'
 
 $here = $PSScriptRoot
 $root = Split-Path (Split-Path $here -Parent) -Parent
+Set-Location $root
 $work = Join-Path $root 'temp\accept-print'
 $stage = Join-Path $work 'stage'
 $out = Join-Path $work 'out'
@@ -42,13 +47,19 @@ if (-not (Test-Path $sandbox)) {
     throw 'Windows Sandbox is not installed (Pro/Enterprise, Containers-DisposableClientVM).'
 }
 
-if (-not $KeepOut) {
-    Remove-Item $out -Recurse -Force -ErrorAction SilentlyContinue
+if (-not $KeepOut -and (Test-Path $out)) {
+    Remove-Item $out -Recurse -Force -ErrorAction Stop
 }
-Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path $stage) {
+    Remove-Item $stage -Recurse -Force -ErrorAction Stop
+}
 New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'docs'), `
     (Join-Path $out 'logs'), (Join-Path $out 'pdf'), `
     (Join-Path $out 'settings'), (Join-Path $out 'recovery') | Out-Null
+$result = Join-Path $out 'result.txt'
+if (Test-Path $result) {
+    throw "Could not clear $result; close the previous sandbox first."
+}
 
 Copy-Item $exe (Join-Path $stage 'bred4.exe')
 Get-ChildItem (Split-Path $exe -Parent) -Filter '*.dll' -File `
@@ -59,6 +70,9 @@ Set-Content (Join-Path $stage 'config.txt') `
     ("config={0}`nbuilt={1}" -f $Config, (Get-Item $exe).LastWriteTime) `
     -Encoding ASCII
 Set-Content (Join-Path $stage 'heavy_mb.txt') $HeavyMB -Encoding ASCII
+if ($Smoke) {
+    Set-Content (Join-Path $stage 'smoke.txt') 'smoke' -Encoding ASCII
+}
 
 # -- fixtures ----------------------------------------------------------
 $docs = Join-Path $stage 'docs'
@@ -95,10 +109,12 @@ $mixed = "alpha`r`nbeta`ngamma`rdelta`r`n"
 function XmlEsc([string]$s) {
     return $s.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
 }
+$printerRedir = if ($NoPrinterRedirection) { 'Disable' } else { 'Enable' }
 $cfg = @"
 <?xml version="1.0" encoding="utf-8"?>
 <Configuration>
   <MemoryInMB>$MemoryMB</MemoryInMB>
+  <PrinterRedirection>$printerRedir</PrinterRedirection>
   <MappedFolders>
     <MappedFolder>
       <HostFolder>$(XmlEsc $stage)</HostFolder>
@@ -112,7 +128,7 @@ $cfg = @"
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\stage\run.ps1</Command>
+    <Command>cmd.exe /c powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\stage\run.ps1 &gt; C:\out\console.log 2&gt;&amp;1</Command>
   </LogonCommand>
 </Configuration>
 "@
@@ -120,6 +136,10 @@ $cfg = @"
     (New-Object System.Text.UTF8Encoding($false)))
 
 Write-Host "Config : $Config ($exe)"
+$mode = if ($Smoke) { 'auto-smoke' } else { 'manual menu' }
+if ($Smoke -and -not $Visible) { $mode += ' (hidden desktop)' }
+Write-Host "Mode   : $mode"
+Write-Host "Printer: $printerRedir redirection"
 Write-Host "Stage  : $stage"
 Write-Host "Out    : $out"
 Write-Host "WSB    : $wsb"
@@ -130,15 +150,123 @@ if ($PrepareOnly) {
     exit 0
 }
 
-Start-Process -FilePath $sandbox -ArgumentList ('"' + $wsb + '"')
-Write-Host 'Sandbox launched. Follow the guest menu; press F there to finish.'
+if (Get-Process WindowsSandbox -ErrorAction SilentlyContinue) {
+    throw 'Windows Sandbox is already running; close it first (only one instance is supported).'
+}
 
-$result = Join-Path $out 'result.txt'
+# Hidden launch (howto §4): the client runs on a private Win32 desktop,
+# so its window is invisible and the foreground window does not change.
+function Start-HiddenSandbox([string]$sandboxExe, [string]$wsbPath) {
+    if (-not ('Bred4HiddenSandbox' -as [type])) {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class Bred4HiddenSandbox {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct STARTUPINFO {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars;
+        public int dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PROCESS_INFORMATION {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr CreateDesktop(string name, IntPtr dev,
+        IntPtr dm, int flags, uint access, IntPtr sa);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool CloseDesktop(IntPtr desk);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool CreateProcess(string app, string cmd,
+        IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env,
+        string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    public static int Launch(string exe, string args, string desktop) {
+        STARTUPINFO si = new STARTUPINFO();
+        si.cb = Marshal.SizeOf(si);
+        si.lpDesktop = desktop;
+        si.dwFlags = 1;          /* STARTF_USESHOWWINDOW */
+        si.wShowWindow = 4;      /* SW_SHOWNOACTIVATE */
+        string cmd = "\"" + exe + "\" \"" + args + "\"";
+        PROCESS_INFORMATION pi;
+        if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0,
+                IntPtr.Zero, null, ref si, out pi))
+            return -1;
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        return pi.dwProcessId;
+    }
+}
+"@
+    }
+    $name = 'bred4-sbx-' + $PID
+    $desk = [Bred4HiddenSandbox]::CreateDesktop($name, [IntPtr]::Zero,
+        [IntPtr]::Zero, 0, 0x10000000, [IntPtr]::Zero)
+    if ($desk -eq [IntPtr]::Zero) { return $null }
+    $sandboxPid = [Bred4HiddenSandbox]::Launch($sandboxExe, $wsbPath, $name)
+    if ($sandboxPid -lt 0) {
+        [void][Bred4HiddenSandbox]::CloseDesktop($desk)
+        return $null
+    }
+    return [pscustomobject]@{ Desktop = $desk; Pid = $sandboxPid }
+}
+
+function Get-ForegroundWindow {
+    if (-not ('Bred4Fg' -as [type])) {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class Bred4Fg {
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+"@
+    }
+    return [Bred4Fg]::GetForegroundWindow()
+}
+
+$hidden = $Smoke -and -not $Visible
+$before = @(Get-Process WindowsSandbox, WindowsSandboxClient `
+    -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$hiddenInfo = $null
+$fgBefore = Get-ForegroundWindow
+if ($hidden) {
+    $hiddenInfo = Start-HiddenSandbox $sandbox $wsb
+    if ($hiddenInfo) {
+        Start-Sleep -Seconds 2
+        $fgAfter = Get-ForegroundWindow
+        Write-Host ('Sandbox launched on a hidden desktop; foreground unchanged: {0}' -f ($fgBefore -eq $fgAfter))
+    } else {
+        Write-Warning 'Hidden launch failed; falling back to a visible sandbox.'
+        Start-Process -FilePath $sandbox -ArgumentList ('"' + $wsb + '"')
+    }
+} else {
+    Start-Process -FilePath $sandbox -ArgumentList ('"' + $wsb + '"')
+    Write-Host 'Sandbox launched visibly.'
+}
+
+$started = Get-Date
 $deadline = (Get-Date).AddMinutes($TimeoutMin)
-while (-not (Test-Path $result)) {
+while ($true) {
+    if (Test-Path $result) {
+        if ((Get-Item $result).LastWriteTime -ge $started) { break }
+        Remove-Item $result -Force -ErrorAction SilentlyContinue
+    }
     if ((Get-Date) -gt $deadline) {
-        Write-Warning "No result.txt after $TimeoutMin min. The sandbox is still open; close it manually."
+        Write-Warning "No fresh result.txt after $TimeoutMin min. See $out and $stage."
         exit 2
+    }
+    $alive = Get-Process WindowsSandbox, WindowsSandboxClient `
+        -ErrorAction SilentlyContinue
+    if (-not $alive) {
+        Write-Warning "The sandbox exited without result.txt. See $out\console.log, $out\guest-start.txt and $stage\guest-start.txt."
+        exit 3
     }
     Start-Sleep -Seconds 2
 }
@@ -151,4 +279,21 @@ Write-Host '-- artifacts --'
 Get-ChildItem $out -Recurse -File |
     ForEach-Object { Write-Host ("{0}  {1} bytes" -f $_.FullName, $_.Length) }
 Write-Host ''
-Write-Host 'Close the sandbox window when you are done inspecting it.'
+if ((-not $KeepOpen) -or $hidden) {
+    # Close from the host (howto §3/§4): no shutdown from inside, so no
+    # "Windows Sandbox is shutting down..." modal.
+    Start-Sleep -Seconds 1
+    $new = @(Get-Process WindowsSandbox, WindowsSandboxClient `
+        -ErrorAction SilentlyContinue |
+        Where-Object { $before -notcontains $_.Id })
+    foreach ($proc in $new) {
+        try { Stop-Process -Id $proc.Id -Force } catch { }
+    }
+    if ($hiddenInfo -and $hiddenInfo.Desktop -ne [IntPtr]::Zero) {
+        Start-Sleep -Seconds 2
+        [void][Bred4HiddenSandbox]::CloseDesktop($hiddenInfo.Desktop)
+    }
+    Write-Host 'Sandbox closed; artifacts are in out.'
+} else {
+    Write-Host 'Close the sandbox window when you are done inspecting it.'
+}

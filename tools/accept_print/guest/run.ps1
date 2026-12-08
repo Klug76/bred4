@@ -8,12 +8,26 @@ $exe = Join-Path $stage 'bred4.exe'
 $docs = Join-Path $stage 'docs'
 $logs = Join-Path $out 'logs'
 $pdfs = Join-Path $out 'pdf'
+$shots = Join-Path $out 'screens'
 $settings = Join-Path $out 'settings'
 $recovery = Join-Path $out 'recovery'
 $runLog = Join-Path $out 'run.log'
 
-New-Item -ItemType Directory -Force -Path $logs, $pdfs, $settings, $recovery |
-    Out-Null
+# Early breadcrumbs: they must appear even when a mapped folder or a
+# later step fails before run.log exists.
+try {
+    Set-Content -Path (Join-Path $stage 'guest-start.txt') -Encoding ASCII `
+        -Value ('{0:HH:mm:ss} pid={1}' -f (Get-Date), $PID)
+} catch { }
+try {
+    Set-Content -Path (Join-Path $out 'guest-start.txt') -Encoding ASCII `
+        -Value ('{0:HH:mm:ss} pid={1}' -f (Get-Date), $PID)
+    Start-Transcript -Path (Join-Path $out 'guest-console.log') -Force |
+        Out-Null
+} catch { }
+
+New-Item -ItemType Directory -Force -Path $logs, $pdfs, $shots, $settings, `
+    $recovery | Out-Null
 
 function W([string]$text) {
     Add-Content -Path $runLog -Encoding UTF8 -Value (
@@ -36,6 +50,71 @@ function List-Printers {
     } else {
         Write-Host 'Printers:'
         $names | ForEach-Object { Write-Host ('  ' + $_) }
+    }
+}
+
+function Initialize-Print {
+    $svc = Get-Service Spooler -ErrorAction SilentlyContinue
+    if ($svc -and $svc.Status -ne 'Running') {
+        try {
+            Start-Service Spooler
+            W 'spooler started'
+        } catch {
+            W ('spooler start failed: ' + $_.Exception.Message)
+        }
+    }
+    if (Get-PdfPrinter) { return }
+    try {
+        Add-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction Stop
+        W 'pdf driver added'
+    } catch {
+        W ('pdf driver: ' + $_.Exception.Message)
+    }
+    try {
+        Add-PrinterPort -Name 'PORTPROMPT:' -ErrorAction Stop
+        W 'pdf port added'
+    } catch {
+        W ('pdf port: ' + $_.Exception.Message)
+    }
+    try {
+        Add-Printer -Name 'Microsoft Print to PDF' `
+            -DriverName 'Microsoft Print To PDF' -PortName 'PORTPROMPT:' `
+            -ErrorAction Stop
+        W 'pdf printer added'
+    } catch {
+        W ('pdf printer: ' + $_.Exception.Message)
+    }
+}
+
+function Get-WindowList {
+    if (-not ('Bred4WinEnum' -as [type])) {
+        Add-Type @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Bred4WinEnum {
+    public delegate bool EnumProc(IntPtr h, IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int n);
+    public static List<string[]> List() {
+        var r = new List<string[]>();
+        EnumWindows((h, lp) => {
+            if (!IsWindowVisible(h)) return true;
+            var c = new StringBuilder(256); GetClassName(h, c, 256);
+            var t = new StringBuilder(512); GetWindowText(h, t, 512);
+            r.Add(new string[] { c.ToString(), t.ToString() });
+            return true;
+        }, IntPtr.Zero);
+        return r;
+    }
+}
+"@
+    }
+    return [Bred4WinEnum]::List() | ForEach-Object {
+        [pscustomobject]@{ Class = $_[0]; Title = $_[1] }
     }
 }
 
@@ -158,6 +237,139 @@ function Finish {
     Write-Host ''
     Write-Host ('Artifacts: ' + $out)
     Write-Host 'You can close the sandbox window now.'
+}
+
+function Save-Shot([string]$name) {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty,
+        $bounds.Size)
+    $path = Join-Path $shots $name
+    $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose()
+    $bmp.Dispose()
+    W ('shot ' + $path)
+}
+
+function Wait-MainWindow($proc, [int]$seconds) {
+    $deadline = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $deadline) {
+        $proc.Refresh()
+        if ($proc.MainWindowHandle -ne [IntPtr]::Zero) { return $true }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
+function Invoke-Pass([string]$backend, [string]$label) {
+    Set-PrintEnv $backend
+    W ('smoke {0} launch' -f $label)
+    $p = Start-Process -FilePath $exe `
+        -ArgumentList @((Join-Path $docs 'accept.md')) `
+        -WorkingDirectory $stage -PassThru
+    $shown = Wait-MainWindow $p 20
+    W ('smoke {0} window={1}' -f $label, $shown)
+    $printUi = $false
+    $ws = $null
+    if ($shown) {
+        try {
+            $ws = New-Object -ComObject WScript.Shell
+            [void]$ws.AppActivate($p.Id)
+            Start-Sleep -Milliseconds 500
+            $ws.SendKeys('^p')
+            $deadline = (Get-Date).AddSeconds(10)
+            $wins = @()
+            while ((Get-Date) -lt $deadline) {
+                $wins = @(Get-WindowList)
+                $hit = $wins | Where-Object {
+                    ($_.Class -eq '#32770' -and $_.Title -match 'Print') -or
+                    $_.Class -eq 'Bred4PrintPreview' -or
+                    ($_.Class -match 'Windows\.UI|ApplicationFrame' -and
+                     $_.Title -match 'Print')
+                }
+                if ($hit) { $printUi = $true; break }
+                Start-Sleep -Milliseconds 500
+            }
+            W ('smoke {0} print-ui={1}' -f $label, $printUi)
+            $wins | ForEach-Object {
+                W ('  win {0} :: {1}' -f $_.Class, $_.Title)
+            }
+            $wins | Out-File (Join-Path $shots ('{0}-windows.txt' -f $label)) `
+                -Encoding UTF8
+            Save-Shot ('{0}-print-ui.png' -f $label)
+            if ($printUi) {
+                $ws.SendKeys('{ESC}')
+                Start-Sleep -Seconds 2
+            }
+            Save-Shot ('{0}-after-esc.png' -f $label)
+        } catch {
+            W ('smoke {0} input failed: {1}' -f $label, $_.Exception.Message)
+        }
+    }
+    [void]$p.CloseMainWindow()
+    if (-not $p.WaitForExit(15000)) {
+        W ('smoke {0} close timeout' -f $label)
+        try { Stop-Process -Id $p.Id -Force } catch { }
+    }
+    W ('smoke {0} exit {1}' -f $label, $p.ExitCode)
+    Collect ('smoke-' + $label)
+    return [pscustomobject]@{ App = $shown; PrintUi = $printUi }
+}
+
+function Invoke-CliSmoke([string]$backend, [string]$label) {
+    $printer = Get-PdfPrinter
+    if (-not $printer) {
+        W ('smoke cli {0} skipped: no printer' -f $label)
+        return $false
+    }
+    $pdf = Join-Path $pdfs ('smoke-{0}.pdf' -f $label)
+    Set-PrintEnv $backend
+    $cliArgs = @('--print', (Join-Path $docs 'accept.md'),
+                 '--printer', ('"' + $printer + '"'), '--out', $pdf)
+    $p = Start-Process -FilePath $exe -ArgumentList $cliArgs `
+        -WorkingDirectory $stage -PassThru -Wait
+    $size = 0
+    if (Test-Path $pdf) { $size = (Get-Item $pdf).Length }
+    W ('smoke cli {0} exit {1} pdf {2}' -f $label, $p.ExitCode, $size)
+    Collect ('smoke-cli-' + $label)
+    return ($p.ExitCode -eq 0 -and $size -gt 0)
+}
+
+function Invoke-Smoke {
+    W 'smoke start'
+    $winrt = Invoke-Pass $null 'winrt'
+    $gdi = Invoke-Pass 'gdi' 'gdi'
+    $cliWinrt = Invoke-CliSmoke $null 'winrt'
+    $cliGdi = Invoke-CliSmoke 'gdi' 'gdi'
+    $printer = Get-PdfPrinter
+    $shotCount = @(Get-ChildItem $shots -File -ErrorAction SilentlyContinue).Count
+    $logCount = @(Get-ChildItem $logs -File -ErrorAction SilentlyContinue).Count
+    $lines = @(
+        'done',
+        'mode=smoke',
+        ('when=' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')),
+        ('winrt-app=' + $winrt.App),
+        ('winrt-print-ui=' + $winrt.PrintUi),
+        ('gdi-app=' + $gdi.App),
+        ('gdi-print-ui=' + $gdi.PrintUi),
+        ('cli-winrt-ok=' + $cliWinrt),
+        ('cli-gdi-ok=' + $cliGdi),
+        ('pdf-printer=' + $printer),
+        ('screens=' + $shotCount),
+        ('logs=' + $logCount)
+    )
+    Set-Content -Path (Join-Path $out 'result.txt') -Value $lines -Encoding ASCII
+    W 'smoke result.txt written'
+}
+
+Initialize-Print
+
+if (Test-Path (Join-Path $stage 'smoke.txt')) {
+    Invoke-Smoke
+    exit 0
 }
 
 $done = $false
