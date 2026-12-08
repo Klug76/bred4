@@ -225,6 +225,21 @@ UTEST_F(SessionFixture, NewIsClean)
     ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
 }
 
+/* The print menu items gray out through this shim. */
+UTEST_F(SessionFixture, HasTextShim)
+{
+    ASSERT_FALSE(win_session_has_text(NULL));
+    ASSERT_FALSE(win_session_has_text(&utest_fixture->s));
+
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    win_session_install_new(&utest_fixture->s, doc);
+    ASSERT_FALSE(win_session_has_text(&utest_fixture->s));
+
+    edit_one(doc);
+    ASSERT_TRUE(win_session_has_text(&utest_fixture->s));
+}
+
 struct ReplaceProbe {
     WinSession *s;
     BrdDoc     *expect_doc;

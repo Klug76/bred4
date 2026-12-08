@@ -1300,6 +1300,20 @@ add_test(NAME print_gdi_policy
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_print_gdi_policy.cmake)
 set_tests_properties(print_gdi_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
+if (WIN32)
+  # Win10+ print frontend policy: the exe must carry no static WinRT or
+  # combase imports (both are resolved at runtime in win_print.cpp), so
+  # it keeps loading on Windows 7.
+  get_filename_component(_bred4_dumpbin_dir "${CMAKE_LINKER}" DIRECTORY)
+  add_test(NAME print_winrt_imports
+           COMMAND ${CMAKE_COMMAND}
+                   "-DBRED4_EXE=$<TARGET_FILE:bred4>"
+                   "-DDUMPBIN=${_bred4_dumpbin_dir}/dumpbin.exe"
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_winrt_imports.cmake)
+  set_tests_properties(print_winrt_imports PROPERTIES TIMEOUT 60
+                       LABELS "fast;policy")
+endif()
+
 if (BRED4_MAC_SWIFT)
   # The same policy for the mac Swift layer: reads, writes and the file
   # panels are confined to their owner modules.

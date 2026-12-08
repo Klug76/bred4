@@ -264,14 +264,22 @@ static HRESULT draw_body_row(BrdPrintMachine *m, BrdRenderTarget *rt,
     return S_OK;
 }
 
+int brd_print_footer_text(WCHAR *out, int cap, uint64_t page, uint64_t total)
+{
+    if (!out || cap <= 0)
+        return 0;
+    const int nw = swprintf(out, (size_t)cap, L"%llu / %llu",
+                            (unsigned long long)page,
+                            (unsigned long long)total);
+    return nw > 0 ? nw : 0;
+}
+
 static void draw_footer(BrdPrintMachine *m, BrdRenderTarget *rt,
                         const BrdPrintPage *p, uint64_t page, uint64_t total,
                         BrdBrush *foot)
 {
     wchar_t num[40];
-    const int nw = swprintf(num, 40, L"%llu / %llu",
-                            (unsigned long long)page,
-                            (unsigned long long)total);
+    const int nw = brd_print_footer_text(num, 40, page, total);
     if (nw <= 0)
         return;
     const uint32_t n = (uint32_t)nw;

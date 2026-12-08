@@ -257,6 +257,46 @@ UTEST(print, paint_page_smoke)
     POOL_LEAK_CHECK(pool, "paint_page_smoke");
 }
 
+UTEST(print, footer_text)
+{
+    WCHAR buf[40];
+    ASSERT_EQ(0, brd_print_footer_text(NULL, 40, 1, 1));
+    ASSERT_EQ(0, brd_print_footer_text(buf, 0, 1, 1));
+    ASSERT_EQ(5, brd_print_footer_text(buf, 40, 1, 1));
+    ASSERT_EQ(0, wcscmp(buf, L"1 / 1"));
+    ASSERT_EQ(6, brd_print_footer_text(buf, 40, 2, 10));
+    ASSERT_EQ(0, wcscmp(buf, L"2 / 10"));
+    ASSERT_EQ(8, brd_print_footer_text(buf, 40, 12, 120));
+    ASSERT_EQ(0, wcscmp(buf, L"12 / 120"));
+    /* MSVC swprintf fails instead of truncating */
+    ASSERT_EQ(0, brd_print_footer_text(buf, 5, 2, 10));
+}
+
+/* Footer ink of one rendered page, counted inside the reserved band. */
+static bool footer_ink(BrdPrintLayout *l, uint64_t page,
+                       const BrdPrintPage *p, uint32_t *out)
+{
+    BrdDCmdList *page_cl = paint_page(l, page, p);
+    if (!page_cl) return false;
+    BrdPrintBitmap bmp;
+    memset(&bmp, 0, sizeof bmp);
+    HRESULT hr = brd_print_machine_replay_page(g_m, page_cl, p->page_w,
+                                               p->page_h, 1, &bmp);
+    if (FAILED(hr)) {
+        brd_print_page_release(page_cl);
+        return false;
+    }
+    uint32_t ink = 0;
+    for (uint32_t y = (uint32_t)footer_band_top(p) + 2;
+         y < (uint32_t)p->img_b; y++)
+        for (uint32_t x = (uint32_t)p->img_l; x < (uint32_t)p->img_r; x++)
+            if (pixel_ink(&bmp, x, y)) ink++;
+    brd_print_bitmap_free(&bmp);
+    brd_print_page_release(page_cl);
+    *out = ink;
+    return true;
+}
+
 UTEST(print, paint_page_footer_toggle)
 {
     if (!ensure_machine()) return;
@@ -266,24 +306,17 @@ UTEST(print, paint_page_footer_toggle)
     BrdPrintLayout *l = layout_of(doc, 20, 4);
     ASSERT_TRUE(l != NULL);
 
-    BrdPrintStyle style = { true, false };   /* page numbers off */
-    BrdPrintPage p = make_page(20, 4, style, default_colors(), NULL, 0);
-    BrdDCmdList *page_cl = paint_page(l, 1, &p);
-    ASSERT_TRUE(page_cl != NULL);
-    BrdPrintBitmap bmp;
-    memset(&bmp, 0, sizeof bmp);
-    HRESULT hr = brd_print_machine_replay_page(g_m, page_cl, p.page_w,
-                                               p.page_h, 1, &bmp);
-    ASSERT_EQ_MSG(S_OK, hr, "replay");
-    uint32_t ink_footer = 0;
-    for (uint32_t y = (uint32_t)footer_band_top(&p) + 2;
-         y < (uint32_t)p.img_b; y++)
-        for (uint32_t x = 0; x < (uint32_t)p.img_r; x++)
-            if (pixel_ink(&bmp, x, y)) ink_footer++;
-    ASSERT_EQ(0u, ink_footer);
+    uint32_t ink = 0;
+    BrdPrintStyle on = { true, true };
+    BrdPrintPage p_on = make_page(20, 4, on, default_colors(), NULL, 0);
+    ASSERT_TRUE(footer_ink(l, 1, &p_on, &ink));
+    ASSERT_TRUE(ink > 0);
 
-    brd_print_bitmap_free(&bmp);
-    brd_print_page_release(page_cl);
+    BrdPrintStyle off = { true, false };
+    BrdPrintPage p_off = make_page(20, 4, off, default_colors(), NULL, 0);
+    ASSERT_TRUE(footer_ink(l, 1, &p_off, &ink));
+    ASSERT_EQ(0u, ink);
+
     brd_print_layout_destroy(l);
     close_doc(doc);
     POOL_LEAK_CHECK(pool, "paint_page_footer_toggle");

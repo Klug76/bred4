@@ -85,6 +85,12 @@ int   brd_print_machine_set_font(BrdPrintMachine *m, float font_px,
                                  float *out_cell_w, float *out_line_h,
                                  float *out_ascent);
 
+/* Footer label ("N / M") the page painter draws; the job and the tests
+ * share this formatter. Returns the wide length, 0 when it does not
+ * fit. */
+int     brd_print_footer_text(WCHAR *out, int cap, uint64_t page,
+                              uint64_t total);
+
 /* One printed page: fresh command list, closed. E_INVALIDARG past
  * brd_print_page_count; white sheet otherwise. NULL out on failure. */
 HRESULT brd_print_machine_paint_page(BrdPrintMachine *m,
