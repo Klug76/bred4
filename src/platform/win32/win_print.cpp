@@ -136,6 +136,7 @@ struct PrintJobContext {
     PrintJobContext() = default;
     ~PrintJobContext()
     {
+        if (frozen) brd_print_snapshot_release(frozen);
         if (machine) brd_print_machine_destroy(machine);
     }
     PrintJobContext(const PrintJobContext &) = delete;
@@ -149,7 +150,7 @@ struct PrintJobContext {
     BrdDoc                *src_doc = NULL;   /* UI thread only, until
                                               * the session is closed  */
     uint32_t               snapshot_version = 0;
-    std::shared_ptr<struct LayoutEntry> snapshot;   /* frozen at open */
+    BrdPrintSnapshot      *frozen = NULL;   /* one clone for all layouts */
     uint32_t               tab_size = 4;
     float                  cell_w = 0, line_h = 0, ascent = 0;
     float                  font_px = 0;
@@ -525,6 +526,15 @@ void layout_progress(void *ud, uint64_t rows)
     }
 }
 
+int layout_cancelled(void *ud)
+{
+    HookState *h = (HookState *)ud;
+    return h && h->ctx
+        && (h->ctx->cancel.load(std::memory_order_relaxed)
+            || h->ctx->closed.load(std::memory_order_relaxed))
+        ? 1 : 0;
+}
+
 } /* namespace */
 
 /* Creates the layout for `dims` and publishes it as current. UI thread
@@ -541,21 +551,19 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
     HookState hook = { ctx.get() };
     QueryPerformanceCounter(&hook.t0);
     QueryPerformanceFrequency(&hook.freq);
-    const BrdPrintHooks hooks = { &hook, layout_progress, NULL };
+    const BrdPrintHooks hooks = { &hook, layout_progress, layout_cancelled };
 
-    BrdDoc *src = ctx->snapshot
-        ? brd_print_layout_doc(ctx->snapshot->layout)
-        : ctx->src_doc;
     std::unique_ptr<BrdPrintLayout, void (*)(BrdPrintLayout *)> layout(
         nullptr, brd_print_layout_destroy);
     {
-        /* A relayout clones the frozen snapshot while the print worker
-         * may be painting that same clone; serialize with the worker's
-         * use. A job in progress can delay this by its page/Close cost
-         * (S6 replaces the snapshot with a shared immutable clone). */
+        /* The shared clone memoizes; serialize the measure with every
+         * use function of the layouts over the same snapshot. */
         std::lock_guard<std::mutex> work(ctx->work_mutex);
-        layout.reset(brd_print_layout_create(src, &g, &hooks,
-                                             win_vmem_ops()));
+        if (ctx->frozen)
+            layout.reset(brd_print_layout_measure(ctx->frozen, &g, &hooks));
+        else
+            layout.reset(brd_print_layout_create(ctx->src_doc, &g, &hooks,
+                                                 win_vmem_ops()));
     }
     if (!layout) {
         win_log(WIN_LOG_ERROR, "print: layout create failed (%.0fx%.0f)",
@@ -1852,6 +1860,11 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     ctx->cb_ud = ud;
     touch_session(ctx);
     publish_style(ctx, style->monochrome, style->page_numbers);
+    ctx->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
+    if (!ctx->frozen) {
+        win_toast_show(L"Print layout failed.");
+        return false;
+    }
 
     std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());
     if (!entry) {
@@ -1862,7 +1875,6 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         win_toast_show(L"Nothing to print.");
         return false;
     }
-    ctx->snapshot = entry;   /* all relayouts clone this frozen snapshot */
 
     if (!register_ctl_class((HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE))) {
         win_log(WIN_LOG_ERROR, "print: ctl class failed");
@@ -2060,6 +2072,11 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
         ctx->doc_name.assign(last, last + wcslen(last));
     }
     publish_style(ctx, style->monochrome, style->page_numbers);
+    ctx->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
+    if (!ctx->frozen) {
+        win_toast_show(L"Print layout failed.");
+        return false;
+    }
 
     PageDims dims = dims_a4();
     if (!printer_dims(printer, &dims))
