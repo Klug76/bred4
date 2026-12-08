@@ -13,6 +13,7 @@
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_menu.h"
 #include "platform/tty/tty_prompt.h"
+#include "platform/tty/tty_print.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
 #include "platform/tty/tty_settings.h"
@@ -308,6 +309,26 @@ static void split_toggle(BrdTtyApp *a)
     a->needs_paint = true;
 }
 
+/* The Print to PDF prefill: the document path with a .pdf extension,
+ * Untitled.pdf for a fresh buffer. */
+static void print_pdf_default(BrdTtyApp *a, char *out, size_t cap)
+{
+    if (!a->sess.has_path || !a->sess.path[0]) {
+        snprintf(out, cap, "Untitled.pdf");
+        return;
+    }
+    const char *path = a->sess.path;
+    const char *slash = strrchr(path, '/');
+    const char *dot = strrchr(slash ? slash + 1 : path, '.');
+    if (!dot)
+        dot = path + strlen(path);
+    size_t stem = (size_t)(dot - path);
+    if (stem + 5 > cap)
+        stem = cap - 5;
+    memcpy(out, path, stem);
+    memcpy(out + stem, ".pdf", 5);
+}
+
 void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 {
     BrdEditState *st = &a->edit[a->pane];
@@ -461,6 +482,28 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_SETTINGS:
         tty_settings_begin(a);
         return;
+    case TTY_ACT_PRINT: {
+        if (!brd_doc_has_text(a->sess.doc)) {
+            snprintf(a->msg, sizeof a->msg, "document is empty");
+            a->needs_paint = true;
+            return;
+        }
+        char dflt[128] = { 0 };
+        (void)tty_print_default_printer(dflt, sizeof dflt);
+        tty_minibuf_begin(a, TTY_MB_PRINT, dflt);
+        return;
+    }
+    case TTY_ACT_PRINT_PDF: {
+        if (!brd_doc_has_text(a->sess.doc)) {
+            snprintf(a->msg, sizeof a->msg, "document is empty");
+            a->needs_paint = true;
+            return;
+        }
+        char path[4096];
+        print_pdf_default(a, path, sizeof path);
+        tty_minibuf_begin(a, TTY_MB_PRINT_FILE, path);
+        return;
+    }
     case TTY_ACT_SYNTAX:
         tty_session_set_language(a, arg);
         return;

@@ -1,5 +1,6 @@
 #include "utest.h"
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -11,6 +12,7 @@
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_keys.h"
+#include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
 
@@ -2279,7 +2281,7 @@ UTEST(TtyApp, OpenRecentBriefsLongPaths)
     ASSERT_TRUE(a.menu.sub_open);
 
     int32_t row = 1;
-    int32_t x = 16;                      /* the File panel, submenu after it */
+    int32_t x = 18;                      /* the File panel, submenu after it */
     ASSERT_TRUE(cell_is(&a, row, x + 2, '/'));
     ASSERT_TRUE(cell_is(&a, row, x + 2 + 17, 0x2026u));
     ASSERT_TRUE(cell_is(&a, row, x + 2 + 18, '/'));
@@ -4019,7 +4021,7 @@ UTEST(TtyApp, MouseMenuClickAndBar)
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
     ASSERT_EQ(0, a.menu.section);
 
-    app_feed(&a, "\x1b[<0;3;8M");   /* dropdown row 7 = Exit */
+    app_feed(&a, "\x1b[<0;3;10M");  /* dropdown row 9 = Exit */
     app_step(&a);
     ASSERT_TRUE(a.quit);            /* the clean doc quits */
 
@@ -4570,12 +4572,12 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
     ASSERT_TRUE(row_has(&a, 2, "Settings"));
-    ASSERT_TRUE(row_has(&a, 8, "[ Close ]"));
+    ASSERT_TRUE(row_has(&a, 11, "[ Close ]"));
 
     /* keyboard: Up from the first item wraps onto Close; Enter closes */
     app_feed(&a, "\x1b[A");
     app_step(&a);
-    ASSERT_EQ(5, a.settings_sel);
+    ASSERT_EQ(8, a.settings_sel);
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -4585,7 +4587,7 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     int32_t bx = (a.cur.cols - 40) / 2;
     char seq[40];
-    snprintf(seq, sizeof seq, "\x1b[<0;%d;9M", bx + 31);
+    snprintf(seq, sizeof seq, "\x1b[<0;%d;12M", bx + 31);
     app_feed(&a, seq);
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -5277,6 +5279,221 @@ UTEST(TtyApp, OomNoticeOnTypingAndSilenceOnNoop)
     ASSERT_TRUE(strstr(a.msg, "Undo history limit reached; the edit was "
                               "not applied.") != NULL);
 
+    tty_app_close(&a);
+}
+
+/* ── print ──────────────────────────────────────────────────────────── */
+
+typedef struct {
+    char argv[8][256];
+    int  argc;
+    int  exit_code;
+    char out[256];
+    bool spawn;
+} LpFake;
+
+static LpFake g_lp;
+
+static void lp_reset(void)
+{
+    memset(&g_lp, 0, sizeof g_lp);
+    g_lp.spawn = true;
+}
+
+static bool lp_exec(const char *const argv[], char *out, size_t cap,
+                    int *exit_code)
+{
+    g_lp.argc = 0;
+    for (int i = 0; argv[i] && g_lp.argc < 8; i++, g_lp.argc++)
+        snprintf(g_lp.argv[g_lp.argc], sizeof g_lp.argv[0], "%s", argv[i]);
+    if (!g_lp.spawn) return false;
+    snprintf(out, cap, "%s", g_lp.out);
+    *exit_code = g_lp.exit_code;
+    return true;
+}
+
+UTEST(TtyApp, PrintSettingsPersist)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[settings]\ntheme=dark\n"
+             "[print]\nprint_monochrome=off\nprint_page_numbers=off\n"
+             "print_font_pt=14\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_FALSE(a.settings_print_bw);
+    ASSERT_FALSE(a.settings_print_pn);
+    ASSERT_EQ(14u, a.settings_print_pt);
+
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r");  /* Print B&W on */
+    app_step(&a);
+    ASSERT_TRUE(a.settings_print_bw);
+    app_feed(&a, "\x1b[B\r");                          /* Page numbers on */
+    app_step(&a);
+    ASSERT_TRUE(a.settings_print_pn);
+    app_feed(&a, "\x1b[B\x1b[C");                      /* size 14 -> 15 */
+    app_step(&a);
+    ASSERT_EQ(15u, a.settings_print_pt);
+    app_feed(&a, "\x1b");                              /* close + commit */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    char buf[512];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
+    ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
+    ASSERT_TRUE(strstr(buf, "[print]") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_monochrome=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_page_numbers=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_font_pt=15") != NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, PrintEmptyDocRejected)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    tty_keys_exec_action(&a, TTY_ACT_PRINT, 0, false);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "document is empty") != NULL);
+    tty_keys_exec_action(&a, TTY_ACT_PRINT_PDF, 0, false);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PrintToPdfPrompt)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "hello");
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_PRINT_PDF, 0, false);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_PRINT_FILE, a.mb.kind);
+    ASSERT_TRUE(strstr(a.mb.buf, "Untitled.pdf") != NULL);
+
+    char path[400];
+    snprintf(path, sizeof path, "%s/out.pdf", td.dir);
+    for (int i = 0; i < 24; i++) app_feed(&a, "\x7f");
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "Print: saved") != NULL);
+
+    FILE *fp = fopen(path, "rb");
+    ASSERT_TRUE(fp != NULL);
+    char head[9] = { 0 };
+    size_t got = fp ? fread(head, 1, 8, fp) : 0;
+    if (fp) fclose(fp);
+    ASSERT_EQ(8u, got);
+    ASSERT_TRUE(!memcmp(head, "%PDF-1.4", 8));
+    unlink(path);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PrintPromptFlow)
+{
+    FakeOps f;
+    fake_init(&f);
+    lp_reset();
+    tty_print_exec_set_backend(lp_exec);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "hello");
+    app_step(&a);
+
+    snprintf(g_lp.out, sizeof g_lp.out,
+             "system default destination: Office\n");
+    tty_keys_exec_action(&a, TTY_ACT_PRINT, 0, false);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_PRINT, a.mb.kind);
+    ASSERT_EQ(0, strcmp(a.mb.buf, "Office"));   /* lpstat prefill */
+
+    app_feed(&a, "\r");         /* accept the printer */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_PRINT_PAGES, a.mb.kind);
+
+    snprintf(g_lp.out, sizeof g_lp.out,
+             "request id is Q-7 (1 file(s))\n");
+    app_feed(&a, "1");          /* page 1 */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(0, strcmp(a.msg, "request id is Q-7 (1 file(s))"));
+    ASSERT_EQ(6, g_lp.argc);
+    ASSERT_EQ(0, strcmp(g_lp.argv[0], "lp"));
+    ASSERT_EQ(0, strcmp(g_lp.argv[2], "Untitled"));
+    ASSERT_EQ(0, strcmp(g_lp.argv[4], "Office"));
+
+    tty_print_exec_set_backend(NULL);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PrintBadRangeKeepsPrompt)
+{
+    FakeOps f;
+    fake_init(&f);
+    lp_reset();
+    tty_print_exec_set_backend(lp_exec);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "hello");
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_PRINT, 0, false);   /* empty prefill */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MB_PRINT_PAGES, a.mb.kind);
+
+    app_feed(&a, "x");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_PRINT_PAGES, a.mb.kind);
+    ASSERT_TRUE(strstr(a.msg, "print: bad page range") != NULL);
+
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_print_exec_set_backend(NULL);
     tty_app_close(&a);
 }
 

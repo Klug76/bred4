@@ -44,7 +44,9 @@ typedef enum {
     TTY_ACT_OPEN_RECENT,
     TTY_ACT_MRU_CLEAR,
     TTY_ACT_SETTINGS,
-    TTY_ACT_SYNTAX
+    TTY_ACT_SYNTAX,
+    TTY_ACT_PRINT,
+    TTY_ACT_PRINT_PDF
 } TtyAction;
 
 /* Dispatch one decoder event into the app (keys, text, paste stream,

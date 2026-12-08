@@ -76,6 +76,57 @@ static uint32_t u16_cp(const uint16_t *s, uint32_t len, uint32_t *used)
     return u;
 }
 
+static bool parse_page_num(const char *text, uint32_t len, uint32_t *pos,
+                           uint32_t *out)
+{
+    uint32_t v = 0;
+    bool any = false;
+    while (*pos < len && text[*pos] == ' ')
+        (*pos)++;
+    while (*pos < len && text[*pos] >= '0' && text[*pos] <= '9') {
+        if (v < 100000000u)
+            v = v * 10 + (uint32_t)(text[*pos] - '0');
+        (*pos)++;
+        any = true;
+    }
+    if (!any || v == 0)
+        return false;
+    *out = v;
+    return true;
+}
+
+bool tty_print_parse_pages(const char *text, uint32_t len, uint32_t *first,
+                           uint32_t *last)
+{
+    uint32_t pos = 0;
+    *first = 0;
+    *last = 0;
+    while (pos < len && (text[pos] == ' ' || text[pos] == '\t'))
+        pos++;
+    if (pos == len)
+        return true;   /* blank input = every page */
+    if (!parse_page_num(text, len, &pos, first))
+        return false;
+    while (pos < len && (text[pos] == ' ' || text[pos] == '\t'))
+        pos++;
+    if (pos == len) {
+        *last = *first;
+        return true;
+    }
+    if (text[pos] != '-')
+        return false;
+    pos++;
+    while (pos < len && (text[pos] == ' ' || text[pos] == '\t'))
+        pos++;
+    if (pos == len)
+        return true;   /* "A-" = from A through the last page */
+    if (!parse_page_num(text, len, &pos, last))
+        return false;
+    while (pos < len && (text[pos] == ' ' || text[pos] == '\t'))
+        pos++;
+    return pos == len && *last >= *first;
+}
+
 static void paint_component(TtyPrintPdf *pdf, const TtyPrintFont *font,
                             const uint16_t *u16, uint32_t len, uint32_t cells,
                             double x, double y, double cell_w)

@@ -19,7 +19,10 @@ typedef enum {
     TTY_MB_SAVE_AS,
     TTY_MB_GOTO,
     TTY_MB_FIND,
-    TTY_MB_REPLACE
+    TTY_MB_REPLACE,
+    TTY_MB_PRINT,        /* the printer name; empty = CUPS default */
+    TTY_MB_PRINT_PAGES,  /* the page range: blank = all              */
+    TTY_MB_PRINT_FILE    /* the Print to PDF target path             */
 } TtyMinibufKind;
 
 /* What the dirty-confirm dialog continues with after y/n. */

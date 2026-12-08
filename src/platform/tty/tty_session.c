@@ -485,11 +485,37 @@ void tty_session_load_settings(BrdTtyApp *a)
         if (brd_ini_r_init(&r, (const char *)bytes, len, 1)) {
             BrdIniLine l;
             while (brd_ini_r_next(&r, &l)) {
-                if (strcmp(r.section, "tty") != 0 || !l.key) continue;
+                if (!l.key) continue;
                 bool on = l.value_len == 2
                           && strncmp(l.value, "on", 2) == 0;
                 bool off = l.value_len == 3
                            && strncmp(l.value, "off", 3) == 0;
+                if (strcmp(r.section, "print") == 0) {
+                    if (l.key_len == 16
+                        && strncmp(l.key, "print_monochrome", 16) == 0
+                        && (on || off))
+                        a->settings_print_bw = on;
+                    else if (l.key_len == 18
+                             && strncmp(l.key, "print_page_numbers", 18) == 0
+                             && (on || off))
+                        a->settings_print_pn = on;
+                    else if (l.key_len == 13
+                             && strncmp(l.key, "print_font_pt", 13) == 0) {
+                        uint32_t v = 0;
+                        bool digits = l.value_len > 0;
+                        for (uint32_t i = 0; i < l.value_len && digits; i++) {
+                            char c = l.value[i];
+                            if (c < '0' || c > '9' || v > 1000)
+                                digits = false;
+                            else
+                                v = v * 10 + (uint32_t)(c - '0');
+                        }
+                        if (digits && v >= 6 && v <= 24)
+                            a->settings_print_pt = v;
+                    }
+                    continue;
+                }
+                if (strcmp(r.section, "tty") != 0) continue;
                 if (l.key_len == 5 && strncmp(l.key, "color", 5) == 0) {
                     if (l.value_len == 3
                         && strncmp(l.value, "256", 3) == 0)
@@ -580,7 +606,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
     size_t n = 0, cap = 0;
     bool build_ok = true;
     bool have_header = false;
-    bool in_tty = false;
+    bool in_tty = false, in_print = false;
     size_t i = 0;
     while (i < len) {
         size_t j = i;
@@ -588,17 +614,20 @@ void tty_session_commit_settings(BrdTtyApp *a)
         size_t next = j < len ? j + 1 : j;
         size_t k = i;
         while (k < j && (bytes[k] == ' ' || bytes[k] == '\t')) k++;
-        if (!in_tty && j - k >= 8 && memcmp(bytes + k, "version=", 8) == 0)
+        if (!in_tty && !in_print && j - k >= 8
+            && memcmp(bytes + k, "version=", 8) == 0)
             have_header = true;
         if (k < j && bytes[k] == '[') {
             in_tty = j - k >= 5 && memcmp(bytes + k, "[tty]", 5) == 0;
-            size_t t = k + 5;
+            in_print = j - k >= 7 && memcmp(bytes + k, "[print]", 7) == 0;
+            size_t t = k + (in_tty ? 5 : 7);
             while (t < j && (bytes[t] == ' ' || bytes[t] == '\t'
                              || bytes[t] == '\r'))
                 t++;
-            if (in_tty && t != j) in_tty = false;   /* [tty-extra] */
+            if (in_tty && t != j) in_tty = false;     /* [tty-extra] */
+            if (in_print && t != j) in_print = false; /* [print-extra] */
         }
-        if (!in_tty)
+        if (!in_tty && !in_print)
             build_ok = buf_add(&out, &n, &cap, (const char *)bytes + i,
                                next - i) && build_ok;
         i = next;
@@ -620,6 +649,15 @@ void tty_session_commit_settings(BrdTtyApp *a)
                       a->settings_ambi_narrow ? "narrow" : "default");
     if (sn > 0)
         build_ok = buf_add(&out, &n, &cap, sect, (size_t)sn) && build_ok;
+    char psect[128];
+    int ps = snprintf(psect, sizeof psect,
+                      "[print]\nprint_monochrome=%s\n"
+                      "print_page_numbers=%s\nprint_font_pt=%u\n",
+                      a->settings_print_bw ? "on" : "off",
+                      a->settings_print_pn ? "on" : "off",
+                      (unsigned)a->settings_print_pt);
+    if (ps > 0)
+        build_ok = buf_add(&out, &n, &cap, psect, (size_t)ps) && build_ok;
     if (!build_ok || !out) {
         free(out);
         session_message(a, "settings: out of memory");

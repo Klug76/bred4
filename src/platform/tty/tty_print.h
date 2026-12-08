@@ -47,6 +47,12 @@ void tty_print_options_default(TtyPrintOptions *opt);
 /* Clamps the options into the supported ranges (font 6..24). */
 void tty_print_options_sanitize(TtyPrintOptions *opt);
 
+/* The "Pages:" prompt syntax: empty/blank = all pages (0/0), "A" = one
+ * page, "A-B" = a range, "A-" = from A; false on anything else. The
+ * values stay 1-based; the job clamps them against page_count. */
+bool tty_print_parse_pages(const char *text, uint32_t len, uint32_t *first,
+                           uint32_t *last);
+
 /* Renders the snapshot to `path` (atomic replace). `msg` receives a
  * one-line failure reason on error. */
 TtyPrintStatus tty_print_to_file(BrdDoc *doc, const TtyPrintOptions *opt,

@@ -369,6 +369,31 @@ UTEST(TtyPrintOptions, DefaultsAndClamps)
     ASSERT_EQ(24u, o.font_pt);
 }
 
+UTEST(TtyPrintOptions, ParsePages)
+{
+    uint32_t first = 99, last = 99;
+    ASSERT_TRUE(tty_print_parse_pages("", 0, &first, &last));
+    ASSERT_EQ(0u, first);
+    ASSERT_EQ(0u, last);
+    ASSERT_TRUE(tty_print_parse_pages("  \t", 3, &first, &last));
+    ASSERT_EQ(0u, first);
+    ASSERT_TRUE(tty_print_parse_pages("3", 1, &first, &last));
+    ASSERT_EQ(3u, first);
+    ASSERT_EQ(3u, last);
+    ASSERT_TRUE(tty_print_parse_pages("2-5", 3, &first, &last));
+    ASSERT_EQ(2u, first);
+    ASSERT_EQ(5u, last);
+    ASSERT_TRUE(tty_print_parse_pages(" 4 - ", 5, &first, &last));
+    ASSERT_EQ(4u, first);
+    ASSERT_EQ(0u, last);
+    ASSERT_FALSE(tty_print_parse_pages("0", 1, &first, &last));
+    ASSERT_FALSE(tty_print_parse_pages("abc", 3, &first, &last));
+    ASSERT_FALSE(tty_print_parse_pages("5-2", 3, &first, &last));
+    ASSERT_FALSE(tty_print_parse_pages("2-5x", 4, &first, &last));
+    ASSERT_FALSE(tty_print_parse_pages("2--5", 4, &first, &last));
+    ASSERT_FALSE(tty_print_parse_pages("-5", 2, &first, &last));
+}
+
 UTEST_F(JobFixture, EmptyDoc)
 {
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "");

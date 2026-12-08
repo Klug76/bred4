@@ -192,6 +192,9 @@ static const TtyMenuItem k_file[] = {
     { "Reload",      en_path,   NULL, false, NULL, 0, TTY_ACT_RELOAD, 0 },
     { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
     { "Save As",     en_always, NULL, false, NULL, 0, TTY_ACT_SAVE_AS, 0 },
+    { "Print...",    en_nonempty, NULL, false, NULL, 0, TTY_ACT_PRINT, 0 },
+    { "Print to PDF...", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_PRINT_PDF, 0 },
     { "Exit",        en_always, NULL, false, NULL, 0, TTY_ACT_QUIT, 0 },
 };
 

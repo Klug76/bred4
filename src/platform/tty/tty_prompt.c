@@ -13,6 +13,7 @@
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_keys.h"
+#include "platform/tty/tty_print.h"
 #include "platform/tty/tty_render.h"
 
 /*
@@ -35,7 +36,10 @@ static const char *kind_label(BrdTtyApp *a)
     case TTY_MB_GOTO:    return "Go to line: ";
     case TTY_MB_FIND:    return "Find: ";
     case TTY_MB_REPLACE: return a->mb.phase2 ? "Replace with: " : "Replace: ";
-    default:             return "";
+    case TTY_MB_PRINT:       return "Printer [default]: ";
+    case TTY_MB_PRINT_PAGES: return "Pages [All]: ";
+    case TTY_MB_PRINT_FILE:  return "Print to PDF: ";
+    default:                 return "";
     }
 }
 
@@ -385,6 +389,9 @@ static void mb_load_candidates(BrdTtyApp *a)
 static void mb_completion(BrdTtyApp *a, bool back)
 {
     if (a->mb.phase2) return;   /* completion applies to the query only */
+    if (a->mb.kind != TTY_MB_OPEN && a->mb.kind != TTY_MB_SAVE_AS
+        && a->mb.kind != TTY_MB_PRINT_FILE)
+        return;                 /* printer names and page ranges are not paths */
     TtyMinibuf *mb = &a->mb;
     if (mb->names) {
         int n = mb->name_count;
@@ -649,6 +656,24 @@ static void mb_expand(BrdTtyApp *a, char *out, uint32_t cap)
         snprintf(out, cap, "%s", a->mb.buf);
 }
 
+static void print_options(BrdTtyApp *a, TtyPrintOptions *o)
+{
+    tty_print_options_default(o);
+    o->monochrome = a->settings_print_bw;
+    o->page_numbers = a->settings_print_pn;
+    o->font_pt = a->settings_print_pt;
+}
+
+static void job_title(BrdTtyApp *a, char *out, size_t cap)
+{
+    if (!a->sess.has_path) {
+        snprintf(out, cap, "Untitled");
+        return;
+    }
+    const char *base = strrchr(a->sess.path, '/');
+    snprintf(out, cap, "%s", base ? base + 1 : a->sess.path);
+}
+
 static void mb_execute(BrdTtyApp *a)
 {
     TtyMinibuf *mb = &a->mb;
@@ -681,6 +706,43 @@ static void mb_execute(BrdTtyApp *a)
         }
         return;
     }
+    case TTY_MB_PRINT:
+        snprintf(a->print_printer, sizeof a->print_printer, "%s", mb->buf);
+        tty_minibuf_close(a);
+        tty_minibuf_begin(a, TTY_MB_PRINT_PAGES, "");
+        return;
+    case TTY_MB_PRINT_PAGES: {
+        uint32_t first = 0, last = 0;
+        if (!tty_print_parse_pages(mb->buf, mb->len, &first, &last)) {
+            snprintf(a->msg, sizeof a->msg, "print: bad page range");
+            a->needs_paint = true;
+            return;   /* the prompt stays open */
+        }
+        tty_minibuf_close(a);
+        TtyPrintOptions o;
+        print_options(a, &o);
+        o.first_page = first;
+        o.last_page = last;
+        char title[128];
+        job_title(a, title, sizeof title);
+        char msg[256];
+        (void)tty_print_to_printer(a->sess.doc, &o, a->print_printer, title,
+                                   msg, sizeof msg);
+        tty_app_notice(a, msg);
+        return;
+    }
+    case TTY_MB_PRINT_FILE:
+        if (!mb->len) return;
+        mb_expand(a, path, sizeof path);
+        tty_minibuf_close(a);
+        {
+            TtyPrintOptions o;
+            print_options(a, &o);
+            char msg[256];
+            (void)tty_print_to_file(a->sess.doc, &o, path, msg, sizeof msg);
+            tty_app_notice(a, msg);
+        }
+        return;
     case TTY_MB_FIND:
         if (!mb->len) return;   /* an empty query keeps the prompt open */
         find_push_history(a, mb->buf, mb->len);
