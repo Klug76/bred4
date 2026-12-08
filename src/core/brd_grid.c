@@ -2,6 +2,7 @@
 #include "brd_cluster.h"
 #include "brd_sesc.h"
 #include "brd_oom.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -16,17 +17,51 @@
 #define MAP_BACK_MARGIN 1024u
 #define MAP_FWD_MARGIN   256u
 
-static BrdGridWalkStats g_walk;
+/* The editor thread and the print worker walk these counters; relaxed
+ * atomics keep the debug path free of data races. */
+typedef struct {
+    _Atomic uint64_t cell_of_col_calls;
+    _Atomic uint64_t cell_of_col_clusters;
+    _Atomic uint64_t cell_of_col_clusters_cold;
+    _Atomic uint64_t rebuild_clusters;
+    _Atomic uint64_t rebuild_clusters_from_zero;
+    _Atomic uint64_t line_cells_walks;
+    _Atomic uint64_t line_cells_clusters;
+    _Atomic uint64_t snap_calls;
+    _Atomic uint64_t snap_clusters;
+} AtomicGridWalkStats;
+
+static AtomicGridWalkStats g_walk;
 
 void brd_grid_debug_walk_stats(BrdGridWalkStats *out)
 {
-    if (out) *out = g_walk;
+    if (!out) return;
+    out->cell_of_col_calls = atomic_load_explicit(
+        &g_walk.cell_of_col_calls, memory_order_relaxed);
+    out->cell_of_col_clusters = atomic_load_explicit(
+        &g_walk.cell_of_col_clusters, memory_order_relaxed);
+    out->cell_of_col_clusters_cold = atomic_load_explicit(
+        &g_walk.cell_of_col_clusters_cold, memory_order_relaxed);
+    out->rebuild_clusters = atomic_load_explicit(
+        &g_walk.rebuild_clusters, memory_order_relaxed);
+    out->rebuild_clusters_from_zero = atomic_load_explicit(
+        &g_walk.rebuild_clusters_from_zero, memory_order_relaxed);
+    out->line_cells_walks = atomic_load_explicit(
+        &g_walk.line_cells_walks, memory_order_relaxed);
+    out->line_cells_clusters = atomic_load_explicit(
+        &g_walk.line_cells_clusters, memory_order_relaxed);
+    out->snap_calls =
+        atomic_load_explicit(&g_walk.snap_calls, memory_order_relaxed);
+    out->snap_clusters =
+        atomic_load_explicit(&g_walk.snap_clusters, memory_order_relaxed);
 }
 
 void brd_grid_debug_note_snap(uint32_t calls, uint32_t clusters)
 {
-    g_walk.snap_calls += calls;
-    g_walk.snap_clusters += clusters;
+    atomic_fetch_add_explicit(&g_walk.snap_calls, calls,
+                              memory_order_relaxed);
+    atomic_fetch_add_explicit(&g_walk.snap_clusters, clusters,
+                              memory_order_relaxed);
 }
 
 /* ── landmarks: byte offsets at cell milestones of long lines ───────── */
@@ -156,8 +191,11 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     BrdCluster c;
     while (off < lb.len
            && brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, cell, &c)) {
-        g_walk.rebuild_clusters++;
-        if (from_zero) g_walk.rebuild_clusters_from_zero++;
+        atomic_fetch_add_explicit(&g_walk.rebuild_clusters, 1,
+                                  memory_order_relaxed);
+        if (from_zero)
+            atomic_fetch_add_explicit(&g_walk.rebuild_clusters_from_zero, 1,
+                                      memory_order_relaxed);
         brd_deriv_mark_record(doc, d, cell, off);
         uint32_t end_cell = cell + c.cells;
         if (!build_whole && end_cell <= win_first) {
@@ -303,10 +341,12 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
 
     uint32_t off = 0, cell = 0;
     BrdCluster c;
-    g_walk.line_cells_walks++;
+    atomic_fetch_add_explicit(&g_walk.line_cells_walks, 1,
+                              memory_order_relaxed);
     while (off < lb.len
            && brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, cell, &c)) {
-        g_walk.line_cells_clusters++;
+        atomic_fetch_add_explicit(&g_walk.line_cells_clusters, 1,
+                                  memory_order_relaxed);
         off += c.byte_len;
         cell += c.cells;
     }
@@ -372,7 +412,8 @@ static bool cell_of_col_impl(BrdDoc *doc, int row, uint32_t col,
      * walk gives up after that many clusters and the whole-line
      * fallback is refused: callers on mega lines then leave the cell
      * scalar stale instead of walking the line from byte 0. */
-    g_walk.cell_of_col_calls++;
+    atomic_fetch_add_explicit(&g_walk.cell_of_col_calls, 1,
+                              memory_order_relaxed);
     *out_cell = 0;
     if (col == 0) return true;
     if (row < 0 || row >= doc->line_count) return true;
@@ -411,8 +452,11 @@ static bool cell_of_col_impl(BrdDoc *doc, int row, uint32_t col,
     uint32_t walked = 0;
     bool ok = brd_cluster_walk(&lb, byte, cell, col, budget, doc->tab_size,
                                doc, map, &hit, &walked);
-    g_walk.cell_of_col_clusters += walked;
-    if (from_zero) g_walk.cell_of_col_clusters_cold += walked;
+    atomic_fetch_add_explicit(&g_walk.cell_of_col_clusters, walked,
+                              memory_order_relaxed);
+    if (from_zero)
+        atomic_fetch_add_explicit(&g_walk.cell_of_col_clusters_cold, walked,
+                                  memory_order_relaxed);
     if (!ok) return false;
     if (d) {
         d->ck_byte  = hit.byte;
