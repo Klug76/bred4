@@ -4,15 +4,18 @@
 пробелы тестов — `audit_print_subsystem_2026-12-08.md`; F1–F25 —
 `audit_print_2026-12-08.md`, mac-машина), план фиксов принят автором
 (`plan_print_fixes_2026-12-08.md`, включая правку S0 после аудита
-исполнимости), стадии **S1, S2 целиком и S3 (кроме отложенного F21)**
-сделаны и зелёные на windows (коммиты `9201f56`, `a9b72bc`, `7d27189`,
-`5db678e`, `867c640`, `7150c36`, `e249d3c`, `5b449d3`, `f490aee`,
-`8f6d738`, `dc49076`, `2247643`, `4b52010`; гейты — §5). F5 сделан по
-отдельному плану `plan_print_f5_direct_clone_2026-12-08.md` (аудит —
+исполнимости), стадии **S1–S4** сделаны и зелёные на windows (S3 — без
+отложенного F21; коммиты `9201f56`, `a9b72bc`, `7d27189`, `5db678e`,
+`867c640`, `7150c36`, `e249d3c`, `5b449d3`, `f490aee`, `8f6d738`,
+`dc49076`, `2247643`, `4b52010`, `ae02bf7`, `2f7f074`, `aa13cdc`;
+гейты — §5). F5 сделан по отдельному плану
+`plan_print_f5_direct_clone_2026-12-08.md` (аудит —
 `audit_plan_print_f5_direct_clone_2026-12-08.md`); S3 — по
 `plan_print_s3_winrt_hardening_2026-12-08.md` (аудит —
-`audit_plan_print_s3_winrt_hardening_2026-12-08.md`). Открыты: F21
-(отложен, нужен дизайн-вход), S4, S6, S7, mac-прогон core-правок S2
+`audit_plan_print_s3_winrt_hardening_2026-12-08.md`); S4 — по
+`plan_print_s4_gdi_liveness_2026-12-08.md` (аудит —
+`audit_plan_print_s4_gdi_liveness_2026-12-08.md`). Открыты: F21
+(отложен, нужен дизайн-вход), S6, S7, mac-прогон core-правок S2
 (включая `brd_snapshot.c`), ручная приёмка.
 Ход работ — `memo/log-windows.md` (записи 08.12). Этот файл — вход в
 продолжение; порядок и описания стадий — в плане.
@@ -135,6 +138,30 @@
   не подтверждена. Нужен дизайн-вход (overlap-лог/целевая модель);
   в коде — только комментарий.
 
+**S4 — GDI liveness + G1 (коммиты `2f7f074`, `aa13cdc`; план+аудит
+`ae02bf7`):**
+
+- **F9**: `cancel` сбрасывается в `start_job`/`job_finished`;
+  `update_ui` включает IDOK при `!busy` (во время job IDOK — Cancel,
+  не выключать). CANCELED оставляет окно и сессию переиспользуемой.
+- **F17/F15**: `GdiJobArg` — immutable-снимок (style/colors/palette/
+  font/job_name); воркер не читает сессию, кроме `cancel`/`orphaned`/
+  HWND. Cancel — в `PrintSession`; `g_job_cancel` публикуется CAS-ом
+  (один job на процесс), снимается CAS-ом. `_beginthreadex` без
+  suspended; прогресс — window-local `job_paint` (1/16 страниц +
+  последняя); DONE — 3 попытки. Teardown — bounded wait 2 с; при
+  таймауте last-holder handshake (`orphaned` 0/1/2), вечный воркер =
+  утечка сессии до выхода процесса, UI не висит.
+- **G1**: `PrintSession.dev_mode/dev_names`; диалог получает
+  дубликаты handles, на `SUCCEEDED` возвращённые забираются для
+  PRINT/APPLY/CANCEL (NULL — старое), на FAILED сессия цела;
+  `PD_RESULT_APPLY` → `adopt_apply` (DC из `pd->hDC`/`CreateDCW`,
+  локальная `measured`, relayout из клона, `layout+setup` вместе;
+  ошибки — старое + тост); `PRINTDLGEXW` — heap,
+  `measure_default(owner,…)`, `CoInitializeEx` с балансом.
+- Job-loop тесты: `start_doc`/`end_doc`-отказ под cancel → CANCELED
+  (GDI-набор 46/46). Окно/диалог в тестах не линкуются.
+
 ## 2. Что осталось (порядок по плану)
 
 1. **mac-хендофф (S5 + прогон S2)** — все mac-изменения одной партией
@@ -146,21 +173,12 @@
    tabSize в диагностике); мёртвую проверку версии в
    `PrintController.swift` убрать по F16; прогон S2-правок включает
    `brd_snapshot.c` (F5).
-2. **S4 — GDI liveness/гигиена:** **G1** (задача автора: превью
-   следует за `PD_RESULT_APPLY` системного диалога — механизм в
-   плане, MSDN-семантика подтверждена; делать поверх/вместе с F14),
-   F9 (сброс `cancel`, re-enable IDOK — сессия жива после отмены),
-   F15 (teardown без UI-join: bounded wait/reaper, воркер не трогает
-   `s` после старта), F17/H4 (копия style/colors в `GdiJobArg`,
-   проверки `ResumeThread`/`PostMessage`, CANCELED-маппинг, прогресс
-   `WM_APP_PRINT_PROGRESS` постить из воркера либо удалить,
-   `_beginthreadex`, контракт failure-пути `PrintDlgExW`).
-3. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
+2. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
    под локом клона + wrap per geometry), F2
    (`brd_print_layout_create_snapshot` + `brd_print_layout_measure` с
    hooks отмены/прогресса), F23 (bounded wait на shutdown, `Close` при
    destroy машины). flo — без изменений.
-4. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
+3. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
    `brd_print.h` — мемоизация/потоки, владение DC/layout в GDI),
    импорт-гейт `win_print.cpp` (`check_winrt_imports.cmake` по
    образцу `print_gdi_policy`), автотесты: точное «N / M» на D2D-пути,
@@ -181,8 +199,13 @@
   серия смен бумаги (LRU); следить за зависанием превью (F21 отложен).
 - **S4/G1:** Print... → системный диалог → landscape → **Apply** →
   превью становится альбомным; повторный Print... открывает диалог с
-  запомненным выбором; Print после Apply печатает альбом; Cancel не
-  меняет превью.
+  запомненным выбором; Print после Apply печатает альбом; Cancel
+  диалога не меняет превью и помнит выбор; **IDOK-Cancel** задания
+  (не Close) → кнопка снова «Print...», повторная печать работает;
+  закрытие редактора во время печати на offline/сетевом принтере —
+  UI не висит (last-holder), процесс выходит; F14 — закрытие окна во
+  время `PrintDlgExW` не падает; Apply на не-default принтере
+  (DEVNAMES/DEVMODE); прогресс «Page X / Y» виден.
 - **CLI direct** (exit 0/1, непустой `--out`-PDF) — только вручную
   (решение автора 08.12).
 - **F5 (опционально, с разрешения на exe):** 256-МиБ/мега-строчный
@@ -220,6 +243,23 @@
   дизайн-вход/overlap-лог. В коде только комментарий.
 - **Гейт-метки:** `print_gdi_policy` — `fast;policy`;
   `test.bat win32` его не запускает, в итерациях — `test.bat fast`.
+- **GDI job/cancel:** cancel — в `PrintSession`, job получает
+  `&s->cancel`; `g_job_cancel` публикуется CAS-ом, один job на
+  процесс (orphan-воркер блокирует новый start до выхода). IDOK во
+  время job — кнопка Cancel, `update_ui` её не выключает, а только
+  включает при `!busy`.
+- **GDI teardown:** bounded wait 2 с; при таймауте last-holder
+  handshake (`orphaned` 0/1/2), сессию освобождает ровно одна
+  сторона; вечный воркер = утечка сессии до выхода процесса (UI не
+  висит). `CoUninitialize` — только на UI (в detach-ветке до
+  возврата), не в воркере.
+- **G1 handles:** диалог получает дубликаты (`hglobal_dup`), на
+  `SUCCEEDED` возвращённые забираются для PRINT/APPLY/CANCEL
+  (NULL — старое); на FAILED сессия цела, дубликаты могут утечь
+  (bounded, осознанно). Apply меряет в локальную `measured` и
+  присваивает `layout+setup` только вместе; ошибка — старое + тост.
+- **GDI прогресс/DONE:** прогресс — window-local `job_paint`, не чаще
+  1/16 страниц; DONE — 3 попытки по 10 мс (очередь не забивается).
 - **F5/клон печати:** тело клона — только строки без EOL (EOL в
   индексе); `text_bytes` при `content_version == 0` равен телу, при
   `> 0` пересчитывается с EOL — ведёт себя как snapshot-клон, не
@@ -227,16 +267,17 @@
   пересчёта (Debug `brd_doc_verify` доказывает, Release доверяет).
   Snapshot-счётчик `brd_snapshot_debug_write_count` — тестовый шов.
 
-## 5. Статус гейтов (08.12, дерево `4b52010`)
+## 5. Статус гейтов (08.12, дерево `aa13cdc`)
 
 Debug: `gate.bat` — **67/67 + perf 4/4**, `/WX`-чисто
 (`win_print.cpp` компилируется в `bred4_print_fe_objs`). Fast —
 **65/65**, slow — **2/2**. Asan: `build.bat DebugAsan` чистый,
-`test.bat full Asan` — **67/67**, ошибок ASan нет (фронтенд в тестах
-не линкуется; S3 проверен компиляцией). F5: red интеграционного
-теста подтверждён до смены пути (snapshot-счётчик), после — print
-**32/32**, snapshot **9/9**. S3: автотестов фронтенда нет — только
-компиляция, политика `fast` и ручная приёмка §3. Release — не
-запускался (по указанию; нужен compile-only из-за Release-only
-`/WX` в assert/envelope-коде). mac — не прогонялся (хендофф §2.1).
-Ручная приёмка §3 — не выполнялась.
+`test.bat full Asan` — **67/67**, ошибок ASan нет (фронтенд и окно
+GDI в тестах не линкуются; S3/S4 проверены компиляцией). F5: red
+интеграционного теста подтверждён до смены пути (snapshot-счётчик),
+после — print **32/32**, snapshot **9/9**. S4: GDI-набор **46/46**
+(+2 job-loop кейса cancel-маппинга). S3/S4: автотестов фронтенда и
+окна нет — только компиляция, политика `fast` и ручная приёмка §3.
+Release — не запускался (по указанию; нужен compile-only из-за
+Release-only `/WX` в assert/envelope-коде). mac — не прогонялся
+(хендофф §2.1). Ручная приёмка §3 — не выполнялась.
