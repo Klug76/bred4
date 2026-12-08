@@ -485,6 +485,101 @@ UTEST_F(PrintFixture, LayoutCloneMatchesSnapshot)
     close_doc(doc);
 }
 
+/* Relayouts for another geometry share one immutable clone: the doc
+ * pointer is the same and destroying one layout leaves the other. */
+UTEST_F(PrintFixture, SnapshotSharedByLayouts)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "one\ntwo\nthree\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintSnapshot *snap =
+        brd_print_layout_create_snapshot(doc, test_vmem_ops());
+    ASSERT_TRUE(snap != NULL);
+    BrdPrintGeom g1 = {10, 2, 4}, g2 = {20, 3, 4};
+    BrdPrintLayout *l1 = brd_print_layout_measure(snap, &g1, NULL);
+    BrdPrintLayout *l2 = brd_print_layout_measure(snap, &g2, NULL);
+    ASSERT_TRUE(l1 != NULL && l2 != NULL);
+    ASSERT_TRUE(brd_print_layout_doc(l1) == brd_print_layout_doc(l2));
+    ASSERT_TRUE(brd_print_layout_doc(l1) == brd_print_snapshot_doc(snap));
+    ASSERT_EQ(brd_print_snapshot_version(snap),
+              brd_print_content_version(l1));
+    ASSERT_EQ(doc->content_version, brd_print_snapshot_version(snap));
+
+    brd_print_layout_destroy(l1);
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l2, 1, 0, &row));
+    ASSERT_EQ(0, row.line);
+    brd_print_snapshot_release(snap);
+    ASSERT_TRUE(brd_print_layout_doc(l2) != NULL);
+    ASSERT_TRUE(brd_print_row_at(l2, 1, 0, &row));
+    brd_print_layout_destroy(l2);
+    close_doc(doc);
+}
+
+/* The snapshot owns its clone and pool: the source document and its
+ * pool may die before the layout is measured or used. */
+UTEST_F(PrintFixture, SnapshotOutlivesSourceDocumentPool)
+{
+    (void)utest_fixture;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = doc_from_text(pool, "alpha\nbeta\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintSnapshot *snap =
+        brd_print_layout_create_snapshot(doc, test_vmem_ops());
+    ASSERT_TRUE(snap != NULL);
+    close_doc(doc);
+    flo_pool_destroy(pool);
+
+    BrdPrintGeom g = {40, 2, 4};
+    BrdPrintLayout *l = brd_print_layout_measure(snap, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)3, brd_print_layout_rows(l));
+    BrdLineBytes lb = brd_print_layout_line_bytes(l, 0);
+    ASSERT_TRUE(lb.ptr != NULL);
+    ASSERT_EQ(5u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "alpha", 5));
+    brd_print_layout_destroy(l);
+    brd_print_snapshot_release(snap);
+}
+
+/* The shared clone has one tab size: a measure with another one is
+ * refused (the cells/deriv caches would lie). */
+UTEST_F(PrintFixture, MeasureRejectsOtherTab)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "ab\tcd\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintSnapshot *snap =
+        brd_print_layout_create_snapshot(doc, test_vmem_ops());
+    ASSERT_TRUE(snap != NULL);
+    BrdPrintGeom g = {20, 2, 8};
+    ASSERT_TRUE(brd_print_layout_measure(snap, &g, NULL) == NULL);
+    g.tab_size = 4;
+    BrdPrintLayout *l = brd_print_layout_measure(snap, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    brd_print_layout_destroy(l);
+    brd_print_snapshot_release(snap);
+    close_doc(doc);
+}
+
+/* The convenience constructor still owns a complete snapshot, and the
+ * retained reference outlives the layout. */
+UTEST_F(PrintFixture, LayoutCreateStillOwnsSnapshot)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "x\ny");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {10, 1, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    BrdPrintSnapshot *snap = brd_print_layout_snapshot(l);
+    ASSERT_TRUE(snap != NULL);
+    ASSERT_TRUE(brd_print_snapshot_doc(snap) == brd_print_layout_doc(l));
+    ASSERT_EQ(doc->content_version, brd_print_snapshot_version(snap));
+    brd_print_layout_destroy(l);
+    ASSERT_TRUE(brd_print_snapshot_doc(snap) != NULL);
+    brd_print_snapshot_release(snap);
+    close_doc(doc);
+}
+
 UTEST_F(PrintFixture, ContentVersionMatchesSource)
 {
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "x\ny");
@@ -549,6 +644,38 @@ UTEST_F(PrintFixture, HooksProgressAndCancel)
     chooks.cancelled = hook_cancel;
     BrdPrintLayout *lc = make_layout(doc, &g, &chooks);
     ASSERT_TRUE(lc == NULL);
+    close_doc(doc);
+}
+
+/* Cancel and the latched wrap scan fail the measure but leave the
+ * snapshot usable for another geometry. */
+UTEST_F(PrintFixture, MeasureCancels)
+{
+    char text[128];
+    memset(text, 'a', 100);
+    text[100] = 0;
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintSnapshot *snap =
+        brd_print_layout_create_snapshot(doc, test_vmem_ops());
+    ASSERT_TRUE(snap != NULL);
+
+    struct HookState st = {0, 0, 0, true};
+    BrdPrintHooks hooks;
+    hooks.ud = &st;
+    hooks.progress = hook_progress;
+    hooks.cancelled = hook_cancel;   /* cancels on the first check */
+    BrdPrintGeom g = {10, 5, 4};
+    ASSERT_TRUE(brd_print_layout_measure(snap, &g, &hooks) == NULL);
+
+    brd_print_debug_wrap_budget(64);
+    ASSERT_TRUE(brd_print_layout_measure(snap, &g, NULL) == NULL);
+    brd_print_debug_wrap_budget(0);
+    BrdPrintLayout *l = brd_print_layout_measure(snap, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)10, brd_print_layout_rows(l));
+    brd_print_layout_destroy(l);
+    brd_print_snapshot_release(snap);
     close_doc(doc);
 }
 

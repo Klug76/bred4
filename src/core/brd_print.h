@@ -8,28 +8,30 @@
 /*
  * brd_print.h — print pagination snapshot of a document.
  *
- * The layout owns a private clone of the document's internal bytes
- * (brd_doc_clone_internal: a direct copy, no snapshot blob) plus a wrap
- * layout over that clone, measured to exact rows for the whole document.
- * The clone storage is a private FloPool built from the caller's VMemOps,
- * so the snapshot stays valid after the source document and its pool are
- * gone.
+ * A snapshot materializes the document's internal bytes into an
+ * immutable private clone (brd_doc_clone_internal: a direct copy, no
+ * snapshot blob). A layout is a wrap over a snapshot at one print
+ * geometry, measured to exact rows for the whole document. Several
+ * layouts (relayouts for another paper/printer) share one snapshot, so
+ * a print session keeps one clone however many geometries it tries.
+ * The clone storage is a private FloPool built from the caller's
+ * VMemOps, so a snapshot stays valid after the source document and its
+ * pool are gone.
  * Pool-side print callbacks (Paginate/MakePage/MakeDocument) read only
  * the layout and never touch the source BrdDoc, which the UI thread
  * keeps editing freely; a content mismatch is detected on the UI thread
  * by comparing brd_print_content_version with doc->content_version.
  *
- * brd_print_layout_create reads the source document, so it must run on
- * the thread that owns it (UI/main today) or otherwise be serialized
- * with edits. Destruction may run on another thread once the last use
- * function returned: the private pool has no other users.
- *
- * Use functions (page/row counts, page spans, row clusters) are const
- * after creation and must be called by one thread at a time; the
- * platform serializes print work and runs them on its print worker (see
- * docs/notes/design_print_threading_2026-12-01.md). Page spans scan the
- * private clone with the lexer; the process-wide grammar cache is
- * thread-safe, so the worker may lex while the UI lexes its documents.
+ * brd_print_layout_create_snapshot reads the source document, so it must
+ * run on the thread that owns it (UI/main today) or otherwise be
+ * serialized with edits. brd_print_layout_measure and the use functions
+ * may run on any thread, but the clone memoizes (cells, derivs, lex
+ * scratch): all use functions of ALL layouts sharing a snapshot must be
+ * serialized by the platform (one print lock per session, see
+ * docs/notes/design_print_threading_2026-12-01.md). Destruction may run
+ * on another thread once the last use function returned; the last
+ * snapshot reference frees the clone and its private pool, which has no
+ * other users.
  *
  * PORTING RULE: everything under src/core must compile without any
  * platform headers.
@@ -51,7 +53,8 @@ typedef struct {
 /* 1-based inclusive page range; painter-side field. */
 typedef struct { uint32_t first, last; } BrdPrintPageRange;
 
-typedef struct BrdPrintLayout BrdPrintLayout; /* owns clone + wrap  */
+typedef struct BrdPrintLayout BrdPrintLayout;   /* wrap over a snapshot */
+typedef struct BrdPrintSnapshot BrdPrintSnapshot; /* shared immutable clone */
 
 /* Optional hooks for the measure pass; NULL fields or a NULL struct
  * mean no progress reporting / no cancellation. `cancelled` returning
@@ -63,11 +66,36 @@ typedef struct {
     int  (*cancelled)(void *ud);    /* nonzero → abort create     */
 } BrdPrintHooks;
 
-/* Measures the whole document to exact rows before returning; NULL on
- * invalid args, clone failure, cancellation or measure failure. The
- * layout never touches the source document afterwards. vmem supplies
- * the platform VM primitives for the clone's private FloPool (core
- * flo_pool.h); it must not be NULL. */
+/* UI thread: one O(T) copy of the source document's internal text (a
+ * direct clone, no blob). Captures content_version and tab_size and
+ * attaches the source lexer. The snapshot is immutable after this call;
+ * NULL on invalid args or clone failure. The caller owns the returned
+ * reference. */
+BrdPrintSnapshot *brd_print_layout_create_snapshot(BrdDoc *doc,
+                                                   const VMemOps *vmem);
+
+/* Wraps the shared snapshot at the geometry and measures it to exact
+ * rows. Any thread (see the clone-serialization contract above); NULL
+ * on invalid args, a tab size different from the snapshot's,
+ * cancellation, OOM or a latched wrap scan. The layout retains the
+ * snapshot. */
+BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
+                                         const BrdPrintGeom *g,
+                                         const BrdPrintHooks *hooks);
+
+BrdPrintSnapshot *brd_print_snapshot_retain(BrdPrintSnapshot *s);
+void              brd_print_snapshot_release(BrdPrintSnapshot *s);
+/* The clone as a BrdDoc; valid while the caller holds a reference. */
+BrdDoc           *brd_print_snapshot_doc(BrdPrintSnapshot *s);
+uint32_t          brd_print_snapshot_version(const BrdPrintSnapshot *s);
+
+/* Retained reference to the snapshot a layout measures over. */
+BrdPrintSnapshot *brd_print_layout_snapshot(const BrdPrintLayout *l);
+
+/* Convenience: creates a private snapshot and measures it, so the
+ * layout owns everything it needs. Same arguments and failure rules as
+ * the snapshot + measure pair; a tab size different from the document's
+ * is applied to the private snapshot before measuring. */
 BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
                                         const BrdPrintGeom *g,
                                         const BrdPrintHooks *hooks,
@@ -125,8 +153,8 @@ BrdPrintGeom brd_print_layout_geom(const BrdPrintLayout *l);
  * without touching a BrdDoc. */
 BrdLineBytes brd_print_layout_line_bytes(const BrdPrintLayout *l, int line);
 
-/* The private clone as a BrdDoc (syntax spans come from a lexer attached
- * to it). The clone is const-after-creation by contract: pool callbacks
- * serialize through the platform, one thread at a time (see the layout
- * comment). */
+/* The shared clone as a BrdDoc (syntax spans come from the lexer
+ * attached at snapshot creation). Const-after-creation by contract:
+ * the platform serializes every use function of layouts sharing the
+ * snapshot (see the header comment). */
 BrdDoc *brd_print_layout_doc(const BrdPrintLayout *l);

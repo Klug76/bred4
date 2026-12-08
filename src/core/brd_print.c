@@ -3,23 +3,26 @@
 #include "brd_file.h"
 #include "lex/brd_lex.h"
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 
 /*
  * brd_print.c — print pagination snapshot (see brd_print.h).
  *
- * The layout materializes the document into a private clone
- * (brd_doc_clone_internal — one direct copy, no snapshot blob) and wraps
- * around it at the print geometry, so pool-side print callbacks never
- * touch the editing document. Measure runs as bounded brd_wrap_scan_step
- * calls with the caller's cancel/progress hooks between steps;
- * mega-lines are chunked by the cluster cap. brd_wrap_scan_step returning false is an
- * out-of-memory signal: creation fails and everything is released.
+ * A snapshot materializes the document into an immutable clone
+ * (brd_doc_clone_internal — one direct copy, no snapshot blob). A layout
+ * is a BrdWrap measured over that clone at one geometry, so relayouts
+ * share the clone and pool-side callbacks never touch the editing
+ * document. Measure runs as bounded brd_wrap_scan_step calls with the
+ * caller's cancel/progress hooks between steps; mega-lines are chunked
+ * by the cluster cap. brd_wrap_scan_step returning false is an
+ * out-of-memory signal: the measure fails and its wrap is released.
  *
- * The clone's BrdLine array lives in a private FloPool created here from
- * the caller's VMemOps: the layout stays valid after the source document
- * and its own pool are destroyed, and the pool can be released on any
- * thread (no other user).
+ * The clone's BrdLine array lives in a private FloPool created from the
+ * caller's VMemOps: the snapshot stays valid after the source document
+ * and its own pool are destroyed. The snapshot is reference counted;
+ * the last release (any thread, all layouts already gone) frees the
+ * clone, its file and the pool.
  *
  * Cleanup order note: brd_doc_close frees the BrdDoc struct itself, so
  * the clone's BrdFile pointer must be taken BEFORE doc_close and the
@@ -39,35 +42,51 @@ void brd_print_debug_wrap_budget(uint64_t bytes)
     g_debug_wrap_budget = bytes;
 }
 
+struct BrdPrintSnapshot {
+    BrdDoc  *clone;      /* immutable direct clone of the source    */
+    BrdFile *file;       /* clone->file: brd_doc_close does not free it */
+    FloPool *pool;       /* clone line array; destroyed last        */
+    uint32_t version;    /* source content_version at creation      */
+    uint32_t tab_size;   /* clone tab size (one per snapshot)       */
+    _Atomic uint32_t refs;
+};
+
 struct BrdPrintLayout {
-    BrdDoc  *clone;      /* owned snapshot clone                 */
-    BrdFile *clone_file; /* owned by the layout: brd_doc_close does
-                          * not free doc->file                   */
-    BrdWrap *wrap;       /* measured over the clone              */
-    FloPool *own_pool;   /* clone storage; destroyed last        */
-    BrdPrintGeom geom;   /* captured at creation                 */
-    uint32_t content_version; /* source version at creation time */
-    uint64_t rows;       /* total wrapped rows; 0 when empty     */
-    uint64_t pages;      /* printable pages after the empty tail  */
+    BrdPrintSnapshot *snap;  /* retained reference                  */
+    BrdWrap *wrap;           /* measured over the snapshot clone    */
+    BrdPrintGeom geom;       /* captured at creation                */
+    uint64_t rows;           /* total wrapped rows; 0 when empty    */
+    uint64_t pages;          /* printable pages after the empty tail */
     uint32_t rows_per_page;
 };
 
-static void create_cleanup(BrdWrap *w, BrdDoc *clone, FloPool *own_pool)
+static void snapshot_destroy(BrdPrintSnapshot *s)
 {
-    BrdFile *file = clone->file;   /* read before doc_close frees it */
-    brd_wrap_destroy(w);
-    brd_doc_close(clone);
-    brd_file_close(file);
-    flo_pool_destroy(own_pool);
+    if (!s) return;
+    brd_doc_close(s->clone);   /* the file is separate, see above */
+    brd_file_close(s->file);
+    flo_pool_destroy(s->pool);
+    free(s);
 }
 
-BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
-                                        const BrdPrintGeom *g,
-                                        const BrdPrintHooks *hooks,
-                                        const VMemOps *vmem)
+BrdPrintSnapshot *brd_print_snapshot_retain(BrdPrintSnapshot *s)
 {
-    if (!doc || !g || !vmem || !g->columns || !g->rows_per_page
-        || !g->tab_size || doc->line_count < 1)
+    if (s)
+        atomic_fetch_add_explicit(&s->refs, 1, memory_order_relaxed);
+    return s;
+}
+
+void brd_print_snapshot_release(BrdPrintSnapshot *s)
+{
+    if (!s) return;
+    if (atomic_fetch_sub_explicit(&s->refs, 1, memory_order_acq_rel) == 1)
+        snapshot_destroy(s);
+}
+
+BrdPrintSnapshot *brd_print_layout_create_snapshot(BrdDoc *doc,
+                                                   const VMemOps *vmem)
+{
+    if (!doc || !vmem || doc->line_count < 1)
         return NULL;
 
     /* The clone's only pool consumer is the BrdLine array (history is
@@ -75,17 +94,59 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
      * megabytes cover block headers and page rounding. */
     const size_t reserved = brd_doc_line_array_bytes(doc->line_count);
     const size_t pool_mb = reserved / (1024u * 1024u) + 2u;
-    FloPool *own_pool = flo_pool_create(pool_mb, vmem);
-    if (!own_pool)
+    FloPool *pool = flo_pool_create(pool_mb, vmem);
+    if (!pool)
         return NULL;
-    BrdDoc *clone = brd_doc_clone_internal(doc, own_pool);
+    BrdDoc *clone = brd_doc_clone_internal(doc, pool);
     if (!clone) {
-        flo_pool_destroy(own_pool);
+        flo_pool_destroy(pool);
         return NULL;
     }
+    BrdPrintSnapshot *s = (BrdPrintSnapshot *)calloc(1, sizeof *s);
+    if (!s) {
+        BrdFile *file = clone->file;   /* before doc_close frees it */
+        brd_doc_close(clone);
+        brd_file_close(file);
+        flo_pool_destroy(pool);
+        return NULL;
+    }
+    s->clone = clone;
+    s->file = clone->file;
+    s->pool = pool;
+    s->version = doc->content_version;
+    s->tab_size = clone->tab_size > 0 ? (uint32_t)clone->tab_size : 4u;
+    atomic_init(&s->refs, 1);
+    /* Best-effort syntax: the shared clone gets the source language's
+     * lexer and every layout reads spans through brd_print_layout_doc().
+     * Without a table (or above the doc cap) pages print unstyled ink,
+     * same as the screen with highlighting off. */
+    (void)brd_lex_attach_ex(clone, brd_lex_lang(doc));
+    return s;
+}
 
-    brd_doc_set_tab_size(clone, (int)g->tab_size);
+BrdDoc *brd_print_snapshot_doc(BrdPrintSnapshot *s)
+{
+    return s ? s->clone : NULL;
+}
 
+uint32_t brd_print_snapshot_version(const BrdPrintSnapshot *s)
+{
+    return s ? s->version : 0;
+}
+
+BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
+                                         const BrdPrintGeom *g,
+                                         const BrdPrintHooks *hooks)
+{
+    if (!snapshot || !snapshot->clone || !g || !g->columns
+        || !g->rows_per_page || !g->tab_size)
+        return NULL;
+    /* Cells, derivs and lex scratch of the shared clone are keyed on one
+     * tab size; a layout cannot re-tabulate it. */
+    if ((uint32_t)g->tab_size != snapshot->tab_size)
+        return NULL;
+
+    BrdDoc *clone = snapshot->clone;
     void *ud = hooks ? hooks->ud : NULL;
 
     BrdWrap *w = brd_wrap_create();
@@ -93,7 +154,7 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     if (!w || !brd_wrap_reset(w, lc)
         || !brd_wrap_set_width(w, lc, g->columns)
         || !brd_wrap_set_tab_size(w, lc, g->tab_size)) {
-        create_cleanup(w, clone, own_pool);
+        brd_wrap_destroy(w);
         return NULL;
     }
     if (g_debug_wrap_budget)
@@ -112,12 +173,12 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         while (!done) {
             if (hooks && hooks->cancelled
                 && hooks->cancelled(ud) != 0) {
-                create_cleanup(w, clone, own_pool);
+                brd_wrap_destroy(w);
                 return NULL;
             }
             if (!brd_wrap_scan_step(w, clone, BRD_PRINT_LINES_CAP,
                                     BRD_PRINT_CLUSTERS_CAP, &done)) {
-                create_cleanup(w, clone, own_pool);
+                brd_wrap_destroy(w);
                 return NULL;
             }
             if (hooks && hooks->progress)
@@ -126,7 +187,7 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         if (brd_wrap_scan_blocked(w)) {
             /* Latched over the byte budget: estimates count as one row
              * and the pagination would silently print the wrong pages. */
-            create_cleanup(w, clone, own_pool);
+            brd_wrap_destroy(w);
             return NULL;
         }
         rows = brd_wrap_total_rows(w);
@@ -153,23 +214,37 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
 
     BrdPrintLayout *l = (BrdPrintLayout *)calloc(1, sizeof *l);
     if (!l) {
-        create_cleanup(w, clone, own_pool);
+        brd_wrap_destroy(w);
         return NULL;
     }
-    l->clone          = clone;
-    l->clone_file     = clone->file;
-    l->wrap           = w;
-    l->own_pool       = own_pool;
-    l->geom           = *g;
-    l->content_version = doc->content_version;
-    l->rows           = rows;
-    l->pages          = pages;
-    l->rows_per_page  = g->rows_per_page;
-    /* Best-effort syntax: the clone gets the source language's lexer and
-     * the platform reads spans through brd_print_layout_doc(). Without a
-     * table (or above the doc cap) pages print unstyled ink, same as the
-     * screen with highlighting off. brd_doc_close frees the lexer. */
-    (void)brd_lex_attach_ex(clone, brd_lex_lang(doc));
+    l->snap          = brd_print_snapshot_retain(snapshot);
+    l->wrap          = w;
+    l->geom          = *g;
+    l->rows          = rows;
+    l->pages         = pages;
+    l->rows_per_page = g->rows_per_page;
+    return l;
+}
+
+BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
+                                        const BrdPrintGeom *g,
+                                        const BrdPrintHooks *hooks,
+                                        const VMemOps *vmem)
+{
+    if (!doc || !g || !vmem || !g->columns || !g->rows_per_page
+        || !g->tab_size || doc->line_count < 1)
+        return NULL;
+    BrdPrintSnapshot *snap = brd_print_layout_create_snapshot(doc, vmem);
+    if (!snap)
+        return NULL;
+    /* The snapshot is private here (one reference): honor a geometry tab
+     * different from the document's, as the old API always did. */
+    if ((uint32_t)g->tab_size != snap->tab_size) {
+        brd_doc_set_tab_size(snap->clone, (int)g->tab_size);
+        snap->tab_size = g->tab_size;
+    }
+    BrdPrintLayout *l = brd_print_layout_measure(snap, g, hooks);
+    brd_print_snapshot_release(snap);
     return l;
 }
 
@@ -178,15 +253,18 @@ void brd_print_layout_destroy(BrdPrintLayout *l)
     if (!l)
         return;
     brd_wrap_destroy(l->wrap);
-    brd_file_close(l->clone_file);
-    brd_doc_close(l->clone);
-    flo_pool_destroy(l->own_pool);
+    brd_print_snapshot_release(l->snap);
     free(l);
 }
 
 uint32_t brd_print_content_version(const BrdPrintLayout *l)
 {
-    return l ? l->content_version : 0;
+    return l && l->snap ? l->snap->version : 0;
+}
+
+BrdPrintSnapshot *brd_print_layout_snapshot(const BrdPrintLayout *l)
+{
+    return l ? brd_print_snapshot_retain(l->snap) : NULL;
 }
 
 uint64_t brd_print_layout_rows(const BrdPrintLayout *l)
@@ -250,7 +328,8 @@ bool brd_print_row_at(BrdPrintLayout *l, uint64_t page,
     const uint64_t vrow = (page - 1) * (uint64_t)l->rows_per_page + index;
     if (vrow >= l->rows)
         return false;   /* the last page is partial: no clamping */
-    return brd_wrap_visual_to_row(l->wrap, l->clone, (int64_t)vrow, out);
+    return brd_wrap_visual_to_row(l->wrap, l->snap->clone, (int64_t)vrow,
+                                  out);
 }
 
 BrdPrintGeom brd_print_layout_geom(const BrdPrintLayout *l)
@@ -262,12 +341,15 @@ BrdPrintGeom brd_print_layout_geom(const BrdPrintLayout *l)
 BrdLineBytes brd_print_layout_line_bytes(const BrdPrintLayout *l, int line)
 {
     BrdLineBytes none = { NULL, 0 };
-    if (!l || !l->clone || line < 0 || line >= l->clone->line_count)
+    if (!l || !l->snap || !l->snap->clone)
         return none;
-    return brd_doc_line_bytes(l->clone, line);
+    BrdDoc *clone = l->snap->clone;
+    if (line < 0 || line >= clone->line_count)
+        return none;
+    return brd_doc_line_bytes(clone, line);
 }
 
 BrdDoc *brd_print_layout_doc(const BrdPrintLayout *l)
 {
-    return l ? l->clone : NULL;
+    return l && l->snap ? l->snap->clone : NULL;
 }
