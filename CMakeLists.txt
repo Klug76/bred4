@@ -331,7 +331,10 @@ if (NOT WIN32)
       src/platform/tty/tty_file_error.c
       src/platform/tty/tty_theme.c
       src/platform/tty/tty_clip_exec.c
-      src/platform/tty/tty_scan.c)
+      src/platform/tty/tty_scan.c
+      src/platform/tty/tty_print_font.c
+      src/platform/tty/tty_print_pdf.c
+      src/platform/tty/tty_print_font_blob.c)
   add_library(bred4_tty_objs OBJECT ${BRED4_TTY_SOURCES})
   target_include_directories(bred4_tty_objs PUBLIC src)
   bred4_warnings_as_errors(bred4_tty_objs)
@@ -776,7 +779,7 @@ endfunction()
 # TTY primitive tests: core + the src/platform/tty object library.
 if (NOT WIN32)
   function(bred4_add_tty_test name)
-    add_executable(${name} tests/${name}.c ${VMEM_SRC}
+    add_executable(${name} tests/${name}.c ${ARGN} ${VMEM_SRC}
                     $<TARGET_OBJECTS:bred4_tty_test_objs>)
     target_include_directories(${name} PRIVATE src)
     target_link_libraries(${name} PRIVATE bred4_core_test)
@@ -794,6 +797,7 @@ if (NOT WIN32)
   bred4_add_tty_test(test_tty_term)
   bred4_add_tty_test(test_tty_file_io)
   bred4_add_tty_test(test_tty_theme)
+  bred4_add_tty_test(test_print_tty tests/test_print_tty_font_data.c)
 
   # App-shell tests: the TTY objects plus the app layer (no main).
   function(bred4_add_tty_app_test name)
