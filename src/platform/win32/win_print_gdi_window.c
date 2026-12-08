@@ -62,6 +62,10 @@ static void update_ui(PrintSession *s)
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_PAGE), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_BW), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_NUMS), !busy);
+    /* IDOK is the Cancel button while a job runs: restore it after the
+     * manual disable on "Cancelling...", never disable it here. */
+    if (!busy)
+        EnableWindow(GetDlgItem(s->dlg, IDOK), TRUE);
     CheckDlgButton(s->dlg, IDC_PRINT_BW,
                    s->style.monochrome ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(s->dlg, IDC_PRINT_NUMS,
@@ -264,6 +268,8 @@ static void join_worker(PrintSession *s, const char *where)
 static void job_finished(PrintSession *s, DWORD_PTR result)
 {
     join_worker(s, "done");
+    if (!s->closing)
+        InterlockedExchange(&s->cancel, 0);   /* the session is reusable */
     update_ui(s);
     InvalidateRect(GetDlgItem(s->dlg, IDC_PRINT_PREVIEW), NULL, FALSE);
     if (s->closing) {
@@ -292,6 +298,7 @@ static bool start_job(PrintSession *s, HDC hdc, BrdPrintLayout *layout,
     a->first = first;
     a->last = last;
     s->job_hdc = hdc;
+    InterlockedExchange(&s->cancel, 0);
     InterlockedExchange(&s->job_active, 1);
     /* suspended: the handle is stored before the worker can post */
     s->job_thread = CreateThread(NULL, 0, job_thread, a, CREATE_SUSPENDED,

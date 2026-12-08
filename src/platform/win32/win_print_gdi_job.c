@@ -13,7 +13,8 @@ WinPrintJobResult win_print_job_run(const WinPrintJob *job,
         || first_page == 0 || last_page < first_page)
         return WIN_PRINT_JOB_FAILED;
     if (!ops->start_doc(job->ops_ud, doc_name, output))
-        return WIN_PRINT_JOB_FAILED;
+        return job->cancel && *job->cancel ? WIN_PRINT_JOB_CANCELED
+                                           : WIN_PRINT_JOB_FAILED;
 
     WinPrintJobResult result = WIN_PRINT_JOB_DONE;
     for (uint64_t page = first_page; page <= last_page; page++) {
@@ -30,7 +31,8 @@ WinPrintJobResult win_print_job_run(const WinPrintJob *job,
         break;
     }
     if (result == WIN_PRINT_JOB_DONE && !ops->end_doc(job->ops_ud))
-        result = WIN_PRINT_JOB_FAILED;
+        result = job->cancel && *job->cancel ? WIN_PRINT_JOB_CANCELED
+                                             : WIN_PRINT_JOB_FAILED;
     /* EndDoc commits whatever reached the spooler. */
     if (result != WIN_PRINT_JOB_DONE)
         ops->abort_doc(job->ops_ud);

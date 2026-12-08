@@ -1489,6 +1489,38 @@ UTEST(Job, failed_start_doc_calls_nothing_else)
     ASSERT_EQ(0, c.painted_count);
 }
 
+/* A failed StartDoc under an already raised cancel is a cancel: the
+ * document never opened, so there is nothing to abort. */
+UTEST(Job, failed_start_doc_under_cancel_reads_as_canceled)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.fail_start_doc = 1;
+    c.cancel = 1;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_CANCELED, job_run(&job, 1, 3));
+    ASSERT_EQ(1, c.start_doc);
+    ASSERT_EQ(0, c.abort_doc);
+    ASSERT_EQ(0, c.start_page);
+    ASSERT_EQ(0, c.end_doc);
+    ASSERT_EQ(0, c.painted_count);
+}
+
+/* The last page raises the cancel flag; EndDoc then fails because the
+ * spooler stopped the job. The failure reads as canceled. */
+UTEST(Job, failed_end_doc_under_cancel_reads_as_canceled)
+{
+    JobCounters c;
+    memset(&c, 0, sizeof c);
+    c.cancel_at = 2;
+    c.fail_end_doc = 1;
+    WinPrintJob job = job_of(&c);
+    ASSERT_EQ((int)WIN_PRINT_JOB_CANCELED, job_run(&job, 1, 2));
+    ASSERT_EQ(2, c.end_page);
+    ASSERT_EQ(1, c.end_doc);
+    ASSERT_EQ(1, c.abort_doc);
+}
+
 /* The spooler fails the calls of a job its abort proc has stopped. */
 UTEST(Job, failure_under_cancel_reads_as_canceled)
 {
