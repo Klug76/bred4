@@ -36,8 +36,9 @@ final class PrintController: NSObject {
                                   page_numbers: values.printPageNumbers)
         let job = PrintJob(doc: doc, fontName: "Menlo",
                            fontPt: CGFloat(values.fontPt), style: style)
-        job.onRelayout = { key, ms in
-            MacLog.event("print: relayout \(key.width)x\(key.height) "
+        job.onRelayout = { geom, ms in
+            MacLog.event("print: relayout \(geom.columns)x\(geom.rows_per_page) "
+                         + "tab=\(geom.tab_size) "
                          + "ms=\(String(format: "%.1f", ms))")
         }
         let info = (pageSetupInfo.copy() as? NSPrintInfo) ?? pageSetupInfo
@@ -65,7 +66,18 @@ final class PrintController: NSObject {
             job: job, printInfo: info)
         let operation = NSPrintOperation(view: view, printInfo: info)
         view.fallbackInfo = operation.printInfo
-        _ = job.update(geometry: geometry(for: operation.printInfo, job: job))
+        /* The operation's printInfo is authoritative (AppKit may have
+         * adjusted it); a failed relayout must not fall back to the
+         * first geometry silently. */
+        guard job.update(geometry: geometry(for: operation.printInfo, job: job)),
+              let final = job.geometry, job.pageCount > 0 else {
+            MacLog.event("print: layout failed for the operation geometry")
+            presentError("Could not prepare the document for printing.")
+            job.destroy()
+            return
+        }
+        view.setFrameSize(NSSize(width: final.imgW / s,
+                                 height: final.imgH / s * CGFloat(job.pageCount)))
 
         operation.canSpawnSeparateThread = false
         operation.showsPrintPanel = true
@@ -85,7 +97,8 @@ final class PrintController: NSObject {
         MacLog.event("print: snapshot policy, edits after open are not printed")
         let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
         MacLog.event("print: start pages=\(job.pageCount) "
-                     + "geometry=\(g.description) ms=\(String(format: "%.1f", ms))")
+                     + "geometry=\(final.description(tabSize: job.tabSize)) "
+                     + "ms=\(String(format: "%.1f", ms))")
 
         active = (operation, view, job)
         precondition(!operation.canSpawnSeparateThread,

@@ -21,6 +21,7 @@ struct TestPrintMac {
         testFarPageSpans()
         testSnapshotVersion()
         testJobLRU()
+        testJobLRURefresh()
         testJobVersion()
         testViewContract()
         testSettingsPrint()
@@ -545,6 +546,53 @@ struct TestPrintMac {
         MacTest.expect(second != nil && second != first, "job builds a new layout")
         MacTest.expect(job.update(geometry: a), "job returns to the first geometry")
         MacTest.expect(job.layout == first, "job LRU serves the base layout")
+    }
+
+    /* A cache hit refreshes the entry: the cold geometry is evicted, not
+     * the one used a moment ago. Relayout counts are the signal — a freed
+     * layout's address can be reused by the rebuild. */
+    static func testJobLRURefresh() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 30)) else {
+            MacTest.expect(false, "lru refresh fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        var relayouts = 0
+        job.onRelayout = { _, _ in relayouts += 1 }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        func page(_ w: CGFloat, _ h: CGFloat) -> PrintPageGeometry {
+            PrintPageGeometry(paper: CGSize(width: w, height: h),
+                              imageable: CGRect(x: 0, y: 0, width: w, height: h),
+                              metrics: metrics)
+        }
+        let a = geometry()
+        let b = page(500, 600)
+        let c = page(450, 650)
+        let d = page(400, 500)
+
+        MacTest.expect(job.update(geometry: a), "lru base")
+        MacTest.expect(job.update(geometry: b), "lru second")
+        let layoutB = job.layout
+        MacTest.expect(job.update(geometry: c), "lru third")
+        let afterThree = relayouts
+        MacTest.expect(afterThree == 3, "three layouts measured")
+
+        MacTest.expect(job.update(geometry: b), "lru hit b")
+        MacTest.expect(job.layout == layoutB, "lru hit serves the cached layout")
+        MacTest.expect(relayouts == afterThree, "a cache hit does not relayout")
+
+        MacTest.expect(job.update(geometry: d), "lru fourth evicts the cold one")
+        let afterFour = relayouts
+        MacTest.expect(afterFour == afterThree + 1, "new geometry relayouts")
+
+        MacTest.expect(job.update(geometry: b), "lru b survives the eviction")
+        MacTest.expect(job.layout == layoutB, "lru refreshed b stayed cached")
+        MacTest.expect(relayouts == afterFour, "refreshed b is still a hit")
+
+        MacTest.expect(job.update(geometry: c), "lru c was evicted")
+        MacTest.expect(relayouts == afterFour + 1,
+                       "evicted geometry relayouts")
     }
 
     static func testJobVersion() {

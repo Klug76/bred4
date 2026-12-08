@@ -60,9 +60,13 @@ struct PrintPageGeometry {
                            max(1, tabSize))
     }
 
-    var description: String {
-        String(format: "img %.1fx%.1fpt paper %.0fx%.0fpt columns %u rows %u",
-               imgW / Self.units, imgH / Self.units, paperW, paperH,
-               columns, rowsPerPage)
+    /* Diagnostics use the job's tab, the same one the layout measures
+     * with, so the logged columns/rows match the real layout. */
+    func description(tabSize: UInt32) -> String {
+        let g = brdGeom(tabSize: tabSize)
+        return String(format: "img %.1fx%.1fpt paper %.0fx%.0fpt "
+                      + "columns %u rows %u tab %u",
+                      imgW / Self.units, imgH / Self.units, paperW, paperH,
+                      g.columns, g.rows_per_page, g.tab_size)
     }
 }
