@@ -45,7 +45,7 @@ struct TestSessionMac {
      * "…/"): the same-named files from different folders must not look
      * identical. */
     private static func testPathBrief() {
-        let short = "/Users/gladiator/Documents/work/cpp/bred4/README.md"
+        let short = "/Users/gladiator/work/cpp/bred4/README.md"
         MacTest.expectEq(PathBrief.brief(short, maxChars: 65), short,
                          "brief fits unchanged")
 

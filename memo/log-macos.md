@@ -30,3 +30,8 @@
 ## 2026-12-08 — Удаление docs/mac_end_session.md
 
 Заметка удалена как superseded: сверенные с SDK факты уже в §2 `plan_mac_end_session_2026-11-30.md`, реализация — `QuitPolicy.swift`/`RecoveryStore.swift`, сводка — `memo/facts-macos.md`. Ссылка «документ-основание» в плане обновлена.
+
+## 2026-12-08 — Перенос work-каталога из Documents
+
+Каталог `work` перенесён с `/Users/gladiator/Documents/work` на `/Users/gladiator/work` (macOS TCC постоянно запрашивал доступ к Documents). `tests/test_session_mac.swift:48` — путь-фикстура обновлён на новый.
+**ZCode-хранилища (дополнение к переносу).** Список проектов ZCode живёт не в `setting.json`, а в двух базах: `~/.zcode/v2/tasks-index.sqlite` (`project_roots.root_path`, `tasks.workspace_key` — ключ равен пути!, `task_group_admissions`, `task_group_view_node_orders` — node_key это JSON `["путь","id"]`) и `~/.zcode/cli/db/db.sqlite` (`session.directory/path/owner_project_path` + слаг-форма project_id `proj_users-gladiator-<путь-через-дефисы>`, permission-правила в `local_setting`). Редактировать файлы на ходу бесполезно — приложение держит их в памяти и перезаписывает; править базы только при закрытом ZCode. При рассинхроне ключей сессий падает `project.session-lineage-invalid`. Рабочий скрипт сохранён: `~/.zcode/tmp/fix-zcode-paths.sh`.
