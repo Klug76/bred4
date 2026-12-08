@@ -212,7 +212,7 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
                 ok = false;
                 goto cleanup_gaps;
             }
-            gaps[gi] = brd_gap_create(doc->pool, tlen ? text : NULL, tlen);
+            gaps[gi] = brd_gap_create(doc->pool, &doc->gap_slab, tlen ? text : NULL, tlen);
             if (!gaps[gi]) {
                 brd_oom_report("flo", "brd_doc.block.gap", tlen, NULL);
                 ok = false;
@@ -249,7 +249,7 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
                 doc_drop_line_deriv(doc, ln);
                 BrdGap *g = ln->gap;
                 ln->gap = NULL;
-                if (g) brd_gap_destroy(doc->pool, g);
+                if (g) brd_gap_destroy(doc->pool, &doc->gap_slab, g);
             }
 
             BrdLine *lines = &((BrdLine *)*doc->lines_handle)[0];
@@ -289,7 +289,7 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
                 doc_drop_line_deriv(doc, ln);
                 BrdGap *g = ln->gap;
                 ln->gap = NULL;
-                if (g) brd_gap_destroy(doc->pool, g);
+                if (g) brd_gap_destroy(doc->pool, &doc->gap_slab, g);
             }
             BrdLine *lines = &((BrdLine *)*doc->lines_handle)[0];
             for (int32_t k = 0; k < r->old_count; k++) {
@@ -344,7 +344,7 @@ bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
 cleanup_gaps:
     if (!ok) {
         for (int32_t k = 0; k < target_total; k++)
-            if (gaps[k]) brd_gap_destroy(doc->pool, gaps[k]);
+            if (gaps[k]) brd_gap_destroy(doc->pool, &doc->gap_slab, gaps[k]);
     }
     free(gaps);
     free(eols);

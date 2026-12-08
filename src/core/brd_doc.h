@@ -198,6 +198,7 @@ typedef struct {
                                 key on it (malloc recycles pointers)  */
     BrdFile   *file;           /* borrowed (NULL for new documents)   */
     FloPool   *pool;           /* app-level pool                     */
+    BrdGapSlab gap_slab;       /* immobile BrdGap control structs    */
     void     **lines_handle;   /* flo_pool → BrdLine[] (one block)   */
     int        line_count;
     uint32_t   content_version;  /* bumped by every content change;

@@ -14,7 +14,7 @@
  *
  * The buffer lives in flo_pool so flo_realloc updates *handle
  * automatically when the block moves. The BrdGap struct itself is
- * malloc'd and never moves.
+ * slab-allocated (BrdGapSlab) and never moves.
  *
  * CLIENT RULES:
  *   • Never hold a raw uint8_t* into the buffer across any pool
@@ -35,6 +35,38 @@ typedef struct {
     uint32_t  capacity;   /* total bytes allocated */
 } BrdGap;
 
+/* A free slot links the slab free list through its own storage, so the
+ * control struct keeps its size. */
+typedef union BrdGapSlot BrdGapSlot;
+union BrdGapSlot {
+    BrdGap      gap;
+    BrdGapSlot *next;
+};
+
+#define BRD_GAP_SLAB_BYTES 4096u
+#define BRD_GAP_SLAB_SLOTS \
+    ((BRD_GAP_SLAB_BYTES - sizeof(void *)) / sizeof(BrdGapSlot))
+
+typedef struct BrdGapSlabPage {
+    struct BrdGapSlabPage *next;
+    BrdGapSlot slots[BRD_GAP_SLAB_SLOTS];
+} BrdGapSlabPage;
+
+/* Fixed-size slab of gap control structs: one page per
+ * BRD_GAP_SLAB_SLOTS activations, slots reused in LIFO order. Pages live
+ * until brd_gap_slab_release (document close). */
+typedef struct {
+    BrdGapSlabPage *pages;
+    BrdGapSlot     *free_list;
+    uint64_t        bytes;   /* page memory held             */
+    uint32_t        live;    /* slots handed out             */
+} BrdGapSlab;
+
+void     brd_gap_slab_init(BrdGapSlab *slab);
+void     brd_gap_slab_release(BrdGapSlab *slab);
+uint64_t brd_gap_slab_bytes(const BrdGapSlab *slab);
+uint32_t brd_gap_slab_live(const BrdGapSlab *slab);
+
 static inline uint32_t brd_gap_len(const BrdGap *g)
 {
     return g->capacity - (g->gap_end - g->gap_start);
@@ -47,12 +79,14 @@ static inline uint8_t brd_gap_byte_at(const BrdGap *g, uint32_t i)
 }
 
 /* Create a gap buffer pre-loaded with text[0..len-1]. text may be NULL.
- * NULL on pool exhaustion; the control struct is released. */
-BrdGap   *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len);
+ * The control struct comes from `slab`. NULL on pool or slab exhaustion;
+ * the slot is returned and no buffer is left behind. */
+BrdGap   *brd_gap_create(FloPool *pool, BrdGapSlab *slab,
+                         const uint8_t *text, uint32_t len);
 
 /* Create a gap buffer holding a then b; each part may be NULL/empty.
- * NULL on pool exhaustion. */
-BrdGap   *brd_gap_create_parts(FloPool *pool,
+ * NULL on pool or slab exhaustion. */
+BrdGap   *brd_gap_create_parts(FloPool *pool, BrdGapSlab *slab,
                                const uint8_t *a, uint32_t alen,
                                const uint8_t *b, uint32_t blen);
 
@@ -66,7 +100,7 @@ bool      brd_gap_reserve(FloPool *pool, BrdGap *g, uint32_t add);
  * current gap already has room. */
 uint32_t  brd_gap_grow_bytes(const BrdGap *g, uint32_t add);
 
-void      brd_gap_destroy(FloPool *pool, BrdGap *g);
+void      brd_gap_destroy(FloPool *pool, BrdGapSlab *slab, BrdGap *g);
 
 /* Insert len bytes at logical position pos (see CLIENT RULES for src).
  * Growth happens in the pool, whose exhaustion is fatal: the insert

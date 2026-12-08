@@ -274,7 +274,7 @@ bool activate_line(BrdDoc *doc, int row)
 
     /* raw spans are internal bytes already (the load decoded the file);
      * activation is a plain copy into a gap */
-    BrdGap *gap = brd_gap_create(doc->pool,
+    BrdGap *gap = brd_gap_create(doc->pool, &doc->gap_slab,
                                  line->text_len
                                      ? doc->file->text_buf + line->text_off
                                      : NULL,
@@ -870,13 +870,13 @@ static bool split_line_prepare(BrdDoc *doc, int row, int col,
     uint8_t *tail = brd_gap_extract(line->gap, at, len, &tail_len);
     if (!tail) return false;
 
-    BrdGap *new_gap = brd_gap_create(doc->pool, tail, tail_len);
+    BrdGap *new_gap = brd_gap_create(doc->pool, &doc->gap_slab, tail, tail_len);
     free(tail);
     if (!new_gap) return false;
 
     int old_count = doc->line_count;
     if (!lines_reserve(doc, old_count + 1)) {
-        brd_gap_destroy(doc->pool, new_gap);
+        brd_gap_destroy(doc->pool, &doc->gap_slab, new_gap);
         return false;
     }
 
@@ -888,9 +888,10 @@ static bool split_line_prepare(BrdDoc *doc, int row, int col,
     return true;
 }
 
-static void split_line_abort(FloPool *pool, BrdSplitPrep *prep)
+static void split_line_abort(BrdDoc *doc, BrdSplitPrep *prep)
 {
-    if (prep->new_gap) brd_gap_destroy(pool, prep->new_gap);
+    if (prep->new_gap)
+        brd_gap_destroy(doc->pool, &doc->gap_slab, prep->new_gap);
     prep->new_gap = NULL;
 }
 
@@ -1001,7 +1002,7 @@ static void merge_lines_commit(BrdDoc *doc, BrdMergePrep *prep)
     cur->eol = next->eol;
 
     free_deriv(doc, next);
-    brd_gap_destroy(doc->pool, next->gap);
+    brd_gap_destroy(doc->pool, &doc->gap_slab, next->gap);
 
     BrdLine *lines = brd_doc_line(doc, 0);
     memmove(lines + row + 1, lines + row + 2,
@@ -1038,6 +1039,7 @@ BrdDoc *brd_doc_new(FloPool *pool)
 
     doc->doc_id    = next_doc_id();
     doc->pool      = pool;
+    brd_gap_slab_init(&doc->gap_slab);
     doc->tab_size  = BRD_TAB_SIZE;
     doc->indent_mode = BRD_INDENT_AUTO;
     doc->paste_eol = BRD_EOL_CRLF;
@@ -1075,6 +1077,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->doc_id     = next_doc_id();
     doc->file       = file;
     doc->pool       = pool;
+    brd_gap_slab_init(&doc->gap_slab);
     doc->tab_size   = BRD_TAB_SIZE;
     doc->indent_mode = BRD_INDENT_AUTO;
     doc->line_count = file->line_count;
@@ -1132,8 +1135,9 @@ void brd_doc_close(BrdDoc *doc)
     for (int i = 0; i < doc->line_count; i++) {
         BrdLine *line = brd_doc_line(doc, i);
         free_deriv(doc, line);
-        if (line->gap) brd_gap_destroy(doc->pool, line->gap);
+        if (line->gap) brd_gap_destroy(doc->pool, &doc->gap_slab, line->gap);
     }
+    brd_gap_slab_release(&doc->gap_slab);
     if (doc->lines_handle && *doc->lines_handle)
         flo_free(doc->pool, *doc->lines_handle);
     brd_history_free(doc->pool, &doc->hist);
@@ -2138,7 +2142,7 @@ static void delete_range_commit(BrdDoc *doc, BrdRangeDelPrep *prep)
     for (int r = r0 + 1; r <= r1; r++) {
         BrdLine *m = brd_doc_line(doc, r);
         free_deriv(doc, m);   /* clean lines may carry a rendered cluster map */
-        if (m->gap) brd_gap_destroy(doc->pool, m->gap);
+        if (m->gap) brd_gap_destroy(doc->pool, &doc->gap_slab, m->gap);
     }
     BrdLine *lines = brd_doc_line(doc, 0);
     memmove(lines + r0 + 1, lines + r1 + 1,
@@ -2191,11 +2195,12 @@ typedef struct {
     int       out_end_col;
 } BrdRangeInsPrep;
 
-static void insert_range_abort(FloPool *pool, BrdRangeInsPrep *prep)
+static void insert_range_abort(BrdDoc *doc, BrdRangeInsPrep *prep)
 {
     if (prep->gaps) {
         for (uint32_t i = 0; i + 1 < prep->n; i++)
-            if (prep->gaps[i]) brd_gap_destroy(pool, prep->gaps[i]);
+            if (prep->gaps[i])
+                brd_gap_destroy(doc->pool, &doc->gap_slab, prep->gaps[i]);
         free(prep->gaps);
     }
     free(prep->tail);
@@ -2264,7 +2269,7 @@ static bool insert_range_prepare(BrdDoc *doc, int row, uint32_t col,
         }
         for (uint32_t i = 1; i < n; i++) {
             prep->gaps[i - 1] = brd_gap_create(
-                doc->pool,
+                doc->pool, &doc->gap_slab,
                 prep->pieces[i].len ? prep->pieces[i].text : NULL,
                 prep->pieces[i].len);
             if (!prep->gaps[i - 1]) goto fail;
@@ -2288,7 +2293,7 @@ static bool insert_range_prepare(BrdDoc *doc, int row, uint32_t col,
     return true;
 
 fail:
-    insert_range_abort(doc->pool, prep);
+    insert_range_abort(doc, prep);
     return false;
 }
 
@@ -2512,7 +2517,7 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
     };
     BrdHistPlan plan;
     if (!doc_hist_prepare_plan(doc, &push, 1, false, &plan)) {
-        insert_range_abort(doc->pool, &prep);
+        insert_range_abort(doc, &prep);
         return false;
     }
 
@@ -2664,11 +2669,11 @@ retry_gaps:
 
         if (outdent) {
             deltas[i] = (int8_t)-(int)skip;
-            gaps[i] = brd_gap_create_parts(doc->pool, NULL, 0,
+            gaps[i] = brd_gap_create_parts(doc->pool, &doc->gap_slab, NULL, 0,
                                            src, src_len);
         } else {
             deltas[i] = (int8_t)prefix_len;
-            gaps[i] = brd_gap_create_parts(doc->pool, prefix, prefix_len,
+            gaps[i] = brd_gap_create_parts(doc->pool, &doc->gap_slab, prefix, prefix_len,
                                            src, src_len);
         }
         free(tmp);
@@ -2677,7 +2682,7 @@ retry_gaps:
 
     if (!ok) {
         for (int i = 0; i < n; i++) {
-            if (gaps[i]) brd_gap_destroy(doc->pool, gaps[i]);
+            if (gaps[i]) brd_gap_destroy(doc->pool, &doc->gap_slab, gaps[i]);
             gaps[i] = NULL;
         }
         if (doc_pool_retry(doc, retry_need)) goto retry_gaps;
@@ -2708,7 +2713,7 @@ retry_gaps:
     BrdHistPlan plan;
     if (!doc_hist_prepare_plan(doc, &push, 1, false, &plan)) {
         for (int i = 0; i < n; i++)
-            if (gaps[i]) brd_gap_destroy(doc->pool, gaps[i]);
+            if (gaps[i]) brd_gap_destroy(doc->pool, &doc->gap_slab, gaps[i]);
         free(gaps);
         free(removed);
         free(payload);
@@ -2721,7 +2726,7 @@ retry_gaps:
         int r = r0 + i;
         BrdLine *line = brd_doc_line(doc, r);
         if (line->flags & BRD_LF_ACTIVE)
-            brd_gap_destroy(doc->pool, line->gap);
+            brd_gap_destroy(doc->pool, &doc->gap_slab, line->gap);
         line = brd_doc_line(doc, r);
         line->gap = gaps[i];
         line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
@@ -2788,7 +2793,7 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
     };
     BrdHistPlan plan;
     if (!doc_hist_prepare_plan(doc, &push, 1, false, &plan)) {
-        split_line_abort(doc->pool, &sprep);
+        split_line_abort(doc, &sprep);
         return false;
     }
 

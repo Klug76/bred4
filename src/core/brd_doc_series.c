@@ -214,7 +214,7 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
         if (cur_len > from) memcpy(nb + w, cur + from, cur_len - from);
         w += cur_len - from;
 
-        BrdGap *g = brd_gap_create(doc->pool, w ? nb : NULL, w);
+        BrdGap *g = brd_gap_create(doc->pool, &doc->gap_slab, w ? nb : NULL, w);
         free(nb);
         if (!g) {
             brd_oom_report("flo", "brd_doc.replace_series.gap", w, NULL);
@@ -228,7 +228,7 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
     }
 
     if (!ok) {
-        for (uint32_t r = 0; r < ri; r++) brd_gap_destroy(doc->pool, gaps[r]);
+        for (uint32_t r = 0; r < ri; r++) brd_gap_destroy(doc->pool, &doc->gap_slab, gaps[r]);
         free(rows);
         free(gaps);
         return false;
@@ -238,7 +238,7 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
     for (uint32_t r = 0; r < ri; r++) {
         BrdLine *line = brd_doc_line(doc, rows[r]);
         if ((line->flags & BRD_LF_ACTIVE) && line->gap)
-            brd_gap_destroy(doc->pool, line->gap);
+            brd_gap_destroy(doc->pool, &doc->gap_slab, line->gap);
         line = brd_doc_line(doc, rows[r]);
         line->gap    = gaps[r];
         line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE

@@ -64,20 +64,81 @@ static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
     return true;
 }
 
+/* ── control-struct slab ───────────────────────────────────────────── */
+
+void brd_gap_slab_init(BrdGapSlab *slab)
+{
+    memset(slab, 0, sizeof *slab);
+}
+
+void brd_gap_slab_release(BrdGapSlab *slab)
+{
+    if (!slab) return;
+    BrdGapSlabPage *p = slab->pages;
+    while (p) {
+        BrdGapSlabPage *next = p->next;
+        free(p);
+        p = next;
+    }
+    memset(slab, 0, sizeof *slab);
+}
+
+uint64_t brd_gap_slab_bytes(const BrdGapSlab *slab)
+{
+    return slab ? slab->bytes : 0;
+}
+
+uint32_t brd_gap_slab_live(const BrdGapSlab *slab)
+{
+    return slab ? slab->live : 0;
+}
+
+static BrdGapSlot *slab_take(BrdGapSlab *slab)
+{
+    if (!slab->free_list) {
+        BrdGapSlabPage *page = (BrdGapSlabPage *)brd_malloc(sizeof *page);
+        if (!page) {
+            brd_oom_report("malloc", "brd_gap.slab_page", sizeof *page,
+                           NULL);
+            return NULL;
+        }
+        page->next  = slab->pages;
+        slab->pages = page;
+        slab->bytes += sizeof *page;
+        for (uint32_t i = 0; i < BRD_GAP_SLAB_SLOTS; i++) {
+            page->slots[i].next = slab->free_list;
+            slab->free_list = &page->slots[i];
+        }
+    }
+    BrdGapSlot *slot = slab->free_list;
+    slab->free_list = slot->next;
+    memset(&slot->gap, 0, sizeof slot->gap);
+    slab->live++;
+    return slot;
+}
+
+/* gap is the union's first member, so its address is the slot address. */
+static void slab_put(BrdGapSlab *slab, BrdGap *g)
+{
+    BrdGapSlot *slot = (BrdGapSlot *)g;
+    slot->next = slab->free_list;
+    slab->free_list = slot;
+    slab->live--;
+}
+
 /* ── public API ────────────────────────────────────────────────────── */
 
-BrdGap *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len)
+BrdGap *brd_gap_create(FloPool *pool, BrdGapSlab *slab,
+                       const uint8_t *text, uint32_t len)
 {
-    BrdGap *g = (BrdGap *)brd_calloc(1, sizeof(*g));
-    if (!g) {
-        brd_oom_report("malloc", "brd_gap.create_ctrl", sizeof(*g), NULL);
-        return NULL;
-    }
+    BrdGapSlot *slot = slab_take(slab);
+    if (!slot) return NULL;
+    BrdGap *g = &slot->gap;
 
     uint32_t cap = len + BRD_GAP_INITIAL;
     g->handle = flo_try_alloc(pool, cap, 0);
     if (!g->handle) {
-        free(g);
+        slab_put(slab, g);
         return NULL;
     }
 
@@ -92,22 +153,19 @@ BrdGap *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len)
     return g;
 }
 
-BrdGap *brd_gap_create_parts(FloPool *pool,
+BrdGap *brd_gap_create_parts(FloPool *pool, BrdGapSlab *slab,
                              const uint8_t *a, uint32_t alen,
                              const uint8_t *b, uint32_t blen)
 {
-    BrdGap *g = (BrdGap *)brd_calloc(1, sizeof(*g));
-    if (!g) {
-        brd_oom_report("malloc", "brd_gap.create_parts_ctrl",
-                       sizeof(*g), NULL);
-        return NULL;
-    }
+    BrdGapSlot *slot = slab_take(slab);
+    if (!slot) return NULL;
+    BrdGap *g = &slot->gap;
 
     uint32_t len = alen + blen;
     uint32_t cap = len + BRD_GAP_INITIAL;
     g->handle = flo_try_alloc(pool, cap, 0);
     if (!g->handle) {
-        free(g);
+        slab_put(slab, g);
         return NULL;
     }
 
@@ -121,12 +179,12 @@ BrdGap *brd_gap_create_parts(FloPool *pool,
     return g;
 }
 
-void brd_gap_destroy(FloPool *pool, BrdGap *g)
+void brd_gap_destroy(FloPool *pool, BrdGapSlab *slab, BrdGap *g)
 {
     if (!g) return;
     if (g->handle && *g->handle)
         flo_free(pool, *g->handle);
-    free(g);
+    slab_put(slab, g);
 }
 
 bool brd_gap_reserve(FloPool *pool, BrdGap *g, uint32_t add)

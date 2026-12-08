@@ -150,8 +150,15 @@ static void probe_gap(int appends)
     for (int mode = 0; mode < 2; mode++) {
         FloPool *pool = flo_pool_create(64, test_vmem_ops());
         if (!pool) { printf("gap: pool create failed\n"); return; }
-        BrdGap *g = brd_gap_create(pool, init, initial);
-        if (!g) { printf("gap: create failed\n"); flo_pool_destroy(pool); return; }
+        BrdGapSlab slab;
+        brd_gap_slab_init(&slab);
+        BrdGap *g = brd_gap_create(pool, &slab, init, initial);
+        if (!g) {
+            printf("gap: create failed\n");
+            brd_gap_slab_release(&slab);
+            flo_pool_destroy(pool);
+            return;
+        }
 
         Stats a = stats_get(pool);
         double t0 = now_ms();
@@ -181,7 +188,8 @@ static void probe_gap(int appends)
                mode ? "reserve" : "grow", appends, t, g->capacity);
         stats_delta("gap", a, b);
 
-        brd_gap_destroy(pool, g);
+        brd_gap_destroy(pool, &slab, g);
+        brd_gap_slab_release(&slab);
         flo_pool_destroy(pool);
     }
 }
