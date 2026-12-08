@@ -511,8 +511,16 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
         ? brd_print_layout_doc(ctx->snapshot->layout)
         : ctx->src_doc;
     std::unique_ptr<BrdPrintLayout, void (*)(BrdPrintLayout *)> layout(
-        brd_print_layout_create(src, &g, &hooks, win_vmem_ops()),
-        brd_print_layout_destroy);
+        nullptr, brd_print_layout_destroy);
+    {
+        /* A relayout clones the frozen snapshot while the print worker
+         * may be painting that same clone; serialize with the worker's
+         * use. A job in progress can delay this by its page/Close cost
+         * (S6 replaces the snapshot with a shared immutable clone). */
+        std::lock_guard<std::mutex> work(ctx->work_mutex);
+        layout.reset(brd_print_layout_create(src, &g, &hooks,
+                                             win_vmem_ops()));
+    }
     if (!layout) {
         win_log(WIN_LOG_ERROR, "print: layout create failed (%.0fx%.0f)",
                 (double)img_w, (double)img_h);
