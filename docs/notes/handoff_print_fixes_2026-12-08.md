@@ -4,11 +4,14 @@
 пробелы тестов — `audit_print_subsystem_2026-12-08.md`; F1–F25 —
 `audit_print_2026-12-08.md`, mac-машина), план фиксов принят автором
 (`plan_print_fixes_2026-12-08.md`, включая правку S0 после аудита
-исполнимости), стадии **S1 целиком** и **S2 кроме F5** сделаны и зелёные
-на windows (коммиты `9201f56`, `a9b72bc`, `7d27189`, `5db678e`,
-`867c640`; гейты — §5). Открыты: F5, S3–S7, mac-прогон core-правок S2,
-ручная приёмка. Ход работ — `memo/log-windows.md` (записи 08.12). Этот
-файл — вход в продолжение; порядок и описания стадий — в плане.
+исполнимости), стадии **S1 и S2 целиком** сделаны и зелёные на windows
+(коммиты `9201f56`, `a9b72bc`, `7d27189`, `5db678e`, `867c640`,
+`7150c36`, `e249d3c`, `5b449d3`; гейты — §5). F5 сделан по отдельному
+плану `plan_print_f5_direct_clone_2026-12-08.md` (аудит —
+`audit_plan_print_f5_direct_clone_2026-12-08.md`). Открыты: S3–S7,
+mac-прогон core-правок S2 (включая `brd_snapshot.c`), ручная приёмка.
+Ход работ — `memo/log-windows.md` (записи 08.12). Этот файл — вход в
+продолжение; порядок и описания стадий — в плане.
 
 ## 0. Как пользоваться
 
@@ -39,7 +42,7 @@
   layout запрещены контрактом (тест «два потока — один layout» на core
   невалиден, S0 пересмотрен).
 
-## 1. Сделано (S1 + S2 частично)
+## 1. Сделано (S1 + S2)
 
 **S1 — HIGH-гонки/UAF (зелёные: fast 65/65, gate 67/67 + perf 4/4):**
 
@@ -77,27 +80,45 @@
 - **F16**: политика «снапшот по открытию» задокументирована в
   REQUIREMENTS Т16 и ARCHITECTURE §13 (поведение не менялось).
 
+**F5 — прямой клон печати (S2.2, коммит `5b449d3`; план+аудит
+`e249d3c`):**
+
+- `brd_doc_clone_internal` (`brd_snapshot.c`): тело — конкатенация
+  строк без EOL (байт-в-байт как blob), индекс `BrdFileLine` из
+  `off/len/eol`, метаданные файла из источника (fileless — дефолты),
+  `escape_count` — live-счётчик без пересчёта, копирование
+  `content_version/paste_eol/is_mixed_eol`, `tab_size` через setter;
+  last-EOL проверяется как у restore; OOM-репорт по каждой аллокации.
+  `brd_print_layout_create` больше не пишет snapshot: −264 МиБ
+  транзиента на 256-МиБ документе, один O(T)-проход.
+- Шов `brd_snapshot_debug_write_count()`; `test_brd_print`
+  `LayoutCloneMatchesSnapshot` дал red до смены пути (layout писал
+  snapshot) и зелёный после. Oracle `DirectCloneMatchesSnapshot` в
+  `test_brd_snapshot` (6 кейсов, включая override paste/mixed и
+  fileless gap-строки) сверяет прямой клон с эталонным snapshot-клоном;
+  `test_brd_soak` клонирует каждую 8-ю итерацию.
+- Нюанс: у клона при `content_version == 0` `text_bytes` = тело (без
+  EOL), при `> 0` пересчитывается с EOL — ведёт себя как snapshot-клон;
+  кэш не «ремонтируется» (см. план §2).
+
 ## 2. Что осталось (порядок по плану)
 
-1. **F5 (S2.2)** — прямой клон печати без blob и `brd_sesc_audit`
-   (−264 МиБ транзиента на 256-МиБ документе): round-trip-тест
-   «клон байт-в-байт = snapshot», soak + Asan; recovery/session-формат
-   blob не трогать. Последний пункт S2.
-2. **mac-хендофф (S5 + прогон S2)** — все mac-изменения одной партией
+1. **mac-хендофф (S5 + прогон S2)** — все mac-изменения одной партией
    на mac-машине: прогон core-правок S2 (общие TU) + F11
    (`@MainActor`/`precondition`, assert `canSpawnSeparateThread`),
    F12 (честный `abort()` + запасной teardown), F13 + H6–H8 (ключ
    кэша по `BrdPrintGeom`, `geometry=nil`, обработка второго `update`,
    `snapshotVersion` из `brd_print_content_version`, LRU-освежение,
    tabSize в диагностике); мёртвую проверку версии в
-   `PrintController.swift` убрать по F16.
-3. **S3 — WinRT hardening:** F19 (assert ui_tid + маршалинг
+   `PrintController.swift` убрать по F16; прогон S2-правок включает
+   `brd_snapshot.c` (F5).
+2. **S3 — WinRT hardening:** F19 (assert ui_tid + маршалинг
    control-plane), F21 (`preview_mutex` вокруг preview-COM), F22 (одна
    задача на сессию, `Completed` сверяет `IPrintTask*`), F24
    (`try/catch` на COM/wndproc-границах, `unique_ptr` для layout), F6
    (`work_mutex` вокруг снапшота клона в `build_and_publish` — до S6),
    F25 (мелочи по списку аудита).
-4. **S4 — GDI liveness/гигиена:** **G1** (задача автора: превью
+3. **S4 — GDI liveness/гигиена:** **G1** (задача автора: превью
    следует за `PD_RESULT_APPLY` системного диалога — механизм в
    плане, MSDN-семантика подтверждена; делать поверх/вместе с F14),
    F9 (сброс `cancel`, re-enable IDOK — сессия жива после отмены),
@@ -106,12 +127,12 @@
    проверки `ResumeThread`/`PostMessage`, CANCELED-маппинг, прогресс
    `WM_APP_PRINT_PROGRESS` постить из воркера либо удалить,
    `_beginthreadex`, контракт failure-пути `PrintDlgExW`).
-5. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
+4. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
    под локом клона + wrap per geometry), F2
    (`brd_print_layout_create_snapshot` + `brd_print_layout_measure` с
    hooks отмены/прогресса), F23 (bounded wait на shutdown, `Close` при
    destroy машины). flo — без изменений.
-6. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
+5. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
    `brd_print.h` — мемоизация/потоки, владение DC/layout в GDI),
    импорт-гейт `win_print.cpp` (`check_winrt_imports.cmake` по
    образцу `print_gdi_policy`), автотесты: точное «N / M» на D2D-пути,
@@ -130,6 +151,9 @@
   меняет превью.
 - **CLI direct** (exit 0/1, непустой `--out`-PDF) — только вручную
   (решение автора 08.12).
+- **F5 (опционально, с разрешения на exe):** 256-МиБ/мега-строчный
+  документ → Print…: подготовка не даёт пика «источник + blob + клон»
+  (по памяти процесса), пагинация прежняя.
 
 ## 4. Ловушки (не потерять)
 
@@ -145,10 +169,20 @@
   освобождать (F14 закрепил это комментарием).
 - `PD_RESULT_APPLY` = «Apply, затем закрыть без печати» (MSDN,
   проверено 08.12) — настройки в `hDevMode`/`hDC` валидны.
+- **F5/клон печати:** тело клона — только строки без EOL (EOL в
+  индексе); `text_bytes` при `content_version == 0` равен телу, при
+  `> 0` пересчитывается с EOL — ведёт себя как snapshot-клон, не
+  «ремонтировать». `escape_count` клона берётся из live-счётчика без
+  пересчёта (Debug `brd_doc_verify` доказывает, Release доверяет).
+  Snapshot-счётчик `brd_snapshot_debug_write_count` — тестовый шов.
 
-## 5. Статус гейтов (08.12, дерево `0993c5e`)
+## 5. Статус гейтов (08.12, дерево `5b449d3`)
 
 Debug: `gate.bat` — **67/67 + perf 4/4**, `/WX`-чисто. Asan:
-`build.bat DebugAsan` чистый, `test.bat full Asan` — **67/67**.
-Release — не запускался (по указанию). mac — не прогонялся (хендофф
-§2.2). Ручная приёмка §3 — не выполнялась.
+`build.bat DebugAsan` чистый, `test.bat full Asan` — **67/67**, ошибок
+ASan нет. Slow — **2/2** (soak с прямым клоном). F5: red
+интеграционного теста подтверждён до смены пути (snapshot-счётчик),
+после — print **32/32**, snapshot **9/9**. Release — не запускался (по
+указанию; новый Release-путь `FLO_DEBUG_MODE=0` гейтами не покрыт —
+предложить в конце S2). mac — не прогонялся (хендофф §2.1). Ручная
+приёмка §3 — не выполнялась.
