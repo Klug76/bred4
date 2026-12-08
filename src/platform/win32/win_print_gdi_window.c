@@ -3,6 +3,8 @@
 #include "win_log.h"
 #include "win_toast.h"
 #include "dlg_ids.h"
+#include <errno.h>
+#include <process.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -11,9 +13,11 @@
  * win_print_gdi_window.c — the Win7 print window: a modeless dialog
  * (IDD_PRINT) with a preview of one page, the style check boxes and the
  * classic print dialog. The preview scales the printable area of the
- * default printer; the job runs on a worker thread that owns the
- * printer DC and the layout, reports through PostMessage only, and is
- * joined on the UI thread before anything it touches is freed.
+ * default printer. The job runs on a worker thread with an immutable
+ * snapshot of everything it needs; the printer DC and the layout stay
+ * owned by the session, which outlives the worker (bounded wait or the
+ * last-holder handshake). The worker talks to the window through
+ * PostMessage only.
  */
 
 #define WM_APP_PRINT_PROGRESS (WM_APP + 0)
@@ -23,6 +27,7 @@ typedef struct {
     HWND dlg;
     volatile LONG cancel;      /* stops the job; closing reuses it      */
     volatile LONG job_active;
+    volatile LONG orphaned;    /* 0 none, 1 teardown waits, 2 worker done */
     bool closing;              /* the window dies after the job stops   */
     HANDLE job_thread;
     HDC job_hdc;               /* deleted on the UI thread after a join */
@@ -36,12 +41,24 @@ typedef struct {
     void (*style_changed)(void *ud, const BrdPrintStyle *s);
     void *ud;
     WCHAR *job_name;
+    HGLOBAL dev_mode;          /* last dialog selection, session-owned */
+    HGLOBAL dev_names;
+    bool co_init;              /* this session owns a COM apartment ref */
     uint64_t page;
     bool ui_quiet;             /* the programmatic control updates      */
     bool in_dialog;            /* the classic print dialog is up        */
 } PrintSession;
 
 static PrintSession *g_sess;
+
+/* SetAbortProc has no user data: the abort callback reads this pointer
+ * to the session's cancel flag. start_job publishes it, the worker
+ * clears it with a CAS after the job loop (never a later job's flag). */
+static volatile LONG *g_job_cancel;
+
+static void session_free(PrintSession *s);
+static bool measure_setup(PrintSession *s, HDC dc, uint32_t tab,
+                          const char *how, WinGdiPageSetup *out);
 
 /* ── controls ──────────────────────────────────────────────────────── */
 
@@ -192,8 +209,9 @@ static BOOL CALLBACK job_abort_proc(HDC hdc, int code)
 {
     (void)hdc;
     if (code == SP_OUTOFDISK) return FALSE;
-    const PrintSession *s = g_sess;
-    return s && !s->cancel ? TRUE : FALSE;
+    volatile LONG *cancel = (volatile LONG *)InterlockedCompareExchangePointer(
+        (PVOID volatile *)&g_job_cancel, NULL, NULL);
+    return cancel && *cancel ? FALSE : TRUE;
 }
 
 /* The loop's start_doc plus the spooler's way out. */
@@ -208,17 +226,57 @@ static bool job_start_doc(void *ud, const WCHAR *doc_name, const WCHAR *output)
 }
 
 typedef struct {
-    PrintSession *s;
+    PrintSession *s;       /* cancel flag, orphan handshake, DONE target */
     HWND dlg;
     HDC hdc;
-    BrdPrintLayout *layout;
+    BrdPrintLayout *layout;   /* borrowed: the session outlives the job */
     WinGdiPageSetup setup;
+    BrdPrintStyle style;      /* immutable copies, owned by the job     */
+    BrdPrintColors colors;
+    BrdColor *palette;
+    float font_px;
+    WCHAR *job_name;
     uint64_t first, last;
 } GdiJobArg;
 
-/* Owns the printer DC, the layout and all GDI scratch until it has
- * posted the result; talks to the window only through PostMessage. */
-static DWORD WINAPI job_thread(LPVOID param)
+typedef struct {
+    WinGdiCanvas *canvas;
+    WinGdiPagePainter *painter;
+    BrdPrintLayout *layout;
+    const WinGdiPageSetup *setup;
+    const BrdPrintStyle *style;
+    const BrdPrintColors *colors;
+    HWND dlg;
+    uint64_t first, last;
+} GdiJobPaint;
+
+/* Paints one page and throttles the progress message: the queue must
+ * not fill with one message per page. */
+static bool job_paint(void *ud, uint64_t page)
+{
+    GdiJobPaint *p = (GdiJobPaint *)ud;
+    const bool ok = win_print_gdi_paint_page(p->canvas, p->painter,
+                                             p->layout, page, p->setup,
+                                             p->style, p->colors);
+    if (ok && p->dlg && p->last >= p->first
+        && (page == p->last || ((page - p->first) & 15) == 0))
+        PostMessageW(p->dlg, WM_APP_PRINT_PROGRESS, (WPARAM)page,
+                     (LPARAM)p->last);
+    return ok;
+}
+
+static void job_arg_free(GdiJobArg *a)
+{
+    if (!a) return;
+    free(a->job_name);
+    free(a->palette);
+    free(a);
+}
+
+/* Owns the snapshot copies and all GDI scratch; never reads the session
+ * except through its atomics. The last-holder handshake frees a session
+ * whose window went away while the job ran. */
+static unsigned __stdcall job_thread(void *param)
 {
     GdiJobArg *a = (GdiJobArg *)param;
     PrintSession *s = a->s;
@@ -226,48 +284,83 @@ static DWORD WINAPI job_thread(LPVOID param)
     WinGdiCanvas *canvas = win_gdi_canvas_create(a->hdc, NULL);
     WinGdiPagePainter *painter = win_gdi_page_painter_create();
     if (canvas && painter
-        && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(s->font_px),
+        && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(a->font_px),
                                    NULL)) {
-        WinPrintGdiPaint paint = { canvas, painter, a->layout,
-                                   &a->setup, &s->style, &s->colors };
+        GdiJobPaint paint = { canvas, painter, a->layout, &a->setup,
+                              &a->style, &a->colors, a->dlg, a->first,
+                              a->last };
         WinPrintJobOps ops;
         win_print_gdi_dc_ops(&ops);
         ops.start_doc = job_start_doc;
-        WinPrintJob job = { &ops, a->hdc, win_print_gdi_paint_thunk,
-                            &paint, &s->cancel };
-        result = win_print_job_run(&job, s->job_name, NULL, a->first,
+        WinPrintJob job = { &ops, a->hdc, job_paint, &paint, &s->cancel };
+        result = win_print_job_run(&job, a->job_name, NULL, a->first,
                                    a->last);
     } else {
         win_log(WIN_LOG_ERROR, "print: gdi: job resources failed");
     }
     win_gdi_page_painter_destroy(painter);
     win_gdi_canvas_destroy(canvas);
-    PostMessageW(a->dlg, WM_APP_PRINT_DONE, result, 0);
-    free(a);
+    /* No abort callback can fire after the job loop: clear only our own
+     * flag so a later job's pointer is never clobbered. */
+    InterlockedCompareExchangePointer((PVOID volatile *)&g_job_cancel, NULL,
+                                      (PVOID)(LONG *)&s->cancel);
+    for (int i = 0; i < 3; i++) {
+        if (PostMessageW(a->dlg, WM_APP_PRINT_DONE, result, 0))
+            break;
+        Sleep(10);
+    }
+    job_arg_free(a);
+    if (InterlockedExchange(&s->orphaned, 2) == 1)
+        session_free(s);
+    _endthreadex(0);
     return 0;
 }
 
-static void join_worker(PrintSession *s, const char *where)
+/* Waits for the worker up to ms and releases the resources it used.
+ * False means the worker is still running: nothing is freed. */
+static bool worker_finish(PrintSession *s, DWORD ms)
 {
-    if (!s->job_thread) return;
-    const ULONGLONG t0 = GetTickCount64();
-    WaitForSingleObject(s->job_thread, INFINITE);
-    const ULONGLONG ms = GetTickCount64() - t0;
-    if (ms > 2000)
-        win_log(WIN_LOG_WARN, "print: gdi: the worker joined in %llu ms (%s)",
-                (unsigned long long)ms, where);
-    CloseHandle(s->job_thread);
-    s->job_thread = NULL;
+    if (s->job_thread) {
+        const DWORD w = WaitForSingleObject(s->job_thread, ms);
+        if (w == WAIT_FAILED)
+            win_log(WIN_LOG_ERROR, "print: gdi: worker wait failed (err %lu)",
+                    (unsigned long)GetLastError());
+        if (w != WAIT_OBJECT_0)
+            return false;
+        CloseHandle(s->job_thread);
+        s->job_thread = NULL;
+    }
     InterlockedExchange(&s->job_active, 0);
     if (s->job_hdc) {
         DeleteDC(s->job_hdc);
         s->job_hdc = NULL;
     }
+    return true;
+}
+
+static void session_free(PrintSession *s)
+{
+    if (!s) return;
+    if (s->layout) brd_print_layout_destroy(s->layout);
+    win_gdi_page_painter_destroy(s->painter);
+    free(s->palette);
+    free(s->job_name);
+    if (s->dev_mode) GlobalFree(s->dev_mode);
+    if (s->dev_names) GlobalFree(s->dev_names);
+    if (s->co_init) CoUninitialize();
+    if (g_sess == s) g_sess = NULL;
+    free(s);
 }
 
 static void job_finished(PrintSession *s, DWORD_PTR result)
 {
-    join_worker(s, "done");
+    if (!worker_finish(s, 2000)) {
+        win_log(WIN_LOG_WARN,
+                "print: gdi: the worker outlived the done message");
+        s->closing = true;
+        DestroyWindow(s->dlg);   /* teardown takes the last-holder path */
+        return;
+    }
     if (!s->closing)
         InterlockedExchange(&s->cancel, 0);   /* the session is reusable */
     update_ui(s);
@@ -288,7 +381,7 @@ static bool start_job(PrintSession *s, HDC hdc, BrdPrintLayout *layout,
                       const WinGdiPageSetup *setup, uint64_t first,
                       uint64_t last)
 {
-    GdiJobArg *a = (GdiJobArg *)malloc(sizeof *a);
+    GdiJobArg *a = (GdiJobArg *)calloc(1, sizeof *a);
     if (!a) return false;
     a->s = s;
     a->dlg = s->dlg;
@@ -297,93 +390,182 @@ static bool start_job(PrintSession *s, HDC hdc, BrdPrintLayout *layout,
     a->setup = *setup;
     a->first = first;
     a->last = last;
-    s->job_hdc = hdc;
+    a->font_px = s->font_px;
+    a->style = s->style;
+    a->colors = s->colors;
+    if (s->colors.syntax && s->colors.syntax_count > 0) {
+        const size_t n = s->colors.syntax_count;
+        a->palette = (BrdColor *)malloc(n * sizeof(BrdColor));
+        if (!a->palette) {
+            job_arg_free(a);
+            return false;
+        }
+        memcpy(a->palette, s->colors.syntax, n * sizeof(BrdColor));
+        a->colors.syntax = a->palette;
+        a->colors.syntax_count = (uint32_t)n;
+    } else {
+        a->colors.syntax = NULL;
+        a->colors.syntax_count = 0;
+    }
+    if (s->job_name) {
+        const size_t n = wcslen(s->job_name) + 1;
+        a->job_name = (WCHAR *)malloc(n * sizeof(WCHAR));
+        if (!a->job_name) {
+            job_arg_free(a);
+            return false;
+        }
+        memcpy(a->job_name, s->job_name, n * sizeof(WCHAR));
+    }
     InterlockedExchange(&s->cancel, 0);
-    InterlockedExchange(&s->job_active, 1);
-    /* suspended: the handle is stored before the worker can post */
-    s->job_thread = CreateThread(NULL, 0, job_thread, a, CREATE_SUSPENDED,
-                                 NULL);
-    if (!s->job_thread) {
-        InterlockedExchange(&s->job_active, 0);
-        s->job_hdc = NULL;
-        free(a);
+    InterlockedExchange(&s->orphaned, 0);
+    /* One job per process: an orphaned worker keeps the abort hook until
+     * it exits, and a second publisher would make the old abort proc
+     * read the new session's flag. */
+    if (InterlockedCompareExchangePointer((PVOID volatile *)&g_job_cancel,
+                                          (PVOID)(LONG *)&s->cancel,
+                                          NULL) != NULL) {
+        win_log(WIN_LOG_WARN,
+                "print: gdi: a previous job still owns the abort hook");
+        job_arg_free(a);
         return false;
     }
-    ResumeThread(s->job_thread);
+    s->job_hdc = hdc;
+    InterlockedExchange(&s->job_active, 1);
+    s->job_thread = (HANDLE)_beginthreadex(NULL, 0, job_thread, a, 0, NULL);
+    if (!s->job_thread) {
+        win_log(WIN_LOG_ERROR, "print: gdi: _beginthreadex failed (errno %d)",
+                errno);
+        InterlockedCompareExchangePointer((PVOID volatile *)&g_job_cancel,
+                                          NULL, (PVOID)(LONG *)&s->cancel);
+        InterlockedExchange(&s->job_active, 0);
+        s->job_hdc = NULL;
+        job_arg_free(a);
+        return false;
+    }
     return true;
 }
 
 /* ── print command ─────────────────────────────────────────────────── */
 
-/* The job over the DC the dialog returned: the same printer keeps the
- * preview layout, another geometry is laid out again. */
-static void print_command(PrintSession *s)
+/* A movable copy of a dialog memory handle (PRINTDLGEX expects movable
+ * blocks); NULL on failure or an empty source. */
+static HGLOBAL hglobal_dup(HGLOBAL src)
 {
-    if (s->in_dialog) return;
-    s->in_dialog = true;
-    const uint64_t count = brd_print_page_count(s->layout);
-    PRINTDLGEXW pd;
-    memset(&pd, 0, sizeof pd);
-    PRINTPAGERANGE range;
-    range.nFromPage = 1;
-    range.nToPage = (DWORD)count > 0xFFFFFFFFu ? 0xFFFFFFFFu : (DWORD)count;
-    pd.lStructSize = sizeof pd;
-    pd.hwndOwner = GetParent(s->dlg);              /* the main window */
-    pd.Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION
-               | PD_NOCURRENTPAGE | PD_HIDEPRINTTOFILE;
-    pd.nMaxPageRanges = 1;
-    pd.lpPageRanges = &range;
-    pd.nMinPage = 1;
-    pd.nMaxPage = range.nToPage;
-    pd.nCopies = 1;
-    pd.nStartPage = START_PAGE_GENERAL;
-
-    const HRESULT hr = PrintDlgExW(&pd);
-    /* The print window is an owned window of the disabled owner, so it
-     * stays active while PrintDlgExW runs: a close or a session abort
-     * may have freed s. Liveness comes before the first touch of s; the
-     * members are freed only on success (undefined on failure). */
-    if (g_sess != s) {
-        if (SUCCEEDED(hr)) {
-            if (pd.hDevMode) GlobalFree(pd.hDevMode);
-            if (pd.hDevNames) GlobalFree(pd.hDevNames);
-            if (pd.hDC) DeleteDC(pd.hDC);
-        }
-        return;
+    if (!src) return NULL;
+    const SIZE_T n = GlobalSize(src);
+    if (!n) return NULL;
+    HGLOBAL dst = GlobalAlloc(GHND, n);
+    if (!dst) return NULL;
+    const void *sp = GlobalLock(src);
+    void *dp = GlobalLock(dst);
+    if (sp && dp)
+        memcpy(dp, sp, n);
+    if (dp) GlobalUnlock(dst);
+    if (sp) GlobalUnlock(src);
+    if (!sp || !dp) {
+        GlobalFree(dst);
+        return NULL;
     }
-    s->in_dialog = false;
-    win_log(WIN_LOG_DEBUG,
-            "print: gdi: PrintDlgEx hr=0x%08lX action=%lu hdc=%d flags=0x%lx",
-            (unsigned long)hr, (unsigned long)pd.dwResultAction,
-            pd.hDC ? 1 : 0, (unsigned long)pd.Flags);
-    if (FAILED(hr)) {
-        win_log(WIN_LOG_ERROR, "print: gdi: PrintDlgEx hr=0x%08lX",
-                (unsigned long)hr);
+    return dst;
+}
+
+/* Takes the dialog's returned structures into the session. A NULL
+ * returned handle keeps the old one; the pd fields are nulled. */
+static void take_dev_handles(PrintSession *s, PRINTDLGEXW *pd)
+{
+    if (pd->hDevMode) {
+        if (s->dev_mode) GlobalFree(s->dev_mode);
+        s->dev_mode = pd->hDevMode;
+        pd->hDevMode = NULL;
+    }
+    if (pd->hDevNames) {
+        if (s->dev_names) GlobalFree(s->dev_names);
+        s->dev_names = pd->hDevNames;
+        pd->hDevNames = NULL;
+    }
+}
+
+/* Applies a measured setup to the preview. The layout is rebuilt from
+ * the frozen clone only when the page or the cell changed; the session
+ * keeps a consistent layout+setup pair on every path. */
+static bool apply_setup(PrintSession *s, const WinGdiPageSetup *measured)
+{
+    if (!win_gdi_page_setup_changed(measured, &s->setup))
+        return true;
+    win_toast_show(L"Print: preparing the layout...");
+    win_log(WIN_LOG_INFO, "print: gdi: relayout for the chosen printer");
+    BrdPrintLayout *layout = win_print_gdi_layout_open(
+        brd_print_layout_doc(s->layout), measured);
+    if (!layout) {
+        win_toast_show(L"Print layout failed.");
+        return false;
+    }
+    brd_print_layout_destroy(s->layout);
+    s->layout = layout;
+    s->setup = *measured;
+    s->page = 1;
+    return true;
+}
+
+/* PD_RESULT_APPLY: adopt the dialog's geometry without starting a job. */
+static void adopt_apply(PrintSession *s, HDC dialog_dc, HGLOBAL dev_mode,
+                        HGLOBAL dev_names)
+{
+    HDC dc = dialog_dc;
+    bool created = false;
+    if (!dc && dev_mode && dev_names) {
+        const DEVNAMES *dn = (const DEVNAMES *)GlobalLock(dev_names);
+        const DEVMODEW *dm = (const DEVMODEW *)GlobalLock(dev_mode);
+        if (dn && dm)
+            dc = CreateDCW((LPCWSTR)dn + dn->wDriverOffset,
+                           (LPCWSTR)dn + dn->wDeviceOffset, NULL, dm);
+        if (dn) GlobalUnlock(dev_names);
+        if (dm) GlobalUnlock(dev_mode);
+        created = dc != NULL;
+    }
+    if (!dc) {
+        win_log(WIN_LOG_ERROR, "print: gdi: apply without a device context");
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
         return;
     }
-    const bool proceed = pd.dwResultAction == PD_RESULT_PRINT;
-    if (pd.hDevMode) GlobalFree(pd.hDevMode);
-    if (pd.hDevNames) GlobalFree(pd.hDevNames);
-    if (!proceed || !pd.hDC) {                 /* back to the preview */
-        if (pd.hDC) DeleteDC(pd.hDC);
+    WinGdiPageSetup measured;
+    const uint32_t tab =
+        win_print_gdi_tab_size(brd_print_layout_doc(s->layout));
+    const bool measured_ok = measure_setup(s, dc, tab, "apply", &measured);
+    const bool applied = measured_ok && apply_setup(s, &measured);
+    if (created) DeleteDC(dc);
+    if (!measured_ok) {
+        win_toast_show(L"Printing failed (see bred4_dbg.log).");
         return;
     }
+    if (!applied)
+        return;
+    update_ui(s);
+    InvalidateRect(GetDlgItem(s->dlg, IDC_PRINT_PREVIEW), NULL, FALSE);
+}
+
+/* PD_RESULT_PRINT: the job over the DC the dialog returned; the same
+ * printer keeps the preview layout, another geometry is laid out again. */
+static void print_job_from_dialog(PrintSession *s, PRINTDLGEXW *pd)
+{
+    HDC hdc = pd->hDC;
+    pd->hDC = NULL;
+    if (!hdc) return;
     /* a replace while the dialog was up cannot happen on this thread;
      * the flag is the belt the plan asks for */
     if (s->closing || s->cancel) {
-        DeleteDC(pd.hDC);
+        DeleteDC(hdc);
         DestroyWindow(s->dlg);
         return;
     }
 
     WinGdiPageSetup job_setup;
     if (!win_print_gdi_setup_from_hdc(
-            pd.hDC, s->font_px,
+            hdc, s->font_px,
             win_print_gdi_tab_size(brd_print_layout_doc(s->layout)),
             &job_setup)) {
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
-        DeleteDC(pd.hDC);
+        DeleteDC(hdc);
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
         return;
     }
@@ -394,16 +576,16 @@ static void print_command(PrintSession *s)
         layout = win_print_gdi_layout_open(brd_print_layout_doc(s->layout),
                                            &job_setup);
         if (!layout) {
-            DeleteDC(pd.hDC);
+            DeleteDC(hdc);
             win_toast_show(L"Print layout failed.");
             return;
         }
     }
 
     uint64_t first = 1, last = brd_print_page_count(layout);
-    if (pd.Flags & PD_PAGENUMS) {
-        const BrdPrintPageRange want = { pd.lpPageRanges[0].nFromPage,
-                                         pd.lpPageRanges[0].nToPage };
+    if (pd->Flags & PD_PAGENUMS) {
+        const BrdPrintPageRange want = { pd->lpPageRanges[0].nFromPage,
+                                         pd->lpPageRanges[0].nToPage };
         if (!brd_print_resolve_range(brd_print_page_count(layout), &want,
                                      &first, &last)) {
             win_toast_show(L"Nothing to print for the page range.");
@@ -411,7 +593,7 @@ static void print_command(PrintSession *s)
                     want.first, want.last,
                     (unsigned long long)brd_print_page_count(layout));
             if (layout != s->layout) brd_print_layout_destroy(layout);
-            DeleteDC(pd.hDC);
+            DeleteDC(hdc);
             return;
         }
     }
@@ -422,9 +604,9 @@ static void print_command(PrintSession *s)
         s->setup = job_setup;
         s->page = 1;
     }
-    if (!start_job(s, pd.hDC, s->layout, &s->setup, first, last)) {
+    if (!start_job(s, hdc, s->layout, &s->setup, first, last)) {
         win_log(WIN_LOG_ERROR, "print: gdi: the worker did not start");
-        DeleteDC(pd.hDC);
+        DeleteDC(hdc);
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
         update_ui(s);
         return;
@@ -432,21 +614,103 @@ static void print_command(PrintSession *s)
     update_ui(s);
 }
 
+static void print_command(PrintSession *s)
+{
+    if (s->in_dialog) return;
+    s->in_dialog = true;
+    const uint64_t count = brd_print_page_count(s->layout);
+    /* PRINTDLGEXW must be dynamically allocated (MSDN). */
+    PRINTDLGEXW *pd = (PRINTDLGEXW *)calloc(1, sizeof *pd);
+    if (!pd) {
+        s->in_dialog = false;
+        win_toast_show(L"Printing failed (see bred4_dbg.log).");
+        return;
+    }
+    PRINTPAGERANGE range;
+    range.nFromPage = 1;
+    range.nToPage = (DWORD)count > 0xFFFFFFFFu ? 0xFFFFFFFFu : (DWORD)count;
+    pd->lStructSize = sizeof *pd;
+    pd->hwndOwner = GetParent(s->dlg);              /* the main window */
+    pd->Flags = PD_RETURNDC | PD_USEDEVMODECOPIESANDCOLLATE | PD_NOSELECTION
+                | PD_NOCURRENTPAGE | PD_HIDEPRINTTOFILE;
+    pd->nMaxPageRanges = 1;
+    pd->lpPageRanges = &range;
+    pd->nMinPage = 1;
+    pd->nMaxPage = range.nToPage;
+    pd->nCopies = 1;
+    pd->nStartPage = START_PAGE_GENERAL;
+    /* Seed the dialog from the last selection; the session keeps its
+     * own copy, so a failed dialog cannot destroy it. */
+    pd->hDevMode = hglobal_dup(s->dev_mode);
+    pd->hDevNames = hglobal_dup(s->dev_names);
+
+    const HRESULT hr = PrintDlgExW(pd);
+    /* The print window is an owned window of the disabled owner, so it
+     * stays active while PrintDlgExW runs: a close or a session abort
+     * may have freed s. Liveness comes before the first touch of s; the
+     * members are freed only on success (undefined on failure). */
+    if (g_sess != s) {
+        if (SUCCEEDED(hr)) {
+            if (pd->hDevMode) GlobalFree(pd->hDevMode);
+            if (pd->hDevNames) GlobalFree(pd->hDevNames);
+            if (pd->hDC) DeleteDC(pd->hDC);
+        }
+        free(pd);
+        return;
+    }
+    s->in_dialog = false;
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "print: gdi: PrintDlgEx hr=0x%08lX",
+                (unsigned long)hr);
+        win_toast_show(L"Printing failed (see bred4_dbg.log).");
+        free(pd);   /* the handles are undefined on failure */
+        return;
+    }
+    const DWORD action = pd->dwResultAction;
+    win_log(WIN_LOG_DEBUG,
+            "print: gdi: PrintDlgEx hr=0x%08lX action=%lu hdc=%d flags=0x%lx",
+            (unsigned long)hr, (unsigned long)action,
+            pd->hDC ? 1 : 0, (unsigned long)pd->Flags);
+    /* PRINT, APPLY and CANCEL all return the current selection. */
+    take_dev_handles(s, pd);
+    if (action == PD_RESULT_APPLY) {
+        adopt_apply(s, pd->hDC, s->dev_mode, s->dev_names);
+        if (pd->hDC) DeleteDC(pd->hDC);
+    } else if (action == PD_RESULT_PRINT) {
+        print_job_from_dialog(s, pd);
+    } else if (pd->hDC) {
+        DeleteDC(pd->hDC);
+    }
+    free(pd);
+}
+
 /* ── session plumbing ──────────────────────────────────────────────── */
 
-/* Frees everything, joining the worker first. */
+/* Bounded wait; a worker that outlives the window releases the session
+ * through the last-holder handshake instead of blocking the UI. */
 static void session_teardown(PrintSession *s)
 {
     if (!s) return;
     s->closing = true;
     InterlockedExchange(&s->cancel, 1);
-    join_worker(s, "teardown");
-    if (s->layout) brd_print_layout_destroy(s->layout);
-    win_gdi_page_painter_destroy(s->painter);
-    free(s->palette);
-    free(s->job_name);
-    free(s);
     if (g_sess == s) g_sess = NULL;
+    if (!worker_finish(s, 2000)) {
+        if (InterlockedCompareExchange(&s->orphaned, 1, 0) == 2) {
+            session_free(s);   /* the worker finished after the wait */
+            return;
+        }
+        /* The worker frees the memory; the COM apartment belongs to
+         * this thread and is released here. */
+        if (s->co_init) {
+            CoUninitialize();
+            s->co_init = false;
+        }
+        win_log(WIN_LOG_WARN,
+                "print: gdi: the worker outlived the window; the last "
+                "holder releases the session");
+        return;
+    }
+    session_free(s);
 }
 
 static INT_PTR close_request(PrintSession *s)
@@ -549,42 +813,48 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 
 /* ── entry points ──────────────────────────────────────────────────── */
 
-/* Measures the setup on dc and logs the geometry it found. */
-static bool setup_from(PrintSession *s, HDC dc, uint32_t tab, const char *how)
+/* Measures the setup on dc into out and logs the geometry it found. */
+static bool measure_setup(PrintSession *s, HDC dc, uint32_t tab,
+                          const char *how, WinGdiPageSetup *out)
 {
-    const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab,
-                                                 &s->setup);
+    const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab, out);
     if (ok)
         win_log(WIN_LOG_INFO,
                 "print: gdi: %s: dpi %dx%d, sheet %dx%d, area %dx%d", how,
-                s->setup.page.dpi_x, s->setup.page.dpi_y,
-                s->setup.page.phys_w, s->setup.page.phys_h,
-                s->setup.page.area_w, s->setup.page.area_h);
+                out->page.dpi_x, out->page.dpi_y,
+                out->page.phys_w, out->page.phys_h,
+                out->page.area_w, out->page.area_h);
     return ok;
+}
+
+static bool setup_from(PrintSession *s, HDC dc, uint32_t tab, const char *how)
+{
+    return measure_setup(s, dc, tab, how, &s->setup);
 }
 
 /* The default printer's page as the print dialog would leave it; the
  * nominal A4 page with a memory-DC cell when no printer answers. */
-static bool measure_default(PrintSession *s, uint32_t tab)
+static bool measure_default(HWND owner, PrintSession *s, uint32_t tab)
 {
-    PRINTDLGEXW pd;
-    memset(&pd, 0, sizeof pd);
-    pd.lStructSize = sizeof pd;
-    pd.Flags = PD_RETURNDEFAULT;
-    pd.nStartPage = START_PAGE_GENERAL;
-    const HRESULT hr = PrintDlgExW(&pd);
-    if (SUCCEEDED(hr) && pd.hDevMode && pd.hDevNames) {
-        const DEVNAMES *dn = (const DEVNAMES *)GlobalLock(pd.hDevNames);
-        const DEVMODEW *dm = (const DEVMODEW *)GlobalLock(pd.hDevMode);
+    PRINTDLGEXW *pd = (PRINTDLGEXW *)calloc(1, sizeof *pd);
+    if (!pd) return false;
+    pd->lStructSize = sizeof *pd;
+    pd->hwndOwner = owner;
+    pd->Flags = PD_RETURNDEFAULT;
+    pd->nStartPage = START_PAGE_GENERAL;
+    const HRESULT hr = PrintDlgExW(pd);
+    bool measured = false;
+    if (SUCCEEDED(hr) && pd->hDevMode && pd->hDevNames) {
+        const DEVNAMES *dn = (const DEVNAMES *)GlobalLock(pd->hDevNames);
+        const DEVMODEW *dm = (const DEVMODEW *)GlobalLock(pd->hDevMode);
         HDC dc = dn && dm
             ? CreateDCW((LPCWSTR)dn + dn->wDriverOffset,
                         (LPCWSTR)dn + dn->wDeviceOffset, NULL, dm)
             : NULL;
-        if (dn) GlobalUnlock(pd.hDevNames);
-        if (dm) GlobalUnlock(pd.hDevMode);
-        bool ok = false;
+        if (dn) GlobalUnlock(pd->hDevNames);
+        if (dm) GlobalUnlock(pd->hDevMode);
         if (dc) {
-            ok = setup_from(s, dc, tab, "default printer (DEVMODE)");
+            measured = setup_from(s, dc, tab, "default printer (DEVMODE)");
             DeleteDC(dc);
         } else {
             win_log(WIN_LOG_WARN,
@@ -592,18 +862,17 @@ static bool measure_default(PrintSession *s, uint32_t tab)
                     "(err %lu)",
                     (unsigned long)GetLastError());
         }
-        GlobalFree(pd.hDevMode);
-        GlobalFree(pd.hDevNames);
-        if (ok) return true;
     } else {
         win_log(WIN_LOG_WARN,
                 "print: gdi: PD_RETURNDEFAULT hr=0x%08lX devmode=%d "
                 "devnames=%d",
-                (unsigned long)hr, pd.hDevMode ? 1 : 0,
-                pd.hDevNames ? 1 : 0);
-        if (pd.hDevMode) GlobalFree(pd.hDevMode);
-        if (pd.hDevNames) GlobalFree(pd.hDevNames);
+                (unsigned long)hr, pd->hDevMode ? 1 : 0,
+                pd->hDevNames ? 1 : 0);
     }
+    if (pd->hDevMode) GlobalFree(pd->hDevMode);
+    if (pd->hDevNames) GlobalFree(pd->hDevNames);
+    free(pd);
+    if (measured) return true;
 
     /* the default printer by name: the chain of the direct path */
     WCHAR name[256];
@@ -641,15 +910,6 @@ static bool measure_default(PrintSession *s, uint32_t tab)
     return ok;
 }
 
-static void free_before_window(PrintSession *s)
-{
-    win_gdi_page_painter_destroy(s->painter);
-    if (s->layout) brd_print_layout_destroy(s->layout);
-    free(s->palette);
-    free(s->job_name);
-    free(s);
-}
-
 bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                         const BrdPrintColors *colors, float font_px,
                         const BrdPrintStyle *style,
@@ -677,7 +937,11 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     }
 
     PrintSession *s = (PrintSession *)calloc(1, sizeof *s);
-    if (!s) return false;
+    if (!s) {
+        CoUninitialize();
+        return false;
+    }
+    s->co_init = true;
     s->font_px = font_px;
     s->style = *style;
     s->style_changed = style_changed;
@@ -698,21 +962,21 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     s->job_name = win_print_gdi_job_name_new(doc_name);
     s->painter = win_gdi_page_painter_create();
 
-    if (!measure_default(s, win_print_gdi_tab_size(doc)) || !s->painter
-        || !s->job_name) {
+    if (!measure_default(owner, s, win_print_gdi_tab_size(doc))
+        || !s->painter || !s->job_name) {
         win_log(WIN_LOG_ERROR, "print: gdi: the session did not start");
-        free_before_window(s);
+        session_free(s);
         return false;
     }
     s->layout = win_print_gdi_layout_open(doc, &s->setup);
     if (!s->layout) {
         win_toast_show(L"Print layout failed.");
-        free_before_window(s);
+        session_free(s);
         return false;
     }
     if (brd_print_page_count(s->layout) == 0) {
         win_toast_show(L"Nothing to print.");
-        free_before_window(s);
+        session_free(s);
         return false;
     }
 
@@ -726,7 +990,7 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         win_log(WIN_LOG_ERROR, "print: gdi: no window (err %lu)",
                 (unsigned long)GetLastError());
         g_sess = NULL;
-        free_before_window(s);
+        session_free(s);
         return false;
     }
     update_ui(s);
