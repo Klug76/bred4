@@ -4,12 +4,16 @@
 пробелы тестов — `audit_print_subsystem_2026-12-08.md`; F1–F25 —
 `audit_print_2026-12-08.md`, mac-машина), план фиксов принят автором
 (`plan_print_fixes_2026-12-08.md`, включая правку S0 после аудита
-исполнимости), стадии **S1 и S2 целиком** сделаны и зелёные на windows
-(коммиты `9201f56`, `a9b72bc`, `7d27189`, `5db678e`, `867c640`,
-`7150c36`, `e249d3c`, `5b449d3`; гейты — §5). F5 сделан по отдельному
-плану `plan_print_f5_direct_clone_2026-12-08.md` (аудит —
-`audit_plan_print_f5_direct_clone_2026-12-08.md`). Открыты: S3–S7,
-mac-прогон core-правок S2 (включая `brd_snapshot.c`), ручная приёмка.
+исполнимости), стадии **S1, S2 целиком и S3 (кроме отложенного F21)**
+сделаны и зелёные на windows (коммиты `9201f56`, `a9b72bc`, `7d27189`,
+`5db678e`, `867c640`, `7150c36`, `e249d3c`, `5b449d3`, `f490aee`,
+`8f6d738`, `dc49076`, `2247643`, `4b52010`; гейты — §5). F5 сделан по
+отдельному плану `plan_print_f5_direct_clone_2026-12-08.md` (аудит —
+`audit_plan_print_f5_direct_clone_2026-12-08.md`); S3 — по
+`plan_print_s3_winrt_hardening_2026-12-08.md` (аудит —
+`audit_plan_print_s3_winrt_hardening_2026-12-08.md`). Открыты: F21
+(отложен, нужен дизайн-вход), S4, S6, S7, mac-прогон core-правок S2
+(включая `brd_snapshot.c`), ручная приёмка.
 Ход работ — `memo/log-windows.md` (записи 08.12). Этот файл — вход в
 продолжение; порядок и описания стадий — в плане.
 
@@ -101,6 +105,36 @@ mac-прогон core-правок S2 (включая `brd_snapshot.c`), руч�
   EOL), при `> 0` пересчитывается с EOL — ведёт себя как snapshot-клон;
   кэш не «ремонтируется» (см. план §2).
 
+**S3 — WinRT hardening (кроме F21; коммиты `8f6d738`, `dc49076`,
+`2247643`, `4b52010`; план+аудит `f490aee`):**
+
+- **F24**: `hr_guard`-envelope на COM-границах (`MakeDocument`/
+  `Paginate`/`MakePage`/`GetPreviewPageCollection`), весь wndproc,
+  делегаты, `dispatch_queue`/дренаж teardown; сырой layout —
+  `unique_ptr`, машина — RAII до `ctx->machine`; `show`/`direct` —
+  внешние try/catch.
+- **F19+F22**: control plane на UI (`run_on_ui`/`post_ui`, очередь
+  держит только `weak`; args `PrintTaskRequested` — `ComPtr` +
+  `canceled` на таймаут; `SourceRequested`/`OptionChanged` читают
+  ComPtr'ы, захваченные при подписке; `Completed` сверяет `sender`).
+  Одна задача на сессию (`ctx->task`/`job_started`), one-shot
+  `job_started.exchange` до `job_begin`; `ui_action`-guard: тик не
+  тикает, teardown откладывается на время COM-действия; незакрытый
+  `m->ctl` в `brd_print_job_begin*` логируется.
+- **F6**: `work_mutex` вокруг `brd_print_layout_create` в
+  `build_and_publish`; принятый tradeoff — UI может ждать активный job
+  до `Close` (~10 с), снимается S6.
+- **F25**: `dims_from_options` логирует HRESULT, `Paginate` — A4
+  только при NULL options иначе `E_FAIL`; `read_ranges` отличает
+  отсутствие range-опции от COM-ошибок (`E_FAIL` в MakeDocument);
+  `closed`-перепроверка перед записью `preview`; локальная копия
+  `shared_ptr` в `kPrintDispatch`; гейт — `std::call_once`; F21 —
+  комментарий у `preview`.
+- **F21 отложен:** мьютекс вокруг preview-COM дедлок-опасен
+  (STA-реентерабельность + cross-thread цикл), модель потоков таргета
+  не подтверждена. Нужен дизайн-вход (overlap-лог/целевая модель);
+  в коде — только комментарий.
+
 ## 2. Что осталось (порядок по плану)
 
 1. **mac-хендофф (S5 + прогон S2)** — все mac-изменения одной партией
@@ -112,13 +146,7 @@ mac-прогон core-правок S2 (включая `brd_snapshot.c`), руч�
    tabSize в диагностике); мёртвую проверку версии в
    `PrintController.swift` убрать по F16; прогон S2-правок включает
    `brd_snapshot.c` (F5).
-2. **S3 — WinRT hardening:** F19 (assert ui_tid + маршалинг
-   control-plane), F21 (`preview_mutex` вокруг preview-COM), F22 (одна
-   задача на сессию, `Completed` сверяет `IPrintTask*`), F24
-   (`try/catch` на COM/wndproc-границах, `unique_ptr` для layout), F6
-   (`work_mutex` вокруг снапшота клона в `build_and_publish` — до S6),
-   F25 (мелочи по списку аудита).
-3. **S4 — GDI liveness/гигиена:** **G1** (задача автора: превью
+2. **S4 — GDI liveness/гигиена:** **G1** (задача автора: превью
    следует за `PD_RESULT_APPLY` системного диалога — механизм в
    плане, MSDN-семантика подтверждена; делать поверх/вместе с F14),
    F9 (сброс `cancel`, re-enable IDOK — сессия жива после отмены),
@@ -127,12 +155,12 @@ mac-прогон core-правок S2 (включая `brd_snapshot.c`), руч�
    проверки `ResumeThread`/`PostMessage`, CANCELED-маппинг, прогресс
    `WM_APP_PRINT_PROGRESS` постить из воркера либо удалить,
    `_beginthreadex`, контракт failure-пути `PrintDlgExW`).
-4. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
+3. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
    под локом клона + wrap per geometry), F2
    (`brd_print_layout_create_snapshot` + `brd_print_layout_measure` с
    hooks отмены/прогресса), F23 (bounded wait на shutdown, `Close` при
    destroy машины). flo — без изменений.
-5. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
+4. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
    `brd_print.h` — мемоизация/потоки, владение DC/layout в GDI),
    импорт-гейт `win_print.cpp` (`check_winrt_imports.cmake` по
    образцу `print_gdi_policy`), автотесты: точное «N / M» на D2D-пути,
@@ -145,6 +173,12 @@ mac-прогон core-правок S2 (включая `brd_snapshot.c`), руч�
   время активного задания (превью без текста, печать корректна);
   отмена задания → повторная печать из того же окна (F9 ещё не
   сделан — после S4 кнопка должна снова работать).
+- **S3 (WinRT flyout):** тумблеры mono/page-numbers во время
+  отрисовки превью (F19); смена бумаги/принтера при активном job
+  (F6 — возможна задержка UI, job не портится); 100+ страниц; второй
+  Print при активном job отклоняется, первый не страдает (проверить
+  поведение ОС на `E_ABORT`); закрытие owner/flyout во время job;
+  серия смен бумаги (LRU); следить за зависанием превью (F21 отложен).
 - **S4/G1:** Print... → системный диалог → landscape → **Apply** →
   превью становится альбомным; повторный Print... открывает диалог с
   запомненным выбором; Print после Apply печатает альбом; Cancel не
@@ -169,6 +203,23 @@ mac-прогон core-правок S2 (включая `brd_snapshot.c`), руч�
   освобождать (F14 закрепил это комментарием).
 - `PD_RESULT_APPLY` = «Apply, затем закрыть без печати» (MSDN,
   проверено 08.12) — настройки в `hDevMode`/`hDC` валидны.
+- **F19/маршалинг:** control plane идёт через `run_on_ui`; очередь
+  держит только `weak`, args `PrintTaskRequested` — `ComPtr` +
+  `canceled` на таймаут (5 с). На практике все control-plane события
+  приходят на UI (проба A24), маршалинг — страховка. Не вызывать
+  `run_on_ui`/`ensure_layout` под `work_mutex`/`layout_mutex`.
+- **F22/job:** `job_started` ставится `exchange(true)` **до**
+  `brd_print_job_begin`, снимается только при отказе begin; после
+  старта остаётся true до teardown. Вторая задача/второй
+  `MakeDocument` отсекаются (`E_ABORT`).
+- **F6/tradeoff:** relayout-клон под `work_mutex` может ждать
+  активный job до `Close` (~10 с) — принято до S6 (общий immutable-
+  клон).
+- **F21 — НЕ добавлять мьютекс вокруг preview-COM:** известный
+  дедлок (STA-реентерабельность + cross-thread цикл); нужен
+  дизайн-вход/overlap-лог. В коде только комментарий.
+- **Гейт-метки:** `print_gdi_policy` — `fast;policy`;
+  `test.bat win32` его не запускает, в итерациях — `test.bat fast`.
 - **F5/клон печати:** тело клона — только строки без EOL (EOL в
   индексе); `text_bytes` при `content_version == 0` равен телу, при
   `> 0` пересчитывается с EOL — ведёт себя как snapshot-клон, не
@@ -176,13 +227,16 @@ mac-прогон core-правок S2 (включая `brd_snapshot.c`), руч�
   пересчёта (Debug `brd_doc_verify` доказывает, Release доверяет).
   Snapshot-счётчик `brd_snapshot_debug_write_count` — тестовый шов.
 
-## 5. Статус гейтов (08.12, дерево `5b449d3`)
+## 5. Статус гейтов (08.12, дерево `4b52010`)
 
-Debug: `gate.bat` — **67/67 + perf 4/4**, `/WX`-чисто. Asan:
-`build.bat DebugAsan` чистый, `test.bat full Asan` — **67/67**, ошибок
-ASan нет. Slow — **2/2** (soak с прямым клоном). F5: red
-интеграционного теста подтверждён до смены пути (snapshot-счётчик),
-после — print **32/32**, snapshot **9/9**. Release — не запускался (по
-указанию; новый Release-путь `FLO_DEBUG_MODE=0` гейтами не покрыт —
-предложить в конце S2). mac — не прогонялся (хендофф §2.1). Ручная
-приёмка §3 — не выполнялась.
+Debug: `gate.bat` — **67/67 + perf 4/4**, `/WX`-чисто
+(`win_print.cpp` компилируется в `bred4_print_fe_objs`). Fast —
+**65/65**, slow — **2/2**. Asan: `build.bat DebugAsan` чистый,
+`test.bat full Asan` — **67/67**, ошибок ASan нет (фронтенд в тестах
+не линкуется; S3 проверен компиляцией). F5: red интеграционного
+теста подтверждён до смены пути (snapshot-счётчик), после — print
+**32/32**, snapshot **9/9**. S3: автотестов фронтенда нет — только
+компиляция, политика `fast` и ручная приёмка §3. Release — не
+запускался (по указанию; нужен compile-only из-за Release-only
+`/WX` в assert/envelope-коде). mac — не прогонялся (хендофф §2.1).
+Ручная приёмка §3 — не выполнялась.
