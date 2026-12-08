@@ -13,3 +13,12 @@
 **F12 (`63a8d11`).** `abort()` реально освобождает job и флаг занятости; поздний `didRun` сверяет `NSPrintOperation` по идентичности (не тронет новую сессию), `deinit` контроллера — запасной владелец. `NSPrintOperation` **не имеет API отмены** — sheet принадлежит AppKit; после abort `PrintView.sync` возвращает false, draw пустой.
 
 **Гейты.** Debug 68/68 + strict perf, DebugAsan 56/56, `test_print_mac` 137 ok. Утечки: `leaks --atExit --` на этой машине «not debuggable» (виден только счётчик) — `test_print_mac` 450/74 448 Б идентично базе до S5 (собрана отдельным worktree `2fcf80b`), `test_render_mac` 0; регресса нет. Release не запускался (по указанию автора). Не закрыто: GUI-приёмка mac (лист/превью/PDF, тёмная тема, Split, `flo exit: 0`) в прежнем объёме, физический принтер Q10; spans-кэш `(layout,page)` из плана S5 — не делался (perf, вне handoff).
+## 2026-12-08 — Живая приёмка mac-печати после S5
+
+**Условия.** `open -n build/bred4.app --args assets/acceptance/print_wrap_pages.txt`, шрифт 18 pt (пользовательская настройка; при 13 pt документ даёт 5 страниц — baseline 03.12 снят при 18), `Dummy_PDF_Printer`, A4, тема System. Настройки и MRU бэкапились в `/tmp` и восстановлены после выхода (тема возвращена в System, шрифт 18).
+
+**Панель и данные.** Sheet показывает 10 страниц; range 2–2 → PDF 1 лист A4, footer `2 / 10`, текста первой страницы нет (`pdfinfo`/`pdftotext`). Page Setup → Landscape: панель и PDF 842×595, footer `1 / 10`. Cancel закрывает sheet, повторный Print открывается снова (10 стр.).
+
+**Тема и Split.** View → Appearance → Dark: панель печати тёмная, превью/PDF — белая бумага. Split + Focus Other Pane → печать из второй панели даёт те же 10 страниц.
+
+**Диагностика.** В unified log видны строки S5: `print: relayout 71x49 tab=4`, `print: snapshot policy, edits after open are not printed`, `print: start pages=10 geometry=img 783.0x559.0pt paper 842x595pt columns 72 rows 25 tab 4`; при открытии панели AppKit отдаёт второй `operation.printInfo` с чуть другим imageable (`relayout 74x25`) — лишний relayout по геометрии, страницы те же. После Cancel/PDF — `print: done success=false/true`. Выход — `flo exit: 0 live blocks, 0 bytes`. Временные PDF удалены из `docs/`, рабочее дерево чистое (кроме давнего untracked `docs/mac_end_session.md`). Физический принтер Q10 остаётся непроверенным.

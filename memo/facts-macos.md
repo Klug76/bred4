@@ -160,7 +160,14 @@ ctest --test-dir build -LE perf --output-on-failure
   (`sync` → false). Политика «снапшот по открытию» (Т16/ARCH §13) — только
   лог, сравнения версий нет. Геометрия в диагностике считается с
   `job.tabSize`. Тесты: `testSnapshotApi`, `testJobSharesSnapshot`,
-  `testJobLRURefresh`.
+  `testJobLRURefresh`. Живая приёмка 08.12 (18 pt, `Dummy_PDF_Printer`):
+  панель 10 стр.; range 2–2 → PDF 1 лист A4, footer `2 / 10`; Page Setup
+  Landscape → 842×595, footer `1 / 10`; Cancel → повторный Print; тёмная
+  тема — панель тёмная, превью/PDF белая бумага; Split — печать из второй
+  панели те же 10 стр.; `flo exit: 0 live blocks, 0 bytes`. При открытии
+  панели AppKit даёт второй `operation.printInfo` с чуть другим imageable
+  (лог `relayout 72x25` → `74x25`) — лишний relayout по геометрии,
+  пагинация та же.
 
 - **Painter на core-хелперах строк (07.12):** `PrintPainter` собирает
   ряд `brd_print_row_clusters`, стиль берёт из `BrdDisplayCluster.style`;
