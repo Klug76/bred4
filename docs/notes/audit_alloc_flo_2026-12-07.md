@@ -271,7 +271,7 @@ freelist, освобождение всех страниц на `brd_doc_close`.
 | 4. История: chunked vector или flo-блок (C/B) | brd_history + 25 мест | M | 1,3 |
 | 5. Slab для `BrdGap` ctrl | brd_gap + doc | S–M | — |
 | 6. Byte-budget wrap/deriv | brd_wrap, brd_deriv | S–M | — |
-| 7. Печать без 2× | brd_snapshot/brd_file | M–L | backlog |
+| 7. Печать без 2× | brd_snapshot/brd_file | S (уточнено) | см. `audit_print_2026-12-08.md` F5 |
 
 Порядок: 1+2+3 (один срез, S), затем 6 (бюджеты кэшей), затем 4
 (история), 5 — когда будет профиль/желание убрать malloc-трафик
@@ -315,3 +315,6 @@ malloc на ~170 активаций, ctrl не двигается.
 `FloBlockKind` в паддинге `FloHeader` (размер 48 Б), теги LINES/GAP/UNDO в
 трёх точках, `flo_live_state_kind`/разбивка в `flo_report`, `flo_free_handle`
 в ядре; exit-census печатает `(lines, gap, undo, other)` при утечке.
+Печать (2× текст + потоки/гонки) разобрана 08.12 в
+`audit_print_2026-12-08.md`; §7.7 сузился до S (прямой клон без blob,
+`brd_doc_snapshot` остаётся для recovery), но правок кода ещё нет.

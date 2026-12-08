@@ -225,3 +225,14 @@ win/mac/tty при утечке добавляет `(lines X, gap Y, undo Z, oth
 `0 live blocks, 0 bytes` не изменилась. Тесты: `test_flo_pool`
 (`KindsCensusByClass`, `KindSurvivesReallocMove`, `FreeHandleClearsSlot`),
 `test_brd_doc` (`PoolKindsFollowDocumentState`), формат строки — `test_session_mac`.
+
+**Печать — известные дефекты (аудит 08.12):** `docs/notes/audit_print_2026-12-08.md`.
+HIGH: GDI-превью рисует общий `BrdPrintLayout` при активном job'е (гонка с
+воркером, lex-кэш → UAF); закрытие print-окна во время `PrintDlgExW` — UAF
+`PrintSession`. MEDIUM: после Cancel GDI-сессия мертва (`cancel` не сбрасывается,
+IDOK не включается); GDI teardown может висеть на драйвере; GDI и mac печатают
+устаревший снапшот без проверки версии; byte-budget wrap может оставить строки
+estimate и молча испортить пагинацию (нужен отказ layout'а при latch). Память:
+подготовка = blob + копия тела (фикс — прямой клон без blob, S), кэш геометрий
+держит до 4 клонов (фикс — общий клон + wrap-per-geometry, M), измерение
+раскладки на UI без отмены (split snapshot/measure, M).
