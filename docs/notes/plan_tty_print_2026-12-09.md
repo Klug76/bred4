@@ -1,0 +1,352 @@
+# План: tty-слайс печати (br4) — свой PDF-писатель + CUPS через lp
+
+Дата: 2026-12-09 (черновик для одобрения; реализация не начинается до явного
+go — «Ритм работы», memo/facts-common.md).
+Контекст: ARCHITECTURE §13 (печать frontend B; «tty — libcups — backlog» —
+этот план заменяет формулировку), REQUIREMENTS T16 (win-слайс закрыт 02–03.12;
+mac-слайс закрыт 03.12 — `plan_print_mac_2026-12-03.md`), roadmap TTY
+(`plan_tty_2026-11-20.md` — печати в стадиях T1–T6 нет, добавляется как
+отдельный слайс линии), аудит печати win (`audit_print_2026-12-08.md` —
+дефекты win-обвязки, на общее ядро не влияют). Реализация — на mac-машине
+(tty-тесты идут на mac), живая приёмка lp — на CentOS 7 (через шару, как
+BUILD_LINUX.md).
+
+## 1. Цель и границы
+
+Печать документа из br4 без GUI-стека:
+
+- **File → Print…** — задание в CUPS через `lp` (принтер — минибуфер,
+  default из `lpstat -d`);
+- **File → Print to PDF…** — PDF-файл по пути из минибуфера (работает
+  без CUPS вообще).
+
+Пагинация, снапшот, диапазоны, кластеры и lex-спаны — готовое общее ядро
+(`brd_print*`); **ядро не меняется**, срез целиком платформенный
+(`src/platform/tty`). Опции — паритет win/mac: Black & white (default on),
+Page numbers (default on, footer `N / M`), диапазон страниц (минибуфер,
+`brd_print_resolve_range`), пустой документ — пункты серые.
+
+В срезе нет: печати выделения, номеров строк, header'а, Page Setup/выбора
+бумаги (A4 portrait фиксировано), landscape, цветных эмодзи, дуплекс/копий,
+CLI `br4 --print` (backlog), собственного print preview (backlog).
+
+## 2. Что уже есть и переиспользуется
+
+Core print API (обе GUI-линии уже на нём; сигнатуры — win/mac-отчёты 08.12):
+
+- `brd_print.h:40` `BrdPrintGeom {columns, rows_per_page, tab_size}`;
+  `:48` `BrdPrintStyle {monochrome, page_numbers}`; `:54` `BrdPrintPageRange`;
+  `:63` `BrdPrintHooks` (progress/cancelled);
+- `:74` `brd_print_layout_create_snapshot(doc, vmem)` — O(T) клон в
+  приватном `FloPool`; `:82` `brd_print_layout_measure(snap, geom, hooks)`;
+  `:116` `brd_print_page_count` (хвостовые пустые страницы тримятся —
+  mac §3.9); `:122` `brd_print_resolve_range`; `:139`
+  `brd_print_geom_fit(img_w, img_h, cell_w, line_h, footer_gap, tab_size)`
+  — все величины в единицах вызывающего (у нас — пункты PDF);
+  `:145` `brd_print_row_at(page, index) → BrdWrapRow`;
+- `brd_print_row.h:21` `brd_print_row_clusters(...)` — UTF-16 +
+  `BrdDisplayCluster` строки страницы (invisibles off; замены таб/escape —
+  уже в кластерах); `:31` `brd_print_apply_span_styles`;
+- `brd_print_spans.h:43` `brd_print_page_spans(layout, page, ...)` —
+  lex-спаны страницы с прогревом лексера до дальней страницы (core, Q6 mac);
+- `brd_glyphs.h` `brd_glyphs_build` — общий builder кластеров.
+
+Платформенные швы tty: `tty_file_io` (atomic write/mkstemp-паттерн),
+`tty_clip_exec` (прецедент exec-сейма: фиксированный argv + сеттер для
+тестов), `tty_prompt` (минибуфер), `tty_menu` (пункты File),
+`tty_settings` (оверлей настроек), `tty_theme` (палитра; для печати нужна
+**светлая** — своя в tty_print, как win `print_build_colors`/mac
+`RowPainter.syntaxColor`).
+
+Прецеденты геометрии: `win_gdi_page` (метрики DC → `brd_print_geom_fit`),
+mac `PrintGeometry` (imageable-локальные пункты). У PDF единицы — пункты,
+квант s=4 не нужен (координаты пишутся с 2 знаками, сетка 6.02 pt
+не плывёт).
+
+## 3. Ключевые решения
+
+### 3.1 Шрифт: вендоренный DejaVu Sans Mono + свой TTF-ридер
+
+Постановка автора («главная проблема — шрифт с unicode») — разбор:
+
+1. **Терминальный шрифт не участвует.** Печать — не клеточный вывод в pty,
+   а PDF, который генерируем сами; шрифт выбираем и встраиваем мы.
+   Проблема «шрифта терминала» существует только для экрана, и она уже
+   решена ambiwidth-крючком (T4.11).
+2. **Системного текстового стека на Linux без GUI нет.** win — GDI/D2D,
+   mac — CoreText, у tty — ничего. Линковать fontconfig+FreeType — против
+   стиля репо (прецедент отказа от ncurses в roadmap §0): mac-машина
+   разработки их не имеет (ломает дев-цикл tty-линии — тесты печатного
+   кода должны идти на mac), CentOS 7 требует -devel пакеты и тянет
+   runtime .so.
+3. **Пропуск голого текста в cupsfilters (`lp file.txt`) отклонён:**
+   `texttopdf` сам решает ширины/переносы — расхождение с клеточной
+   моделью ядра (EAW/табы → съезжающие колонки), нет page numbers/цветов/
+   диапазонов, зависимость от наличия cups-filters.
+4. **Принято:** **вендоренный DejaVu Sans Mono** (~342 КБ TTF; лицензия
+   Bitstream Vera/DejaVu допускает ре-дистрибуцию — файл LICENSE рядом)
+   + **свой минимальный TTF-ридер** (cmap fmt 4/12, head, hhea, hmtx,
+   maxp, loca fmt 0/1, glyf с композитами и цикл-гардом; ~1000 строк
+   pure C) + **свой PDF-writer** (§3.2). Шрифт **встраивается в бинарник**
+   блобом: `tools/gen_font_blob.py` → checked-in
+   `src/platform/tty/tty_print_font_blob.c` (прецедент — lex-блобы;
+   br4 остаётся «без ассетов», свойство BUILD_LINUX §7; бинарник
+   +~340 КБ).
+
+Покрытие: DejaVu Sans Mono — Latin/Cyrillic/Greek/box-drawing/типографика;
+целевой сегмент (код + кириллица) закрыт полностью. Не покрытое (CJK,
+emoji, редкие письменности): кластер рисуется как **□ (U+25A1) на каждую
+клетку** — паритет с Win7-GDI санитайзером (`win_gdi_canvas.c:185`);
+escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint fallback
+(`fc-match` через exec-сейм) — backlog. Комбинирующие: кластер уже
+сгруппирован билдером, zero-advance глифы рисуются поверх базы внутри
+клетки; шейпинг не нужен (моноширинная сетка — истина, как на экране).
+
+### 3.2 Выход: PDF 1.4 (векторный текст, FontFile2), не PostScript/растр
+
+- Единицы PDF — пункты: `brd_print_geom_fit` применяется напрямую.
+- `lp`/CUPS принимает PDF нативно (CentOS 7 — cups 1.6, mac — CUPS);
+  «Print to PDF» получается бесплатно; приёмка pdftotext/pdfinfo — та же
+  цепь, что mac M6.
+- **PostScript отвергнут** (Type42-встраивание сложнее, инструментов
+  проверки меньше); **растр отвергнут** (нужен растеризатор — FreeType —
+  это больше кода, чем glyf→PDF, плюс теряется текстовый слой и растёт
+  файл).
+- v1 без сжатия потоков: вендорен только tinfl (декомпрессия), компрессора
+  нет; FontFile2 полный (342 КБ на PDF — приемлемо). tdefl + сабсет
+  шрифта — backlog.
+- Поднабор PDF-объектов: Catalog / Pages / Page / content stream,
+  Type0-шрифт (Identity-H, CIDFontType2: DW/W константой, FontDescriptor +
+  FontFile2 с точным Length1, CIDToGIDMap /Identity, ToUnicode CMap).
+  Координаты: текст-матрица на строку, позиция каждого кластера — явный
+  Td по клетке (клеточная арифметика в пунктах; накопление advance'ов
+  не доверяем — тот же приём, что `lpDx` у win/позиции у mac). Числа —
+  собственный %-.2f-форматтер (locale не трогаем).
+
+### 3.3 Отправка: exec-сейм lp/lpstat (паттерн tty_clip_exec)
+
+- `tty_print_exec.{h,c}`: **fork+execv, не popen/shell** — фиксированные
+  программы (`lp`, `lpstat` из PATH), аргументы отдельными элементами argv
+  (путь tmp-файла, `-d <принтер>`, `-t <заголовок>`); инъекций нет.
+  Контракт tty_clip_exec («no user data reaches the command line»)
+  расширяется осознанно: shell не участвует, данные — одиночные argv.
+- Принтер по умолчанию: `lpstat -d` (парс строки «system default
+  destination:»), вызов ленивый, при построении меню печатного пункта.
+- Результат: stdout `lp` (job id) → статус «Print: queued <id>»;
+  неудача → «Print: failed (<первая строка stderr>)».
+- CUPS может отсутствовать (bare-сервер): Print… даёт внятный отказ,
+  Print to PDF… работает всегда; если `lpstat`/`lp` не найдены — пункт
+  Print… неактивен (гейт как `win_print_available`).
+
+### 3.4 Геометрия и шрифт по умолчанию
+
+- A4 portrait 595.28×841.89 pt; поля 20 мм слева/справа, 15 мм
+  сверху/снизу → imageable ≈ 481.9×756.9 pt (константы в tty_print).
+- `print_font_pt` default 10 (настройка, §3.7; диапазон 6..24):
+  advance DejaVu Sans Mono = 1233/2048 em → cell_w ≈ 6.02 pt →
+  **columns = 80**; line_h = (1901+483)/2048 em ≈ 11.64 pt →
+  **rows_per_page ≈ 63**; footer_gap = 6 pt (win-паритет 8 DIP).
+- Layout один на job: LRU геометрий win/mac не нужен (нет живой панели
+  предпросмотра). Метрики шрифта парсятся лениво при первом job
+  (statics; блоб в RO-памяти, ридер — только чтение).
+
+### 3.5 Снимок, потоки, прогресс
+
+- Снимок — `brd_print_layout_create_snapshot` на старте job. Главный цикл
+  tty однопоточный, threading-контракт §B3 (`brd_print.h:20-24`)
+  выполняется автоматически; политика «снапшот по открытию» (решение
+  08.12) вырождается: job синхронный, печатается снапшот старта.
+- Мера-pass — `BrdPrintHooks.progress` → лог каждые 200k строк (win-CLI
+  паритет). UI-фриз на огромных документах осознан (baseline mac: 2000
+  строк/38 страниц — layout 6.2 мс; PDF ≈ 17 мс/страницу); нарезка job'а
+  по idle-тикам — backlog.
+- Отмены нет (v1). SIGINT/SIGTERM во время job — штатный выход приложения;
+  tmp-файл может осиротеть (риск §8).
+
+### 3.6 Цвета и стиль
+
+- Светлая print-палитра — своя в `tty_print.c` (значения — конверсия
+  light-темы win, как `tty_theme` сделал для dark; слоты = kind−1,
+  style из `brd_print_page_spans`). Источник значений — комментарий рядом
+  с таблицей.
+- `monochrome = on` — ink чёрный, spans не запрашиваются (win/mac
+  паритет: `PrintPainter.swift:33-37`).
+- Фон белый, без gutter/caret/selection/invisibles/diag.
+
+### 3.7 UI и настройки
+
+- Меню File: после Save As — separator, `Print…`, `Print to PDF…`;
+  гейт `brd_doc_has_text` (пустой — серый, паритет win/mac).
+- **Print…**: минибуфер «Printer [default]:» (префилл из `lpstat -d`,
+  пусто → без `-d`; Esc — отмена) → минибуфер «Pages [All]:» (пусто —
+  все; `A|A-B|A-` → `brd_print_resolve_range`; кривой ввод — повтор
+  промпта с сообщением) → job. Заголовок задания — имя файла
+  (`-t`, Untitled для безымянного).
+- **Print to PDF…**: минибуфер «File:» (default — `<имя>.pdf` рядом с
+  документом; точный дефолт — открытый вопрос §9.4).
+- Настройки `[print]` в settings.ini (те же ключи, что win/mac):
+  `print_monochrome`, `print_page_numbers`, + `print_font_pt`;
+  правка — страница Print в Settings-оверлее (`tty_settings`) — v1
+  (§9.6).
+- Сообщения: «Printing…» → «Print: queued/failed», «Nothing to print.»
+  (`page_count == 0`, операция не строится), «Print: internal error» +
+  ERROR-лог; лог — те же INFO-строки, что win/mac (старт: страницы,
+  геометрия, layout ms, lexer yes/no).
+- Хоткей: win-паритет Ctrl+P, если `C-p` свободен в `k_binds`
+  (проверить при P3; иначе пункт без хоткея).
+
+### 3.8 Границы паритета (осознанные отличия от win/mac)
+
+Нет системного диалога печати (минибуферы вместо PrintDlgEx/NSPrintPanel),
+нет preview, бумага фиксирована A4, диапазон вводится текстом. Это
+ограничения терминала — реестр roadmap §3.1 пополняется строкой «Печать».
+
+## 4. Файлы
+
+| Файл | Действие |
+|---|---|
+| `assets/fonts/DejaVuSansMono.ttf` + `LICENSE` | новый: вендоренный шрифт (источник и sha256 — в LICENSE/манифесте) |
+| `tools/gen_font_blob.py` | новый: TTF → C-блоб |
+| `src/platform/tty/tty_print_font_blob.c` | генерируемый блоб (checked in) |
+| `src/platform/tty/tty_print_font.{h,c}` | новый: TTF-ридер (таблицы, метрики, cmap, coverage, glyf→контуры) |
+| `src/platform/tty/tty_print_pdf.{h,c}` | новый: PDF-writer (объекты, xref, текстовые руны, шрифт, ToUnicode) |
+| `src/platform/tty/tty_print_exec.{h,c}` | новый: lp/lpstat-сейм + сеттер для тестов |
+| `src/platform/tty/tty_print.{h,c}` | новый: job-оркестрация + светлая палитра |
+| `src/platform/tty/tty_menu.c` | пункты File → Print…/Print to PDF… |
+| `src/platform/tty/tty_settings.c`, `tty_session.c` | ключи `[print]` + страница настроек |
+| `tests/test_print_tty.c` | новый набор (fake font + fake exec) |
+| `tests/assets/fonts/test_mono.ttf` | синтетический минимальный TTF |
+| `tools/gen_test_font.py` | генератор тестового шрифта (детерминированный, без fonttools) |
+| `CMakeLists.txt` | tty-исходники, блоб, тест-таргет |
+| `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md` §13, `docs/third_party.md`, `docs/keys.md` | пункт/статус/лицензия/хоткей |
+
+Ядро (`src/core`) не меняется. EOL: новые `.c` — как соседи (CRLF),
+`docs/notes/*.md` — LF.
+
+## 5. Этапы и гейты
+
+### P0 — проба (вне git, `~/bred4-probes/print-tty`; mac + CentOS 7)
+
+1. Спарсить DejaVu Sans Mono ридером-прототипом (метрики, cmap, flatter
+   пары глифов, включая композит).
+2. Сгенерировать PDF (кириллица + CJK→□ + footer + 2 страницы), проверить:
+   mac — `pdfinfo`/`pdftotext`/Preview; **CentOS 7 — `lp` на реальный
+   принтер** (главное: старый cupsfilters/ghostscript-путь съедает
+   FontFile2; на выходе очереди — `pdfinfo`).
+3. GO/NO-GO. Если FontFile2 отвергается: сабсет + корректный
+   `head.checkSumAdjustment` (сейчас — допустим 0) в пробе же.
+   Отчёт — `docs/notes/print_probe_tty_2026-12-XX.md`.
+
+### P1 — TTF-ридер + PDF-writer (pure C, тесты без ОС)
+
+- `tools/gen_test_font.py` (синтетический шрифт с fmt 4 + fmt 12 cmap,
+  композитом, notdef), `tty_print_font`, `tty_print_pdf`, блоб-генератор.
+- Гейт: `./build.sh Debug`, `ctest -LE perf` зелёный на mac
+  (`test_print_tty` не делает ОС-вызовов — идёт и в CI/Linux);
+  `test_brd_print` не меняется.
+
+### P2 — job-оркестрация + exec-сейм
+
+- Палитра, геометрия на реальных метриках, snapshot→measure→страницы→
+  PDF→lp; tmp-файлы (`mkstemp`-паттерн tty_file_io, unlink на успех);
+  range; fake-exec (захват argv) и fake-font (счётчики вызовов) в тестах.
+- Гейт: `ctest -LE perf`; тест в Asan-дереве (C, Swift-таргетов не
+  требует) и в UBSan-наборе.
+
+### P3 — UI: меню, минибуферы, настройки, хоткей
+
+- Пункты меню + гейты пустого документа; промпты Printer/Pages/File;
+  `[print]` roundtrip (ini + Settings-страница); проверка `C-p` в
+  `k_binds`.
+- Гейт: расширенный `test_tty_app` (промпты/гейты/настройки), ctest
+  зелёный; живая приёмка в Terminal.app — за автором.
+
+### P4 — приёмка и доки
+
+- mac: Print to PDF → `pdfinfo`/`pdftotext` (кириллица, footer `N / M`,
+  диапазон `2-3` → 2 листа, footer абсолютный); mono=off — цвета.
+- CentOS 7 (шара): `lp` на реальный принтер (прод-бинарник из P0-пробы —
+  пересборка); отсутствие CUPS — внятный отказ.
+- Доки: REQUIREMENTS (новый пункт T17 — §9.9), ARCHITECTURE §13
+  (tty-строка: сделано, схема «PDF-writer + lp»), third_party.md
+  (лицензия DejaVu), keys.md (хоткей), roadmap §3.1 (строка «Печать»).
+- `memo/log-macos.md`; факты CentOS — когда появится `facts-linux.md`.
+
+## 6. Тесты `test_print_tty.c` (label `fast;core;tty`)
+
+1. **TTF-ридер** (синтетический шрифт): метрики (unitsPerEm, advance,
+   ascent/descent), cmap fmt 4 и fmt 12, miss → notdef, композитный глиф
+   (рекурсия флаттера, цикл-гард), loca fmt 0/1, coverage-запрос пачкой.
+2. **PDF-writer**: golden-структура (порядок объектов, xref-смещения
+   байт-точны), число страниц, content stream — текстовые матрицы в
+   ожидаемых клеточных позициях, ToUnicode содержит кодпоинты, FontFile2
+   Length1 == размер блоба.
+3. **Геометрия**: `brd_print_geom_fit` на дефолтах (числа от синтетических
+   метрик), резерв footer-полосы, `print_font_pt` диапазон и клампы.
+4. **Пагинация**: пустой doc → 0 и job не строится; `"a\n"` → 2 ряда;
+   хвостовые пустые страницы тримятся (core); wrap-строка на N рядов;
+   мега-строка на много страниц.
+5. **Спаны/цвет**: color — комментарий окрашен (слот style−2), mono —
+   spans не запрашиваются (fake-font счётчик), дальняя страница с
+   продолжением блочного комментария, запрошенная первой — цвет есть
+   (core-прогрев).
+6. **Футер**: `N / M` справа при page_numbers; off — текста нет.
+7. **Диапазон**: resolve + генерируются только выбранные страницы,
+   footer абсолютный.
+8. **Exec-сейм**: fake захватывает argv (`lp -d X -t T путь`; без `-d`
+   при пустом принтере); отказ → false + сообщение; парс `lpstat -d`.
+9. **Покрытие глифов**: кириллица → глифы, CJK → □ на клетку,
+   escape → `×`, таб → пробел-advance (win-GDI паритет).
+10. **Lifecycle**: tmp unlink на успехе/неудаче submit, N jobs подряд без
+    утечек (Asan), destroy идемпотентен.
+
+Корпус: кириллица/CJK/комбинирующие/ZWJ, табы, CRLF, escape-байты,
+страница-граница с блочным комментарием, columns уже footer'а.
+
+## 7. Ручная приёмка
+
+- [ ] br4 (mac или CentOS): файл с кириллицей+CJK+табами → Print to PDF…
+      → `pdfinfo` (A4, N страниц), `pdftotext` видит тело и footer;
+      mono=off — цвет в PDF.
+- [ ] Print… на mac (любой настроенный принтер/CUPS) — «queued», job
+      появился (`lpstat -W not-completed`).
+- [ ] CentOS 7: реальный принтер; машина без CUPS — внятный отказ,
+      Print to PDF… работает.
+- [ ] Диапазон «2-3» → 2 листа, footer «2 / M», «3 / M».
+- [ ] Пустой/Untitled — пункты серые; документ из одних EOL —
+      «Nothing to print.».
+- [ ] Повторный Print сразу после job; `flo exit: 0` (чистый пул).
+
+## 8. Риски и ловушки
+
+| Риск | Мера |
+|---|---|
+| Старый cupsfilters (CentOS 7, ghostscript-путь) отвергает FontFile2 | P0 на CentOS — первый гейт всего плана; fallback: сабсет + checkSumAdjustment |
+| Preview/macOS отвергает шрифт | P0 на mac; Length1 точный, checkSumAdjustment 0 допустим |
+| Композитные глифы (диакритика) — пустые контуры | свой флаттер с рекурсией и цикл-гардом; тест на синтетике |
+| xref-смещения плывут | writer фиксирует offset каждого объекта; golden-тест байт-точный |
+| Координаты float в PDF | собственный форматтер %.2f; тест позиций; локаль не трогается |
+| UI-фриз на гигантском doc | лог-прогресс каждые 200k строк; idle-tick нарезка — backlog; baseline mac P1 |
+| SIGINT/SIGTERM в job — сирота-tmp в /tmp | принять (имя mkstemp); handler-unlink — не в v1 |
+| Светлая палитра дрейфует от win | значения — константы с комментарием-источником; интероп-тест не нужен |
+| 80 колонок vs широкий экран | осознанно (A4@10pt); настройка print_font_pt |
+| lp/lpstat отсутствуют | гейт пункта Print… (`win_print_available`-аналог); Print to PDF… всегда активен |
+| Терминальные ширины (файл с wide-глифами) уплывут на бумаге? | нет: клетки считаются core-таблицей, а не шрифтом; □-политика делает missing-глифы видимыми |
+
+## 9. Открытые вопросы (решение автора)
+
+1. **Шрифт** — один вендоренный DejaVu Sans Mono (v1); fc-match fallback
+   для CJK/emoji — backlog. Бинарник +~340 КБ — принять?
+2. **print_font_pt** — настройка в v1 или константа 10 pt до запроса?
+3. **Диапазон страниц** — включать в v1 (минибуфер «Pages [All]:»)?
+   Рекомендую: да (resolve_range готов, стоимость — промпт).
+4. **Print to PDF дефолт-путь** — `<имя документа>.pdf` рядом с документом?
+   (Untitled — `Untitled.pdf` в cwd?)
+5. **Missing-glyph** — □ на клетку (win-GDI паритет) — принять?
+6. **Settings-страница Print** (два чекбокса + pt) — в v1 или правка ini
+   вручную? Рекомендую: страница в v1 (оверлей уже есть).
+7. **Хоткей** — Ctrl+P, если свободен в `k_binds`; проверить при P3.
+8. **ARCHITECTURE §13** — формулировку «tty (libcups — backlog)» при
+   закрытии среза заменить на «tty — свой PDF-writer + lp (T17)».
+9. **REQUIREMENTS** — отдельный пункт T17 «tty-печать» (рекомендую:
+   ограничения терминального слайса не влезают в T16 без его раздувания).
