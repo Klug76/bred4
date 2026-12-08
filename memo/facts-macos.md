@@ -159,8 +159,12 @@ ctest --test-dir build -LE perf --output-on-failure
   отмены** (AppKit владеет sheet): после abort view отказывает в draw
   (`sync` → false). Политика «снапшот по открытию» (Т16/ARCH §13) — только
   лог, сравнения версий нет. Геометрия в диагностике считается с
-  `job.tabSize`. Тесты: `testSnapshotApi`, `testJobSharesSnapshot`,
-  `testJobLRURefresh`. Живая приёмка 08.12 (18 pt, `Dummy_PDF_Printer`):
+  `job.tabSize`. Spans страницы кэшируются в `PrintJob.pageSpans` (один
+  кэш на текущий layout, сбрасывается при смене layout; панель превью
+  перерисовывает ту же страницу), `PrintPainter.PageContext` получает их
+  готовыми — хит ~0.1 µs против ~8 µs прямого `brd_print_page_spans`
+  (Debug, 120 строк). Тесты: `testSnapshotApi`, `testJobSharesSnapshot`,
+  `testJobLRURefresh`, `testSpansCache`. Живая приёмка 08.12 (18 pt, `Dummy_PDF_Printer`):
   панель 10 стр.; range 2–2 → PDF 1 лист A4, footer `2 / 10`; Page Setup
   Landscape → 842×595, footer `1 / 10`; Cancel → повторный Print; тёмная
   тема — панель тёмная, превью/PDF белая бумага; Split — печать из второй
