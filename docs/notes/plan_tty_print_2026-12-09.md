@@ -1,7 +1,8 @@
 # План: tty-слайс печати (br4) — свой PDF-писатель + CUPS через lp
 
-Дата: 2026-12-09 (план одобрен, решения — §9; реализация не начинается до
-явного go — «Ритм работы», memo/facts-common.md).
+Дата: 2026-12-09 (ред. 2: план одобрен, решения автора — §9, ответ на
+аудит — §10; реализация не начинается до явного go — «Ритм работы»,
+memo/facts-common.md).
 Контекст: ARCHITECTURE §13 (печать frontend B; «tty — libcups — backlog» —
 этот план заменяет формулировку), REQUIREMENTS T16 (win-слайс закрыт 02–03.12;
 mac-слайс закрыт 03.12 — `plan_print_mac_2026-12-03.md`), roadmap TTY
@@ -45,8 +46,9 @@ Core print API (обе GUI-линии уже на нём; сигнатуры —
   — все величины в единицах вызывающего (у нас — пункты PDF);
   `:145` `brd_print_row_at(page, index) → BrdWrapRow`;
 - `brd_print_row.h:21` `brd_print_row_clusters(...)` — UTF-16 +
-  `BrdDisplayCluster` строки страницы (invisibles off; замены таб/escape —
-  уже в кластерах); `:31` `brd_print_apply_span_styles`;
+  `BrdDisplayCluster` строки страницы (invisibles off; escape приходит
+  заменённым `×`, таб — реальным U+0009, его замена на пустую клетку —
+  обязанность пейнтера, аудит F3); `:31` `brd_print_apply_span_styles`;
 - `brd_print_spans.h:43` `brd_print_page_spans(layout, page, ...)` —
   lex-спаны страницы с прогревом лексера до дальней страницы (core, Q6 mac);
 - `brd_glyphs.h` `brd_glyphs_build` — общий builder кластеров.
@@ -85,9 +87,10 @@ mac `PrintGeometry` (imageable-локальные пункты). У PDF един
    диапазонов, зависимость от наличия cups-filters.
 4. **Принято:** **вендоренный DejaVu Sans Mono** (~342 КБ TTF; лицензия
    Bitstream Vera/DejaVu допускает ре-дистрибуцию — файл LICENSE рядом)
-   + **свой минимальный TTF-ридер** (cmap fmt 4/12, head, hhea, hmtx,
-   maxp, loca fmt 0/1, glyf с композитами и цикл-гардом; ~1000 строк
-   pure C) + **свой PDF-writer** (§3.2). Шрифт **встраивается в бинарник**
+   + **свой минимальный TTF-ридер** (cmap fmt 4/12, hmtx, head
+   unitsPerEm; ~300 строк pure C — контуры не парсим: FontFile2
+   встраивается as-is, глифы рисует просмотрщик, аудит F1) + **свой
+   PDF-writer** (§3.2). Шрифт **встраивается в бинарник**
    блобом: `tools/gen_font_blob.py` → checked-in
    `src/platform/tty/tty_print_font_blob.c` (прецедент — lex-блобы;
    br4 остаётся «без ассетов», свойство BUILD_LINUX §7; бинарник
@@ -116,12 +119,17 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
   нет; FontFile2 полный (342 КБ на PDF — приемлемо). tdefl + сабсет
   шрифта — backlog.
 - Поднабор PDF-объектов: Catalog / Pages / Page / content stream,
-  Type0-шрифт (Identity-H, CIDFontType2: DW/W константой, FontDescriptor +
-  FontFile2 с точным Length1, CIDToGIDMap /Identity, ToUnicode CMap).
+  Type0-шрифт (Identity-H, CIDFontType2: DW = advance основных глифов +
+  W-записи нулевых глифов по hmtx — combining marks в моноширинном шрифте
+  нулевые, аудит F2; FontDescriptor + FontFile2 с точным Length1,
+  CIDToGIDMap /Identity, ToUnicode CMap).
   Координаты: текст-матрица на строку, позиция каждого кластера — явный
   Td по клетке (клеточная арифметика в пунктах; накопление advance'ов
   не доверяем — тот же приём, что `lpDx` у win/позиции у mac). Числа —
-  собственный %-.2f-форматтер (locale не трогаем).
+  собственный %-.2f-форматтер (locale не трогаем). GB11-компоненты
+  (`comp_*` кластера) v1 рисует одним u16-прогоном кластера (ZWJ нулевой,
+  компоненты рядом — картинка как у терминала); suffix-sum внутри клетки
+  (mac-паритет `CoreTextGrid`) — деталь P1 (аудит F10).
 
 ### 3.3 Отправка: exec-сейм lp/lpstat (паттерн tty_clip_exec)
 
@@ -157,9 +165,11 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
   выполняется автоматически; политика «снапшот по открытию» (решение
   08.12) вырождается: job синхронный, печатается снапшот старта.
 - Мера-pass — `BrdPrintHooks.progress` → лог каждые 200k строк (win-CLI
-  паритет). UI-фриз на огромных документах осознан (baseline mac: 2000
-  строк/38 страниц — layout 6.2 мс; PDF ≈ 17 мс/страницу); нарезка job'а
-  по idle-тикам — backlog.
+  паритет). Measure может вернуть NULL на защёлкнутом wrap-бюджете
+  (`BRD_WRAP_BYTES_MAX`, аудит F9) — явный путь «Print: internal
+  error (log)», job не строится. UI-фриз на огромных документах осознан
+  (baseline mac: 2000 строк/38 страниц — layout 6.2 мс; PDF ≈ 17 мс/
+  страницу); нарезка job'а по idle-тикам — backlog.
 - Отмены нет (v1). SIGINT/SIGTERM во время job — штатный выход приложения;
   tmp-файл может осиротеть (риск §8).
 
@@ -183,7 +193,9 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
   промпта с сообщением) → job. Заголовок задания — имя файла
   (`-t`, Untitled для безымянного).
 - **Print to PDF…**: минибуфер «File:», default — `<имя документа>.pdf`
-  рядом с документом; Untitled — `Untitled.pdf` в cwd (решено 09.12).
+  рядом с документом; Untitled — `Untitled.pdf` в cwd (решено 09.12);
+  ошибка записи (cwd read-only) → сообщение + повтор промпта, не
+  молчаливый отказ (аудит F7).
 - Настройки `[print]` в settings.ini (те же ключи, что win/mac):
   `print_monochrome`, `print_page_numbers`, + `print_font_pt`;
   правка — страница Print в Settings-оверлее (`tty_settings`): два
@@ -211,9 +223,10 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 | `assets/fonts/DejaVuSansMono.ttf` + `LICENSE` | новый: вендоренный шрифт (источник и sha256 — в LICENSE/манифесте) |
 | `tools/gen_font_blob.py` | новый: TTF → C-блоб |
 | `src/platform/tty/tty_print_font_blob.c` | генерируемый блоб (checked in) |
-| `src/platform/tty/tty_print_font.{h,c}` | новый: TTF-ридер (таблицы, метрики, cmap, coverage, glyf→контуры) |
+| `src/platform/tty/tty_print_font.{h,c}` | новый: TTF-ридер (cmap fmt 4/12, hmtx, head unitsPerEm, coverage; без контуров — аудит F1) |
 | `src/platform/tty/tty_print_pdf.{h,c}` | новый: PDF-writer (объекты, xref, текстовые руны, шрифт, ToUnicode) |
 | `src/platform/tty/tty_print_exec.{h,c}` | новый: lp/lpstat-сейм + сеттер для тестов |
+| `src/platform/tty/tty_file_io.c` | шов tmp-файла job'а (FS-owner; имена вне token-гейта — аудит F6) |
 | `src/platform/tty/tty_print.{h,c}` | новый: job-оркестрация + светлая палитра |
 | `src/platform/tty/tty_menu.c` | пункты File → Print…/Print to PDF… |
 | `src/platform/tty/tty_settings.c`, `tty_session.c` | ключи `[print]` + страница настроек |
@@ -230,15 +243,21 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 
 ### P0 — проба (вне git, `~/bred4-probes/print-tty`; mac + CentOS 7)
 
-1. Спарсить DejaVu Sans Mono ридером-прототипом (метрики, cmap, flatter
-   пары глифов, включая композит).
-2. Сгенерировать PDF (кириллица + CJK→□ + footer + 2 страницы), проверить:
-   mac — `pdfinfo`/`pdftotext`/Preview; **CentOS 7 — `lp` на реальный
-   принтер** (главное: старый cupsfilters/ghostscript-путь съедает
-   FontFile2; на выходе очереди — `pdfinfo`).
-3. GO/NO-GO. Если FontFile2 отвергается: сабсет + корректный
-   `head.checkSumAdjustment` (сейчас — допустим 0) в пробе же.
-   Отчёт — `docs/notes/print_probe_tty_2026-12-XX.md`.
+1. **Сверка метрик**: head/hhea/hmtx вендорного DejaVu Sans Mono против
+   чисел §3.4 (advance/ascent/descent, upm); при расхождении пересчитать
+   ориентиры 80×63 (аудит F4). cmap fmt 4/12 — покрытие кириллицы/□.
+2. Сгенерировать PDF (кириллица + CJK→□ + footer + 2 страницы, полный
+   FontFile2 без модификаций), проверить: mac — `pdfinfo`/`pdftotext`/
+   Preview; **CentOS 7 — `lp` на реальный принтер** (главное: старый
+   cupsfilters/ghostscript-путь съедает FontFile2; на выходе очереди —
+   `pdfinfo`).
+3. **Матрица cups-filters** (аудит F5): стек с cups-filters (ожидаем
+   печать) и без него (ожидаем внятный «filter failed», не зависание);
+   gs 9.07 (RHEL7) — часть пробы.
+4. GO/NO-GO. Если полный FontFile2 отвергается (маловероятно — файл не
+   модифицируется, checksum валиден): fallback в пробе — сабсет +
+   пересборка `head.checkSumAdjustment`. Отчёт —
+   `docs/notes/print_probe_tty_2026-12-XX.md`.
 
 ### P1 — TTF-ридер + PDF-writer (pure C, тесты без ОС)
 
@@ -259,7 +278,9 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 ### P3 — UI: меню, минибуферы, настройки, хоткей
 
 - Пункты меню (без хоткея, §3.7) + гейты пустого документа; промпты
-  Printer/Pages/File; `[print]` roundtrip (ini + Settings-страница).
+  Printer/Pages/File; `[print]` roundtrip (ini + Settings-страница);
+  writer settings.ini расширяет merge-паттерн «[tty] + чужие секции» на
+  `[print]` (аудит F8).
 - Гейт: расширенный `test_tty_app` (промпты/гейты/настройки), ctest
   зелёный; живая приёмка в Terminal.app — за автором.
 
@@ -298,7 +319,8 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 8. **Exec-сейм**: fake захватывает argv (`lp -d X -t T путь`; без `-d`
    при пустом принтере); отказ → false + сообщение; парс `lpstat -d`.
 9. **Покрытие глифов**: кириллица → глифы, CJK → □ на клетку,
-   escape → `×`, таб → пробел-advance (win-GDI паритет).
+   escape → `×`, таб → пустая клетка (U+0009 в PDF-строку не попадает —
+   пейнтер, аудит F3; advance — клеточный, win-GDI паритет).
 10. **Lifecycle**: tmp unlink на успехе/неудаче submit, N jobs подряд без
     утечек (Asan), destroy идемпотентен.
 
@@ -323,8 +345,9 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 
 | Риск | Мера |
 |---|---|
-| Старый cupsfilters (CentOS 7, ghostscript-путь) отвергает FontFile2 | P0 на CentOS — первый гейт всего плана; fallback: сабсет + checkSumAdjustment |
-| Preview/macOS отвергает шрифт | P0 на mac; Length1 точный, checkSumAdjustment 0 допустим |
+| Старый cupsfilters (CentOS 7, ghostscript-путь) отвергает FontFile2 | P0 на CentOS — первый гейт всего плана; fallback: сабсет + checkSumAdjustment (полный неизменённый файл checksum не трогает) |
+| cups-filters/ghostscript не установлены → `lp` «filter failed» | кейс P0-матрицы; Print to PDF… работает без CUPS, отказ в статусе внятный (аудит F5) |
+| Preview/macOS отвергает шрифт | P0 на mac; Length1 точный |
 | Композитные глифы (диакритика) — пустые контуры | свой флаттер с рекурсией и цикл-гардом; тест на синтетике |
 | xref-смещения плывут | writer фиксирует offset каждого объекта; golden-тест байт-точный |
 | Координаты float в PDF | собственный форматтер %.2f; тест позиций; локаль не трогается |
@@ -360,3 +383,22 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 на «tty — свой PDF-writer + lp (T17)»; REQUIREMENTS — новый пункт T17
 «tty-печать» (ограничения терминального слайса не влезают в T16 без его
 раздувания).
+
+## 10. Ответ на аудит 09.12
+
+Аудит — `audit_plan_tty_print_2026-12-09.md` (вердикт: план пригоден,
+блокеров нет).
+
+| Находка | Решение |
+|---|---|
+| F1 TTF-ридер без контуров | **Принято**: cmap + hmtx + head (~300 строк); P0 без флаттера; glyf только в `gen_test_font.py` |
+| F2 W-массив не константа | **Принято**: DW + W-записи нулевых глифов по hmtx |
+| F3 таб → U+0009 из brd_glyphs | **Принято**: замена — обязанность пейнтера (пустая клетка); §2/§3.1/тест 9 уточнены |
+| F4 метрики DejaVu не сверены | **Принято**: P0.1 — сверка с файлом, пересчёт §3.4 при расхождении |
+| F5 cups-filters/ghostscript | **Принято**: строка рисков + матрица стеков в P0 |
+| F6 tmp-шов в tty_file_io | **Принято**: строка в файл-таблице, token-гейт в P2 |
+| F7 Untitled.pdf в cwd | **Принято**: ошибка записи → сообщение + повтор промпта |
+| F8 merge settings.ini | **Принято**: `[print]` переписывается как `[tty]` (P3) |
+| F9 measure NULL на latch | **Принято**: путь «Print: internal error» в §3.5 |
+| F10 GB11-компоненты | **Принято**: одна руна на кластер v1, suffix-sum в P1 |
+| F11 CJK-расхождение платформ | Остаётся принятым (§9.5), фиксация в roadmap §3.1 |
