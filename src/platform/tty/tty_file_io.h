@@ -39,6 +39,15 @@ bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
 bool tty_file_write_direct(const char *path, const uint8_t *bytes,
                            size_t len);
 
+/* One private temp file for a job (print spooling): mkstemp under
+ * TMPDIR, mode 0600, closed. `path` receives the name for the child
+ * process; false + *out_errno on failure (path emptied). */
+bool tty_file_temp_write(const uint8_t *bytes, size_t len, char *path,
+                         size_t cap, uint32_t *out_errno);
+
+/* Best-effort unlink of a temp file created above. */
+void tty_file_temp_cleanup(const char *path);
+
 /* Stat that tells a missing file apart from a failed stat: returns
  * false when the file exists but could not be queried (permission
  * denied); *out then keeps the "not present" baseline. */

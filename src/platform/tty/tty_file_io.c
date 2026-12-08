@@ -185,6 +185,50 @@ bool tty_file_write_direct(const char *path, const uint8_t *bytes,
     return ok;
 }
 
+bool tty_file_temp_write(const uint8_t *bytes, size_t len, char *path,
+                         size_t cap, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    path[0] = 0;
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    int n = snprintf(path, cap, "%s/bred4-print-XXXXXX", dir);
+    if (n < 0 || (size_t)n >= cap) {
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        path[0] = 0;
+        return false;
+    }
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        path[0] = 0;
+        return false;
+    }
+    bool ok = true;
+    size_t put = 0;
+    while (ok && put < len) {
+        ssize_t w = write(fd, bytes + put, len - put);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        put += (size_t)w;
+    }
+    if (close(fd) != 0) ok = false;
+    if (!ok) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        unlink(path);
+        path[0] = 0;
+    }
+    return ok;
+}
+
+void tty_file_temp_cleanup(const char *path)
+{
+    if (path && *path) unlink(path);
+}
+
 bool tty_file_stat_ex(const char *path, TtyFileStat *out)
 {
     memset(out, 0, sizeof *out);

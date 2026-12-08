@@ -332,6 +332,8 @@ if (NOT WIN32)
       src/platform/tty/tty_theme.c
       src/platform/tty/tty_clip_exec.c
       src/platform/tty/tty_scan.c
+      src/platform/tty/tty_print.c
+      src/platform/tty/tty_print_exec.c
       src/platform/tty/tty_print_font.c
       src/platform/tty/tty_print_pdf.c
       src/platform/tty/tty_print_font_blob.c)
@@ -371,7 +373,7 @@ if (NOT WIN32)
     $<TARGET_OBJECTS:bred4_tty_objs>
     $<TARGET_OBJECTS:bred4_tty_app_objs>)
   target_include_directories(bred4_tty PRIVATE src)
-  target_link_libraries(bred4_tty PRIVATE bred4_core)
+  target_link_libraries(bred4_tty PRIVATE bred4_core bred4_glyphs)
   bred4_warnings_as_errors(bred4_tty)
   target_compile_definitions(bred4_tty PRIVATE
     $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
@@ -798,6 +800,7 @@ if (NOT WIN32)
   bred4_add_tty_test(test_tty_file_io)
   bred4_add_tty_test(test_tty_theme)
   bred4_add_tty_test(test_print_tty tests/test_print_tty_font_data.c)
+  target_link_libraries(test_print_tty PRIVATE bred4_glyphs_test)
 
   # App-shell tests: the TTY objects plus the app layer (no main).
   function(bred4_add_tty_app_test name)

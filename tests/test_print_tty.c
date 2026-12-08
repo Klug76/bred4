@@ -1,16 +1,25 @@
 #include "utest.h"
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
+#include "core/brd_file.h"
+#include "core/flo_pool.h"
+#include "core/lex/brd_lex.h"
+#include "platform/tty/tty_print.h"
+#include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_print_font.h"
 #include "platform/tty/tty_print_font_blob.h"
 #include "platform/tty/tty_print_pdf.h"
 #include "test_print_tty_font_data.h"
+#include "test_vmem.h"
 
 /*
- * P1 scope: the TrueType reader and the PDF writer seen as bytes. No
- * platform I/O is involved; the fixtures are the synthetic fonts from
- * tools/gen_test_font.py plus the real embedded DejaVu blob.
+ * The TrueType reader and the PDF writer seen as bytes (synthetic fonts
+ * from tools/gen_test_font.py plus the real embedded DejaVu blob), then
+ * the job layer: real documents through brd_print, the lp seam faked at
+ * tty_print_exec_set_backend, and the output checked as PDF bytes.
  */
 
 static bool has(const uint8_t *buf, uint32_t len, const char *needle)
@@ -231,6 +240,327 @@ UTEST(Pdf, ImplicitPageBegin)
     ASSERT_TRUE(out != NULL);
     ASSERT_TRUE(has(out, len, "/Count 1"));
     free(out);
+}
+
+/* ---------------- job layer ---------------- */
+
+struct JobFixture { FloPool *pool; };
+
+static void fake_reset(void);
+static bool fake_exec(const char *const argv[], char *out, size_t cap,
+                      int *exit_code);
+
+UTEST_F_SETUP(JobFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    fake_reset();
+    tty_print_exec_set_backend(fake_exec);
+}
+
+UTEST_F_TEARDOWN(JobFixture)
+{
+    (void)utest_result;
+    tty_print_exec_set_backend(NULL);
+    size_t live = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+static BrdDoc *doc_from_text(FloPool *pool, const char *text)
+{
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, len, BRD_ENC_UTF8);
+    if (!file) return NULL;
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) brd_file_close(file);
+    return doc;
+}
+
+static void doc_close(BrdDoc *doc)
+{
+    if (!doc) return;
+    brd_file_close(doc->file);
+    doc->file = NULL;
+    brd_doc_close(doc);
+}
+
+static char g_argv[8][256];
+static int g_argc;
+static bool g_spool_pdf_ok;
+static bool g_fake_spawn;
+static int g_fake_exit;
+static char g_fake_out[512];
+
+static void fake_reset(void)
+{
+    g_argc = 0;
+    g_spool_pdf_ok = false;
+    g_fake_spawn = true;
+    g_fake_exit = 0;
+    g_fake_out[0] = 0;
+}
+
+static bool fake_exec(const char *const argv[], char *out, size_t cap,
+                      int *exit_code)
+{
+    g_argc = 0;
+    for (int i = 0; argv[i] && g_argc < 8; i++, g_argc++)
+        snprintf(g_argv[g_argc], sizeof g_argv[0], "%s", argv[i]);
+    if (!g_fake_spawn)
+        return false;
+    if (g_argc > 0) {
+        FILE *f = fopen(argv[g_argc - 1], "rb");
+        char head[9] = { 0 };
+        g_spool_pdf_ok = f && fread(head, 1, 8, f) == 8
+                      && !memcmp(head, "%PDF-1.4", 8);
+        if (f)
+            fclose(f);
+    }
+    snprintf(out, cap, "%s", g_fake_out);
+    *exit_code = g_fake_exit;
+    return true;
+}
+
+static void tmp_file(char *path, size_t cap, const char *tag)
+{
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    snprintf(path, cap, "%s/bred4_print_%s_%ld.pdf", dir, tag, (long)getpid());
+}
+
+static uint8_t *slurp(const char *path, uint32_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long n = ftell(f);
+    if (n < 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+    uint8_t *buf = malloc((size_t)n + 1);
+    if (!buf || fread(buf, 1, (size_t)n, f) != (size_t)n) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *len = (uint32_t)n;
+    return buf;
+}
+
+UTEST(TtyPrintOptions, DefaultsAndClamps)
+{
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    ASSERT_TRUE(o.monochrome);
+    ASSERT_TRUE(o.page_numbers);
+    ASSERT_EQ(10u, o.font_pt);
+    o.font_pt = 1;
+    tty_print_options_sanitize(&o);
+    ASSERT_EQ(6u, o.font_pt);
+    o.font_pt = 99;
+    tty_print_options_sanitize(&o);
+    ASSERT_EQ(24u, o.font_pt);
+}
+
+UTEST_F(JobFixture, EmptyDoc)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256], path[512];
+    tmp_file(path, sizeof path, "empty");
+    TtyPrintStatus st = tty_print_to_file(doc, &o, path, msg, sizeof msg);
+    ASSERT_EQ(TTY_PRINT_EMPTY, st);
+    ASSERT_EQ(0, strcmp(msg, "Nothing to print."));
+    ASSERT_TRUE(access(path, F_OK) != 0);
+    doc_close(doc);
+}
+
+UTEST_F(JobFixture, WritesPdfWithFooter)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "hello\n");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256], path[512];
+    tmp_file(path, sizeof path, "file");
+    TtyPrintStatus st = tty_print_to_file(doc, &o, path, msg, sizeof msg);
+    ASSERT_EQ(TTY_PRINT_OK, st);
+    ASSERT_TRUE(!strncmp(msg, "Print: saved", 12));
+
+    uint32_t len = 0;
+    uint8_t *buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "%PDF-1.4"));
+    ASSERT_TRUE(has(buf, len, "/Count 1"));
+    ASSERT_TRUE(has(buf, len, "/Subtype /Type0"));
+    ASSERT_TRUE(has(buf, len, "<0031>"));      /* footer "1 / 1" */
+    ASSERT_TRUE(!has(buf, len, " rg"));        /* monochrome: no color */
+    free(buf);
+    unlink(path);
+    doc_close(doc);
+}
+
+UTEST_F(JobFixture, PageRange)
+{
+    char text[256];
+    size_t n = 0;
+    for (int i = 0; i < 70; i++)
+        n += (size_t)snprintf(text + n, sizeof text - n, "x\n");
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256], path[512];
+    uint32_t len = 0;
+    uint8_t *buf;
+
+    tmp_file(path, sizeof path, "all");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/Count 2"));
+    free(buf);
+    unlink(path);
+
+    o.first_page = 2;
+    o.last_page = 2;
+    tmp_file(path, sizeof path, "two");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/Count 1"));
+    ASSERT_TRUE(has(buf, len, "<0032>"));      /* footer "2 / 2" */
+    free(buf);
+    unlink(path);
+
+    o.first_page = 3;
+    o.last_page = 0;
+    ASSERT_EQ(TTY_PRINT_RANGE,
+              tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    doc_close(doc);
+}
+
+UTEST_F(JobFixture, PrinterArgv)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "hi\n");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    snprintf(g_fake_out, sizeof g_fake_out, "request id is Q-1 (1 file(s))\n");
+    char msg[256];
+    TtyPrintStatus st = tty_print_to_printer(doc, &o, "Office", "doc.txt",
+                                             msg, sizeof msg);
+    ASSERT_EQ(TTY_PRINT_OK, st);
+    ASSERT_EQ(0, strcmp(msg, "request id is Q-1 (1 file(s))"));
+    ASSERT_EQ(6, g_argc);
+    ASSERT_EQ(0, strcmp(g_argv[0], "lp"));
+    ASSERT_EQ(0, strcmp(g_argv[1], "-t"));
+    ASSERT_EQ(0, strcmp(g_argv[2], "doc.txt"));
+    ASSERT_EQ(0, strcmp(g_argv[3], "-d"));
+    ASSERT_EQ(0, strcmp(g_argv[4], "Office"));
+    ASSERT_TRUE(g_spool_pdf_ok);
+    ASSERT_TRUE(access(g_argv[5], F_OK) != 0);   /* spool file removed */
+    doc_close(doc);
+}
+
+UTEST_F(JobFixture, PrinterDefaultDestination)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "hi\n");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256];
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_printer(doc, &o, "", "br4", msg,
+                                                 sizeof msg));
+    ASSERT_EQ(4, g_argc);
+    ASSERT_EQ(0, strcmp(g_argv[1], "-t"));
+    ASSERT_EQ(0, strcmp(g_argv[2], "br4"));
+    doc_close(doc);
+}
+
+UTEST_F(JobFixture, PrinterFailureAndSpawn)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "hi\n");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256];
+    snprintf(g_fake_out, sizeof g_fake_out,
+             "lp: The printer or class does not exist.\n");
+    g_fake_exit = 1;
+    ASSERT_EQ(TTY_PRINT_SUBMIT, tty_print_to_printer(doc, &o, "Nope", "t",
+                                                     msg, sizeof msg));
+    ASSERT_EQ(0, strcmp(msg, "print: lp: The printer or class does not exist."));
+    g_fake_spawn = false;
+    ASSERT_EQ(TTY_PRINT_SUBMIT, tty_print_to_printer(doc, &o, "Nope", "t",
+                                                     msg, sizeof msg));
+    ASSERT_EQ(0, strcmp(msg, "print: cannot run lp"));
+    doc_close(doc);
+}
+
+UTEST(JobExec, DefaultPrinterParse)
+{
+    fake_reset();
+    tty_print_exec_set_backend(fake_exec);
+    char name[64];
+    snprintf(g_fake_out, sizeof g_fake_out,
+             "system default destination: Office\n");
+    bool spawned = tty_print_default_printer(name, sizeof name);
+    tty_print_exec_set_backend(NULL);
+    ASSERT_TRUE(spawned);
+    ASSERT_EQ(0, strcmp(name, "Office"));
+
+    fake_reset();
+    tty_print_exec_set_backend(fake_exec);
+    snprintf(g_fake_out, sizeof g_fake_out, "no system default destination\n");
+    name[0] = 'x';
+    spawned = tty_print_default_printer(name, sizeof name);
+    tty_print_exec_set_backend(NULL);
+    ASSERT_TRUE(spawned);
+    ASSERT_EQ(0, strcmp(name, ""));
+
+    fake_reset();
+    g_fake_spawn = false;
+    tty_print_exec_set_backend(fake_exec);
+    spawned = tty_print_default_printer(name, sizeof name);
+    tty_print_exec_set_backend(NULL);
+    ASSERT_FALSE(spawned);
+}
+
+UTEST_F(JobFixture, ColorFollowsSyntax)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "// hi\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    o.monochrome = false;
+    char msg[256], path[512];
+    tmp_file(path, sizeof path, "color");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    uint32_t len = 0;
+    uint8_t *buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "0 128 0 rg"));   /* comment slot */
+    free(buf);
+    unlink(path);
+    o.monochrome = true;
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(!has(buf, len, " rg"));
+    free(buf);
+    unlink(path);
+    doc_close(doc);
 }
 
 UTEST_MAIN()
