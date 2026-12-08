@@ -113,3 +113,13 @@
 ## 2026-12-08 — Бюджеты wrap/deriv: хендофф закрыт (Windows-прогон)
 
 **Итог.** Владелец выполнил Windows-прогон `gate.bat` по этапу byte-budget (08.12) — по его статусу этап принят. Хендофф `docs/notes/handoff_wrap_deriv_budget_2026-12-08.md` закрыт целиком: этапы A/B (64 МиБ для wrap и deriv, счётчики `brd_wrap_bytes`/`brd_doc_deriv_bytes`, latch скана и evict по байтам), замер 64 МиБ (`tools/probe_wrap_deriv_budget.c`), гейты macOS (Debug 68/68, DebugAsan 56/56, UBSan 56/56, perf 2/2) и Windows-приёмка. Открытых пунктов у этапа нет. Следующие кандидаты аудита §7: slab для `BrdGap` ctrl (S–M) и печать без 2× текста (M–L, backlog).
+
+## 2026-12-08 — Slab для `BrdGap` ctrl
+
+**Код.** `BrdGapSlab` (`brd_gap.h/.c`): страницы ~4 КиБ (`BRD_GAP_SLAB_SLOTS` = (4096 − ptr)/sizeof(BrdGapSlot) ≈ 170 слотов), LIFO freelist, свободный слот хранит ссылку через union `BrdGap`/`BrdGapSlot *` (размер ctrl не вырос); счётчики `live`/`bytes`. Владелец — `BrdDoc` (поле рядом с `pool`), init в `brd_doc_new`/`brd_doc_from_file`, release в `brd_doc_close` после обхода строк. `brd_gap_create`/`_parts`/`destroy` получили `BrdGapSlab *`; буфер остался в пуле, `BrdGap *` неподвижен — инварианты prepare/commit не менялись. Страница выделяется `brd_malloc` через OOM-шов (сайт `brd_gap.slab_page`); отказ страницы или пула → `create` NULL, правка абортится как раньше; `insert_range_abort`/`split_line_abort` принимают `BrdDoc *`. Все call-site'ы doc-слоя и тестов переведены; `probe_pool_prepare` — локальный slab.
+
+**Тесты.** `test_brd_gap`: `slab_reuses_slots` (300 циклов → одна страница, live 0), `slab_grows_when_all_slots_are_live` (SLOTS+1 → вторая страница), `slab_release_resets_state` (release обнуляет счётчики, slab снова работает); pool-failure проверяет `live == 0`. Существующие OOM-sweeps (`test_brd_doc`/`test_edit_state`) ординал-агностичны и зелёные.
+
+**Гейты.** Debug fast 66/66, полный `-LE perf` 68/68; DebugAsan 56/56; UBSan 56/56; perf 2/2 (strict). Windows `gate.bat` — за приёмкой. Доки: ARCHITECTURE §3 (`BrdLine`/gap), facts-common «Slab `BrdGap` ctrl», audit §9 (пункт снят). Коммит `6fab1bd`.
+
+**Tooling-находка.** Serena (MCP) записала три LF-файла (`brd_gap.h`, `brd_doc_block.c`, `probe_pool_prepare.c`) с CRLF: диф раздулся на весь файл, гейты при этом зелёные (содержимое то же). Поймано по `git diff --stat`, нормализовано `perl -pi -e 's/\r$//'`; CRLF-файлы (brd_doc.c и др.) не трогались.

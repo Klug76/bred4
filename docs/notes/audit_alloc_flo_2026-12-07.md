@@ -299,8 +299,7 @@ freelist, освобождение всех страниц на `brd_doc_close`.
 (`HIST_CHUNK_OPS` = 1024) — см. `audit_plan_history_store_2026-12-07.md`
 и `docs/ARCHITECTURE.md` §3. Цифры слотов (§8) поправлены в
 ARCHITECTURE §3 и `pool_budget.md`. Открыты остальные пункты §7: классы
-блоков и `flo_free_handle`, slab для `BrdGap` ctrl, печать без 2×
-текста. Детерминизм OOM в Release
+блоков и `flo_free_handle`, печать без 2× текста. Детерминизм OOM в Release
 закрыт 08.12 (`audit_release_oom_2026-12-08.md`): безусловные guard указателя, magic
 при free, guard размера и `pool_basic_check` в `flo_squeeze`, плюс mode-0 цели
 `test_flo_pool_silent`/`test_flo_abort_*`.
@@ -308,3 +307,7 @@ ARCHITECTURE §3 и `pool_budget.md`. Открыты остальные пунк
 `BRD_WRAP_BYTES_MAX`/`BRD_DERIV_BYTES_MAX` = 64 МиБ, счётчики
 `brd_wrap_bytes`/`brd_doc_deriv_bytes`, деградация без `brd_oom_report`
 (скан оставляет estimate и защёлкивается, deriv — evict по байтам).
+Slab для `BrdGap` ctrl закрыт 08.12 (`plan_gap_slab_2026-12-08.md`):
+`BrdGapSlab` в `BrdDoc` (страницы ~4 КиБ, LIFO freelist через слот-union),
+буфер остаётся в пуле, страницы освобождаются в `brd_doc_close`; один
+malloc на ~170 активаций, ctrl не двигается.
