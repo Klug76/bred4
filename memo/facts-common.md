@@ -263,4 +263,8 @@ print_monochrome/print_page_numbers/print_font_pt` — settings.ini общий
 `test_print_tty` (21 кейс) и +4 print-кейса `test_tty_app`; CMake-макросы
 tty-тестов линкуют `bred4_glyphs_test` (иначе `brd_print_row_clusters`
 не резолвится), `bred4_tty` — `bred4_glyphs`. Гейты: Debug `ctest -LE perf`
-69/69, Asan 57/57.
+69/69, Asan 57/57. Живая приёмка 09.12 (pty + literal Terminal.app):
+Print to PDF → `Print: saved`, PDF проверен pdfinfo/pdftotext
+(кириллица, CJK→□); Print → реальный CUPS-job `Dummy_PDF_Printer`
+(«request id is …»); `flo exit: 0`. Реальный бумажный принтер — CentOS,
+за автором.

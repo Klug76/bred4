@@ -425,5 +425,9 @@ mid=0). Метрики F4 подтверждены (80 колонок × 63 ря
 Гейты: `./build.sh Debug`; `ctest -LE perf` 69/69 (Debug);
 `./build.sh DebugAsan` + `ctest -LE perf` 57/57; `test_print_tty` 21/21,
 `test_tty_app` 150/150 (3 старых теста обновлены под новую геометрию
-меню/диалога). Ручная приёмка на реальном принтере (mac/CentOS) —
-за автором.
+меню/диалога). Живая приёмка 09.12: pty-сценарии (Print to PDF →
+`Print: saved`, PDF проверен pdfinfo/pdftotext; Print → реальный job
+`Dummy_PDF_Printer-3`, «request id is …») и literal-прогон в Terminal.app
+(кадр с меню/документом/статусом, `flo exit: 0`). Остаток — реальный
+бумажный принтер на CentOS 7 (сценарий — `print_probe_tty_2026-12-09.md`
+§5).
