@@ -28,6 +28,8 @@ struct TestPrintMac {
         testE2ERange()
         testPaperSwap()
         testSnapshotRelayout()
+        testSnapshotApi()
+        testJobSharesSnapshot()
         testBinaryControls()
         testDestroyTwice()
         testBigDocBaseline()
@@ -806,6 +808,70 @@ struct TestPrintMac {
         MacTest.expectEq(brd_print_content_version(layout),
                          job.snapshotVersion,
                          "relayout keeps the snapshot version")
+    }
+
+    /* One snapshot, several layouts: the shared-clone API keeps one
+     * copy of the document, and a destroyed layout does not take the
+     * snapshot away from its siblings. */
+    static func testSnapshotApi() {
+        guard let f = makeFixture("alpha\nbeta") else {
+            MacTest.expect(false, "snapshot api fixture"); return
+        }
+        defer { close(f) }
+        guard let snap = brd_print_layout_create_snapshot(f.doc,
+                                                          mac_vmem_ops()) else {
+            MacTest.expect(false, "snapshot create"); return
+        }
+        var ga = BrdPrintGeom(columns: 20, rows_per_page: 2, tab_size: 4)
+        var gb = BrdPrintGeom(columns: 40, rows_per_page: 5, tab_size: 4)
+        guard let la = brd_print_layout_measure(snap, &ga, nil),
+              let lb = brd_print_layout_measure(snap, &gb, nil) else {
+            MacTest.expect(false, "snapshot measure"); return
+        }
+        MacTest.expect(brd_print_layout_doc(la) == brd_print_layout_doc(lb),
+                       "layouts share the snapshot clone")
+        MacTest.expectEq(brd_print_snapshot_version(snap),
+                         brd_print_content_version(la),
+                         "snapshot and layout agree on the version")
+        MacTest.expectEq(brd_print_layout_geom(lb).columns, 40,
+                         "second geometry captured")
+
+        brd_print_layout_destroy(la)
+        MacTest.expect(brd_print_layout_rows(lb) > 0,
+                       "sibling survives a layout destroy")
+        brd_print_snapshot_release(snap)
+        MacTest.expect(brd_print_layout_rows(lb) > 0,
+                       "layout keeps its own snapshot reference")
+        brd_print_layout_destroy(lb)
+    }
+
+    /* The job takes one clone for every geometry it tries. */
+    static func testJobSharesSnapshot() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 30)) else {
+            MacTest.expect(false, "job snapshot fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        MacTest.expect(job.update(geometry: geometry()), "job snapshot base")
+        guard let first = job.layout else {
+            MacTest.expect(false, "job snapshot base layout"); return
+        }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let landscape = PrintPageGeometry(
+            paper: CGSize(width: 842, height: 595),
+            imageable: CGRect(x: 41, y: 18, width: 783, height: 559),
+            metrics: metrics)
+        MacTest.expect(job.update(geometry: landscape),
+                       "job snapshot relayout")
+        guard let second = job.layout else {
+            MacTest.expect(false, "job snapshot relayout layout"); return
+        }
+        MacTest.expect(second != first, "relayout builds a new layout")
+        MacTest.expect(brd_print_layout_doc(first) == brd_print_layout_doc(second),
+                       "two geometries share one clone")
+        MacTest.expectEq(brd_print_content_version(second), job.snapshotVersion,
+                         "shared layout keeps the snapshot version")
     }
 
     static func testBinaryControls() {

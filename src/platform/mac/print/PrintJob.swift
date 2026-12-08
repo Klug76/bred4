@@ -2,10 +2,11 @@ import Bred4Core
 import CoreGraphics
 import Foundation
 
-/* Owns the print snapshot: the first layout clones the live document,
- * every later geometry relayouts from that clone. Base layout stays
- * cached; two more geometries live in a small LRU. The job never touches
- * the source document after the first clone.
+/* Owns the print snapshot: one immutable clone per job, and every
+ * geometry is a layout over that clone — relayouts never copy the
+ * document again. Base layout stays cached; two more geometries live in
+ * a small LRU. The job never touches the source document after the
+ * snapshot.
  *
  * Main thread only: the print sheet runs with canSpawnSeparateThread
  * false, so AppKit's draw callbacks and the controller share this state. */
@@ -16,6 +17,7 @@ final class PrintJob {
     }
 
     private var sourceDoc: UnsafeMutablePointer<BrdDoc>?
+    private var snapshot: OpaquePointer?
     let snapshotVersion: UInt32
     let tabSize: UInt32
     let fontName: String
@@ -55,18 +57,11 @@ final class PrintJob {
             return true
         }
 
-        let source: UnsafeMutablePointer<BrdDoc>?
-        if let base = base {
-            source = brd_print_layout_doc(base)
-        } else {
-            source = sourceDoc
-        }
-        guard let source = source else { return false }
+        guard let snap = snapshot ?? makeSnapshot() else { return false }
 
         var geom = g.brdGeom(tabSize: tabSize)
         let started = CFAbsoluteTimeGetCurrent()
-        guard let fresh = brd_print_layout_create(source, &geom, nil,
-                                                  mac_vmem_ops()) else {
+        guard let fresh = brd_print_layout_measure(snap, &geom, nil) else {
             return false
         }
         let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
@@ -79,12 +74,22 @@ final class PrintJob {
             }
             extras.append((key, fresh))
         }
-        sourceDoc = nil
         current = fresh
         geometry = g
         pageCount = brd_print_page_count(fresh)
         onRelayout?(key, ms)
         return true
+    }
+
+    /* Called once: the first layout takes the job's only clone. The
+     * returned reference is owned by the job. */
+    private func makeSnapshot() -> OpaquePointer? {
+        guard let doc = sourceDoc,
+              let snap = brd_print_layout_create_snapshot(doc, mac_vmem_ops())
+        else { return nil }
+        snapshot = snap
+        sourceDoc = nil
+        return snap
     }
 
     func destroy() {
@@ -96,6 +101,9 @@ final class PrintJob {
         extras.removeAll()
         current = nil
         sourceDoc = nil
+        /* Layouts hold the snapshot: release theirs first, then ours. */
+        if let snap = snapshot { brd_print_snapshot_release(snap) }
+        snapshot = nil
         pageCount = 0
     }
 
