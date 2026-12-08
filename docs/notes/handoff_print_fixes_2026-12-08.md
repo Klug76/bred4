@@ -4,19 +4,23 @@
 пробелы тестов — `audit_print_subsystem_2026-12-08.md`; F1–F25 —
 `audit_print_2026-12-08.md`, mac-машина), план фиксов принят автором
 (`plan_print_fixes_2026-12-08.md`, включая правку S0 после аудита
-исполнимости), стадии **S1–S4** сделаны и зелёные на windows (S3 — без
-отложенного F21; коммиты `9201f56`, `a9b72bc`, `7d27189`, `5db678e`,
-`867c640`, `7150c36`, `e249d3c`, `5b449d3`, `f490aee`, `8f6d738`,
-`dc49076`, `2247643`, `4b52010`, `ae02bf7`, `2f7f074`, `aa13cdc`;
+исполнимости), стадии **S1–S4 и S6** сделаны и зелёные на windows
+(S3 — без отложенного F21; коммиты `9201f56`, `a9b72bc`, `7d27189`,
+`5db678e`, `867c640`, `7150c36`, `e249d3c`, `5b449d3`, `f490aee`,
+`8f6d738`, `dc49076`, `2247643`, `4b52010`, `ae02bf7`, `2f7f074`,
+`aa13cdc`, `de892e2`, `ffd6073`, `56f6840`, `b664d11`, `b3b2f1e`;
 гейты — §5). F5 сделан по отдельному плану
 `plan_print_f5_direct_clone_2026-12-08.md` (аудит —
 `audit_plan_print_f5_direct_clone_2026-12-08.md`); S3 — по
 `plan_print_s3_winrt_hardening_2026-12-08.md` (аудит —
 `audit_plan_print_s3_winrt_hardening_2026-12-08.md`); S4 — по
 `plan_print_s4_gdi_liveness_2026-12-08.md` (аудит —
-`audit_plan_print_s4_gdi_liveness_2026-12-08.md`). Открыты: F21
-(отложен, нужен дизайн-вход), S6, S7, mac-прогон core-правок S2
-(включая `brd_snapshot.c`), ручная приёмка.
+`audit_plan_print_s4_gdi_liveness_2026-12-08.md`); S6 — по
+`plan_print_s6_shared_snapshot_2026-12-08.md` (аудит —
+`audit_plan_print_s6_shared_snapshot_2026-12-08.md`). Открыты: F21
+(отложен, нужен дизайн-вход), S7, mac-прогон core-правок S2/S6
+(включая `brd_snapshot.c`, `brd_print.*`), mac-адаптация F4, ручная
+приёмка, повторный Release-гейт после S6.
 Ход работ — `memo/log-windows.md` (записи 08.12). Этот файл — вход в
 продолжение; порядок и описания стадий — в плане.
 
@@ -162,9 +166,30 @@
 - Job-loop тесты: `start_doc`/`end_doc`-отказ под cancel → CANCELED
   (GDI-набор 46/46). Окно/диалог в тестах не линкуются.
 
+**S6 — общий snapshot, measure, shutdown (коммиты `ffd6073`,
+`56f6840`, `b664d11`, `b3b2f1e`; план+аудит `de892e2`):**
+
+- Core: `BrdPrintSnapshot` (immutable клон + file + pool + version/tab,
+  atomic refcount); `create_snapshot`/`measure`/`retain`/`release`/
+  `snapshot_doc`/`snapshot_version`/`layout_snapshot`;
+  `layout_create` — convenience с приватным snapshot. Один клон на
+  сессию, раскладки = wrap per geometry; use-функции всех layout'ов
+  одного snapshot сериализуются платформой; measure с чужим tab —
+  NULL. Тесты 37/37 (+5).
+- WinRT: `ctx->frozen` вместо frozen LayoutEntry; measure под
+  `work_mutex` с `cancelled`-hook; LRU хранит только раскладки.
+- GDI: `PrintSession.frozen`; начальная раскладка и relayout'ы —
+  `win_print_gdi_layout_measure`; direct — convenience-create.
+- F23: `machine_destroy` закрывает открытый `m->ctl` (warn + Close);
+  WinRT callback-счётчик + `win_print_winrt_shutdown` (abort + wait
+  ≤5 с); `win_print_shutdown` в диспетчере, вызов из `app_shutdown`
+  до `win_session_destroy`/пула/лога.
+- mac не менялся (старый API сохранён); F4-адаптация Swift — в
+  mac-хендоффе.
+
 ## 2. Что осталось (порядок по плану)
 
-1. **mac-хендофф (S5 + прогон S2)** — все mac-изменения одной партией
+1. **mac-хендофф (S5 + прогон S2/S6 + F4-адаптация)** — все mac-изменения одной партией
    на mac-машине: прогон core-правок S2 (общие TU) + F11
    (`@MainActor`/`precondition`, assert `canSpawnSeparateThread`),
    F12 (честный `abort()` + запасной teardown), F13 + H6–H8 (ключ
@@ -173,12 +198,7 @@
    tabSize в диагностике); мёртвую проверку версии в
    `PrintController.swift` убрать по F16; прогон S2-правок включает
    `brd_snapshot.c` (F5).
-2. **S6 — архитектурный срез (финальным):** F4 (общий immutable-клон
-   под локом клона + wrap per geometry), F2
-   (`brd_print_layout_create_snapshot` + `brd_print_layout_measure` с
-   hooks отмены/прогресса), F23 (bounded wait на shutdown, `Close` при
-   destroy машины). flo — без изменений.
-3. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
+2. **S7 — гигиена/покрытие:** F10 (переформулировать контракт
    `brd_print.h` — мемоизация/потоки, владение DC/layout в GDI),
    импорт-гейт `win_print.cpp` (`check_winrt_imports.cmake` по
    образцу `print_gdi_policy`), автотесты: точное «N / M» на D2D-пути,
@@ -206,6 +226,10 @@
   UI не висит (last-holder), процесс выходит; F14 — закрытие окна во
   время `PrintDlgExW` не падает; Apply на не-default принтере
   (DEVNAMES/DEVMODE); прогресс «Page X / Y» виден.
+- **S6:** смена бумаги/принтера в WinRT flyout и GDI-окне — превью и
+  печать корректны, клон один (память не растёт на клон при каждой
+  смене); shutdown с активной печатью — спул не обрезан, UI не висит;
+  GDI Apply/Print после S6; прогресс/отмена подготовки layout'а.
 - **CLI direct** (exit 0/1, непустой `--out`-PDF) — только вручную
   (решение автора 08.12).
 - **F5 (опционально, с разрешения на exe):** 256-МиБ/мега-строчный
@@ -260,6 +284,20 @@
   присваивает `layout+setup` только вместе; ошибка — старое + тост.
 - **GDI прогресс/DONE:** прогресс — window-local `job_paint`, не чаще
   1/16 страниц; DONE — 3 попытки по 10 мс (очередь не забивается).
+- **S6/snapshot:** один immutable-клон на сессию, tab — свойство
+  snapshot; `measure` с другим tab → NULL (cells/deriv-кэши клона
+  привязаны к одной табуляции); convenience-create делает приватный
+  snapshot и меняет tab до measure. Use-функции **всех** layout'ов
+  одного snapshot сериализуются платформой (WinRT `work_mutex`, GDI —
+  UI/worker не пересекаются, mac — main).
+- **S6/refcount:** `snapshot_doc` — borrowed (держать ссылку);
+  `layout_snapshot` — retained; последний release может идти с
+  worker-потока и уничтожает клон/file/pool (все layout'ы уже
+  отпущены).
+- **S6/F23:** `machine_destroy` с открытым `m->ctl` логирует и зовёт
+  `Close` (может блокировать до ~10 с — намеренно); `win_print_shutdown`
+  в `app_shutdown` после `DestroyWindow(g_main)`, до
+  `win_session_destroy`/пула/лога; WinRT ждёт data-колбэки ≤5 с.
 - **F5/клон печати:** тело клона — только строки без EOL (EOL в
   индексе); `text_bytes` при `content_version == 0` равен телу, при
   `> 0` пересчитывается с EOL — ведёт себя как snapshot-клон, не
@@ -267,18 +305,18 @@
   пересчёта (Debug `brd_doc_verify` доказывает, Release доверяет).
   Snapshot-счётчик `brd_snapshot_debug_write_count` — тестовый шов.
 
-## 5. Статус гейтов (08.12, дерево `aa13cdc`)
+## 5. Статус гейтов (08.12, дерево `b3b2f1e`)
 
 Debug: `gate.bat` — **67/67 + perf 4/4**, `/WX`-чисто
 (`win_print.cpp` компилируется в `bred4_print_fe_objs`). Fast —
 **65/65**, slow — **2/2**. Asan: `build.bat DebugAsan` чистый,
 `test.bat full Asan` — **67/67**, ошибок ASan нет (фронтенд и окно
-GDI в тестах не линкуются; S3/S4 проверены компиляцией). F5: red
+GDI в тестах не линкуются; S3/S4/S6 проверены компиляцией). F5: red
 интеграционного теста подтверждён до смены пути (snapshot-счётчик),
 после — print **32/32**, snapshot **9/9**. S4: GDI-набор **46/46**
-(+2 job-loop кейса cancel-маппинга). S3/S4: автотестов фронтенда и
-окна нет — только компиляция, политика `fast` и ручная приёмка §3.
-Release — **закрыт по указанию автора**: `gate.bat release` на
-`9a4faab` — Debug **67/67 + perf 4/4**, Release **67/67 + perf 4/4**,
-`/WX`-чисто (0 warning/error). mac — не прогонялся (хендофф §2.1).
+(+2 job-loop кейса cancel-маппинга). S6: `test_brd_print` **37/37**
+(+5 snapshot/measure-кейсов). Release — **гейт на `9a4faab`** (до S6)
+по указанию автора: Debug **67/67 + perf 4/4**, Release **67/67 +
+perf 4/4**, `/WX`-чисто; после core-правок S6 нужен повторный
+compile-only по указанию. mac — не прогонялся (хендофф §2.1).
 Ручная приёмка §3 — не выполнялась.
