@@ -1,7 +1,7 @@
 # План: tty-слайс печати (br4) — свой PDF-писатель + CUPS через lp
 
-Дата: 2026-12-09 (черновик для одобрения; реализация не начинается до явного
-go — «Ритм работы», memo/facts-common.md).
+Дата: 2026-12-09 (план одобрен, решения — §9; реализация не начинается до
+явного go — «Ритм работы», memo/facts-common.md).
 Контекст: ARCHITECTURE §13 (печать frontend B; «tty — libcups — backlog» —
 этот план заменяет формулировку), REQUIREMENTS T16 (win-слайс закрыт 02–03.12;
 mac-слайс закрыт 03.12 — `plan_print_mac_2026-12-03.md`), roadmap TTY
@@ -182,18 +182,21 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
   все; `A|A-B|A-` → `brd_print_resolve_range`; кривой ввод — повтор
   промпта с сообщением) → job. Заголовок задания — имя файла
   (`-t`, Untitled для безымянного).
-- **Print to PDF…**: минибуфер «File:» (default — `<имя>.pdf` рядом с
-  документом; точный дефолт — открытый вопрос §9.4).
+- **Print to PDF…**: минибуфер «File:», default — `<имя документа>.pdf`
+  рядом с документом; Untitled — `Untitled.pdf` в cwd (решено 09.12).
 - Настройки `[print]` в settings.ini (те же ключи, что win/mac):
   `print_monochrome`, `print_page_numbers`, + `print_font_pt`;
-  правка — страница Print в Settings-оверлее (`tty_settings`) — v1
-  (§9.6).
+  правка — страница Print в Settings-оверлее (`tty_settings`): два
+  чекбокса + поле Font size (pt) (решено 09.12).
 - Сообщения: «Printing…» → «Print: queued/failed», «Nothing to print.»
   (`page_count == 0`, операция не строится), «Print: internal error» +
   ERROR-лог; лог — те же INFO-строки, что win/mac (старт: страницы,
   геометрия, layout ms, lexer yes/no).
-- Хоткей: win-паритет Ctrl+P, если `C-p` свободен в `k_binds`
-  (проверить при P3; иначе пункт без хоткея).
+- Хоткей — **нет (пункты menu-only)**: Ctrl+P в tty занят Find Previous
+  (`k_binds`, tty_keys.c:125 — алиас Shift+F3 для терминалов, где F3 не
+  доставляется), linux-TUI-конвенции print-хоткея нет (mcedit/nano
+  печать не имеют вовсе) — доступ через F9/F10 → File и есть TUI-UX
+  (решено 09.12).
 
 ### 3.8 Границы паритета (осознанные отличия от win/mac)
 
@@ -255,9 +258,8 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 
 ### P3 — UI: меню, минибуферы, настройки, хоткей
 
-- Пункты меню + гейты пустого документа; промпты Printer/Pages/File;
-  `[print]` roundtrip (ini + Settings-страница); проверка `C-p` в
-  `k_binds`.
+- Пункты меню (без хоткея, §3.7) + гейты пустого документа; промпты
+  Printer/Pages/File; `[print]` roundtrip (ini + Settings-страница).
 - Гейт: расширенный `test_tty_app` (промпты/гейты/настройки), ctest
   зелёный; живая приёмка в Terminal.app — за автором.
 
@@ -333,20 +335,28 @@ escape-байты уже приходят `×` из `brd_glyphs`. Per-codepoint 
 | lp/lpstat отсутствуют | гейт пункта Print… (`win_print_available`-аналог); Print to PDF… всегда активен |
 | Терминальные ширины (файл с wide-глифами) уплывут на бумаге? | нет: клетки считаются core-таблицей, а не шрифтом; □-политика делает missing-глифы видимыми |
 
-## 9. Открытые вопросы (решение автора)
+## 9. Решения автора (09.12)
 
-1. **Шрифт** — один вендоренный DejaVu Sans Mono (v1); fc-match fallback
-   для CJK/emoji — backlog. Бинарник +~340 КБ — принять?
-2. **print_font_pt** — настройка в v1 или константа 10 pt до запроса?
-3. **Диапазон страниц** — включать в v1 (минибуфер «Pages [All]:»)?
-   Рекомендую: да (resolve_range готов, стоимость — промпт).
-4. **Print to PDF дефолт-путь** — `<имя документа>.pdf` рядом с документом?
-   (Untitled — `Untitled.pdf` в cwd?)
-5. **Missing-glyph** — □ на клетку (win-GDI паритет) — принять?
-6. **Settings-страница Print** (два чекбокса + pt) — в v1 или правка ini
-   вручную? Рекомендую: страница в v1 (оверлей уже есть).
-7. **Хоткей** — Ctrl+P, если свободен в `k_binds`; проверить при P3.
-8. **ARCHITECTURE §13** — формулировку «tty (libcups — backlog)» при
-   закрытии среза заменить на «tty — свой PDF-writer + lp (T17)».
-9. **REQUIREMENTS** — отдельный пункт T17 «tty-печать» (рекомендую:
-   ограничения терминального слайса не влезают в T16 без его раздувания).
+1. **Шрифт** — принят: один вендоренный DejaVu Sans Mono (v1);
+   fc-match fallback для CJK/emoji — backlog (+~340 КБ бинарника
+   приняты).
+2. **print_font_pt** — настройка в v1: страница Print в Settings-оверлее
+   (поле Font size, диапазон 6..24, дефолт 10) + ключ
+   `[print] print_font_pt` в settings.ini; влияние — метрики шрифта →
+   `brd_print_geom_fit` → columns/rows_per_page следующего job'а (на лету
+   не применяется — нечему). В tty это единственный размерный крючок
+   (зума и шрифта экрана нет — клетка терминальная), в отличие от mac,
+   где pt общий с экраном.
+3. **Диапазон страниц** — принят: минибуфер «Pages [All]:» в v1.
+4. **Print to PDF дефолт-путь** — принят: `<имя документа>.pdf` рядом с
+   документом; Untitled — `Untitled.pdf` в cwd.
+5. **Missing-glyph** — принят: □ на клетку (win-GDI паритет).
+6. **Settings-страница Print** — принята: в v1 (два чекбокса + Font size).
+7. **Хоткей** — решён: пункты menu-only; Ctrl+P в tty занят Find Previous
+   (алиас Shift+F3 для терминалов без F3, tty_keys.c:125), linux-TUI
+   конвенции print-хоткея нет — F9/F10 → File и есть TUI-UX.
+
+Остаток P4 (доки): ARCHITECTURE §13 — заменить «tty (libcups — backlog)»
+на «tty — свой PDF-writer + lp (T17)»; REQUIREMENTS — новый пункт T17
+«tty-печать» (ограничения терминального слайса не влезают в T16 без его
+раздувания).
