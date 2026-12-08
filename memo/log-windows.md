@@ -109,3 +109,14 @@
 **Проверено.** `-PrepareOnly`: stage/out/job.wsb собраны, фикстуры на месте, `job.wsb` без BOM с корректными mapped-путями; оба PowerShell-скрипта проходят `Parser::ParseFile`. Песочница не запускалась (GUI — по разрешению автора).
 
 **Ограничения.** В песочнице только `Microsoft Print to PDF` (нет реальных/offline/сетевых принтеров — F15 на хосте); `Debug` не рекомендуется (нет debug-CRT), `ReleaseStatic` — static CRT; обмен только mapped folders; скриншоты изнутри. Харнес в handoff §3.
+## 2026-12-08 — Sandbox-харнес: успешный авто-smoke (hidden desktop, printer redirection)
+
+**Прогон.** `tools/accept_print/run-acceptance.ps1 -Smoke` на `22b4394`: песочница запущена на **скрытом Win32-десктопе** (`CreateDesktop` + `lpDesktop` + `SW_SHOWNOACTIVATE`, howto §4) — foreground до/после совпал (`foreground unchanged: True`), фокус не отобран. После `result.txt` хост закрыл песочницу по PID (снимок процессов до запуска) — без `shutdown` изнутри и без модалки «Windows Sandbox is shutting down…» (howto §3); `-KeepOpen` оставляет только видимый режим.
+
+**Printer redirection.** В `job.wsb` добавлено `<PrinterRedirection>Enable</PrinterRedirection>` — в песочнице видны принтеры хоста (`Adobe PDF (redirected 1)`, `Microsoft Print to PDF`). Это закрыло дыру «нет PDF-принтера»: CLI direct обоих бэкендов отработал в песочнице — `smoke cli winrt exit 0 pdf 115711`, `smoke cli gdi exit 0 pdf 60667`. `-NoPrinterRedirection` отключает.
+
+**Smoke.** Гость поднимает Spooler, при отсутствии PDF-драйвера пытается `Add-PrinterDriver` (в образе драйвера нет — лог), детектит окна печати: GDI `#32770 :: Print`, WinRT `Windows.UI.Core.CoreWindow :: Windows Print` (Shell Experience Host исключён), снимает скриншоты, Esc, закрывает app, собирает логи. Результат: `winrt-app=True winrt-print-ui=True gdi-app=True gdi-print-ui=True cli-winrt-ok=True cli-gdi-ok=True screens=6 logs=4`. WinRT-скриншот может не поймать flyout из-за композиции/тайминга, но окно в списке есть; GDI-скриншот показывает окно печати.
+
+**Диагностика/устойчивость.** Ранний `guest-start.txt` + transcript + `console.log`; fail-fast при уже запущенной песочнице (Windows Sandbox — один экземпляр); `Set-Location $root` и строгая очистка `out` (cwd внутри out ломал Remove-Item); проверка свежести `result.txt` по времени запуска (старый файл больше не принимается); авто-закрытие по PID. Ограничение: физические принтеры хоста проброшены — для приёмки выбирать PDF, не печатать на реальные.
+
+**Вывод.** Харнес пригоден для GUI-приёмки в песочнице: изолированный одноразовый стол, артефакты, скрытый запуск без потери фокуса, автоматическое закрытие. Sandboxie не нужен для этого сценария; остаётся вариант при требовании параллельных песочниц/Home-редакции (app-level, GUI на обычном столе).

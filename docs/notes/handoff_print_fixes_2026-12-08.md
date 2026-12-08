@@ -208,8 +208,14 @@
 
 **Харнес:** `tools/accept_print/` — Windows Sandbox, `run-acceptance.cmd`
 (ReleaseStatic по умолчанию), меню сценариев и чек-лист; артефакты —
-`temp/accept-print/out` (логи/PDF/result.txt). Требуется включённая
-песочница и PDF-принтер; offline-принтер проверяется на хосте.
+`temp/accept-print/out` (логи/PDF/скриншоты/result.txt). `-Smoke` —
+авто-прогон: скрытый Win32-десктоп (фокус не отбирается), Ctrl+P,
+детект WinRT/GDI-окна, скриншоты, CLI direct обоих бэкендов в PDF,
+авто-закрытие по PID без модалки. Принтеры хоста проброшены
+(`PrinterRedirection=Enable`), для приёмки выбирать PDF, не реальный
+принтер; offline-принтер — на хосте. Первый успешный smoke 08.12:
+`winrt-print-ui=True`, `gdi-print-ui=True`, `cli-winrt-ok=True`,
+`cli-gdi-ok=True`, foreground не изменился.
 
 - **S1:** закрытие print-окна крестиком во время открытого
   `PrintDlgExW` (не должно падать); смена темы/перекрытие окна во
