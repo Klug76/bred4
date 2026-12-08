@@ -5,7 +5,10 @@ import Foundation
 /* Owns the print snapshot: the first layout clones the live document,
  * every later geometry relayouts from that clone. Base layout stays
  * cached; two more geometries live in a small LRU. The job never touches
- * the source document after the first clone. */
+ * the source document after the first clone.
+ *
+ * Main thread only: the print sheet runs with canSpawnSeparateThread
+ * false, so AppKit's draw callbacks and the controller share this state. */
 final class PrintJob {
     struct LayoutKey: Hashable {
         let width: Int
@@ -42,6 +45,7 @@ final class PrintJob {
 
     @discardableResult
     func update(geometry g: PrintPageGeometry) -> Bool {
+        precondition(Thread.isMainThread, "PrintJob is main-thread only")
         let key = LayoutKey(width: Int(g.imgW.rounded()),
                             height: Int(g.imgH.rounded()))
         if let cached = layout(for: key) {
@@ -84,6 +88,7 @@ final class PrintJob {
     }
 
     func destroy() {
+        precondition(Thread.isMainThread, "PrintJob is main-thread only")
         if let base = base { brd_print_layout_destroy(base) }
         for extra in extras { brd_print_layout_destroy(extra.layout) }
         base = nil

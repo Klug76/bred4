@@ -19,6 +19,7 @@ final class PrintController: NSObject {
     var isActive: Bool { active != nil }
 
     func pageSetup() {
+        precondition(Thread.isMainThread, "PrintController is main-thread only")
         guard active == nil else { return }
         let response = NSPageLayout().runModal(with: pageSetupInfo)
         Self.normalize(pageSetupInfo)
@@ -27,6 +28,7 @@ final class PrintController: NSObject {
 
     func printDocument(window: NSWindow, session: MacSession,
                        settings: SettingsStore?) {
+        precondition(Thread.isMainThread, "PrintController is main-thread only")
         guard active == nil, let doc = session.doc,
               brd_doc_has_text(doc) else { return }
         let values = settings?.values ?? MacSettings()
@@ -85,6 +87,8 @@ final class PrintController: NSObject {
                      + "geometry=\(g.description) ms=\(String(format: "%.1f", ms))")
 
         active = (operation, view, job)
+        precondition(!operation.canSpawnSeparateThread,
+                     "print sheet must stay on the main thread")
         operation.runModal(for: window, delegate: self,
                            didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
                            contextInfo: nil)
@@ -94,6 +98,7 @@ final class PrintController: NSObject {
      * layouts are independent of the document session, so nothing is
      * freed here. printOperationDidRun owns the teardown. */
     func abort() {
+        precondition(Thread.isMainThread, "PrintController is main-thread only")
         guard active != nil else { return }
         MacLog.event("print: abort requested")
     }
@@ -101,12 +106,14 @@ final class PrintController: NSObject {
     @objc private func printOperationDidRun(_ operation: NSPrintOperation,
                                             success: Bool,
                                             contextInfo: UnsafeMutableRawPointer?) {
+        precondition(Thread.isMainThread, "PrintController is main-thread only")
         active?.job.destroy()
         active = nil
         MacLog.event("print: done success=\(success)")
     }
 
     private func apply(style: BrdPrintStyle, settings: SettingsStore?) {
+        precondition(Thread.isMainThread, "PrintController is main-thread only")
         guard let active = active else { return }
         active.job.style = style
         active.view.needsDisplay = true

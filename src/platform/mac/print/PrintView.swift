@@ -27,6 +27,7 @@ final class PrintView: NSView {
 
     @discardableResult
     func sync() -> Bool {
+        precondition(Thread.isMainThread, "PrintView is main-thread only")
         let info = NSPrintOperation.current?.printInfo ?? fallbackInfo
         let g = PrintPageGeometry(paper: info.paperSize,
                                   imageable: info.imageablePageBounds,
