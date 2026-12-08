@@ -143,3 +143,12 @@
 **Шов.** `HasTextShim` в `test_session_win32`: `win_session_has_text(NULL)` и пустая сессия → false, после вставки символа → true; этим швом меню File→Print серое на пустом документе.
 
 **Гейты.** `build.bat Debug` чисто (`/W4 /WX`); fast **66/66**; `gate.bat` Debug **68/68** + perf **4/4**. Во время работы mac запушил tty-P1 (`cac455e`: TTF-ридер + PDF-writer, `src/platform/tty`, сборка только `NOT WIN32`, вендоренный DejaVu Sans Mono); после rebase пересборка и повторный гейт — снова **68/68 + perf 4/4**. Release/ReleaseStatic не запускались (по указанию). Открыт F21 (сериализация WinRT-превью, нужен дизайн-вход); ручная приёмка §3 хендоффа остаётся.
+## 2026-12-09 — F21: проба preview-таргета WinRT (7 прогонов)
+
+**Вход.** Отложенный F21 (нет сериализации вызовов `IPrintPreviewDxgiPackageTarget`) — единственный открытый пункт аудита печати. Отдельная проба `E:\cpp\work\print_probe4` (копия probe2, вне git): QI `IAgileObject`, `CoGetApartmentType`, реестр активных вызовов, watchdog на 15 с, режимы `--f21`, `--f21-stress`, `--f21-guard`, `--f21-serial`.
+
+**Модель апартаментов.** UI — `MAINSTA`; `GetPreviewPageCollection`/`Paginate`/`MakePage`/`MakeDocument` — `NA_ON_MTA` (нейтральный апартамент поверх MTA), каждый колбэк на новом потоке; таргет **не agile**: `QI IAgileObject = E_NOINTERFACE` и с пула, и из MTA.
+
+**Сбои.** (1) Без сериализации система сама шлёт параллельные `MakePage`: два `DrawPage` одновременно → краш процесса `0xC0000005` в `nvwgf2umx.dll` (NVIDIA UMD). (2) Guard со skip (`try_lock` + пропуск) — неверно: пропущенный `DrawPage` оставляет пустую страницу (в UI видели «0») и клинит host, после чего следующий `DrawPage` висит. (3) Блокирующий мьютекс + программный автотоггл каждые 1.5 с: `DrawPage` висит, UI встаёт в ожидание того же мьютекса — cross-thread цикл (UI ждёт lock, DrawPage ждёт host, host ждёт завершения смены опции). (4) Сериализация блокирующим `recursive_mutex` при ручных переключениях — чисто: 11 `DrawPage`, 5 `Paginate`, 5 `InvalidatePreview`, 0 overlaps/skip, exit 0, пустых страниц нет.
+
+**Вывод и дизайн.** `DrawPage` нельзя ни пропускать, ни вызывать конкурентно; `InvalidatePreview` нельзя блокировать на UI. Гибрид: общий preview-lock; `DrawPage` — блокирующий захват (кадр доставляется всегда); `SetJobPageCount` — `try_lock` (при занятости пропустить, счётчик обновится следующим `Paginate`); `InvalidatePreview` — `try_lock`, при занятости atomic pending + повтор с UI-таймера. Реализация в `win_print.cpp` — следующий шаг; логи пробы: `E:\cpp\work\print_probe4\out\probe-run*.log`.
