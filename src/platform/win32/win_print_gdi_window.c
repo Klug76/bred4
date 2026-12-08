@@ -135,19 +135,22 @@ static void paint_preview(PrintSession *s, HWND hwnd)
                          (int)(g->area_h * scale), NULL);
         IntersectClipRect(hdc, 0, 0, g->area_w, g->area_h);
 
-        /* the glyphs come from a screen DC: the cell is forced to the
-         * printer's, the look is best effort */
-        WinGdiCanvasOpts opts = { g->dpi_x, g->dpi_y,
-                                  s->setup.cell.cell_w,
-                                  s->setup.cell.line_h };
-        WinGdiCanvas *canvas = win_gdi_canvas_create(hdc, &opts);
-        if (canvas
-            && win_gdi_canvas_set_font(canvas,
-                                       win_print_gdi_pt_x10(s->font_px),
-                                       NULL))
-            win_print_gdi_paint_page(canvas, s->painter, s->layout, s->page,
-                                     &s->setup, &s->style, &s->colors);
-        win_gdi_canvas_destroy(canvas);
+        /* The worker owns the layout while a job runs: the preview may
+         * paint only the sheet (setup is UI-owned), never the page. */
+        if (!s->job_active) {
+            WinGdiCanvasOpts opts = { g->dpi_x, g->dpi_y,
+                                      s->setup.cell.cell_w,
+                                      s->setup.cell.line_h };
+            WinGdiCanvas *canvas = win_gdi_canvas_create(hdc, &opts);
+            if (canvas
+                && win_gdi_canvas_set_font(canvas,
+                                           win_print_gdi_pt_x10(s->font_px),
+                                           NULL))
+                win_print_gdi_paint_page(canvas, s->painter, s->layout,
+                                         s->page, &s->setup, &s->style,
+                                         &s->colors);
+            win_gdi_canvas_destroy(canvas);
+        }
         RestoreDC(hdc, saved);
     }
     EndPaint(hwnd, &ps);
@@ -329,6 +332,18 @@ static void print_command(PrintSession *s)
     pd.nStartPage = START_PAGE_GENERAL;
 
     const HRESULT hr = PrintDlgExW(&pd);
+    /* The print window is an owned window of the disabled owner, so it
+     * stays active while PrintDlgExW runs: a close or a session abort
+     * may have freed s. Liveness comes before the first touch of s; the
+     * members are freed only on success (undefined on failure). */
+    if (g_sess != s) {
+        if (SUCCEEDED(hr)) {
+            if (pd.hDevMode) GlobalFree(pd.hDevMode);
+            if (pd.hDevNames) GlobalFree(pd.hDevNames);
+            if (pd.hDC) DeleteDC(pd.hDC);
+        }
+        return;
+    }
     s->in_dialog = false;
     win_log(WIN_LOG_DEBUG,
             "print: gdi: PrintDlgEx hr=0x%08lX action=%lu hdc=%d flags=0x%lx",
@@ -345,10 +360,6 @@ static void print_command(PrintSession *s)
     if (pd.hDevNames) GlobalFree(pd.hDevNames);
     if (!proceed || !pd.hDC) {                 /* back to the preview */
         if (pd.hDC) DeleteDC(pd.hDC);
-        return;
-    }
-    if (g_sess != s) {                         /* the session died under us */
-        DeleteDC(pd.hDC);
         return;
     }
     /* a replace while the dialog was up cannot happen on this thread;
@@ -433,6 +444,8 @@ static void session_teardown(PrintSession *s)
 
 static INT_PTR close_request(PrintSession *s)
 {
+    if (s->in_dialog)
+        return TRUE;   /* PrintDlgExW owns the flow; print_command re-checks */
     if (!s->job_active) {
         DestroyWindow(s->dlg);
         return TRUE;
