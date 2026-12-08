@@ -138,6 +138,20 @@ C++ печати); после возврата — обязательный win-
 
 ### S4. GDI: liveness и гигиена
 
+0. **G1 (задача автора 08.12) — превью следует за Apply системного
+   диалога.** `PrintDlgExW` возвращает выбранные настройки
+   (ориентация/бумага) в `hDevMode`/`hDC`, а `print_command` обрабатывает
+   только `PD_RESULT_PRINT` (`:343`) — на `PD_RESULT_APPLY` («Apply,
+   затем закрыть без печати») результат выбрасывается, превью остаётся
+   portrait. Фикс: блок adopt-геометрии (`setup_from_hdc` →
+   `win_gdi_page_setup_changed` → relayout от клона → `s->setup`/`s->page`
+   /`update_ui`) запускать и для APPLY (без старта job); round-trip
+   `hDevMode`/`hDevNames` в `PrintSession` (seed следующего открытия
+   диалога, `GlobalFree` в teardown); fallback `CreateDC` из
+   `hDevNames+hDevMode` при NULL `hDC`; на CANCEL ничего не брать.
+   Делается поверх/вместе с S1.1 (F14) — тот же участок
+   `print_command`, liveness до разыменования. Своя страница настроек
+   не нужна — системный диалог и есть page setup (legacy way). Оценка S.
 1. **F9** — сброс `cancel` перед `CreateThread`; `update_ui` включает
    IDOK при `!busy`; после CANCELED сессия переиспользуема (окно не
    мертво).
