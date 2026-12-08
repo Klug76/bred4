@@ -506,23 +506,23 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
     BrdDoc *src = ctx->snapshot
         ? brd_print_layout_doc(ctx->snapshot->layout)
         : ctx->src_doc;
-    BrdPrintLayout *layout = brd_print_layout_create(src, &g, &hooks,
-                                                     win_vmem_ops());
+    std::unique_ptr<BrdPrintLayout, void (*)(BrdPrintLayout *)> layout(
+        brd_print_layout_create(src, &g, &hooks, win_vmem_ops()),
+        brd_print_layout_destroy);
     if (!layout) {
         win_log(WIN_LOG_ERROR, "print: layout create failed (%.0fx%.0f)",
                 (double)img_w, (double)img_h);
         return NULL;
     }
-    const uint32_t version = brd_print_content_version(layout);
+    const uint32_t version = brd_print_content_version(layout.get());
     if (version != ctx->snapshot_version) {
         win_log(WIN_LOG_ERROR,
                 "print: layout version %u != snapshot %u",
                 version, ctx->snapshot_version);
-        brd_print_layout_destroy(layout);
         return NULL;
     }
     auto entry = std::make_shared<LayoutEntry>();
-    entry->layout = layout;
+    entry->layout = layout.release();
     entry->dims = dims;
     entry->version = version;
     quant_key(dims, entry->key);
@@ -579,7 +579,7 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
         std::make_shared<std::promise<std::shared_ptr<LayoutEntry>>>();
     auto fut = done->get_future();
     std::weak_ptr<PrintJobContext> weak(ctx);
-    {
+    try {
         std::lock_guard<std::mutex> g(ctx->queue_mutex);
         ctx->queue.push_back([weak, dims, done]() {
             auto c = weak.lock();
@@ -588,8 +588,22 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
                 done->set_value(nullptr);
                 return;
             }
-            done->set_value(build_and_publish(c, dims));
+            std::shared_ptr<LayoutEntry> entry;
+            try {
+                entry = build_and_publish(c, dims);
+            } catch (const std::bad_alloc &) {
+                win_log(WIN_LOG_ERROR, "print: relayout out of memory");
+            } catch (...) {
+                win_log(WIN_LOG_ERROR, "print: relayout exception");
+            }
+            done->set_value(entry);
         });
+    } catch (const std::bad_alloc &) {
+        win_log(WIN_LOG_ERROR, "print: relayout queue out of memory");
+        return NULL;
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "print: relayout queue exception");
+        return NULL;
     }
     if (!PostMessage(wnd, kPrintDispatch, 0, 0)) {
         win_log(WIN_LOG_ERROR, "print: dispatch post failed");
@@ -624,9 +638,31 @@ static void dispatch_queue(const std::shared_ptr<PrintJobContext> &ctx)
         q.swap(ctx->queue);
     }
     while (!q.empty()) {
-        std::function<void ()> f = q.front();
+        std::function<void ()> f = std::move(q.front());
         q.pop_front();
-        f();
+        try {
+            f();
+        } catch (const std::bad_alloc &) {
+            win_log(WIN_LOG_ERROR, "print: queued task out of memory");
+        } catch (...) {
+            win_log(WIN_LOG_ERROR, "print: queued task exception");
+        }
+    }
+}
+
+/* Exception envelope for COM and window-procedure boundaries: an
+ * escaping C++ exception would terminate the process. */
+template <typename Fn>
+static HRESULT hr_guard(const char *what, Fn fn)
+{
+    try {
+        return fn();
+    } catch (const std::bad_alloc &) {
+        win_log(WIN_LOG_ERROR, "print: %s out of memory", what);
+        return E_OUTOFMEMORY;
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "print: %s exception", what);
+        return E_FAIL;
     }
 }
 
@@ -668,6 +704,16 @@ public:
         IPrintDocumentPackageTarget *doc_package_target,
         IPrintPreviewPageCollection **out_collection) override
     {
+        return hr_guard("GetPreviewPageCollection", [&]() -> HRESULT {
+            return get_preview_page_collection(doc_package_target,
+                                               out_collection);
+        });
+    }
+
+    HRESULT get_preview_page_collection(
+        IPrintDocumentPackageTarget *doc_package_target,
+        IPrintPreviewPageCollection **out_collection)
+    {
         auto ctx = ctx_.lock();
         if (!ctx) return E_FAIL;
         if (ctx->closed.load(std::memory_order_relaxed)) return E_FAIL;
@@ -698,6 +744,14 @@ public:
     IFACEMETHODIMP MakeDocument(IInspectable *print_task_options,
                                 IPrintDocumentPackageTarget *doc_package_target)
         override
+    {
+        return hr_guard("MakeDocument", [&]() -> HRESULT {
+            return make_document(print_task_options, doc_package_target);
+        });
+    }
+
+    HRESULT make_document(IInspectable *print_task_options,
+                          IPrintDocumentPackageTarget *doc_package_target)
     {
         auto ctx = ctx_.lock();
         if (!ctx) return E_FAIL;
@@ -834,6 +888,14 @@ public:
     IFACEMETHODIMP Paginate(UINT32 current_job_page,
                             IInspectable *print_task_options) override
     {
+        return hr_guard("Paginate", [&]() -> HRESULT {
+            return paginate(current_job_page, print_task_options);
+        });
+    }
+
+    HRESULT paginate(UINT32 current_job_page,
+                     IInspectable *print_task_options)
+    {
         (void)current_job_page;
         auto ctx = ctx_.lock();
         if (!ctx) return E_FAIL;
@@ -865,6 +927,13 @@ public:
 
     IFACEMETHODIMP MakePage(UINT32 desired_job_page, FLOAT width,
                             FLOAT height) override
+    {
+        return hr_guard("MakePage", [&]() -> HRESULT {
+            return make_page(desired_job_page, width, height);
+        });
+    }
+
+    HRESULT make_page(UINT32 desired_job_page, FLOAT width, FLOAT height)
     {
         auto ctx = ctx_.lock();
         if (!ctx) return E_FAIL;
@@ -1240,7 +1309,13 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
         while (!pending.empty()) {
             std::function<void ()> f = std::move(pending.front());
             pending.pop_front();
-            f();
+            try {
+                f();
+            } catch (const std::bad_alloc &) {
+                win_log(WIN_LOG_ERROR, "print: teardown task out of memory");
+            } catch (...) {
+                win_log(WIN_LOG_ERROR, "print: teardown task exception");
+            }
         }
     }
     persist_style(ctx);
@@ -1296,13 +1371,19 @@ static void teardown_async(const std::shared_ptr<PrintJobContext> &ctx,
         return;
     }
     std::weak_ptr<PrintJobContext> weak(ctx);
-    {
+    try {
         std::lock_guard<std::mutex> g(ctx->queue_mutex);
         ctx->queue.push_back([weak, why]() {
             auto c = weak.lock();
             if (c && !c->closed.load(std::memory_order_relaxed))
                 print_session_teardown(c, why, false);
         });
+    } catch (const std::bad_alloc &) {
+        win_log(WIN_LOG_ERROR, "print: teardown queue out of memory");
+        return;
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "print: teardown queue exception");
+        return;
     }
     if (!PostMessageW(wnd, kPrintDispatch, 0, 0))
         win_log(WIN_LOG_ERROR, "print: teardown dispatch failed");
@@ -1339,8 +1420,8 @@ static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
 
 static void dispatch_queue(const std::shared_ptr<PrintJobContext> &ctx);
 
-static LRESULT CALLBACK print_ctl_wndproc(HWND wnd, UINT msg, WPARAM wp,
-                                          LPARAM lp)
+static LRESULT CALLBACK print_ctl_wndproc_impl(HWND wnd, UINT msg, WPARAM wp,
+                                               LPARAM lp)
 {
     auto box = (std::shared_ptr<PrintJobContext> *)
         GetWindowLongPtrW(wnd, GWLP_USERDATA);
@@ -1384,6 +1465,19 @@ static LRESULT CALLBACK print_ctl_wndproc(HWND wnd, UINT msg, WPARAM wp,
     default:
         return DefWindowProcW(wnd, msg, wp, lp);
     }
+}
+
+static LRESULT CALLBACK print_ctl_wndproc(HWND wnd, UINT msg, WPARAM wp,
+                                          LPARAM lp)
+{
+    try {
+        return print_ctl_wndproc_impl(wnd, msg, wp, lp);
+    } catch (const std::bad_alloc &) {
+        win_log(WIN_LOG_ERROR, "print: wndproc out of memory (msg %u)", msg);
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "print: wndproc exception (msg %u)", msg);
+    }
+    return 0;
 }
 
 static bool register_ctl_class(HINSTANCE inst)
@@ -1454,7 +1548,8 @@ bool win_print_winrt_available(void)
 
 /* ── session start ──────────────────────────────────────────────────── */
 
-bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
+                    const WCHAR *doc_name,
                     const BrdPrintColors *colors, float font_px,
                     const BrdPrintStyle *style,
                     void (*style_changed)(void *ud, const BrdPrintStyle *s),
@@ -1477,6 +1572,8 @@ bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         }
     }
     BrdPrintMachine *machine = brd_print_machine_create();
+    std::unique_ptr<BrdPrintMachine, void (*)(BrdPrintMachine *)> machine_owner(
+        machine, brd_print_machine_destroy);
     if (!machine) {
         win_toast_show(L"Printing needs Direct2D/Direct3D support.");
         return false;
@@ -1484,12 +1581,11 @@ bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     float cw = 0, lh = 0, asc = 0;
     if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
         win_log(WIN_LOG_ERROR, "print: machine font failed");
-        brd_print_machine_destroy(machine);
         return false;
     }
 
     auto ctx = std::make_shared<PrintJobContext>();
-    ctx->machine = machine;
+    ctx->machine = machine_owner.release();
     ctx->ui_tid = GetCurrentThreadId();
     ctx->owner = owner;
     ctx->src_doc = doc;
@@ -1629,6 +1725,25 @@ bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     return true;
 }
 
+bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+                          const BrdPrintColors *colors, float font_px,
+                          const BrdPrintStyle *style,
+                          void (*style_changed)(void *ud,
+                                                const BrdPrintStyle *s),
+                          void *ud)
+{
+    try {
+        return win_print_winrt_show_impl(owner, doc, doc_name, colors,
+                                         font_px, style, style_changed, ud);
+    } catch (const std::bad_alloc &) {
+        win_log(WIN_LOG_ERROR, "print: show out of memory");
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "print: show exception");
+    }
+    win_print_winrt_session_abort();
+    return false;
+}
+
 void win_print_winrt_session_abort(void)
 {
     std::shared_ptr<PrintJobContext> sess = s_sess;
@@ -1638,7 +1753,7 @@ void win_print_winrt_session_abort(void)
 
 /* ── direct print (CLI, no flyout) ──────────────────────────────────── */
 
-bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
+static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
                       const BrdPrintColors *colors, float font_px,
                       const BrdPrintStyle *style, const WCHAR *printer,
                       const WCHAR *out_path, const BrdPrintPageRange *range)
@@ -1655,6 +1770,8 @@ bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
         return false;
     }
     BrdPrintMachine *machine = brd_print_machine_create();
+    std::unique_ptr<BrdPrintMachine, void (*)(BrdPrintMachine *)> machine_owner(
+        machine, brd_print_machine_destroy);
     if (!machine) {
         win_toast_show(L"Printing needs Direct2D/Direct3D support.");
         return false;
@@ -1662,14 +1779,13 @@ bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
     float cw = 0, lh = 0, asc = 0;
     if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
         win_log(WIN_LOG_ERROR, "print: machine font failed");
-        brd_print_machine_destroy(machine);
         return false;
     }
 
     /* the shared build path, without the flyout-only bits: a context
      * owns the machine and the A4-default layout cache */
     auto ctx = std::make_shared<PrintJobContext>();
-    ctx->machine = machine;
+    ctx->machine = machine_owner.release();
     ctx->ui_tid = GetCurrentThreadId();
     ctx->src_doc = doc;
     ctx->snapshot_version = doc->content_version;
@@ -1831,4 +1947,21 @@ bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
     if (!ok)
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
     return ok && (!out_path || !out_path[0] || out_len > 0);
+}
+
+bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
+                            const BrdPrintColors *colors, float font_px,
+                            const BrdPrintStyle *style, const WCHAR *printer,
+                            const WCHAR *out_path,
+                            const BrdPrintPageRange *range)
+{
+    try {
+        return win_print_winrt_direct_impl(doc, doc_name, colors, font_px,
+                                           style, printer, out_path, range);
+    } catch (const std::bad_alloc &) {
+        win_log(WIN_LOG_ERROR, "print: direct out of memory");
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "print: direct exception");
+    }
+    return false;
 }
