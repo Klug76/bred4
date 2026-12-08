@@ -517,6 +517,28 @@ UTEST_F(PrintFixture, HooksProgressAndCancel)
     close_doc(doc);
 }
 
+UTEST_F(PrintFixture, RefusesLayoutWhenScanLatches)
+{
+    char text[128];
+    memset(text, 'a', 100);
+    text[100] = 0;
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    const BrdPrintGeom g = { 10, 5, 4 };
+
+    brd_print_debug_wrap_budget(64);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    brd_print_debug_wrap_budget(0);
+    EXPECT_TRUE(l == NULL);   /* estimate rows would paginate wrong */
+    if (l) brd_print_layout_destroy(l);
+
+    l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    EXPECT_EQ((uint64_t)2, brd_print_page_count(l));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
 UTEST_F(PrintFixture, InvalidArgsNull)
 {
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "abc");

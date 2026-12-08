@@ -32,6 +32,13 @@
 #define BRD_PRINT_LINES_CAP    256u
 #define BRD_PRINT_CLUSTERS_CAP 65536u
 
+static uint64_t g_debug_wrap_budget;   /* tests, see brd_print.h */
+
+void brd_print_debug_wrap_budget(uint64_t bytes)
+{
+    g_debug_wrap_budget = bytes;
+}
+
 struct BrdPrintLayout {
     BrdDoc  *clone;      /* owned snapshot clone                 */
     BrdFile *clone_file; /* owned by the layout: brd_doc_close does
@@ -105,6 +112,8 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         create_cleanup(w, clone, own_pool);
         return NULL;
     }
+    if (g_debug_wrap_budget)
+        brd_wrap_debug_set_byte_budget(w, g_debug_wrap_budget);
 
     /* Empty document rule: the sum of non-EOL line bytes decides. The
      * doc's text_bytes cache counts EOLs too, so "\n" would look
@@ -129,6 +138,12 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
             }
             if (hooks && hooks->progress)
                 hooks->progress(ud, brd_wrap_total_rows(w));
+        }
+        if (brd_wrap_scan_blocked(w)) {
+            /* Latched over the byte budget: estimates count as one row
+             * and the pagination would silently print the wrong pages. */
+            create_cleanup(w, clone, own_pool);
+            return NULL;
         }
         rows = brd_wrap_total_rows(w);
     }

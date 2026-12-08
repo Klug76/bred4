@@ -69,6 +69,9 @@ int      brd_wrap_line_count(const BrdWrap *w);
  * the scratch walk buffer. The fixed block/Fenwick arrays are not part of
  * it — without them no layout exists. */
 uint64_t brd_wrap_bytes(const BrdWrap *w);
+/* True while the scan is latched over the byte budget: some rows are
+ * still estimates and the row totals are not exact. */
+bool     brd_wrap_scan_blocked(const BrdWrap *w);
 /* Document version the breaks were last synced at. A layout kept while
  * wrap is off is stale once the document changes; the platform compares
  * this with doc->content_version before reusing it. */

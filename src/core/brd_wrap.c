@@ -2,6 +2,7 @@
 #include "brd_cluster.h"
 #include "brd_grid.h"
 #include "brd_oom.h"
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -21,11 +22,25 @@
 #define WRAP_BLOCK_LINES 256u
 #define WRAP_EST          UINT32_MAX
 
-static BrdWrapWalkStats g_walk;
+/* The editor thread and the print worker walk these counters; relaxed
+ * atomics keep the debug path free of data races. */
+typedef struct {
+    _Atomic uint64_t walks;
+    _Atomic uint64_t walk_clusters;
+    _Atomic uint64_t ensure_line_measures;
+} AtomicWrapWalkStats;
+
+static AtomicWrapWalkStats g_walk;
 
 void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out)
 {
-    if (out) *out = g_walk;
+    if (!out) return;
+    out->walks =
+        atomic_load_explicit(&g_walk.walks, memory_order_relaxed);
+    out->walk_clusters =
+        atomic_load_explicit(&g_walk.walk_clusters, memory_order_relaxed);
+    out->ensure_line_measures = atomic_load_explicit(
+        &g_walk.ensure_line_measures, memory_order_relaxed);
 }
 
 typedef struct {
@@ -412,7 +427,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
                       uint32_t *out_rejoin, int64_t *out_delta_call)
 {
     uint32_t n = 0;
-    g_walk.walks++;
+    atomic_fetch_add_explicit(&g_walk.walks, 1, memory_order_relaxed);
     scan_cancel(w);
     if (!scratch_push(w, &n, start)) return false;
 
@@ -430,7 +445,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
         if (!brd_cluster_next(walk->text, walk->len, off, walk->tab_size,
                               cell, &c))
             break;
-        g_walk.walk_clusters++;
+        atomic_fetch_add_explicit(&g_walk.walk_clusters, 1, memory_order_relaxed);
         uint32_t end_cell = cell + (uint32_t)c.cells;
 
         WrapPoint p;
@@ -729,6 +744,10 @@ uint32_t brd_wrap_width(const BrdWrap *w)      { return w ? w->width : 0; }
 uint64_t brd_wrap_total_rows(const BrdWrap *w) { return w ? w->total : 0; }
 int      brd_wrap_line_count(const BrdWrap *w) { return w ? w->line_count : 0; }
 uint64_t brd_wrap_bytes(const BrdWrap *w)      { return w ? w->bytes : 0; }
+bool     brd_wrap_scan_blocked(const BrdWrap *w)
+{
+    return w && w->scan_blocked;
+}
 
 void brd_wrap_debug_set_byte_budget(BrdWrap *w, uint64_t bytes)
 {
@@ -771,7 +790,8 @@ bool brd_wrap_ensure_line(BrdWrap *w, BrdDoc *doc, int line)
     uint32_t b = block_of_line(w, line, &off);
     if (w->blocks[b].rows[off] != WRAP_EST) return true;
 
-    g_walk.ensure_line_measures++;
+    atomic_fetch_add_explicit(&g_walk.ensure_line_measures, 1,
+                          memory_order_relaxed);
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
     WrapWalk walk = { lb.ptr, lb.len, w->width, w->tab_size, 0, 0, NULL, 0 };
     WrapPoint start = { 0, 0 };
@@ -1430,7 +1450,7 @@ static bool scan_begin(BrdWrap *w, BrdDoc *doc, int line)
     w->scan_row_byte = 0;
     w->scan_have_opp = false;
     w->scan_active   = true;
-    g_walk.walks++;
+    atomic_fetch_add_explicit(&g_walk.walks, 1, memory_order_relaxed);
     return true;
 }
 
@@ -1453,7 +1473,7 @@ static bool scan_chunk(BrdWrap *w, BrdDoc *doc, uint32_t cap,
             break;
         }
         (*used)++;
-        g_walk.walk_clusters++;
+        atomic_fetch_add_explicit(&g_walk.walk_clusters, 1, memory_order_relaxed);
         uint32_t end_cell = cell + (uint32_t)c.cells;
         WrapPoint p;
         if (wrap_row_break(w->width, w->scan_row_cell, w->scan_row_byte,
@@ -1513,7 +1533,8 @@ static bool scan_finish(BrdWrap *w, BrdDoc *doc)
     block_apply(w, b, (int64_t)rows - 1, 0);
 
     brd_cells_publish(doc, w->scan_line, w->scan_cell);
-    g_walk.ensure_line_measures++;
+    atomic_fetch_add_explicit(&g_walk.ensure_line_measures, 1,
+                          memory_order_relaxed);
     return true;
 }
 

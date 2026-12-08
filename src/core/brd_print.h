@@ -97,6 +97,10 @@ bool brd_print_resolve_range(uint64_t page_count,
 /* Upper bound of the columns/rows brd_print_geom_fit may report. */
 #define BRD_PRINT_FIT_MAX 1000000u
 
+/* Tests: byte budget of the wrap scan inside the layout creates that
+ * follow (0 restores the BRD_WRAP_BYTES_MAX default). */
+void brd_print_debug_wrap_budget(uint64_t bytes);
+
 /* Page fit in the caller's units (D2D: DIPs, GDI: printer pixels):
  * columns = floor(img_w / cell_w), rows_per_page = floor((img_h - line_h
  * - footer_gap) / line_h) — the footer band line_h + footer_gap stays
