@@ -27,6 +27,21 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len);
  * The caller owns the returned doc (and doc->file). */
 BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool);
 
+/* Materializes the live document's internal text as a private clone with
+ * clean lines: no blob and no whole-body audit (the source is trusted
+ * internal bytes), one O(T) copy pass. escape_count is carried from the
+ * live counter; content_version/paste_eol/is_mixed_eol/tab_size are
+ * copied as document state. Used by print; the blob stays the
+ * recovery/session format. The caller owns the returned doc AND
+ * doc->file (brd_doc_close never frees file); pool receives the line
+ * array only. NULL on invalid args, a size overflow, OOM or a source
+ * that violates the document invariants. */
+BrdDoc *brd_doc_clone_internal(BrdDoc *doc, FloPool *pool);
+
+/* Tests: number of successful brd_doc_snapshot writes so far. The print
+ * fixture uses it to prove a layout build took the direct clone path. */
+uint64_t brd_snapshot_debug_write_count(void);
+
 /* Line count from a recognizable snapshot header; 0 when the input is not
  * a snapshot of the current format version. */
 uint32_t brd_snapshot_line_count(const uint8_t *buf, size_t len);

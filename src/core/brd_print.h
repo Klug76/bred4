@@ -9,10 +9,11 @@
  * brd_print.h — print pagination snapshot of a document.
  *
  * The layout owns a private clone of the document's internal bytes
- * (brd_doc_snapshot → brd_doc_from_snapshot) plus a wrap layout over
- * that clone, measured to exact rows for the whole document. The clone
- * storage is a private FloPool built from the caller's VMemOps, so the
- * snapshot stays valid after the source document and its pool are gone.
+ * (brd_doc_clone_internal: a direct copy, no snapshot blob) plus a wrap
+ * layout over that clone, measured to exact rows for the whole document.
+ * The clone storage is a private FloPool built from the caller's VMemOps,
+ * so the snapshot stays valid after the source document and its pool are
+ * gone.
  * Pool-side print callbacks (Paginate/MakePage/MakeDocument) read only
  * the layout and never touch the source BrdDoc, which the UI thread
  * keeps editing freely; a content mismatch is detected on the UI thread

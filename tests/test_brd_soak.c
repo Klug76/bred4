@@ -15,6 +15,7 @@
 #include "core/brd_file.h"
 #include "core/brd_save.h"
 #include "core/brd_search.h"
+#include "core/brd_snapshot.h"
 #include "core/flo_pool.h"
 #include "test_vmem.h"
 
@@ -162,6 +163,42 @@ static bool soak_roundtrip(BrdDoc *doc)
     bool ok = copy && doc_bytes_equal(doc, copy);
     if (copy) brd_doc_close(copy);
     if (file) brd_file_close(file);
+    flo_pool_destroy(pool);
+    return ok;
+}
+
+/* The print clone is a direct copy of the live internal text: it must
+ * mirror every line and the document state, and release the private pool
+ * completely. Runs on random post-edit states, including active gaps. */
+static bool soak_clone(BrdDoc *doc)
+{
+    FloPool *pool = flo_pool_create(SOAK_POOL_MB, test_vmem_ops());
+    if (!pool) return false;
+    BrdDoc *clone = brd_doc_clone_internal(doc, pool);
+    bool ok = clone != NULL;
+    if (ok) {
+        ok = clone->line_count == doc->line_count
+          && clone->escape_count == doc->escape_count
+          && (int)clone->paste_eol == (int)doc->paste_eol
+          && clone->is_mixed_eol == doc->is_mixed_eol
+          && clone->content_version == doc->content_version
+          && brd_doc_validate(clone, NULL);
+        for (int r = 0; ok && r < doc->line_count; r++) {
+            BrdLineBytes a = brd_doc_line_bytes(doc, r);
+            BrdLineBytes b = brd_doc_line_bytes(clone, r);
+            ok = a.len == b.len
+              && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0)
+              && brd_doc_line(doc, r)->eol == brd_doc_line(clone, r)->eol;
+        }
+    }
+    if (clone) {
+        brd_file_close(clone->file);
+        clone->file = NULL;
+        brd_doc_close(clone);
+    }
+    size_t live = 0, bytes = 0;
+    flo_live_state(pool, &live, &bytes);
+    ok = ok && live == 0 && bytes == 0;
     flo_pool_destroy(pool);
     return ok;
 }
@@ -350,6 +387,11 @@ UTEST(BrdSoak, DeterministicEdits)
         if ((i % 8) == 7 && !soak_roundtrip(doc)) {
             failed_iter = i;
             failed_op = 7;
+            break;
+        }
+        if ((i % 8) == 7 && !soak_clone(doc)) {
+            failed_iter = i;
+            failed_op = 8;
             break;
         }
     }

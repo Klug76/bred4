@@ -10,6 +10,14 @@
 #define SNAP_HEADER_SIZE  32u
 #define SNAP_LINE_SIZE    8u
 
+/* Tests: successful writes, see brd_snapshot.h. */
+static uint64_t g_snapshot_writes;
+
+uint64_t brd_snapshot_debug_write_count(void)
+{
+    return g_snapshot_writes;
+}
+
 static uint8_t *put_u16(uint8_t *p, uint16_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
@@ -119,8 +127,96 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len)
         off += b.len;
     }
 
+    g_snapshot_writes++;
     if (out_len) *out_len = total;
     return out;
+}
+
+BrdDoc *brd_doc_clone_internal(BrdDoc *doc, FloPool *pool)
+{
+    if (!doc || !pool || doc->line_count < 1) return NULL;
+    brd_doc_verify(doc, "clone");
+
+    /* The document model keeps the last line unterminated; the snapshot
+     * restore rejects the same shape, so a direct clone must not accept
+     * a document the blob path would refuse. */
+    if (brd_doc_line(doc, doc->line_count - 1)->eol
+        != (uint8_t)BRD_EOL_NONE)
+        return NULL;
+
+    uint64_t body_len = 0;
+    for (int i = 0; i < doc->line_count; i++) {
+        body_len += doc_line_len_fast(doc, i);
+        if (body_len > UINT32_MAX) return NULL;
+    }
+    uint64_t index_size = (uint64_t)doc->line_count * sizeof(BrdFileLine);
+    if (index_size > SIZE_MAX || (uint64_t)body_len > SIZE_MAX - 2)
+        return NULL;
+
+    BrdFile *file = (BrdFile *)calloc(1, sizeof(*file));
+    if (!file) {
+        brd_oom_report("calloc", "brd_snapshot.clone.file",
+                       sizeof(*file), NULL);
+        return NULL;
+    }
+    BrdFileLine *lines = (BrdFileLine *)malloc((size_t)index_size);
+    if (!lines) {
+        brd_oom_report("malloc", "brd_snapshot.clone.index",
+                       (size_t)index_size, NULL);
+        free(file);
+        return NULL;
+    }
+    uint8_t *text = (uint8_t *)malloc((size_t)body_len + 2);
+    if (!text) {
+        brd_oom_report("malloc", "brd_snapshot.clone.body",
+                       (size_t)body_len + 2, NULL);
+        free(lines);
+        free(file);
+        return NULL;
+    }
+
+    /* Same body layout as the blob: line bytes only, EOLs live in the
+     * index. A scratch failure inside line_bytes would show as a hole. */
+    uint32_t off = 0;
+    for (int i = 0; i < doc->line_count; i++) {
+        uint32_t expected = doc_line_len_fast(doc, i);
+        BrdLineBytes b = brd_doc_line_bytes(doc, i);
+        if (b.len != expected || (b.len && !b.ptr)) {
+            free(text);
+            free(lines);
+            free(file);
+            return NULL;
+        }
+        if (b.len) memcpy(text + off, b.ptr, b.len);
+        lines[i].off = off;
+        lines[i].len = b.len;
+        lines[i].eol = (BrdEol)brd_doc_line(doc, i)->eol;
+        off += b.len;
+    }
+    text[body_len]     = 0;
+    text[body_len + 1] = 0;
+
+    BrdFile *src = doc->file;
+    file->text_buf     = text;
+    file->text_len     = (size_t)body_len;
+    file->encoding     = src ? src->encoding : BRD_ENC_UTF8;
+    file->bom_len      = src ? src->bom_len : 0;
+    file->is_binary    = src && src->is_binary;
+    file->odd_tail     = src && src->odd_tail;
+    file->escape_count = doc->escape_count;
+    file->line_index   = lines;
+    file->line_count   = doc->line_count;
+
+    BrdDoc *clone = brd_doc_from_file(file, pool);
+    if (!clone) {
+        brd_file_close(file);
+        return NULL;
+    }
+    clone->content_version = doc->content_version;
+    clone->paste_eol       = doc->paste_eol;
+    clone->is_mixed_eol    = doc->is_mixed_eol;
+    brd_doc_set_tab_size(clone, doc->tab_size);
+    return clone;
 }
 
 uint32_t brd_snapshot_line_count(const uint8_t *buf, size_t len)

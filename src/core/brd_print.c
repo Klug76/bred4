@@ -9,11 +9,11 @@
  * brd_print.c — print pagination snapshot (see brd_print.h).
  *
  * The layout materializes the document into a private clone
- * (brd_doc_snapshot → brd_doc_from_snapshot) and wraps around it at the
- * print geometry, so pool-side print callbacks never touch the editing
- * document. Measure runs as bounded brd_wrap_scan_step calls with the
- * caller's cancel/progress hooks between steps; mega-lines are chunked
- * by the cluster cap. brd_wrap_scan_step returning false is an
+ * (brd_doc_clone_internal — one direct copy, no snapshot blob) and wraps
+ * around it at the print geometry, so pool-side print callbacks never
+ * touch the editing document. Measure runs as bounded brd_wrap_scan_step
+ * calls with the caller's cancel/progress hooks between steps;
+ * mega-lines are chunked by the cluster cap. brd_wrap_scan_step returning false is an
  * out-of-memory signal: creation fails and everything is released.
  *
  * The clone's BrdLine array lives in a private FloPool created here from
@@ -67,12 +67,7 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
                                         const VMemOps *vmem)
 {
     if (!doc || !g || !vmem || !g->columns || !g->rows_per_page
-        || !g->tab_size)
-        return NULL;
-
-    size_t blob_len = 0;
-    uint8_t *blob = brd_doc_snapshot(doc, &blob_len);
-    if (!blob)
+        || !g->tab_size || doc->line_count < 1)
         return NULL;
 
     /* The clone's only pool consumer is the BrdLine array (history is
@@ -81,24 +76,13 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     const size_t reserved = brd_doc_line_array_bytes(doc->line_count);
     const size_t pool_mb = reserved / (1024u * 1024u) + 2u;
     FloPool *own_pool = flo_pool_create(pool_mb, vmem);
-    if (!own_pool) {
-        free(blob);
+    if (!own_pool)
         return NULL;
-    }
-    BrdDoc *clone = brd_doc_from_snapshot(blob, blob_len, own_pool);
-    free(blob);
+    BrdDoc *clone = brd_doc_clone_internal(doc, own_pool);
     if (!clone) {
         flo_pool_destroy(own_pool);
         return NULL;
     }
-    if (clone->line_count < 1) {   /* cannot happen: snapshot requires it */
-        create_cleanup(NULL, clone, own_pool);
-        return NULL;
-    }
-
-    /* Relayouts build from this clone, so it must carry the source
-     * version; brd_doc_from_snapshot starts at 0. */
-    clone->content_version = doc->content_version;
 
     brd_doc_set_tab_size(clone, (int)g->tab_size);
 

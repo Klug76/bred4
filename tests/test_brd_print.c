@@ -1,9 +1,10 @@
 /*
  * tests/test_brd_print.c — print pagination snapshot (brd_print).
  *
- * The layout clones the document (brd_doc_snapshot path), wraps it at
- * print geometry and reports rows by page. These checks pin the page
- * math, the row mapping (against a reference wrap over the same
+ * The layout clones the document (direct internal clone, no snapshot
+ * blob), wraps it at print geometry and reports rows by page. These
+ * checks pin the page math, the row mapping (against a reference wrap
+ * over the same
  * content), snapshot isolation from later source edits, the
  * cancel/progress hooks and the argument contracts. Empty content is
  * decided by the sum of non-EOL line bytes, so EOL-only documents do
@@ -23,6 +24,7 @@
 #include "core/brd_print_row.h"
 #include "core/brd_glyphs.h"
 #include "core/brd_doc.h"
+#include "core/brd_snapshot.h"
 #include "core/brd_wrap.h"
 #include "core/lex/brd_lex.h"
 #include "test_vmem.h"
@@ -448,6 +450,39 @@ UTEST_F(PrintFixture, LayoutOutlivesDocumentPool)
     ASSERT_EQ(5u, lb.len);
     ASSERT_EQ(0, memcmp(lb.ptr, "alpha", 5));
     brd_print_layout_destroy(l);
+}
+
+/* A layout build must materialize the clone directly: no snapshot blob
+ * is written, and the clone still equals the blob the source produces. */
+UTEST_F(PrintFixture, LayoutCloneMatchesSnapshot)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "alpha\r\nbeta\ngamma\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t ins[] = "Z";
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 1, ins, 1, &ei, &nr, &nc));
+
+    const uint64_t writes_before = brd_snapshot_debug_write_count();
+    BrdPrintGeom g = {40, 2, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    EXPECT_EQ(writes_before, brd_snapshot_debug_write_count());
+
+    size_t src_len = 0, clone_len = 0;
+    uint8_t *src_blob = brd_doc_snapshot(doc, &src_len);
+    uint8_t *clone_blob = brd_doc_snapshot(brd_print_layout_doc(l),
+                                           &clone_len);
+    ASSERT_TRUE(src_blob != NULL && clone_blob != NULL);
+    ASSERT_EQ(src_len, clone_len);
+    ASSERT_EQ(0, memcmp(src_blob, clone_blob, src_len));
+    free(src_blob);
+    free(clone_blob);
+    ASSERT_EQ(doc->content_version, brd_print_content_version(l));
+
+    brd_print_layout_destroy(l);
+    close_doc(doc);
 }
 
 UTEST_F(PrintFixture, ContentVersionMatchesSource)

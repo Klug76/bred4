@@ -4,7 +4,8 @@
  * Round-trips: a CP1251 file with an escape and an edit, mixed EOLs, and a
  * fileless NoName document. Serialization before and after the snapshot
  * must be byte-identical in the source encoding. Corrupt/truncated blobs
- * must be rejected before the document is built.
+ * must be rejected before the document is built. The direct internal
+ * clone (no blob) must match a snapshot round trip byte for byte.
  */
 
 #if defined(_WIN32)
@@ -390,6 +391,148 @@ UTEST_F(SnapFixture, LoadDiagnosticsRoundTrip)
 
     close_doc(back);
     close_doc(doc);
+}
+
+/* The direct clone must reproduce the snapshot round trip in every
+ * observable way: blob bytes, file metadata, line views, document state
+ * that the blob does not carry (version is aligned on the reference) and
+ * the text_bytes cache. */
+static void check_direct_clone(int *utest_result, BrdDoc *doc, FloPool *pool)
+{
+    size_t src_len = 0;
+    uint8_t *src_blob = brd_doc_snapshot(doc, &src_len);
+    ASSERT_TRUE(src_blob != NULL);
+    BrdDoc *expect = brd_doc_from_snapshot(src_blob, src_len, pool);
+    ASSERT_TRUE(expect != NULL);
+    BrdDoc *clone = brd_doc_clone_internal(doc, pool);
+    ASSERT_TRUE(clone != NULL);
+
+    size_t clone_len = 0;
+    uint8_t *clone_blob = brd_doc_snapshot(clone, &clone_len);
+    ASSERT_TRUE(clone_blob != NULL);
+    ASSERT_EQ(src_len, clone_len);
+    ASSERT_EQ(0, memcmp(src_blob, clone_blob, src_len));
+
+    ASSERT_EQ(doc->line_count, clone->line_count);
+    ASSERT_TRUE(clone->file != NULL);
+    ASSERT_EQ(expect->file->text_len, clone->file->text_len);
+    ASSERT_EQ((int)expect->file->encoding, (int)clone->file->encoding);
+    ASSERT_EQ((int)expect->file->bom_len, (int)clone->file->bom_len);
+    ASSERT_EQ(expect->file->is_binary, clone->file->is_binary);
+    ASSERT_EQ(expect->file->odd_tail, clone->file->odd_tail);
+    ASSERT_EQ(expect->escape_count, clone->escape_count);
+    ASSERT_EQ(clone->escape_count, brd_doc_recount_escapes(clone));
+    ASSERT_EQ(doc->content_version, clone->content_version);
+    ASSERT_EQ(doc->tab_size, clone->tab_size);
+    ASSERT_EQ((int)doc->paste_eol, (int)clone->paste_eol);
+    ASSERT_EQ(doc->is_mixed_eol, clone->is_mixed_eol);
+    expect->content_version = doc->content_version;
+    ASSERT_EQ(brd_doc_text_bytes(expect), brd_doc_text_bytes(clone));
+    ASSERT_TRUE(brd_doc_validate(clone, NULL));
+
+    for (int r = 0; r < doc->line_count; r++) {
+        BrdLine *cl = brd_doc_line(clone, r);
+        ASSERT_TRUE((cl->flags & BRD_LF_ACTIVE) == 0);
+        BrdLineBytes a = brd_doc_line_bytes(doc, r);
+        BrdLineBytes b = brd_doc_line_bytes(clone, r);
+        ASSERT_EQ(a.len, b.len);
+        if (a.len) ASSERT_EQ(0, memcmp(a.ptr, b.ptr, a.len));
+        ASSERT_EQ((int)brd_doc_line(doc, r)->eol, (int)cl->eol);
+    }
+
+    free(clone_blob);
+    free(src_blob);
+    close_doc(clone);
+    close_doc(expect);
+}
+
+UTEST_F(SnapFixture, DirectCloneMatchesSnapshot)
+{
+    /* mixed EOLs plus an edit: an active (gap) line must flatten into the
+     * clone body */
+    {
+        static const char text[] = "a\r\nb\nc\rd";
+        BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                     (const uint8_t *)text, strlen(text),
+                                     BRD_ENC_UTF8);
+        ASSERT_TRUE(doc != NULL);
+        BrdEditInfo ei;
+        int nr = 0, nc = 0;
+        static const uint8_t ins[] = "Z";
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 1, ins, 1, &ei, &nr, &nc));
+        check_direct_clone(utest_result, doc, utest_fixture->pool);
+        close_doc(doc);
+    }
+
+    /* CP1251 with a byte escape, an edit and the file's encoding flags */
+    {
+        size_t n = 0;
+        uint8_t *bytes = load_asset("f2e5.txt", &n);
+        ASSERT_TRUE(bytes != NULL);
+        BrdDoc *doc = doc_from_bytes(utest_fixture->pool, bytes, n,
+                                     BRD_ENC_CP1251);
+        free(bytes);
+        ASSERT_TRUE(doc != NULL);
+        BrdEditInfo ei;
+        int nr = 0, nc = 0;
+        static const uint8_t ins[] = "X";
+        brd_doc_insert_bytes(doc, 0, 2, ins, 1, &ei, &nr, &nc);
+        check_direct_clone(utest_result, doc, utest_fixture->pool);
+        close_doc(doc);
+    }
+
+    /* UTF-16LE with an odd tail and a byte escape */
+    {
+        static const uint8_t raw[] = { 0x41, 0x00, 0x41 };
+        BrdDoc *doc = doc_from_bytes(utest_fixture->pool, raw, sizeof raw,
+                                     BRD_ENC_UTF16_LE);
+        ASSERT_TRUE(doc != NULL);
+        ASSERT_TRUE(doc->file->odd_tail);
+        check_direct_clone(utest_result, doc, utest_fixture->pool);
+        close_doc(doc);
+    }
+
+    /* fileless NoName document: gap lines only, explicit paste EOL */
+    {
+        BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+        ASSERT_TRUE(doc != NULL);
+        doc->paste_eol = BRD_EOL_LF;
+        BrdEditInfo ei;
+        int nr = 0, nc = 0;
+        static const uint8_t hello[] = "hello";
+        static const uint8_t world[] = "world";
+        brd_doc_insert_bytes(doc, 0, 0, hello, 5, &ei, &nr, &nc);
+        brd_doc_enter(doc, 0, 5, &ei, &nr, &nc);
+        brd_doc_insert_bytes(doc, 1, 0, world, 5, &ei, &nr, &nc);
+        check_direct_clone(utest_result, doc, utest_fixture->pool);
+        close_doc(doc);
+    }
+
+    /* empty fileless document */
+    {
+        BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+        ASSERT_TRUE(doc != NULL);
+        check_direct_clone(utest_result, doc, utest_fixture->pool);
+        close_doc(doc);
+    }
+
+    /* paste EOL and mixed flag diverge from index inference: edits do not
+     * update is_mixed_eol, so the clone must copy the source flags */
+    {
+        static const char text[] = "a\nb\n";
+        BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                     (const uint8_t *)text, strlen(text),
+                                     BRD_ENC_UTF8);
+        ASSERT_TRUE(doc != NULL);
+        ASSERT_FALSE(doc->is_mixed_eol);
+        ASSERT_TRUE(brd_doc_set_paste_eol(doc, BRD_EOL_CRLF));
+        BrdEditInfo ei;
+        int nr = 0, nc = 0;
+        ASSERT_TRUE(brd_doc_enter(doc, 0, 1, &ei, &nr, &nc));
+        ASSERT_FALSE(doc->is_mixed_eol);
+        check_direct_clone(utest_result, doc, utest_fixture->pool);
+        close_doc(doc);
+    }
 }
 
 UTEST_F(SnapFixture, LiveEscapeCountRoundTrip)
