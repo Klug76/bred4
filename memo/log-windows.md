@@ -5,6 +5,7 @@
 **Проверка.** Debug-сборка `/WX` чистая, `gate.bat` зелёный: 69/69 non-perf + 4/4 perf; `test.bat fast` 67/67. Поправлен косметический отступ комментария `text_bytes` в `brd_doc.h` (этот pull его сломал).
 
 **Аудит дальше.** Для этой машины остаётся этап 4 (Win32) из `docs/notes/handoff_audit_fixes_2026-12-09.md`: Release-гейт с `--no-tests=error` и проверкой skipped (в `gate.bat` флага нет, в `test.bat` уже есть); GDI `--out` — temp+rename через `win_file_io` вместо `DOCINFO.lpszOutput` с пользовательским путём (`win_print_gdi_job.c:52`); pending-повтор `SetJobPageCount` при неудачном `try_lock` и ошибки старта `win_print_show`; `$schema` — bounded read ≤1 МиБ до аллокации (сейчас `SCHEMA_LOCAL_MAX` проверяется после `win_file_read_bytes`) и отказ UNC/сетевых путей. Этапы 3, 5–6 — mac-машина; открытые приёмки Windows: физический принтер Q10, ручная печать/отмена, реальный `gate.bat release`/ReleaseStatic.
+
 ## 2026-12-09 — Этап 4 аудита: Win32 (Release-гейт, GDI `--out`, печатные статусы, `$schema`)
 
 **План и аудит.** Написаны `docs/notes/plan_win32_audit_fixes_2026-12-09.md` (ред. 2) и `docs/notes/audit_plan_win32_audit_fixes_2026-12-09.md`. Независимый read-only аудит плана нашёл три блокера: обход UNC через `//` (`win_path_media_class` видел только `\\`), невидимость внутренних `UTEST_SKIP` для Release-гейта (`utest_main` возвращает только failed, у `test_file_io_win32` нет `SKIP_RETURN_CODE`) и ложный тост из `Completed` после `closed/cancel` (`post_ui` в UI-ветке не проверяет флаги); плюс устаревший pending `SetJobPageCount` без поколения, TOCTOU имени temp, двойной тост на отказе job и слабые тесты schema (пост-проверка 1 МиБ уже была). Проба `StartDocW` в `%TEMP%` (вне репо) подтвердила: `DOCINFO.lpszOutput` поверх существующего файла успешно стартует и заменяет старые байты (PDF 73946 вместо sentinel), поэтому temp резервируется через `CREATE_NEW` и передаётся job.
@@ -18,3 +19,11 @@
 **Гейты.** Debug: 69/69 non-perf + 4/4 perf (`gate.bat`), `test.bat fast` 67/67; DebugAsan: 69/69; Release: 69/69 + `-- release gate: no skipped tests` + 4/4 perf (`gate.bat release` по разрешению автора). `fs_policy`, `print_gdi_policy`, `print_winrt_imports`, `core_layers`, `test_hermetic` зелёные.
 
 **Приёмка и осталось.** Живую приёмку GDI `--out` (headless `--print --printer "Microsoft Print to PDF" --out <temp>.pdf`) автор в чате отложил — сделан только код/тесты; физический Q10, ручная печать/отмена и реальный `gate.bat release`/ReleaseStatic перед публикацией — открытые пункты; этапы 3/5–6 — mac-машина.
+
+## 2026-12-10 — WindowsSandboxServer в wsb-обвязке
+
+**Находка.** В другом проекте исправлена неточность: `WindowsSandboxServer.exe` — долгоживущий broker (живёт после `wsb stop`, PID меняется), а не признак занятой VM; общий `%USERPROFILE%\.wsb\wsb_lock.py` и howto это уже учитывают (`SANDBOX_PROCS`/`TEARDOWN_PROCS` без него).
+
+**У нас.** `tools/accept_print/run-acceptance.ps1` держал broker в `$sandboxProcs`: fail-fast «песочница уже запущена» срабатывал при живом broker, `$alive` не давал заметить выход VM, а `$new` мог убить новый broker-PID. Убрал broker из списка, комментарий поправлен; `sandbox_run.py` — только комментарий (список берётся из общего `wsb_lock`). `README.md` и `AGENTS.md`: маркеры — `WindowsSandboxRemoteSession`/`vmmemWindowsSandbox` (и старые имена), broker — не маркер занятости.
+
+**Проверка.** PowerShell-парсер `run-acceptance.ps1` — parse ok; `wsb_lock.py self-test` — 8/8 PASS; `sandbox_run.py` компилируется. Гейт не нужен: менялись харнес-скрипт и документация, код приложения не тронут.

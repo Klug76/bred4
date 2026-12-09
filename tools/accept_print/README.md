@@ -111,7 +111,9 @@ control` допустим только при shutdown с активной пе�
 песочница допустима) используйте `run-acceptance.cmd` / `sandbox_run.py`:
 он берёт `%USERPROFILE%\.wsb\wsb_lock`, ждёт teardown чужой песочницы и
 закрывает по PID только собственные процессы после `result.txt`. Чужие
-`WindowsSandbox*`/`vmmemSandbox` не убивать: подробности —
+процессы песочницы (`WindowsSandboxRemoteSession`, `vmmemWindowsSandbox`
+и старые имена) не убивать; `WindowsSandboxServer.exe` — долгоживущий
+broker, не маркер занятости. Подробности —
 `%USERPROFILE%\.wsb\sandbox-howto.md`.
 
 ## Ограничения

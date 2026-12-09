@@ -28,8 +28,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PS1 = ROOT / "tools" / "accept_print" / "run-acceptance.ps1"
 LOCK_TTL_S = 2700
 HEARTBEAT_S = 300
-# 24H2 keeps WindowsSandboxServer/vmmemWindowsSandbox alive longer than
-# the old client pair; wait before declaring the sandbox still busy.
+# 24H2 keeps the remote session and vmmemWindowsSandbox alive longer than
+# the old client pair. WindowsSandboxServer.exe is a long-lived broker,
+# not a VM marker, so it is not in the shared teardown list.
 TEARDOWN_S = 180
 
 

@@ -66,7 +66,7 @@ MSYS_NO_PATHCONV=1 cmd /c test.bat fast
 
 ## Песочница Windows
 
-Одна на машину: `sandbox_run.py` берёт общий лок (`%USERPROFILE%\.wsb\wsb_lock.py`, TTL 45 мин; exit 3 — занято, 4 — чужой процесс/teardown). Чужие `WindowsSandbox*`/`vmmemSandbox` не убивать; подробности — `%USERPROFILE%\.wsb\sandbox-howto.md`.
+Одна на машину: `sandbox_run.py` берёт общий лок (`%USERPROFILE%\.wsb\wsb_lock.py`, TTL 45 мин; exit 3 — занято, 4 — чужой процесс/teardown). Чужие процессы песочницы (`WindowsSandboxRemoteSession`/`vmmemWindowsSandbox` и старые имена) не убивать; `WindowsSandboxServer.exe` — долгоживущий broker, не признак занятой VM; подробности — `%USERPROFILE%\.wsb\sandbox-howto.md`.
 
 ## Отладка
 

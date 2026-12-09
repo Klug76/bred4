@@ -166,10 +166,10 @@ if ($PrepareOnly) {
     exit 0
 }
 
-# 24H2+: WindowsSandboxServer/RemoteSession + vmmemWindowsSandbox.
+# 24H2+: RemoteSession + vmmemWindowsSandbox; WindowsSandboxServer.exe is
+# a long-lived broker (survives wsb stop, PID changes), not a VM marker.
 $sandboxProcs = @('WindowsSandbox', 'WindowsSandboxClient',
-    'WindowsSandboxServer', 'WindowsSandboxRemoteSession',
-    'vmmemWindowsSandbox')
+    'WindowsSandboxRemoteSession', 'vmmemWindowsSandbox')
 if (Get-Process $sandboxProcs -ErrorAction SilentlyContinue) {
     throw 'Windows Sandbox is already running; close it first (only one instance is supported).'
 }
