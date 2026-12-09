@@ -452,11 +452,22 @@ static const char *eol_summary(const BrdDoc *doc)
 static void status_details(BrdTtyApp *a, char *out, size_t cap)
 {
     if (a->mode == TTY_MODE_CONFIRM) {
+        char qbuf[192];
+        qbuf[0] = 0;
         const char *q = "[Modified] Save changes? (y/n/Esc)";
-        if (a->confirm_goal == TTY_CONFIRM_OVERWRITE)
+        if (a->confirm_target) {
+            char brief[128];
+            tty_render_path_brief(a->confirm_path, 60, brief, sizeof brief);
+            snprintf(qbuf, sizeof qbuf, "Overwrite %s%s? (y/n/Esc)",
+                     a->confirm_path_is_pdf ? "PDF " : "", brief);
+            q = qbuf;
+        } else if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
             q = "File changed on disk: y=Save Over, n=Reload, Esc=Cancel";
-        else if (a->confirm_goal == TTY_CONFIRM_RELOAD)
+        } else if (a->confirm_goal == TTY_CONFIRM_RELOAD) {
             q = "Discard changes and reload? (y/n/Esc)";
+        } else if (a->confirm_goal == TTY_CONFIRM_NEW) {
+            q = "Discard changes and create a new document? (y/n/Esc)";
+        }
         if (a->msg[0]) snprintf(out, cap, "%s  %s", q, a->msg);
         else snprintf(out, cap, "%s", q);
         return;

@@ -80,6 +80,18 @@ bool tty_file_config_dir(char *out, uint32_t cap);
 /* mkdir(0755); true also when it already exists. */
 bool tty_file_make_dir(const char *path);
 
+/* Cross-process lock for the read-merge-write state files. The lock file
+ * is <dir>/state.lock; acquire creates the directory and blocks. Not
+ * reentrant: one lock per commit, no nested acquire. */
+typedef struct {
+    int fd;
+} TtyFileLock;
+
+bool tty_file_lock_acquire(const char *dir, TtyFileLock *lock);
+/* Non-blocking variant for contention tests; false when already held. */
+bool tty_file_lock_try_acquire(const char *dir, TtyFileLock *lock);
+void tty_file_lock_release(TtyFileLock *lock);
+
 /* "~" and "~/..." expand from $HOME; other input copies verbatim
  * (false = the "~user" form or a too-small buffer). */
 bool tty_file_expand_path(const char *in, char *out, uint32_t cap);

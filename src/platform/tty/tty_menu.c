@@ -186,7 +186,7 @@ static const TtyMenuItem k_convert[] = {
 };
 
 static const TtyMenuItem k_file[] = {
-    { "New",         en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "New",         en_always, NULL, false, NULL, 0, TTY_ACT_NEW, 0 },
     { "Open",        en_always, NULL, false, NULL, 0, TTY_ACT_OPEN, 0 },
     { "Open Recent", en_always, NULL, true, NULL, 0, TTY_ACT_OPEN_RECENT, 0 },
     { "Reload",      en_path,   NULL, false, NULL, 0, TTY_ACT_RELOAD, 0 },

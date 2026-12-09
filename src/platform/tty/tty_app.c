@@ -190,6 +190,12 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     BrdDoc *old_doc = s->doc;
     BrdFile *old_file = s->file;
 
+    a->save_resume = false;
+    a->confirm_target = false;
+    a->confirm_path_is_pdf = false;
+    a->confirm_target_resume = false;
+    a->confirm_path[0] = 0;
+
     s->file = file;
     s->doc  = doc;
     s->has_path = path != NULL;

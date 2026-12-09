@@ -409,6 +409,15 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_OPEN:
         tty_minibuf_open_flow(a);
         return;
+    case TTY_ACT_NEW:
+        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->confirm_goal = TTY_CONFIRM_NEW;
+            a->mode = TTY_MODE_CONFIRM;
+            a->needs_paint = true;
+            return;
+        }
+        tty_session_install_new(a);
+        return;
     case TTY_ACT_MRU_CLEAR:
         tty_session_clear_mru(a);
         snprintf(a->msg, sizeof a->msg, "recent list cleared");
@@ -525,29 +534,64 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 
 void tty_keys_confirm_resume(BrdTtyApp *a)
 {
-    if (a->confirm_goal == TTY_CONFIRM_OPEN) {
+    switch (a->confirm_goal) {
+    case TTY_CONFIRM_OPEN:
         tty_minibuf_begin(a, TTY_MB_OPEN, "");
-    } else if (a->confirm_goal == TTY_CONFIRM_OPEN_RECENT) {
+        break;
+    case TTY_CONFIRM_OPEN_RECENT:
         if (a->pending_mru >= 0 && (size_t)a->pending_mru < a->mru.count) {
             char path[sizeof a->sess.path];
             snprintf(path, sizeof path, "%s",
                      a->mru.items[a->pending_mru].path);
             (void)tty_session_open_file(a, path);
         }
-    } else {
+        break;
+    case TTY_CONFIRM_QUIT:
         a->quit = true;
+        break;
+    default:
+        break;
     }
+}
+
+static void confirm_target_clear(BrdTtyApp *a)
+{
+    a->confirm_target = false;
+    a->confirm_path_is_pdf = false;
+    a->confirm_target_resume = false;
+    a->confirm_path[0] = 0;
 }
 
 static void confirm_answer(BrdTtyApp *a, char ch)
 {
+    if (a->confirm_target) {
+        if (ch == 'y' || ch == 'Y') {
+            a->mode = TTY_MODE_NONE;
+            tty_minibuf_confirm_apply(a);
+        } else if (ch == 'n' || ch == 'N') {
+            confirm_target_clear(a);
+            a->mode = TTY_MODE_PROMPT;
+            a->needs_paint = true;
+        }
+        return;
+    }
+    if (a->confirm_goal == TTY_CONFIRM_NEW) {
+        a->mode = TTY_MODE_NONE;
+        if (ch == 'y' || ch == 'Y') tty_session_install_new(a);
+        return;
+    }
     /* the save-conflict and reload dialogs answer their own questions */
     if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
         if (ch == 'y' || ch == 'Y') {
             a->mode = TTY_MODE_NONE;
-            (void)tty_session_save(a);   /* the user chose the editor copy */
+            bool saved = tty_session_save(a);
+            if (saved && a->save_resume) {
+                a->save_resume = false;
+                tty_keys_confirm_resume(a);
+            }
         } else if (ch == 'n' || ch == 'N') {
             a->mode = TTY_MODE_NONE;
+            a->save_resume = false;
             (void)tty_session_reload(a);
         }
         return;
@@ -585,7 +629,13 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (ev->kind == BRD_TTY_EV_KEY) {
         if (ev->key == BRD_TTY_KEY_ESC) {
-            a->mode = TTY_MODE_NONE;
+            if (a->confirm_target) {
+                confirm_target_clear(a);
+                a->mode = TTY_MODE_PROMPT;
+                a->needs_paint = true;
+            } else {
+                a->mode = TTY_MODE_NONE;
+            }
             return;
         }
         if (ev->key == BRD_TTY_KEY_ENTER) confirm_answer(a, 'y');

@@ -105,3 +105,14 @@
 **Дополнение к предыдущей записи.** Полный TSan-гейт проходил и до фикса гонки в `posix_vmem.c`: главный поток успевал инициализировать общий статик, поэтому одного `ctest -LE perf` недостаточно для регрессии. Добавлен ctest-кейс `test_brd_doc_threads` (`test_brd_doc --filter=threads.*`, метка `fast;core`, `bred4_asan_test_env`), который запускает workers до остальных тестов; CMake-комментарий фиксирует причину.
 
 **Финальные гейты** (после регистрации кейса): Debug `ctest -LE perf` **71/71** + strict perf 2/2; DebugAsan **59/59**; UBSan **59/59**; TSan **59/59** (`test_brd_doc_threads` 1.0 с, `test_brd_doc_stress` 76 с, гейт 107 с). Числа в PLAN/ARCHITECTURE/facts обновлены.
+## 2026-12-09 — tty: защита данных и базовый UX (этап 1 аудита)
+
+**План и аудит.** `docs/notes/plan_tty_safety_2026-12-09.md` (ред. 2) и `docs/notes/audit_plan_tty_safety_2026-12-09.md`: пять блокеров аудита (подмена `confirm_goal`, generic-ветка New, отсутствие шва prompt↔keys, недоспецифицированный лок, неверное сравнение путей) учтены до реализации. Инвариант «не будить диск»: `sess.path` уже канонический; сначала лексическое сравнение, `stat`/`realpath` — только для явно введённой цели; MRU/path-history не резолвятся.
+
+**Реализация.** `confirm_target` + `confirm_path` отдельно от `confirm_goal`; Save As/Print to PDF спрашивают `Overwrite <brief>? (y/n/Esc)`, `n`/Esc возвращают в промпт с прежним текстом. Ctrl+S на Untitled открывает Save As; File→New живой (`TTY_ACT_NEW`, `TTY_CONFIRM_NEW`); `tty_keys_confirm_resume` — исчерпывающий switch (quit только для QUIT). PDF: `page_begin` до рядов, поэтому пустые/таб-страницы не теряются; футер явно чёрный. Конфиг-коммиты (`settings/find/mru/paths`, `clear_mru`) — под общим `<dir>/state.lock` (`flock`, `tty_file_io`, non-reentrant; `try` — для теста конкуренции). Same-path Save As идёт через `tty_session_save_flow` (`save_resume`), path history пишется только при фактической записи.
+
+**Тесты.** `test_tty_app` +7 (existing-target y/n, same path, Ctrl+S Untitled, New clean/dirty, quit после cancel target, PDF overwrite); `test_print_tty` +2 (blank/tab-страница при `page_numbers=false`, последний цвет футера — чёрный); `test_tty_file_io` +2 (lock lifecycle, конкуренция вторым fd).
+
+**Гейты.** Debug `ctest -LE perf` **71/71** + strict perf 2/2; DebugAsan **59/59**; UBSan **59/59**; TSan **59/59**; `fs_policy_tty`/`test_hermetic` зелёные.
+
+**Осталось.** Живая приёмка pty/Terminal (нужно явное разрешение на запуск br4); `clear_mru` остаётся blind overwrite — лок защищает только read-merge-write; Win32/mac не менялись.

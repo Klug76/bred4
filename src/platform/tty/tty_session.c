@@ -19,6 +19,8 @@
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_scan.h"
 #include "platform/tty/tty_file_error.h"
+#include "tty_keys.h"
+#include "tty_prompt.h"
 
 /* The JSON schema layer stays win-side until T4; the BrdLang → BrdDiagLang
  * mapping itself lives in core (brd_diag_lang_for). */
@@ -315,13 +317,24 @@ bool tty_session_disk_changed(BrdTtyApp *a)
 
 void tty_session_save_flow(BrdTtyApp *a)
 {
+    if (!a->sess.has_path) {
+        tty_minibuf_begin(a, TTY_MB_SAVE_AS, "");
+        return;
+    }
     if (tty_session_disk_changed(a)) {
         a->confirm_goal = TTY_CONFIRM_OVERWRITE;
         a->mode = TTY_MODE_CONFIRM;
         a->needs_paint = true;
         return;
     }
-    (void)tty_session_save(a);
+    if (tty_session_save(a)) {
+        if (a->save_resume) {
+            a->save_resume = false;
+            tty_keys_confirm_resume(a);
+        }
+    } else {
+        a->save_resume = false;
+    }
 }
 
 void tty_session_apply_language(BrdTtyApp *a)
@@ -424,8 +437,11 @@ void tty_session_clear_mru(BrdTtyApp *a)
     size_t len = 0;
     char *text = brd_mru_serialize(&a->mru, &len);
     if (!text) return;
+    TtyFileLock lock;
+    (void)tty_file_lock_acquire(dir, &lock);
     tty_file_make_dir(dir);
     tty_file_write_atomic(path, (const uint8_t *)text, len, NULL);
+    tty_file_lock_release(&lock);
     free(text);
 }
 
@@ -435,6 +451,8 @@ void tty_session_commit_mru(BrdTtyApp *a)
     char dir[1024], path[1200];
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/mru.ini", dir);
+    TtyFileLock lock;
+    (void)tty_file_lock_acquire(dir, &lock);
     BrdMru disk;
     brd_mru_init(&disk);
     brd_mru_set_fold_case(&disk, tty_file_names_fold_case());
@@ -448,10 +466,12 @@ void tty_session_commit_mru(BrdTtyApp *a)
     brd_mru_free(&disk);
     size_t out_len = 0;
     char *text = brd_mru_serialize(&a->mru, &out_len);
-    if (!text) return;
-    tty_file_make_dir(dir);
-    tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
-    free(text);
+    if (text) {
+        tty_file_make_dir(dir);
+        tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
+        free(text);
+    }
+    tty_file_lock_release(&lock);
 }
 
 static void parse_paths(TtyPathHist *h, char *last_dir, size_t last_cap,
@@ -515,6 +535,8 @@ void tty_session_commit_paths(BrdTtyApp *a)
     char dir[1024], path[1200];
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/paths.ini", dir);
+    TtyFileLock lock;
+    (void)tty_file_lock_acquire(dir, &lock);
 
     TtyPathHist disk;
     tty_path_hist_init(&disk, tty_file_names_fold_case());
@@ -545,6 +567,7 @@ void tty_session_commit_paths(BrdTtyApp *a)
     }
     tty_path_hist_free(&merged);
     tty_path_hist_free(&disk);
+    tty_file_lock_release(&lock);
 }
 
 void tty_session_note_path(BrdTtyApp *a, const char *file_path)
@@ -739,6 +762,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
     char dir[1024], path[1200];
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/settings.ini", dir);
+    TtyFileLock lock;
+    (void)tty_file_lock_acquire(dir, &lock);
     uint8_t *bytes = NULL;
     size_t len = 0;
     uint32_t rerr = 0;
@@ -747,6 +772,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
         char reason[64];
         file_reason(reason, sizeof reason, rerr, false);
         session_message(a, "settings: %s", reason);
+        tty_file_lock_release(&lock);
         return;
     }
 
@@ -817,6 +843,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
     if (!build_ok || !out) {
         free(out);
         session_message(a, "settings: out of memory");
+        tty_file_lock_release(&lock);
         return;
     }
     tty_file_make_dir(dir);
@@ -827,12 +854,16 @@ void tty_session_commit_settings(BrdTtyApp *a)
         session_message(a, "settings: %s", reason);
     }
     free(out);
+    tty_file_lock_release(&lock);
 }
 
 void tty_session_commit_prefs(BrdTtyApp *a)
-{    char dir[1024], path[1200];
+{
+    char dir[1024], path[1200];
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/find.ini", dir);
+    TtyFileLock lock;
+    (void)tty_file_lock_acquire(dir, &lock);
     BrdFindPrefs disk;
     brd_find_prefs_init(&disk);
     uint8_t *bytes = NULL;
@@ -844,8 +875,10 @@ void tty_session_commit_prefs(BrdTtyApp *a)
     brd_find_prefs_merge(&a->prefs, &disk);
     size_t out_len = 0;
     char *text = brd_find_prefs_serialize(&a->prefs, &out_len);
-    if (!text) return;
-    tty_file_make_dir(dir);
-    tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
-    free(text);
+    if (text) {
+        tty_file_make_dir(dir);
+        tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
+        free(text);
+    }
+    tty_file_lock_release(&lock);
 }

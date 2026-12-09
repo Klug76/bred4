@@ -616,7 +616,87 @@ UTEST(TtyApp, SaveUndoCleansAndQuits)
     tty_app_close(&a);
 }
 
-UTEST(TtyApp, SaveWithoutPathErrors)
+UTEST(TtyApp, SaveAsExistingTargetConfirms)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "exists.txt", "old\n"));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "hello");
+    app_step(&a);
+    tty_keys_exec_action(&a, TTY_ACT_SAVE_AS, 0, false);
+    char path[300];
+    td_path(&td, "exists.txt", path, sizeof path);
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_TRUE(a.confirm_target);
+    ASSERT_FALSE(a.confirm_path_is_pdf);
+
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "exists.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "old\n") == 0);
+    ASSERT_TRUE(strcmp(a.mb.buf, path) == 0);
+
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_FALSE(a.confirm_target);
+    ASSERT_TRUE(strcmp(a.mb.buf, path) == 0);
+    ASSERT_TRUE(td_read(&td, "exists.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "old\n") == 0);
+
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.confirm_target);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(td_read(&td, "exists.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "hello") == 0);
+    ASSERT_TRUE(a.sess.has_path);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsSamePathDoesNotConfirm)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "X");
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_SAVE_AS, 0, false);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.confirm_target);
+
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "Xabc\n") == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, NewKeepsDirtyUntilConfirmed)
 {
     FakeOps f;
     fake_init(&f);
@@ -624,9 +704,172 @@ UTEST(TtyApp, SaveWithoutPathErrors)
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
-    app_feed(&a, "\x13");       /* Ctrl+S */
+
+    tty_keys_exec_action(&a, TTY_ACT_NEW, 0, false);
+    ASSERT_FALSE(a.sess.has_path);
+    ASSERT_FALSE(brd_doc_has_text(a.sess.doc));
+
+    app_feed(&a, "X");
     app_step(&a);
-    ASSERT_TRUE(strstr(a.msg, "no file name") != NULL);
+    ASSERT_TRUE(brd_doc_has_text(a.sess.doc));
+    tty_keys_exec_action(&a, TTY_ACT_NEW, 0, false);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_NEW, (int)a.confirm_goal);
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_TRUE(brd_doc_has_text(a.sess.doc));   /* the edit survived */
+
+    tty_keys_exec_action(&a, TTY_ACT_NEW, 0, false);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.sess.has_path);
+    ASSERT_FALSE(brd_doc_has_text(a.sess.doc));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, QuitResumesAfterTargetCancel)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "exists.txt", "old\n"));
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x11");               /* Ctrl+Q: dirty confirm */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "y");                  /* save: Untitled → Save As */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_TRUE(a.confirm_save_as);
+
+    char path[300];
+    td_path(&td, "exists.txt", path, sizeof path);
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.confirm_target);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+    app_feed(&a, "n");                  /* back to the prompt */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_FALSE(a.confirm_target);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+
+    char backs[512];
+    size_t np = strlen(path);
+    if (np > sizeof backs - 1) np = sizeof backs - 1;
+    memset(backs, 0x7f, np);
+    backs[np] = 0;
+    app_feed(&a, backs);
+    app_step(&a);
+
+    char fresh[300];
+    td_path(&td, "fresh.txt", fresh, sizeof fresh);
+    app_feed(&a, fresh);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "fresh.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "X") == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PrintToPdfExistingTargetConfirms)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "hello\n"));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+
+    tty_keys_exec_action(&a, TTY_ACT_PRINT_PDF, 0, false);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    char pdf[512];
+    snprintf(pdf, sizeof pdf, "%s", a.mb.buf);
+    ASSERT_TRUE(tty_file_write_direct(pdf, (const uint8_t *)"old", 3));
+
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_TRUE(a.confirm_target);
+    ASSERT_TRUE(a.confirm_path_is_pdf);
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(pdf, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    free(bytes);
+    bytes = NULL;
+
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_FALSE(a.confirm_target);
+    ASSERT_TRUE(tty_file_read_bytes(pdf, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    free(bytes);
+    bytes = NULL;
+
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.confirm_target);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(tty_file_read_bytes(pdf, &bytes, &len, NULL, NULL));
+    ASSERT_TRUE(len >= 8);
+    ASSERT_TRUE(memcmp(bytes, "%PDF-1.4", 8) == 0);
+    free(bytes);
+
+    unlink(pdf);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CtrlSSavesUntitledThroughSaveAs)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x13");               /* Ctrl+S on Untitled */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ((int)TTY_MB_SAVE_AS, (int)a.mb.kind);
+
+    char path[300], buf[64];
+    td_path(&td, "new.txt", path, sizeof path);
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.sess.has_path);
+    ASSERT_TRUE(td_read(&td, "new.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "X") == 0);
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
 
     tty_app_close(&a);
 }
@@ -880,7 +1123,7 @@ UTEST(TtyApp, F9OpensFileMenuAndEscCloses)
     app_feed(&a, "\x1b[20~");   /* F9 */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
-    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_DIM));   /* "New" dim */
+    ASSERT_FALSE(cell_flags(&a, 1, 2, BRD_TTY_CF_DIM));  /* "New" enabled */
 
     app_feed(&a, "\x1b");
     app_step(&a);

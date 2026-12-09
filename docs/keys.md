@@ -193,7 +193,12 @@ Application — режим при изменении файла на диске 
   историю (снимок фиксирует первый Up), префилл Save As префиксом не
   считается; Printer/Pages/Print to PDF/Go to line — стрелки инертны;
   Esc: первый прячет панель, второй закрывает диалог;
-  `~` раскрывается); Save As — меню File; на время модального диалога
+  `~` раскрывается); Save As — меню File; при существующей цели Save As
+  спрашивает `Overwrite <путь>? (y/n/Esc)`: `n`/Esc возвращают в тот же
+  промпт с набранным путём, `y` пишет; путь, совпадающий с текущим
+  файлом, вопроса не задаёт. Ctrl+S на безымянном буфере открывает
+  Save As. File → New — новый пустой документ (грязный — подтверждение
+  `Discard changes...`); на время модального диалога
   меню-бар притушен и клики по нему игнорируются;
   File → Reload — перечитать файл (грязный — подтверждение; Ctrl+S при
   внешней правке предлагает Save Over/Reload); Ctrl+G — Go to Line; Ctrl+S — Save. File → Open Recent —
@@ -208,7 +213,8 @@ Application — режим при изменении файла на диске 
   Pages [All] (`A`, `A-B`, `A-`; пусто — все страницы); File →
   Print to PDF... — путь (default `<имя документа>.pdf`; в историю
   путей не попадает, но его каталог становится `last_dir` для
-  Open/Save As). Syntax
+  Open/Save As; существующий файл — `Overwrite ...? (y/n/Esc)`).
+  Страницы из пустых строк и табов остаются в PDF; Syntax
   colors, Page numbers, размер шрифта (6..24 pt), Paper (A4/Letter/Legal) и
   Orientation (portrait/landscape) — страница Print в Settings
   (ключи `[print]` в settings.ini). Горячей клавиши нет: Ctrl+P занят
@@ -328,6 +334,8 @@ Application — режим при изменении файла на диске 
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
   `ambiwidth=narrow`; Settings-диалог переписывает только `[tty]`),
   mru.ini, find.ini, paths.ini (история путей Open/Save As, `last_dir`,
-  cap 32; владелец `tty_session`). Env `BR4_TTY_COLOR=256` и
+  cap 32; владелец `tty_session`); read-merge-write коммиты этих файлов
+  идут под общим `state.lock` (`flock`), чтобы два экземпляра br4 не
+  теряли записи друг друга. Env `BR4_TTY_COLOR=256` и
   `BR4_TTY_AMBIWIDTH=narrow` старше ini. Каретка/скроллы каждого
   файла восстанавливаются при открытии (mru.ini); под word wrap каретка восстанавливается, а вертикальный скролл выводится из неё (позиция скролла не сохраняется).

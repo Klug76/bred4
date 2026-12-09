@@ -707,6 +707,84 @@ static void job_title(BrdTtyApp *a, char *out, size_t cap)
     snprintf(out, cap, "%s", base ? base + 1 : a->sess.path);
 }
 
+/* sess.path is already canonical (open/save); only the path the user
+ * just submitted is resolved here. */
+static bool same_as_session(BrdTtyApp *a, const char *path)
+{
+    if (!a->sess.has_path) return false;
+    if (strcmp(path, a->sess.path) == 0) return true;
+    char canon[sizeof a->sess.path];
+    if (!tty_file_canonical(path, canon, sizeof canon)) return false;
+    return strcmp(canon, a->sess.path) == 0;
+}
+
+static bool target_exists(const char *path)
+{
+    TtyFileStat st;
+    memset(&st, 0, sizeof st);
+    return tty_file_stat_ex(path, &st) && st.exists;
+}
+
+static void save_as_commit(BrdTtyApp *a, const char *path, bool resume)
+{
+    /* a failed write must not leave the session on a path that does
+     * not exist: keep the old one until the save commits */
+    char old_path[sizeof a->sess.path];
+    bool old_has = a->sess.has_path;
+    snprintf(old_path, sizeof old_path, "%s", a->sess.path);
+    snprintf(a->sess.path, sizeof a->sess.path, "%s", path);
+    a->sess.has_path = true;
+    tty_minibuf_close(a);
+    if (tty_session_save(a)) {
+        tty_session_apply_language(a);
+        if (resume) tty_keys_confirm_resume(a);
+    } else {
+        snprintf(a->sess.path, sizeof a->sess.path, "%s", old_path);
+        a->sess.has_path = old_has;
+    }
+}
+
+static void print_pdf_commit(BrdTtyApp *a, const char *path)
+{
+    tty_minibuf_close(a);
+    TtyPrintOptions o;
+    print_options(a, &o);
+    char msg[256];
+    TtyPrintStatus st = tty_print_to_file(a->sess.doc, &o, path, msg,
+                                          sizeof msg);
+    if (st == TTY_PRINT_OK) tty_session_note_path(a, path);
+    tty_app_notice(a, msg);
+}
+
+static void begin_target_confirm(BrdTtyApp *a, const char *path, bool is_pdf)
+{
+    snprintf(a->confirm_path, sizeof a->confirm_path, "%s", path);
+    a->confirm_path_is_pdf = is_pdf;
+    a->confirm_target_resume = is_pdf ? false : a->confirm_save_as;
+    a->confirm_target = true;
+    a->mode = TTY_MODE_CONFIRM;
+    a->needs_paint = true;
+}
+
+void tty_minibuf_confirm_apply(BrdTtyApp *a)
+{
+    if (!a->confirm_target) return;
+    char path[sizeof a->confirm_path];
+    snprintf(path, sizeof path, "%s", a->confirm_path);
+    bool is_pdf = a->confirm_path_is_pdf;
+    bool resume = a->confirm_target_resume;
+    a->confirm_target = false;
+    a->confirm_path_is_pdf = false;
+    a->confirm_target_resume = false;
+    if (is_pdf) {
+        print_pdf_commit(a, path);
+        return;
+    }
+    /* the path history records the raw spelling the user typed */
+    if (a->mb.len) tty_path_hist_add(&a->path_hist, a->mb.buf);
+    save_as_commit(a, path, resume);
+}
+
 static void mb_execute(BrdTtyApp *a)
 {
     TtyMinibuf *mb = &a->mb;
@@ -721,24 +799,21 @@ static void mb_execute(BrdTtyApp *a)
         return;
     case TTY_MB_SAVE_AS: {
         if (!mb->len) return;
-        tty_path_hist_add(&a->path_hist, mb->buf);
         bool resume = a->confirm_save_as;
         mb_expand(a, path, sizeof path);
-        /* a failed write must not leave the session on a path that does
-         * not exist: keep the old one until the save commits */
-        char old_path[sizeof a->sess.path];
-        bool old_has = a->sess.has_path;
-        snprintf(old_path, sizeof old_path, "%s", a->sess.path);
-        snprintf(a->sess.path, sizeof a->sess.path, "%s", path);
-        a->sess.has_path = true;
-        tty_minibuf_close(a);
-        if (tty_session_save(a)) {
-            tty_session_apply_language(a);
-            if (resume) tty_keys_confirm_resume(a);
-        } else {
-            snprintf(a->sess.path, sizeof a->sess.path, "%s", old_path);
-            a->sess.has_path = old_has;
+        if (same_as_session(a, path)) {
+            tty_path_hist_add(&a->path_hist, mb->buf);
+            tty_minibuf_close(a);
+            a->save_resume = resume;
+            tty_session_save_flow(a);
+            return;
         }
+        if (!tty_file_is_dir(path) && target_exists(path)) {
+            begin_target_confirm(a, path, false);
+            return;
+        }
+        tty_path_hist_add(&a->path_hist, mb->buf);
+        save_as_commit(a, path, resume);
         return;
     }
     case TTY_MB_PRINT:
@@ -769,16 +844,11 @@ static void mb_execute(BrdTtyApp *a)
     case TTY_MB_PRINT_FILE:
         if (!mb->len) return;
         mb_expand(a, path, sizeof path);
-        tty_minibuf_close(a);
-        {
-            TtyPrintOptions o;
-            print_options(a, &o);
-            char msg[256];
-            TtyPrintStatus st = tty_print_to_file(a->sess.doc, &o, path, msg,
-                                                  sizeof msg);
-            if (st == TTY_PRINT_OK) tty_session_note_path(a, path);
-            tty_app_notice(a, msg);
+        if (!tty_file_is_dir(path) && target_exists(path)) {
+            begin_target_confirm(a, path, true);
+            return;
         }
+        print_pdf_commit(a, path);
         return;
     case TTY_MB_FIND:
         if (!mb->len) return;   /* an empty query keeps the prompt open */

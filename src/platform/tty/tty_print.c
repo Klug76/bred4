@@ -384,13 +384,16 @@ static TtyPrintStatus render_pdf(BrdDoc *doc, const TtyPrintOptions *opt,
         uint32_t span_n = 0;
         if (o.syntax_colors)
             (void)brd_print_page_spans(layout, page, &spans, &span_n);
+        tty_print_pdf_page_begin(pdf);
         for (uint32_t row = 0; row < geom.rows_per_page; row++) {
             paint_row(pdf, font, layout, page, row, geom.rows_per_page,
                       &g, spans, span_n, o.syntax_colors, u16, cl);
         }
         free(spans);
-        if (o.page_numbers)
+        if (o.page_numbers) {
+            tty_print_pdf_set_color(pdf, 0, 0, 0);
             paint_footer(pdf, font, page, pages, &g);
+        }
         tty_print_pdf_page_end(pdf);
     }
     free(u16);

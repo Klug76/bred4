@@ -43,6 +43,18 @@ static uint32_t find(const uint8_t *buf, uint32_t len, const char *needle)
     return UINT32_MAX;
 }
 
+/* The footer is the last thing painted on a page: the last colour
+ * operator of the PDF must be its explicit black. */
+static bool last_color_is_black(const uint8_t *buf, uint32_t len)
+{
+    uint32_t last = UINT32_MAX;
+    for (uint32_t i = 0; i + 3 <= len; i++) {
+        if (!memcmp(buf + i, " rg", 3)) last = i;
+    }
+    if (last == UINT32_MAX || last < 5) return false;
+    return memcmp(buf + last - 5, "0 0 0", 5) == 0;
+}
+
 static uint8_t *finish(TtyPrintPdf *p, uint32_t *len)
 {
     uint8_t *out = tty_print_pdf_finish(p, len);
@@ -475,6 +487,54 @@ UTEST_F(JobFixture, PageRange)
     doc_close(doc);
 }
 
+UTEST_F(JobFixture, EmptyRowsPageSurvivesWithoutFooter)
+{
+    char text[256];
+    size_t n = 0;
+    for (int i = 0; i < 80; i++)
+        n += (size_t)snprintf(text + n, sizeof text - n, "\n");
+    n += (size_t)snprintf(text + n, sizeof text - n, "X\n");
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    o.page_numbers = false;   /* the footer must not open the page */
+    char msg[256], path[512];
+    uint32_t len = 0;
+    tmp_file(path, sizeof path, "empty-page");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    uint8_t *buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/Count 2"));
+    free(buf);
+    unlink(path);
+    doc_close(doc);
+}
+
+UTEST_F(JobFixture, TabOnlyPageSurvivesWithoutFooter)
+{
+    char text[512];
+    size_t n = 0;
+    for (int i = 0; i < 80; i++)
+        n += (size_t)snprintf(text + n, sizeof text - n, "\t\n");
+    n += (size_t)snprintf(text + n, sizeof text - n, "X\n");
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    o.page_numbers = false;
+    char msg[256], path[512];
+    uint32_t len = 0;
+    tmp_file(path, sizeof path, "tab-page");
+    ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
+    uint8_t *buf = slurp(path, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "/Count 2"));
+    free(buf);
+    unlink(path);
+    doc_close(doc);
+}
+
 UTEST_F(JobFixture, PrinterArgv)
 {
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "hi\n");
@@ -581,6 +641,7 @@ UTEST_F(JobFixture, ColorFollowsSyntax)
     uint8_t *buf = slurp(path, &len);
     ASSERT_TRUE(buf != NULL);
     ASSERT_TRUE(has(buf, len, "0 128 0 rg"));   /* comment slot */
+    ASSERT_TRUE(last_color_is_black(buf, len)); /* footer owns the last run */
     free(buf);
     unlink(path);
     o.syntax_colors = false;

@@ -295,6 +295,53 @@ UTEST(TtyFileIo, ConfigDirPrefersXdg)
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
 }
 
+UTEST(TtyFileIo, LockLifecycle)
+{
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("XDG_CONFIG_HOME", td.dir, 1);
+    char dir[1024];
+    ASSERT_TRUE(tty_file_config_dir(dir, sizeof dir));
+
+    TtyFileLock lock;
+    ASSERT_TRUE(tty_file_lock_acquire(dir, &lock));
+    char path[1200];
+    snprintf(path, sizeof path, "%s/state.lock", dir);
+    ASSERT_EQ(0, access(path, F_OK));
+    tty_file_lock_release(&lock);
+    tty_file_lock_release(&lock);   /* idempotent */
+    ASSERT_TRUE(tty_file_lock_try_acquire(dir, &lock));
+    tty_file_lock_release(&lock);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyFileIo, LockBlocksAnotherDescriptor)
+{
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("XDG_CONFIG_HOME", td.dir, 1);
+    char dir[1024];
+    ASSERT_TRUE(tty_file_config_dir(dir, sizeof dir));
+
+    TtyFileLock held, blocked;
+    ASSERT_TRUE(tty_file_lock_acquire(dir, &held));
+    ASSERT_FALSE(tty_file_lock_try_acquire(dir, &blocked));
+    tty_file_lock_release(&held);
+    ASSERT_TRUE(tty_file_lock_try_acquire(dir, &blocked));
+    tty_file_lock_release(&blocked);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 UTEST(TtyFileIo, ExpandPathTilde)
 {
     char out[512];

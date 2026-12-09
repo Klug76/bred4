@@ -85,6 +85,11 @@ typedef struct BrdTtyApp {
     TtyMinibuf   mb;
     TtyConfirmGoal confirm_goal;
     bool       confirm_save_as;       /* the confirm's y opened Save As */
+    bool       confirm_target;        /* a Save As/PDF target awaits y/n */
+    char       confirm_path[4096];
+    bool       confirm_path_is_pdf;
+    bool       confirm_target_resume; /* resume the dirty goal after save */
+    bool       save_resume;           /* save_flow resumes the dirty goal */
     int        pending_mru;           /* OPEN_RECENT index awaiting y/n */
     BrdMru       mru;
     TtyPathHist  path_hist;

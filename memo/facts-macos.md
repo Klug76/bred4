@@ -473,3 +473,16 @@ ctest --test-dir build -LE perf --output-on-failure
   стартует workers до инициализации общего состояния. Потоковые тесты
   на mac идут через pthread-шим; Windows-печать (GDI job thread, WinRT
   pool) в TSan-гейт не входит — у MSVC TSan нет.
+
+- **tty: защита данных (09.12):** Save As и Print to PDF при
+  существующей цели спрашивают `Overwrite <brief>? (y/n/Esc)` в
+  `TTY_MODE_CONFIRM` (отдельный `confirm_target`, `confirm_goal` не
+  подменяется); `n`/Esc возвращают в промпт с набранным путём. Путь,
+  совпадающий с текущим (`sess.path` уже канонический; canonical
+  только для явно введённой цели), вопроса не задаёт; MRU/path-history
+  не статятся и не резолвятся. Ctrl+S на Untitled открывает Save As.
+  File→New живой (`TTY_ACT_NEW`, dirty-confirm `TTY_CONFIRM_NEW`).
+  PDF всегда открывает страницу (`page_begin` до рядов), поэтому
+  пустые/таб-страницы не теряются; футер явно чёрный. Конфиг-коммиты
+  (`settings/find/mru/paths`) идут под общим `<dir>/state.lock`
+  (`flock`, `tty_file_io`), лок нереентрантный.

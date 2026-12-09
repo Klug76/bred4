@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -336,6 +337,51 @@ bool tty_file_make_dir(const char *path)
 {
     if (mkdir(path, 0755) == 0) return true;
     return errno == EEXIST;
+}
+
+static bool lock_dir(const char *dir, TtyFileLock *lock, int op)
+{
+    lock->fd = -1;
+    if (!dir || !dir[0]) return false;
+    (void)tty_file_make_dir(dir);
+    char path[1200];
+    int n = snprintf(path, sizeof path, "%s/state.lock", dir);
+    if (n <= 0 || (size_t)n >= sizeof path) return false;
+
+    int fd = -1;
+    do {
+        fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return false;
+
+    int rc;
+    do {
+        rc = flock(fd, op);
+    } while (rc != 0 && errno == EINTR);
+    if (rc != 0) {
+        close(fd);
+        return false;
+    }
+    lock->fd = fd;
+    return true;
+}
+
+bool tty_file_lock_acquire(const char *dir, TtyFileLock *lock)
+{
+    return lock_dir(dir, lock, LOCK_EX);
+}
+
+bool tty_file_lock_try_acquire(const char *dir, TtyFileLock *lock)
+{
+    return lock_dir(dir, lock, LOCK_EX | LOCK_NB);
+}
+
+void tty_file_lock_release(TtyFileLock *lock)
+{
+    if (!lock || lock->fd < 0) return;
+    (void)flock(lock->fd, LOCK_UN);
+    close(lock->fd);
+    lock->fd = -1;
 }
 
 bool tty_file_expand_path(const char *in, char *out, uint32_t cap)

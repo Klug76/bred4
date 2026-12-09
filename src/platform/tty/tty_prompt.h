@@ -32,7 +32,8 @@ typedef enum {
     TTY_CONFIRM_OPEN,
     TTY_CONFIRM_OPEN_RECENT,
     TTY_CONFIRM_OVERWRITE,   /* disk changed: y=save over, n=reload */
-    TTY_CONFIRM_RELOAD       /* Reload with local edits: y=discard */
+    TTY_CONFIRM_RELOAD,      /* Reload with local edits: y=discard */
+    TTY_CONFIRM_NEW          /* New with local edits: y=discard */
 } TtyConfirmGoal;
 
 typedef struct {
@@ -74,6 +75,8 @@ void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
                        uint32_t len);
 /* The current find query runs again (F3/Shift+F3, menu). */
 void tty_minibuf_find_again(struct BrdTtyApp *a, bool backward);
+/* Apply the Save As / Print to PDF target after the overwrite confirm. */
+void tty_minibuf_confirm_apply(struct BrdTtyApp *a);
 /* The debounced live-highlight pass; call once per app iteration. */
 void tty_find_live_tick(struct BrdTtyApp *a);
 void tty_minibuf_render(struct BrdTtyApp *a);

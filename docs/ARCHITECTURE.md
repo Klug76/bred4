@@ -1252,6 +1252,11 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   exit 0/1, терминал/MRU/settings/recovery не трогаются. Ядро не
   менялось; синхронный job на главном цикле (снапшот старта —
   core-контракт), Asan-чисто.
+- tty-состояние (09.12): `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
+  `settings.ini` (`[tty]`/`[print]`, чужие секции сохраняются),
+  `find.ini`, `mru.ini`, `paths.ini`; read-merge-write коммиты этих
+  файлов берут общий `<dir>/state.lock` (`flock`, non-reentrant), чтобы
+  два экземпляра не теряли записи друг друга.
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:

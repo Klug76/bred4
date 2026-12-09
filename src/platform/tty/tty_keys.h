@@ -31,6 +31,7 @@ typedef enum {
     TTY_ACT_MENU,
     TTY_ACT_ABOUT,
     TTY_ACT_OPEN,
+    TTY_ACT_NEW,
     TTY_ACT_SAVE_AS,
     TTY_ACT_RELOAD,
     TTY_ACT_GOTO,
