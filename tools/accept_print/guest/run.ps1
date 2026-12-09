@@ -128,7 +128,8 @@ public static class Bred4WinEnum {
             if (!IsWindowVisible(h)) return true;
             var c = new StringBuilder(256); GetClassName(h, c, 256);
             var t = new StringBuilder(512); GetWindowText(h, t, 512);
-            r.Add(new string[] { c.ToString(), t.ToString() });
+            r.Add(new string[] { h.ToInt64().ToString(), c.ToString(),
+                                 t.ToString() });
             return true;
         }, IntPtr.Zero);
         return r;
@@ -137,7 +138,7 @@ public static class Bred4WinEnum {
 "@
     }
     return [Bred4WinEnum]::List() | ForEach-Object {
-        [pscustomobject]@{ Class = $_[0]; Title = $_[1] }
+        [pscustomobject]@{ Handle = $_[0]; Class = $_[1]; Title = $_[2] }
     }
 }
 
@@ -395,12 +396,40 @@ function Invoke-Pass([string]$backend, [string]$label) {
                     Set-Content -Path (Join-Path $out 'print-ready.txt') `
                         -Encoding ASCII -Value $label
                     W ('smoke {0} hold: waiting for finish.txt' -f $label)
+                    $cap = Join-Path $stage 'capture_dxgi.exe'
+                    $printWin = $wins | Where-Object {
+                        $_.Class -eq 'Windows.UI.Core.CoreWindow' -and
+                        $_.Title -match 'Print'
+                    } | Select-Object -First 1
+                    Start-Sleep -Seconds 1
+                    if (Test-Path $cap) {
+                        $capArgs = @(Join-Path $shots 'dxgi-before.png')
+                        if ($printWin) { $capArgs += $printWin.Handle }
+                        $old = $ErrorActionPreference
+                        $ErrorActionPreference = 'Continue'
+                        $capOut = & $cap @capArgs 2>&1
+                        $capCode = $LASTEXITCODE
+                        $ErrorActionPreference = $old
+                        W ('smoke {0} dxgi-before exit={1} {2}' -f $label,
+                            $capCode, ($capOut -join ' '))
+                    }
                     $deadline = (Get-Date).AddSeconds(180)
                     while ((Get-Date) -lt $deadline) {
                         if (Test-Path (Join-Path $out 'finish.txt')) {
                             break
                         }
                         Start-Sleep -Milliseconds 500
+                    }
+                    if (Test-Path $cap) {
+                        $capArgs = @(Join-Path $shots 'dxgi-after.png')
+                        if ($printWin) { $capArgs += $printWin.Handle }
+                        $old = $ErrorActionPreference
+                        $ErrorActionPreference = 'Continue'
+                        $capOut = & $cap @capArgs 2>&1
+                        $capCode = $LASTEXITCODE
+                        $ErrorActionPreference = $old
+                        W ('smoke {0} dxgi-after exit={1} {2}' -f $label,
+                            $capCode, ($capOut -join ' '))
                     }
                     W ('smoke {0} hold released' -f $label)
                 }

@@ -68,6 +68,15 @@ Get-ChildItem (Split-Path $exe -Parent) -Filter '*.dll' -File `
     -ErrorAction SilentlyContinue | Copy-Item -Destination $stage
 Copy-Item (Join-Path $here 'guest\run.ps1') $stage
 Copy-Item (Join-Path $here 'guest\checklist.md') $stage
+$capture = Join-Path $here 'guest\capture_dxgi.exe'
+if (-not (Test-Path $capture)) {
+    & (Join-Path $here 'build_capture.bat') | Write-Host
+}
+if (Test-Path $capture) {
+    Copy-Item $capture $stage
+} else {
+    Write-Warning 'capture_dxgi.exe is missing; DXGI capture is skipped.'
+}
 Set-Content (Join-Path $stage 'config.txt') `
     ("config={0}`nbuilt={1}" -f $Config, (Get-Item $exe).LastWriteTime) `
     -Encoding ASCII
