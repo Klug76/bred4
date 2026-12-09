@@ -36,7 +36,11 @@ function W([string]$text) {
 
 function Get-PdfPrinter {
     $printers = @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue)
+    # Prefer the local PDF printer: the WinRT print UI needs a real local
+    # queue, while GDI also accepts the host's redirected printers.
     $pdf = $printers | Where-Object { $_.Name -match 'PDF' } |
+        Sort-Object @{ Expression = {
+            if ($_.Name -match 'redirected') { 1 } else { 0 } } } |
         Select-Object -First 1
     if ($pdf) { return $pdf.Name }
     return $null
@@ -63,7 +67,26 @@ function Initialize-Print {
             W ('spooler start failed: ' + $_.Exception.Message)
         }
     }
-    if (Get-PdfPrinter) { return }
+    # The sandbox image may lack the local PDF queue; redirected printers
+    # alone are not enough for the WinRT print UI.
+    $pdfFeature = 'Printing-PrintToPDFServices-Features'
+    try {
+        $f = Get-WindowsOptionalFeature -Online -FeatureName $pdfFeature `
+            -ErrorAction Stop
+        if ($f.State -ne 'Enabled') {
+            Enable-WindowsOptionalFeature -Online -FeatureName $pdfFeature `
+                -NoRestart -ErrorAction Stop | Out-Null
+            W 'pdf feature enabled'
+            Restart-Service Spooler -ErrorAction SilentlyContinue
+        }
+    } catch {
+        W ('pdf feature: ' + $_.Exception.Message)
+    }
+    $localPdf = @(Get-CimInstance Win32_Printer -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Name -match 'PDF' -and $_.Name -notmatch 'redirected'
+        })
+    if ($localPdf.Count -gt 0) { return }
     try {
         Add-PrinterDriver -Name 'Microsoft Print To PDF' -ErrorAction Stop
         W 'pdf driver added'
@@ -264,6 +287,46 @@ function Wait-MainWindow($proc, [int]$seconds) {
     return $false
 }
 
+function Invoke-PrintCommand([IntPtr]$hwnd) {
+    if (-not ('Bred4MenuCmd' -as [type])) {
+        Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Bred4MenuCmd {
+    [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr hMenu, int nPos);
+    [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr hMenu);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    public static extern int GetMenuString(IntPtr hMenu, uint uIDItem,
+        StringBuilder lpString, int nMaxCount, uint uFlag);
+    [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr hMenu, int nPos);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd,
+        uint Msg, IntPtr wParam, IntPtr lParam);
+    public static uint FindPrintCommand(IntPtr hwnd) {
+        IntPtr menu = GetMenu(hwnd);
+        if (menu == IntPtr.Zero) return 0;
+        IntPtr file = GetSubMenu(menu, 0);
+        if (file == IntPtr.Zero) return 0;
+        int n = GetMenuItemCount(file);
+        for (int i = 0; i < n; i++) {
+            var sb = new StringBuilder(128);
+            GetMenuString(file, (uint)i, sb, sb.Capacity, 0x400);
+            string text = sb.ToString().Replace("&", "");
+            if (text.StartsWith("Print") && !text.Contains("Preview"))
+                return GetMenuItemID(file, i);
+        }
+        return 0;
+    }
+}
+"@
+    }
+    $id = [Bred4MenuCmd]::FindPrintCommand($hwnd)
+    if ($id -eq 0) { return $false }
+    return [Bred4MenuCmd]::PostMessage($hwnd, 0x0111, [IntPtr]([int]$id),
+        [IntPtr]::Zero)
+}
+
 function Invoke-Pass([string]$backend, [string]$label) {
     Set-PrintEnv $backend
     W ('smoke {0} launch' -f $label)
@@ -277,9 +340,14 @@ function Invoke-Pass([string]$backend, [string]$label) {
     if ($shown) {
         try {
             $ws = New-Object -ComObject WScript.Shell
-            [void]$ws.AppActivate($p.Id)
-            Start-Sleep -Milliseconds 500
-            $ws.SendKeys('^p')
+            $hwnd = $p.MainWindowHandle
+            $posted = Invoke-PrintCommand $hwnd
+            W ('smoke {0} print-cmd={1} hwnd={2}' -f $label, $posted, $hwnd)
+            if (-not $posted) {
+                [void]$ws.AppActivate($p.Id)
+                Start-Sleep -Milliseconds 500
+                $ws.SendKeys('^p')
+            }
             $deadline = (Get-Date).AddSeconds(10)
             $wins = @()
             while ((Get-Date) -lt $deadline) {
@@ -292,6 +360,27 @@ function Invoke-Pass([string]$backend, [string]$label) {
                 }
                 if ($hit) { $printUi = $true; break }
                 Start-Sleep -Milliseconds 500
+            }
+            if (-not $printUi) {
+                # The first Ctrl+P can race a cold shell host on a hidden
+                # desktop; retry once after the window has settled.
+                Start-Sleep -Seconds 2
+                if (-not (Invoke-PrintCommand $p.MainWindowHandle)) {
+                    [void]$ws.AppActivate($p.Id)
+                    $ws.SendKeys('^p')
+                }
+                $deadline = (Get-Date).AddSeconds(10)
+                while ((Get-Date) -lt $deadline) {
+                    $wins = @(Get-WindowList)
+                    $hit = $wins | Where-Object {
+                        ($_.Class -eq '#32770' -and $_.Title -match 'Print') -or
+                        $_.Class -eq 'Bred4PrintPreview' -or
+                        ($_.Class -match 'Windows\.UI|ApplicationFrame' -and
+                         $_.Title -match 'Print')
+                    }
+                    if ($hit) { $printUi = $true; break }
+                    Start-Sleep -Milliseconds 500
+                }
             }
             W ('smoke {0} print-ui={1}' -f $label, $printUi)
             $wins | ForEach-Object {
@@ -340,6 +429,9 @@ function Invoke-CliSmoke([string]$backend, [string]$label) {
 
 function Invoke-Smoke {
     W 'smoke start'
+    # The first pass starts seconds after boot; a cold shell drops
+    # AppActivate/SendKeys and the WinRT flyout never opens.
+    Start-Sleep -Seconds 10
     $winrt = Invoke-Pass $null 'winrt'
     $gdi = Invoke-Pass 'gdi' 'gdi'
     $cliWinrt = Invoke-CliSmoke $null 'winrt'
