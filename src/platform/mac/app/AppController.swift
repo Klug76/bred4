@@ -442,8 +442,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         alert.alertStyle = .warning
         alert.messageText = "The recovered buffer could not be restored."
         alert.informativeText = quarantined
-            ? "The damaged container was set aside instead of being deleted."
-            : "The damaged container could not be moved aside."
+            ? "The recovery container was set aside instead of being deleted."
+            : "The recovery container could not be moved aside."
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
