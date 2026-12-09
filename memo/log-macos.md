@@ -123,3 +123,6 @@
 **Terminal.app.** `/tmp/br4_safety/show.command` (pty внутри реального Terminal): кадр `Overwrite /tmp/br4_safety/work/exists.txt? (y/n/Esc)` — подтверждение видно в статусной строке; после `n`/Esc/Ctrl+Q `flo exit: 0 live blocks, 0 bytes`, `exists.txt` = `old\n`. Артефакты: `/tmp/br4_safety/{shot_confirm2.png,shot_done.png,result.txt,snapshots.txt}`.
 
 **Замечание.** После `git pull --rebase` первый прогон захватил бинарник, собранный до rebase (mtime-инвалидация): сценарии с меню пошли по неверным пунктам; после `./build.sh Debug` всё совпало. Для живой приёмки после pull проверять `ls -l build/br4` против исходников.
+## 2026-12-09 — Handoff по фиксам аудита (этапы 1–6)
+
+Составлен `docs/notes/handoff_audit_fixes_2026-12-09.md`: точка входа для следующей сессии/машины. Зафиксированы: этап 1 (tty safety) закрыт и принят живьём; гейты Debug 71/71 + strict perf, Asan/UBSan/TSan 59/59; pty 21/21 и Terminal.app; код-точки этапа 1; этап 2 (recovery snapshot v2 с checksum) — следующий, план/аудит ещё не написаны; этапы 3–6 (тест-инфраструктура/Release mac, Win32, доки/провенанс, гигиена) сжаты из аудита; открытые приёмки (Windows-принтер, logout, CentOS) и ловушки окружения (stale build после rebase, EOL Serena, FS policy, non-reentrant lock, запуск app только с разрешения). Handoff-коммит — после записи.
