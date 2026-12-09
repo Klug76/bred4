@@ -30,7 +30,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
-#ifndef __STDC_NO_THREADS__
+#if defined(__STDC_NO_THREADS__)
+#include "test_threads.h"
+#else
 #include <threads.h>
 #endif
 #ifdef _DEBUG
@@ -4466,7 +4468,6 @@ UTEST_F(DocFixture, BudgetRejectsWhenPoolFloorIsNear)
  * Threads: print layouts clone and lex while the UI owns its documents
  * ══════════════════════════════════════════════════════════════════════ */
 
-#ifndef __STDC_NO_THREADS__
 #define DOC_ID_THREADS       4
 #define DOC_IDS_PER_THREAD 500
 
@@ -4570,14 +4571,9 @@ static const char *const k_lex_texts[LEX_THREADS] = {
     "@echo off\nrem comment\nset X=1\n",
     "# Title\n\nSome **bold** text.\n",
 };
-#endif
 
 UTEST(threads, DocIdsUniqueAcrossThreads)
 {
-#if defined(__STDC_NO_THREADS__)
-    (void)utest_result;
-    return;
-#else
     /* The id counter is process-wide: duplicates mean it is not atomic. */
     DocIdJob jobs[DOC_ID_THREADS];
     thrd_t th[DOC_ID_THREADS];
@@ -4599,15 +4595,10 @@ UTEST(threads, DocIdsUniqueAcrossThreads)
                         ASSERT_NE(jobs[i].ids[j], jobs[k].ids[l]);
         }
     }
-#endif
 }
 
 UTEST(threads, LexAttachConcurrent)
 {
-#if defined(__STDC_NO_THREADS__)
-    (void)utest_result;
-    return;
-#else
     /* Attaching lexers from several threads fills the shared grammar
      * cache concurrently; without the cache lock this double-builds or
      * crashes. Documents die before the cache reset below. */
@@ -4626,7 +4617,6 @@ UTEST(threads, LexAttachConcurrent)
         ASSERT_EQ(0, jobs[i].status);
     }
     brd_lex_vm_debug_reset_cache();
-#endif
 }
 
 UTEST(DocAllocFailure, NewReturnsNull)

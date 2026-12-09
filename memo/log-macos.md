@@ -89,3 +89,14 @@
 ## 2026-12-09 — Release-гейт истории путей tty
 
 По явному указанию автора: `./build.sh Release` — сборка 574 целей (core, tty, Win32-полигоны, Swift/mac и все тесты) прошла чисто; `ctest --test-dir build/Release -LE perf` — **70/70**. Целевые: `test_tty_path_hist` 12/12, `test_tty_app` 165/165, `test_print_tty`, `fs_policy_tty`, `test_hermetic` — зелёные. Код S1–S4 не менялся, правок после Debug/Asan-гейтов не потребовалось.
+## 2026-12-09 — TSan-гейт и pthread-плечо потоковых тестов
+
+**Что сделано.** `BRED4_TSAN` в CMake по образцу UBSan: `-fsanitize=thread -fno-omit-frame-pointer` genex'ами C/CXX, MSVC/ASan/UBSan — FATAL_ERROR, Swift-таргеты в TSan-дереве не создаются; `build.sh TSan` → `build/TSan`. B3b оказался уже закрыт коммитом `7d27189` (счётчики `g_walk` — relaxed-атомики), PLAN было устарело. Для потоковых тестов добавлен `tests/test_threads.h` — pthread-шим с именами `thrd_*` для Apple clang (`__STDC_NO_THREADS__`), гарды в `test_brd_doc.c` убраны, `threads.DocIdsUniqueAcrossThreads`/`threads.LexAttachConcurrent` снова идут на mac.
+
+**Находка TSan.** Полный `ctest -LE perf` прошёл с первого раза, а `test_brd_doc '--filter=threads.*'` дал data race: ленивый `page_size()` в `tests/posix_vmem.c` — два потока писали `static long sz`. В полном прогоне главный поток успевал инициализировать статик до старта workers, поэтому гонка маскировалась порядком тестов. Исправлено `_Atomic long` с relaxed load/store; после фикса фильтр и полный гейт чистые.
+
+**Гейты.** Debug `ctest -LE perf` **70/70** + strict perf 2/2; DebugAsan **58/58**; UBSan **58/58**; TSan **58/58** (`test_brd_doc` 2.5 с, `test_brd_doc_stress` 78.6 с, весь гейт 121 с). В TSan-бинарнике `libclang_rt.tsan_osx_dynamic.dylib`, инструментировано 481 compile command.
+
+**Доки.** `PLAN.md` — оба пункта «Инженерного долга» закрыты, TSan добавлен в стратегию тестов; `ARCHITECTURE.md` — TSan в гейтах mac и актуальные числа ctest (72 записи, 70 блокирующих); `memo/facts-macos.md` — TSan-конфиг, pthread-шим и гейты 09.12; `memo/facts-common.md` — остаток B3/TSan закрыт.
+
+**Осталось.** Реальный принтер Q10 (mac GUI), реальный logout/shutdown/restart и fast user switching (recovery), tty-принтер на CentOS 7 — за автором; TSan-гейт Windows-печать не покрывает (GDI job thread, WinRT pool) — у MSVC TSan нет.

@@ -2,6 +2,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include "posix_vmem.h"
 
 /*
@@ -15,10 +16,17 @@
  * calling mprotect/madvise.
  */
 
+/* Pools are created from test threads too; a plain lazy static here is
+ * a data race even though both threads would compute the same value. */
+static _Atomic long g_page_size;
+
 static size_t page_size(void)
 {
-    static long sz = 0;
-    if (sz == 0) sz = sysconf(_SC_PAGESIZE);
+    long sz = atomic_load_explicit(&g_page_size, memory_order_relaxed);
+    if (sz == 0) {
+        sz = sysconf(_SC_PAGESIZE);
+        atomic_store_explicit(&g_page_size, sz, memory_order_relaxed);
+    }
     return (size_t)sz;
 }
 

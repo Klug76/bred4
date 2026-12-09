@@ -20,7 +20,9 @@ ctest --test-dir build -LE perf --output-on-failure
 - **C11 threads (B3, 07.12):** Apple clang определяет `__STDC_NO_THREADS__` и
   не имеет `<threads.h>`; `brd_lex_vm_blob.c` под этим guard'ом использует
   pthread (`pthread_once`/`pthread_mutex_t`), потокобезопасность кэша
-  грамматик сохраняется, `threads.*` тесты на mac skip'аются. После pull'а
+  грамматик сохраняется; тесты идут через pthread-шим
+  `tests/test_threads.h` (те же `thrd_*` имена), поэтому `threads.*`
+  выполняются и на mac. После pull'а
   Windows-коммитов нужна **полная** пересборка: инкрементальный ctest может
   гонять объекты, собранные до pull'а (mtime), и не увидеть несовместимость
   (так `threads.h` всплыл только после `git pull --rebase`).
@@ -414,11 +416,11 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 08.12, после S5):**
-  Debug `ctest -LE perf` 68/68 + strict perf; DebugAsan
-  `ctest --test-dir build/DebugAsan -LE perf` 56/56, UBSan-дерево
-  56/56 (Swift-таргетов в санитайзер-деревьях нет; `test_print_mac`
-  там не входит); Release `build/Release` — сборка чистая, 62/62,
+- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 09.12, TSan):**
+  Debug `ctest -LE perf` 70/70 + strict perf; DebugAsan
+  `ctest --test-dir build/DebugAsan -LE perf` 58/58, UBSan-дерево
+  58/58, TSan-дерево 58/58 (Swift-таргетов в санитайзер-деревьях нет;
+  `test_print_mac` там не входит); Release `build/Release` — сборка чистая, 62/62,
   strict perf (07.12, до C1–D3; `test_brd_doc_stress` 3.74 с);
   ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
@@ -458,3 +460,15 @@ ctest --test-dir build -LE perf --output-on-failure
   `ctest --test-dir build/UBSan -LE perf` (51 тест). Флаги — genex'ы
   C/CXX (`-fsanitize=undefined -fno-sanitize-recover=all`),
   MSVC/ASan-комбинация отсекаются FATAL_ERROR.
+
+- **TSan-конфиг (09.12):** `./build.sh TSan` → `build/TSan` с
+  `-DBRED4_TSAN=ON`; Swift-цели не создаются, гейт
+  `ctest --test-dir build/TSan -LE perf` (58 тестов, ~2 мин; стресс
+  79 с). Флаги — genex'ы C/CXX (`-fsanitize=thread
+  -fno-omit-frame-pointer`), MSVC/ASan/UBSan-комбинации отсекаются
+  FATAL_ERROR. Первый прогон нашёл ленивую гонку `page_size()` в
+  `tests/posix_vmem.c` (два потока писали статик) — поле `_Atomic
+  long`; полный ctest её маскировал, ловил только
+  `test_brd_doc '--filter=threads.*'`. Потоковые тесты на mac идут
+  через pthread-шим; Windows-печать (GDI job thread, WinRT pool) в
+  TSan-гейт не входит — у MSVC TSan нет.

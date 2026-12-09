@@ -1506,23 +1506,20 @@ live-обновлением превью, A4 доезжает до PDF, прав
 
 ### Инженерный долг (после B3, 07.12)
 
-- **B3b — атомарность debug-счётчиков `g_walk`.** `brd_wrap.c`/`brd_grid.c`
-  держат файловые `BrdWrapWalkStats`/`BrdGridWalkStats`; инкременты не
-  синхронизированы, читают их только диагностические геттеры
-  (`brd_wrap_debug_walk_stats`, `brd_grid_debug_walk_stats`) из тестов и
-  `prof:`. Гонка узкая: print worker заходит в `brd_wrap_ensure_line` через
-  `brd_print_row_at`, но обмеренная раскладка возвращается раньше записи, а
-  `brd_grid` на print-пуле не используется; эффект — только диагностика.
-  Закрытие: `_Atomic uint64_t` на поля + геттеры через relaxed-load (структурный
-  `*out = g_walk` над атомиками не компилируется) либо спрятать счётчики под
-  `FLO_DEBUG_MODE`. Триггер — первый TSan-прогон или наблюдаемый шум. **S**.
-- **TSan-гейт (mac clang).** `BRED4_TSAN` по образцу UBSan:
+- **B3b — атомарность debug-счётчиков `g_walk` — СДЕЛАНО** (коммит
+  `7d27189`): поля `BrdWrapWalkStats`/`BrdGridWalkStats` в
+  `brd_wrap.c`/`brd_grid.c` — `_Atomic uint64_t`, инкременты и геттеры
+  через relaxed load/store.
+- **TSan-гейт (mac clang) — СДЕЛАНО 09.12.** `BRED4_TSAN` по образцу UBSan:
   `-fsanitize=thread` на C/CXX, MSVC и комбинации с ASan/UBSan →
-  `FATAL_ERROR`, Swift-таргеты не создаются, `build.sh TSan`,
-  `ctest -LE perf` + фильтр `threads.*` в `test_brd_doc`. Windows-печать
-  (GDI `job_thread`, WinRT pool) вне гейта: у MSVC TSan нет, там покрытие —
-  атомики B3, контракт `brd_print.h` и код-ревью. Ожидаемый первый шум —
-  `g_walk` (B3b) и тестовые швы; suppressions документировать. **S–M**.
+  `FATAL_ERROR`, Swift-таргеты не создаются, `./build.sh TSan` →
+  `build/TSan`, гейт `ctest -LE perf` **58/58**. Apple clang без
+  `<threads.h>` получил pthread-плечо `tests/test_threads.h`, поэтому
+  `threads.*` в `test_brd_doc` снова идут на mac. Первый прогон нашёл
+  ленивую гонку `page_size()` в `tests/posix_vmem.c` (исправлено
+  атомиком). Windows-печать (GDI `job_thread`, WinRT pool) вне гейта:
+  у MSVC TSan нет, там покрытие — атомики B3, контракт `brd_print.h`
+  и код-ревью.
 
 ## Стратегия тестов (сквозная)
 
@@ -1536,6 +1533,9 @@ live-обновлением превью, A4 доезжает до PDF, прав
   `slow` и в fast не входит. Бенчи и perf-прогон — отдельно (`gate.bat`, non-blocking).
 - **Release** — поставляемая конфигурация, но собирается и тестируется только по
   явному указанию пользователя (`gate.bat release` / `test.bat full Release`).
+- **TSan (mac clang)** — `./build.sh TSan`, гейт `ctest --test-dir
+  build/TSan -LE perf`; C+tty набор без Swift, потоки покрывают
+  `threads.*` в `test_brd_doc` (pthread-плечо `tests/test_threads.h`).
 - **PNG/визуальные критерии**: пиксельные эталоны — env-gated/manual (`BRED4_PNG`,
   `BRED4_PNG_ASSET`, `BRED4_PNG_PT`, `BRED4_PNG_ROW`); ASCII-таблицы и slot-тесты
   автоматизированы в ctest.

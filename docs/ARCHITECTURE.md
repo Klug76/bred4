@@ -703,13 +703,15 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   strict perf); ASan — `./build.sh DebugAsan` + `ctest --test-dir
   build/DebugAsan -LE perf` (30.11: `BRED4_ASAN` под clang/gcc, C+tty
   набор без Swift-таргетов, `ASAN_OPTIONS=detect_leaks=0` через CMake
-  ENVIRONMENT); утечки Swift↔C — `leaks --atExit -- ./build/test_*_mac`.
-- ctest (2026-12-07, mac Debug): 65 записей, 64 блокирующие
-  (`-LE perf`): 62 `fast` + 2 `slow` (`test_brd_doc_stress`,
-  `test_brd_soak`); метки `core` 56, `policy` 7 (`core_pure`,
+  ENVIRONMENT); TSan — `./build.sh TSan` + `ctest --test-dir
+  build/TSan -LE perf` (`BRED4_TSAN`, 09.12); утечки Swift↔C —
+  `leaks --atExit -- ./build/test_*_mac`.
+- ctest (2026-12-09, mac Debug): 72 записи, 70 блокирующих
+  (`-LE perf`): 68 `fast` + 2 `slow` (`test_brd_doc_stress`,
+  `test_brd_soak`); метки `core` 62, `policy` 7 (`core_pure`,
   `core_layers`, `fs_policy`, `print_gdi_policy`, `fs_policy_mac`,
-  `fs_policy_tty`, `test_hermetic`), `tty` 9, `win32` 1. Asan/UBSan
-  деревья — 52 блокирующих (Swift-таргетов там нет). Win32-линия
+  `fs_policy_tty`, `test_hermetic`), `tty` 11, `win32` 1.
+  Asan/UBSan/TSan деревья — 58 блокирующих (Swift-таргетов там нет). Win32-линия
   добавляет свои 18 целей (glyphs/render/edit/matrix/monkey/...);
   её число проверяется `build.bat Debug` на Windows. Perf-записи
   (`test_render_win32_perf*`, `test_edit_win32_perf`,

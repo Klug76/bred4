@@ -35,11 +35,15 @@ option(BRED4_ASAN "Build with AddressSanitizer" OFF)
 # tty tests only, so the Swift targets below are not created there.
 option(BRED4_UBSAN "Build with UndefinedBehaviorSanitizer" OFF)
 
+# ThreadSanitizer: clang/gcc only. The TSan tree is C + tty tests only,
+# so the Swift targets below are not created there.
+option(BRED4_TSAN "Build with ThreadSanitizer" OFF)
+
 # macOS GUI line (M9): the Swift platform layer builds only under the Ninja
 # generator — the only one with Swift support in CMake.
 set(BRED4_MAC_SWIFT OFF)
 if (APPLE AND CMAKE_GENERATOR STREQUAL "Ninja"
-    AND NOT BRED4_ASAN AND NOT BRED4_UBSAN)
+    AND NOT BRED4_ASAN AND NOT BRED4_UBSAN AND NOT BRED4_TSAN)
   enable_language(Swift)
   set(BRED4_MAC_SWIFT ON)
   # CMP0157 NEW: the mode flags live in the compilation-mode property, not
@@ -117,6 +121,20 @@ if (BRED4_UBSAN)
                       $<$<COMPILE_LANGUAGE:C,CXX>:-fno-sanitize-recover=all>
                       $<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>)
   add_link_options($<$<LINK_LANGUAGE:C,CXX>:-fsanitize=undefined>)
+endif()
+
+# ThreadSanitizer. Separate from ASan/UBSan: the runtimes do not combine.
+# MSVC has no TSan.
+if (BRED4_TSAN)
+  if (MSVC)
+    message(FATAL_ERROR "BRED4_TSAN is not supported with MSVC")
+  endif ()
+  if (BRED4_ASAN OR BRED4_UBSAN)
+    message(FATAL_ERROR "BRED4_TSAN is a separate gate")
+  endif ()
+  add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=thread>
+                      $<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>)
+  add_link_options($<$<LINK_LANGUAGE:C,CXX>:-fsanitize=thread>)
 endif()
 
 # Warnings are errors for our code; bred4_bench (vendored ubench.h) is exempt.

@@ -1,6 +1,6 @@
 #!/bin/sh
 # build.sh — Unix analogue of build.bat: configure, build, smoke-test.
-# Usage: ./build.sh [Debug|DebugAsan|UBSan|Release]   (Release by default)
+# Usage: ./build.sh [Debug|DebugAsan|UBSan|TSan|Release]   (Release by default)
 # Debug keeps the tree in build/ (clangd reads compile_commands.json there);
 # other configurations get their own directory.
 set -eu
@@ -20,9 +20,14 @@ UBSan|Ubsan)
     dir="$root/build/UBSan"
     san="-DBRED4_UBSAN=ON"
     ;;
+TSan|Tsan)
+    cfg=Debug
+    dir="$root/build/TSan"
+    san="-DBRED4_TSAN=ON"
+    ;;
 Release) dir="$root/build/Release" ;;
 *)
-    echo "usage: $0 [Debug|DebugAsan|UBSan|Release]" >&2
+    echo "usage: $0 [Debug|DebugAsan|UBSan|TSan|Release]" >&2
     exit 2
     ;;
 esac
