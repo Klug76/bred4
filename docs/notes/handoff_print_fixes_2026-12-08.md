@@ -17,10 +17,11 @@
 `plan_print_s4_gdi_liveness_2026-12-08.md` (аудит —
 `audit_plan_print_s4_gdi_liveness_2026-12-08.md`); S6 — по
 `plan_print_s6_shared_snapshot_2026-12-08.md` (аудит —
-`audit_plan_print_s6_shared_snapshot_2026-12-08.md`). Открыты: F21
-(отложен, нужен дизайн-вход), S7, mac-прогон core-правок S2/S6
-(включая `brd_snapshot.c`, `brd_print.*`), mac-адаптация F4, ручная
-приёмка, повторный Release-гейт после S6.
+`audit_plan_print_s6_shared_snapshot_2026-12-08.md`). Открыты: ручная
+приёмка и повторный Release-гейт после S6 (ReleaseStatic — по
+указанию). S7 закрыт 09.12 (импорт-гейт, футер «N / M», шов
+`has_text`), F21 закрыт 09.12 — проба подтвердила модель потоков и
+гибридную сериализацию preview-таргета (см. §1).
 Ход работ — `memo/log-windows.md` (записи 08.12). Этот файл — вход в
 продолжение; порядок и описания стадий — в плане.
 
@@ -137,10 +138,15 @@
   `closed`-перепроверка перед записью `preview`; локальная копия
   `shared_ptr` в `kPrintDispatch`; гейт — `std::call_once`; F21 —
   комментарий у `preview`.
-- **F21 отложен:** мьютекс вокруг preview-COM дедлок-опасен
-  (STA-реентерабельность + cross-thread цикл), модель потоков таргета
-  не подтверждена. Нужен дизайн-вход (overlap-лог/целевая модель);
-  в коде — только комментарий.
+- **F21 закрыт (09.12):** проба preview-таргета подтвердила, что он не
+  agile (`IAgileObject = E_NOINTERFACE`), `Paginate`/`MakePage` идут с
+  параллельных `NA_ON_MTA`-потоков, UI — `MAINSTA`; без сериализации
+  два `DrawPage` роняют host, а пропущенный `DrawPage` даёт пустую
+  страницу и клинит host. Гибрид в `win_print.cpp`: `DrawPage` —
+  блокирующий `recursive_mutex` (кадр доставляется всегда),
+  `SetJobPageCount` — `try_lock`, `InvalidatePreview` — `try_lock` +
+  pending-retry с 1 Гц session-таймера; UI не блокируется. Логи пробы —
+  `E:\cpp\work\print_probe4\out\probe-run*.log` (вне git).
 
 **S4 — GDI liveness + G1 (коммиты `2f7f074`, `aa13cdc`; план+аудит
 `ae02bf7`):**

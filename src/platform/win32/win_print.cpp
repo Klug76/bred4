@@ -170,11 +170,16 @@ struct PrintJobContext {
     std::mutex                                   work_mutex;  /* layout + lex
                                                               * scratch      */
     ComPtr<PrintDocumentSource>                  source;
-    /* Preview calls come from the pool and the UI. They rely on the
-     * target's COM/apartment serialization: a mutex taken around them
-     * deadlocks under STA reentrancy (S3 audit); the threading model of
-     * the target is still unverified. */
+    /* The preview target is not agile (QI IAgileObject = E_NOINTERFACE);
+     * Paginate/MakePage run on parallel NA_ON_MTA pool threads while
+     * InvalidatePreview arrives on the MAINSTA UI. Concurrent DrawPage
+     * calls crash the host, and a skipped DrawPage leaves a blank page
+     * that wedges it, so DrawPage is serialized and always delivered.
+     * InvalidatePreview must never block the UI: it skips when the lock
+     * is busy and the session timer retries it. */
     ComPtr<IPrintPreviewDxgiPackageTarget>       preview;
+    std::recursive_mutex                         preview_mutex;
+    std::atomic<bool>                            preview_invalidate_pending{ false };
     std::atomic<bool>                            cancel{ false };
     std::atomic<bool>                            closed{ false };
     std::atomic<bool>                            mismatch{ false };
@@ -272,6 +277,16 @@ void log_tid(const char *what, const PrintJobContext &ctx)
     win_log(WIN_LOG_INFO, "print: %s tid=%lu ui=%lu is_ui=%d", what,
             (unsigned long)tid, (unsigned long)ctx.ui_tid,
             tid == ctx.ui_tid ? 1 : 0);
+}
+
+/* Local reference keeps the target alive across a call even if teardown
+ * resets the member meanwhile. */
+bool copy_preview_target(const std::shared_ptr<PrintJobContext> &ctx,
+                         ComPtr<IPrintPreviewDxgiPackageTarget> &out)
+{
+    std::lock_guard<std::mutex> g(ctx->layout_mutex);
+    out = ctx->preview;
+    return out != nullptr;
 }
 
 PageDims dims_a4()
@@ -1124,13 +1139,20 @@ public:
             return E_FAIL;
 
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
-        {
-            std::lock_guard<std::mutex> g(ctx->layout_mutex);
-            preview = ctx->preview;
-        }
-        if (preview) {
-            preview->SetJobPageCount(FinalPageCount,
-                                     (UINT32)brd_print_page_count(entry->layout));
+        if (copy_preview_target(ctx, preview)) {
+            /* Never wait for the target: a reentrant Paginate on the
+             * DrawPage thread must not self-deadlock. The count is
+             * idempotent and the next Paginate refreshes it. */
+            std::unique_lock<std::recursive_mutex> g(ctx->preview_mutex,
+                                                     std::try_to_lock);
+            if (!g) {
+                win_log(WIN_LOG_DEBUG, "print: preview page count skipped");
+            } else if (!ctx->closed.load(std::memory_order_relaxed)
+                       && !ctx->cancel.load(std::memory_order_relaxed)) {
+                preview->SetJobPageCount(
+                    FinalPageCount,
+                    (UINT32)brd_print_page_count(entry->layout));
+            }
         }
         return S_OK;
     }
@@ -1219,7 +1241,25 @@ public:
         brd_print_page_release(cl);
         if (FAILED(hr))
             return hr;
-        return preview->DrawPage(job_page, surface.Get(), 96.0f, 96.0f);
+
+        /* Every frame must reach the host: never skip DrawPage. The
+         * lock only serializes the target call, not the paint above. */
+        const ULONGLONG lock_start = GetTickCount64();
+        std::lock_guard<std::recursive_mutex> g(ctx->preview_mutex);
+        if (ctx->closed.load(std::memory_order_relaxed)
+            || ctx->cancel.load(std::memory_order_relaxed))
+            return E_ABORT;
+        const ULONGLONG waited = GetTickCount64() - lock_start;
+        const ULONGLONG call_start = GetTickCount64();
+        hr = preview->DrawPage(job_page, surface.Get(), 96.0f, 96.0f);
+        const ULONGLONG call_ms = GetTickCount64() - call_start;
+        if (waited + call_ms >= 1000) {
+            win_log(WIN_LOG_INFO,
+                    "print: preview draw page %u waited %llu ms, call %llu ms",
+                    job_page, (unsigned long long)waited,
+                    (unsigned long long)call_ms);
+        }
+        return hr;
     }
 
 private:
@@ -1245,12 +1285,21 @@ void publish_style(const std::shared_ptr<PrintJobContext> &ctx, bool syntax,
 void invalidate_preview(const std::shared_ptr<PrintJobContext> &ctx)
 {
     ComPtr<IPrintPreviewDxgiPackageTarget> preview;
-    {
-        std::lock_guard<std::mutex> g(ctx->layout_mutex);
-        preview = ctx->preview;
+    if (!copy_preview_target(ctx, preview)
+        || ctx->closed.load(std::memory_order_relaxed)
+        || ctx->cancel.load(std::memory_order_relaxed))
+        return;
+    /* The UI must never wait for the pool: defer and let the session
+     * timer retry once DrawPage releases the target. */
+    std::unique_lock<std::recursive_mutex> g(ctx->preview_mutex,
+                                             std::try_to_lock);
+    if (!g) {
+        ctx->preview_invalidate_pending.store(true, std::memory_order_relaxed);
+        win_log(WIN_LOG_DEBUG, "print: preview invalidate deferred");
+        return;
     }
-    if (preview)
-        preview->InvalidatePreview();
+    ctx->preview_invalidate_pending.store(false, std::memory_order_relaxed);
+    preview->InvalidatePreview();
 }
 
 std::wstring option_idwstring(IInspectable *id)
@@ -1611,8 +1660,11 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
     ctx->show_handler.Reset();
     ctx->source.Reset();
     ctx->manager.Reset();
+    ctx->preview_invalidate_pending.store(false, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> g(ctx->layout_mutex);
+        /* No preview_mutex here: an in-flight call holds its own
+         * reference, and closed=true stops new calls. */
         ctx->preview.Reset();
         /* readers atomic_load(&current) without this lock: a plain
          * assignment would publish a torn shared_ptr pair */
@@ -1680,6 +1732,22 @@ static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
         win_toast_show(L"Document changed. Printing canceled.");
         print_session_teardown(ctx, "document changed", false);
         return;
+    }
+    /* Retry a deferred preview invalidation; still non-blocking. */
+    if (ctx->preview_invalidate_pending.load(std::memory_order_relaxed)) {
+        ComPtr<IPrintPreviewDxgiPackageTarget> preview;
+        if (!copy_preview_target(ctx, preview)) {
+            ctx->preview_invalidate_pending.store(false,
+                                                  std::memory_order_relaxed);
+            return;
+        }
+        std::unique_lock<std::recursive_mutex> g(ctx->preview_mutex,
+                                                 std::try_to_lock);
+        if (g) {
+            ctx->preview_invalidate_pending.store(false,
+                                                  std::memory_order_relaxed);
+            preview->InvalidatePreview();
+        }
     }
 }
 

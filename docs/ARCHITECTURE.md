@@ -1210,6 +1210,12 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   серые. Job settings (бумага/копии/принтер) не персистятся; `BrdPrintStyle`
   персистентен (`settings.ini [print]`); A4-default: сохранённый выбор >
   системный UI > A4.
+- **WinRT preview target:** таргет не agile; `Paginate`/`MakePage` приходят
+  с параллельных pool-потоков (`NA_ON_MTA`), `InvalidatePreview` — с UI
+  (`MAINSTA`). `DrawPage` сериализуется блокирующим recursive-lock и
+  доставляется всегда; `SetJobPageCount` — `try_lock`; `InvalidatePreview`
+  — `try_lock` с отложенным повтором с session-таймера (UI не ждёт).
+  Конкурентный или пропущенный `DrawPage` роняет/клинит host (проба 09.12).
 - Не в v1: печать выделения, номера строк, пользовательские поля/Page
   Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь Win10+
   (GDI — только бэкенд Win7).
