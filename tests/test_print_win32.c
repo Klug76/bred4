@@ -649,7 +649,7 @@ UTEST(print, page_spans_wrapped_row_paint)
     };
     colors.syntax = syn;
     colors.syntax_count = 2;
-    BrdPrintStyle style = { false, false };
+    BrdPrintStyle style = { true, false };
     BrdPrintPage p = make_page(24, 4, style, colors, NULL, 0);
     spans = NULL;
     n = 0;

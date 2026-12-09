@@ -434,7 +434,8 @@ UTEST(Cli, LastWins)
 UTEST(Cli, CaseInsensitive)
 {
     WCHAR *argv[] = { L"bred4", L"--PRINT", L"a", L"--Printer", L"p",
-                      L"--BW", L"--PAGE-NUMBERS", L"--PAGES", L"2" };
+                      L"--SYNTAX-COLORS", L"--PAGE-NUMBERS", L"--PAGES",
+                      L"2" };
     WinCliParse p = parse_args(argv, 9);
     ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_PRINT);
     ASSERT_TRUE(path_is(p.opts.print_path, L"a"));
