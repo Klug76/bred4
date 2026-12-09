@@ -300,74 +300,94 @@ function Invoke-WinappPreviewStress {
 $hidden = $Smoke -and -not $Visible
 $before = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |
     ForEach-Object { $_.Id })
+$vmwpBefore = @(Get-Process vmwp -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.Id })
 $hiddenInfo = $null
 $fgBefore = Get-ForegroundWindow
-if ($hidden) {
-    $hiddenInfo = Start-HiddenSandbox $sandbox $wsb
-    if ($hiddenInfo) {
-        Start-Sleep -Seconds 2
-        $fgAfter = Get-ForegroundWindow
-        Write-Host ('Sandbox launched on a hidden desktop; foreground unchanged: {0}' -f ($fgBefore -eq $fgAfter))
+$failCode = $null
+try {
+    if ($hidden) {
+        $hiddenInfo = Start-HiddenSandbox $sandbox $wsb
+        if ($hiddenInfo) {
+            Start-Sleep -Seconds 2
+            $fgAfter = Get-ForegroundWindow
+            Write-Host ('Sandbox launched on a hidden desktop; foreground unchanged: {0}' -f ($fgBefore -eq $fgAfter))
+        } else {
+            Write-Warning 'Hidden launch failed; falling back to a visible sandbox.'
+            Start-Process -FilePath $sandbox -ArgumentList ('"' + $wsb + '"')
+        }
     } else {
-        Write-Warning 'Hidden launch failed; falling back to a visible sandbox.'
         Start-Process -FilePath $sandbox -ArgumentList ('"' + $wsb + '"')
+        Write-Host 'Sandbox launched visibly.'
     }
-} else {
-    Start-Process -FilePath $sandbox -ArgumentList ('"' + $wsb + '"')
-    Write-Host 'Sandbox launched visibly.'
-}
 
-$started = Get-Date
-$deadline = (Get-Date).AddMinutes($TimeoutMin)
-$ready = Join-Path $out 'print-ready.txt'
-$finish = Join-Path $out 'finish.txt'
-$stressDone = $false
-while ($true) {
-    if (Test-Path $result) {
-        if ((Get-Item $result).LastWriteTime -ge $started) { break }
-        Remove-Item $result -Force -ErrorAction SilentlyContinue
-    }
-    if ((Get-Date) -gt $deadline) {
-        Write-Warning "No fresh result.txt after $TimeoutMin min. See $out and $stage."
-        exit 2
-    }
-    $alive = Get-Process $sandboxProcs -ErrorAction SilentlyContinue
-    if (-not $alive) {
-        Write-Warning "The sandbox exited without result.txt. See $out\console.log, $out\guest-start.txt and $stage\guest-start.txt."
-        exit 3
-    }
-    if ($PreviewStress -and -not $stressDone -and (Test-Path $ready) -and
-        ((Get-Item $ready).LastWriteTime -ge $started)) {
-        Write-Host 'Preview stress: driving the WinRT print UI via winapp...'
-        Invoke-WinappPreviewStress
-        Set-Content -Path $finish -Value 'done' -Encoding ASCII
-        $stressDone = $true
-    }
-    Start-Sleep -Seconds 2
-}
-
-Write-Host ''
-Write-Host '-- result.txt --'
-Get-Content $result
-Write-Host ''
-Write-Host '-- artifacts --'
-Get-ChildItem $out -Recurse -File |
-    ForEach-Object { Write-Host ("{0}  {1} bytes" -f $_.FullName, $_.Length) }
-Write-Host ''
-if ((-not $KeepOpen) -or $hidden) {
-    # Close from the host (howto В§3/В§4): no shutdown from inside, so no
-    # "Windows Sandbox is shutting down..." modal.
-    Start-Sleep -Seconds 1
-    $new = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |
-        Where-Object { $before -notcontains $_.Id })
-    foreach ($proc in $new) {
-        try { Stop-Process -Id $proc.Id -Force } catch { }
-    }
-    if ($hiddenInfo -and $hiddenInfo.Desktop -ne [IntPtr]::Zero) {
+    $started = Get-Date
+    $deadline = (Get-Date).AddMinutes($TimeoutMin)
+    $ready = Join-Path $out 'print-ready.txt'
+    $finish = Join-Path $out 'finish.txt'
+    $stressDone = $false
+    while ($true) {
+        if (Test-Path $result) {
+            if ((Get-Item $result).LastWriteTime -ge $started) { break }
+            Remove-Item $result -Force -ErrorAction SilentlyContinue
+        }
+        if ((Get-Date) -gt $deadline) {
+            Write-Warning "No fresh result.txt after $TimeoutMin min. See $out and $stage."
+            $failCode = 2
+            break
+        }
+        $alive = Get-Process $sandboxProcs -ErrorAction SilentlyContinue
+        if (-not $alive) {
+            Write-Warning "The sandbox exited without result.txt. See $out\console.log, $out\guest-start.txt and $stage\guest-start.txt."
+            $failCode = 3
+            break
+        }
+        if ($PreviewStress -and -not $stressDone -and (Test-Path $ready) -and
+            ((Get-Item $ready).LastWriteTime -ge $started)) {
+            Write-Host 'Preview stress: driving the WinRT print UI via winapp...'
+            Invoke-WinappPreviewStress
+            Set-Content -Path $finish -Value 'done' -Encoding ASCII
+            $stressDone = $true
+        }
         Start-Sleep -Seconds 2
-        [void][Bred4HiddenSandbox]::CloseDesktop($hiddenInfo.Desktop)
     }
-    Write-Host 'Sandbox closed; artifacts are in out.'
-} else {
-    Write-Host 'Close the sandbox window when you are done inspecting it.'
+
+    if (-not $failCode) {
+        Write-Host ''
+        Write-Host '-- result.txt --'
+        Get-Content $result
+        Write-Host ''
+        Write-Host '-- artifacts --'
+        Get-ChildItem $out -Recurse -File |
+            ForEach-Object { Write-Host ("{0}  {1} bytes" -f $_.FullName, $_.Length) }
+        Write-Host ''
+    }
+} finally {
+    if ((-not $KeepOpen) -or $hidden) {
+        # Close from the host (howto §3/§4): no shutdown from inside, so no
+        # "Windows Sandbox is shutting down..." modal.
+        Start-Sleep -Seconds 1
+        $new = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |
+            Where-Object { $before -notcontains $_.Id })
+        foreach ($proc in $new) {
+            try { Stop-Process -Id $proc.Id -Force } catch { }
+        }
+        if ($hiddenInfo -and $hiddenInfo.Desktop -ne [IntPtr]::Zero) {
+            Start-Sleep -Seconds 2
+            try {
+                [void][Bred4HiddenSandbox]::CloseDesktop($hiddenInfo.Desktop)
+            } catch { }
+        }
+        Write-Host 'Sandbox closed; artifacts are in out.'
+        Start-Sleep -Seconds 3
+        $orphan = @(Get-Process vmwp -ErrorAction SilentlyContinue |
+            Where-Object { $vmwpBefore -notcontains $_.Id })
+        if ($orphan) {
+            $ids = ($orphan | ForEach-Object { $_.Id }) -join ','
+            Write-Warning ("Sandbox VM worker still running (PID {0}). From an elevated shell: Stop-Process -Id {0} -Force" -f $ids)
+        }
+    } else {
+        Write-Host 'Close the sandbox window when you are done inspecting it.'
+    }
 }
+if ($failCode -ne $null) { exit $failCode }
