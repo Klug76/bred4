@@ -190,3 +190,12 @@
 **Уборка.** Аварийные прогоны оставляли VM без клиента; закрывал только свои PID (`WindowsSandboxServer`/`RemoteSession` — `taskkill`, `vmwp` — elevated UAC), чужие не трогал. `wsb_lock` теперь видит новые процессы; лок после уборки свободен.
 
 **Гейт после pull.** Debug **69/69** + perf **4/4** (tty path-history + thread-contract тесты).
+## 2026-12-09 — DXGI/PrintWindow-проба WinRT-flyout: предел песочницы
+
+**Инструмент.** `tools/accept_print/guest/capture_dxgi.cpp` (+ `build_capture.bat`): по HWND пробует `PrintWindow(PW_RENDERFULLCONTENT)` (UWP иногда отдаёт композицию), иначе DXGI Desktop Duplication (D3D11+WIC, ждёт presented-кадр). Harness стейджит `capture_dxgi.exe` и в `-PreviewStress` hold-режиме гость снимает `out\screens\dxgi-before/after.png`; ошибки capture больше не фатальны (`ErrorActionPreference=Continue` вокруг native-вызова).
+
+**Результат в WSB.** PrintWindow по HWND `Windows Print` даёт пустое изображение; DXGI Desktop Duplication: `AcquireNextFrame 0x887A0026` (`DXGI_ERROR_ACCESS_LOST`), ранее — пустой белый кадр 1520x919. `winapp target screenshot` тоже без flyout; guest-agent winapp не перечисляет `Windows Print`; UIA2 UWP-CoreWindow не видит. Вывод: на этой конфигурации (WSB, 24H2, виртуальный/RDP-дисплей) WinRT-flyout не захватывается и не кликается автоматически; F21-стресс превью остаётся ручным, а F21 закрыт пробой и Debug-гейтом.
+
+**Hold-прогон.** Smoke с `-PreviewStress`: WinRT/GDI/CLI все true, `result.txt` записан, dxgi-ошибки в логе, `flo exit: 0`. После PS1 харнес закрывает server/session, но `vmwp`/`vmmemWindowsSandbox` на 24H2 часто живут дольше 180 с — `sandbox_run.py` возвращает 4 при уже записанном результате; VM после этого закрывалась только своими PID (server/session — taskkill, vmwp — elevated UAC). Howto дополнен этим ограничением и DXGI-результатом.
+
+**Гейт.** Debug **69/69** + perf **4/4** (после pull tty path-history/thread-тестов).
