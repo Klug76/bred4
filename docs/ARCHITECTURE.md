@@ -730,7 +730,10 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
   (`Release`, `Asan`). `build.bat` собирает всё,
   но запускает только тривиальный `test_core`; `gate.bat` прогоняет блокирующий
-  набор (`ctest -LE perf`) в Debug, затем non-blocking perf-прогон. Release в
+  набор (`ctest -LE perf`) в Debug, затем non-blocking perf-прогон. Оба
+  блокирующих прогона идут с `--no-tests=error`; Release дополнительно
+  пишет JUnit и падает на любом skipped (`tests/check_ctest_skips.cmake`):
+  release обязан прогнать полный стек. Release в
   обычный гейт не входит: только по явному указанию пользователя (`gate.bat
   release`).
 - Герметичность: `test_hermetic` запрещает в `tests/*.c` прямые `SetFocus`/
@@ -1273,7 +1276,10 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   диспетчер `win_print.c` за прежними `win_print_*` (выбор раз на процесс,
   `BRED4_PRINT_BACKEND` форсирует); `win_print.cpp` — `win_print_winrt_*`;
   `win_print_gdi*.c` — цикл задания с ops-швом (`AbortDoc`-политика),
-  прямой CLI-путь (`DOCINFO.lpszOutput`) и окно печати (немодальное
+  прямой CLI-путь (задание пишет sibling temp через
+  `win_file_temp_reserve`, `EndDoc` коммитится `ReplaceFileW`/
+  `MoveFileExW`, ошибка — discard; пользовательский путь `StartDocW` не
+  получает) и окно печати (немодальное
   `IDD_PRINT`: превью страницы, навигация, флажки, `PrintDlgExW` владельцем
   главного окна, задание в рабочем потоке, `SetAbortProc`, join на UI-потоке);
   `win_gdi_canvas`/`win_gdi_page` — `ExtTextOutW`+`lpDx` клеточная сетка,
