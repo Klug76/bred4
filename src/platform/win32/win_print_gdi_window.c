@@ -933,17 +933,20 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                                       | COINIT_DISABLE_OLE1DDE);
     if (co == RPC_E_CHANGED_MODE) {
         win_log(WIN_LOG_ERROR, "print: gdi: the apartment is not STA");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     if (FAILED(co)) {
         win_log(WIN_LOG_ERROR, "print: gdi: CoInitializeEx hr=0x%08lX",
                 (unsigned long)co);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
 
     PrintSession *s = (PrintSession *)calloc(1, sizeof *s);
     if (!s) {
         CoUninitialize();
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     s->co_init = true;
@@ -957,7 +960,8 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         const size_t n = colors->syntax_count;
         s->palette = (BrdColor *)malloc(n * sizeof(BrdColor));
         if (!s->palette) {
-            free(s);
+            session_free(s);
+            win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
             return false;
         }
         memcpy(s->palette, colors->syntax, n * sizeof(BrdColor));
@@ -971,6 +975,7 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         || !s->painter || !s->job_name) {
         win_log(WIN_LOG_ERROR, "print: gdi: the session did not start");
         session_free(s);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     s->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
@@ -1002,6 +1007,7 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                 (unsigned long)GetLastError());
         g_sess = NULL;
         session_free(s);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     update_ui(s);

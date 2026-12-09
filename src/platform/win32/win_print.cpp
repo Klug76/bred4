@@ -180,6 +180,7 @@ struct PrintJobContext {
     ComPtr<IPrintPreviewDxgiPackageTarget>       preview;
     std::recursive_mutex                         preview_mutex;
     std::atomic<bool>                            preview_invalidate_pending{ false };
+    std::atomic<bool>                            preview_count_pending{ false };
     std::atomic<bool>                            cancel{ false };
     std::atomic<bool>                            closed{ false };
     std::atomic<bool>                            mismatch{ false };
@@ -1141,17 +1142,21 @@ public:
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
         if (copy_preview_target(ctx, preview)) {
             /* Never wait for the target: a reentrant Paginate on the
-             * DrawPage thread must not self-deadlock. The count is
-             * idempotent and the next Paginate refreshes it. */
+             * DrawPage thread must not self-deadlock. A skipped count is
+             * retried by the session timer from the current layout. */
             std::unique_lock<std::recursive_mutex> g(ctx->preview_mutex,
                                                      std::try_to_lock);
             if (!g) {
-                win_log(WIN_LOG_DEBUG, "print: preview page count skipped");
+                ctx->preview_count_pending.store(true,
+                                                 std::memory_order_relaxed);
+                win_log(WIN_LOG_DEBUG, "print: preview page count deferred");
             } else if (!ctx->closed.load(std::memory_order_relaxed)
                        && !ctx->cancel.load(std::memory_order_relaxed)) {
                 preview->SetJobPageCount(
                     FinalPageCount,
                     (UINT32)brd_print_page_count(entry->layout));
+                ctx->preview_count_pending.store(false,
+                                                 std::memory_order_relaxed);
             }
         }
         return S_OK;
@@ -1392,7 +1397,10 @@ static HRESULT on_print_task_requested(
 
     ComPtr<wgp::IPrintTaskRequest> request;
     HRESULT hr = args ? args->get_Request(&request) : E_POINTER;
-    if (FAILED(hr) || !request) return FAILED(hr) ? hr : E_POINTER;
+    if (FAILED(hr) || !request) {
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
+        return FAILED(hr) ? hr : E_POINTER;
+    }
 
     WString title(ctx->doc_name.c_str());
     ComPtr<wgp::IPrintDocumentSource> source_iface;
@@ -1400,6 +1408,7 @@ static HRESULT on_print_task_requested(
     if (FAILED(source_hr) || !source_iface) {
         win_log(WIN_LOG_ERROR, "print: source QI hr=0x%08lX",
                 (unsigned long)source_hr);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return FAILED(source_hr) ? source_hr : E_FAIL;
     }
     ComPtr<wgp::IPrintTaskSourceRequestedHandler> source_handler =
@@ -1420,6 +1429,7 @@ static HRESULT on_print_task_requested(
     if (FAILED(hr) || !ctx->task) {
         win_log(WIN_LOG_ERROR, "print: CreatePrintTask hr=0x%08lX",
                 (unsigned long)hr);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return FAILED(hr) ? hr : E_FAIL;
     }
 
@@ -1444,8 +1454,24 @@ static HRESULT on_print_task_requested(
                     return S_OK;
                 }
                 log_tid("Completed", *sess);
-                if (completion == wgp::PrintTaskCompletion_Submitted)
+                if (completion == wgp::PrintTaskCompletion_Submitted) {
                     sess->submitted.store(true, std::memory_order_relaxed);
+                } else if (completion == wgp::PrintTaskCompletion_Failed) {
+                    /* a cancelled session (document changed/closed) has
+                     * already reported its reason, and post_ui's UI branch
+                     * does not check the flags itself */
+                    if (!sess->closed.load(std::memory_order_relaxed)
+                        && !sess->cancel.load(std::memory_order_relaxed)) {
+                        post_ui(sess, "failed toast",
+                                [](const std::shared_ptr<PrintJobContext> &) {
+                                    win_toast_show(
+                                        L"Printing failed (see bred4_dbg.log).");
+                                });
+                    }
+                } else {
+                    win_log(WIN_LOG_INFO, "print: task not submitted (%d)",
+                            (int)completion);
+                }
                 teardown_async(sess, "task completion");
                 return S_OK;
             });
@@ -1467,6 +1493,7 @@ static HRESULT on_print_task_requested(
         win_log(WIN_LOG_ERROR, "print: task options hr=0x%08lX",
                 (unsigned long)hr);
         teardown_async(ctx, "task init failed");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return FAILED(hr) ? hr : E_FAIL;
     }
 
@@ -1661,6 +1688,7 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
     ctx->source.Reset();
     ctx->manager.Reset();
     ctx->preview_invalidate_pending.store(false, std::memory_order_relaxed);
+    ctx->preview_count_pending.store(false, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> g(ctx->layout_mutex);
         /* No preview_mutex here: an in-flight call holds its own
@@ -1747,6 +1775,25 @@ static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
             ctx->preview_invalidate_pending.store(false,
                                                   std::memory_order_relaxed);
             preview->InvalidatePreview();
+        }
+    }
+    /* Retry a deferred preview page count from the current layout. */
+    if (ctx->preview_count_pending.load(std::memory_order_relaxed)) {
+        std::shared_ptr<LayoutEntry> cur = std::atomic_load(&ctx->current);
+        ComPtr<IPrintPreviewDxgiPackageTarget> preview;
+        if (!copy_preview_target(ctx, preview) || !cur || !cur->layout) {
+            ctx->preview_count_pending.store(false,
+                                             std::memory_order_relaxed);
+        } else {
+            std::unique_lock<std::recursive_mutex> g(ctx->preview_mutex,
+                                                     std::try_to_lock);
+            if (g) {
+                preview->SetJobPageCount(
+                    FinalPageCount,
+                    (UINT32)brd_print_page_count(cur->layout));
+                ctx->preview_count_pending.store(false,
+                                                 std::memory_order_relaxed);
+            }
         }
     }
 }
@@ -1920,6 +1967,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     float cw = 0, lh = 0, asc = 0;
     if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
         win_log(WIN_LOG_ERROR, "print: machine font failed");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
 
@@ -1965,10 +2013,14 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
 
     if (!register_ctl_class((HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE))) {
         win_log(WIN_LOG_ERROR, "print: ctl class failed");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     auto box = new (std::nothrow) std::shared_ptr<PrintJobContext>(ctx);
-    if (!box) return false;
+    if (!box) {
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
+        return false;
+    }
     HWND wnd = CreateWindowExW(
         0, L"Bred4PrintCtl", L"", WS_CHILD, 0, 0, 0, 0, owner, NULL,
         (HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE), box);
@@ -1976,6 +2028,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         delete box;
         win_log(WIN_LOG_ERROR, "print: ctl window failed (err %lu)",
                 GetLastError());
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     /* WM_NCCREATE adopted the box; keep the local copy from being the
@@ -1988,6 +2041,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     if (!ctx->source) {
         win_log(WIN_LOG_ERROR, "print: document source failed");
         DestroyWindow(wnd);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
 
@@ -1996,6 +2050,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         win_log(WIN_LOG_ERROR, "print: GetForWindow hr=0x%08lX",
                 (unsigned long)hr);
         DestroyWindow(wnd);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
 
@@ -2027,6 +2082,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         win_log(WIN_LOG_ERROR, "print: add_PrintTaskRequested hr=0x%08lX",
                 (unsigned long)hr);
         DestroyWindow(wnd);
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     s_sess = ctx;
@@ -2056,6 +2112,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     if (!ctx->show_handler) {
         win_log(WIN_LOG_ERROR, "print: show handler failed");
         teardown_async(ctx, "show handler failed");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     hr = g_interop->ShowPrintUIForWindowAsync(
@@ -2064,11 +2121,13 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         win_log(WIN_LOG_ERROR, "print: ShowPrintUIForWindowAsync hr=0x%08lX",
                 (unsigned long)hr);
         teardown_async(ctx, "show ui failed");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     if (FAILED(ctx->show_action->put_Completed(ctx->show_handler.Get()))) {
         win_log(WIN_LOG_ERROR, "print: put_Completed failed");
         teardown_async(ctx, "show ui failed");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
     if (ctx->closed.load(std::memory_order_relaxed)
@@ -2092,8 +2151,10 @@ bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                                          font_px, style, style_changed, ud);
     } catch (const std::bad_alloc &) {
         win_log(WIN_LOG_ERROR, "print: show out of memory");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
     } catch (...) {
         win_log(WIN_LOG_ERROR, "print: show exception");
+        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
     }
     win_print_winrt_session_abort();
     return false;

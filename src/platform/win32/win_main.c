@@ -343,8 +343,9 @@ static void print_flow(void)
 
     /* print pages are measured in 96 dpi DIPs */
     const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
-    win_print_show(g_main, g_session.doc, g_session.meta.path, &pc, font_px,
-                   &st, print_style_persist, NULL);
+    if (!win_print_show(g_main, g_session.doc, g_session.meta.path, &pc,
+                        font_px, &st, print_style_persist, NULL))
+        win_log(WIN_LOG_WARN, "print: the print UI did not start");
 }
 
 static void cli_log_issue(const WinCliIssue *issue)
