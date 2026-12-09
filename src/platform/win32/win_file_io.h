@@ -33,6 +33,12 @@ typedef struct {
 bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
                          WinFileStat *out_stat, DWORD *out_err);
 
+/* Same, but a file larger than max_len is refused before the buffer is
+ * allocated: *out stays NULL and out_err becomes ERROR_FILE_TOO_LARGE. */
+bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
+                                uint8_t **out, size_t *out_len,
+                                WinFileStat *out_stat, DWORD *out_err);
+
 /* Atomic replace of `path`. On any failure the original file is untouched
  * and the temp file is removed. Targets that cannot be replaced (hard
  * links, reparse points) and directories that refuse a temp file fall back
@@ -115,10 +121,11 @@ void win_path_brief(const WCHAR *path, size_t max_chars, WCHAR out[MAX_PATH]);
  * callers compare stored/canonical strings with CompareStringOrdinal. */
 bool win_path_equal_canonical(const WCHAR *a, const WCHAR *b);
 
-/* Media class of an absolute lexical path. UNC paths are recognized
- * without touching the network; drive letters go through GetDriveTypeW,
- * which reads the mount manager, not the media. Callers use this only
- * when a file has just been opened or saved. */
+/* Media class of an absolute lexical path. UNC paths (both slash forms)
+ * are recognized without touching the network; drive letters go through
+ * GetDriveTypeW, which reads the mount manager, not the media. Safe for
+ * a pre-open policy decision on a path normalized by win_path_lexical;
+ * the class never reads the media itself. */
 typedef enum {
     WIN_PATH_MEDIA_FIXED = 0,
     WIN_PATH_MEDIA_REMOVABLE,

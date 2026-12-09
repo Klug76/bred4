@@ -157,10 +157,18 @@ static void schema_key_for(WinSession *s, const char *path_utf8, char *out,
         if (MultiByteToWideChar(CP_UTF8, 0, val, -1, wval,
                                 (int)(sizeof(wval) / sizeof(wval[0]))) > 0) {
             WCHAR full[MAX_PATH * 2];
-            if (schema_local_path(s, wval, full,
-                                  sizeof(full) / sizeof(full[0]))) {
+            WCHAR norm[MAX_PATH];
+            bool local = schema_local_path(s, wval, full,
+                                           sizeof(full) / sizeof(full[0]))
+                      && win_path_lexical(full, norm);
+            if (local && !win_path_media_store_allowed(norm)) {
+                win_log(WIN_LOG_INFO,
+                        "schema: %ls is not local media, ignored", norm);
+                local = false;
+            }
+            if (local) {
                 char key[MAX_PATH * 3];
-                int kn = WideCharToMultiByte(CP_UTF8, 0, full, -1,
+                int kn = WideCharToMultiByte(CP_UTF8, 0, norm, -1,
                                              key + 6, (int)sizeof(key) - 6,
                                              NULL, NULL);
                 if (kn > 1) {
@@ -168,9 +176,11 @@ static void schema_key_for(WinSession *s, const char *path_utf8, char *out,
                     if (!brd_schema_get(key)) {
                         uint8_t *buf = NULL;
                         size_t blen = 0;
-                        if (win_file_read_bytes(full, &buf, &blen, NULL,
-                                                NULL) && blen > 0
-                            && blen <= SCHEMA_LOCAL_MAX)
+                        if (win_file_read_bytes_capped(norm,
+                                                       SCHEMA_LOCAL_MAX,
+                                                       &buf, &blen, NULL,
+                                                       NULL)
+                            && blen > 0 && blen <= SCHEMA_LOCAL_MAX)
                             brd_schema_register(key, (const char *)buf,
                                                 blen);
                         free(buf);

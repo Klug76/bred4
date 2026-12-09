@@ -248,6 +248,10 @@ UTEST_F(MruFixture, MediaClasses)
     ASSERT_EQ(WIN_PATH_MEDIA_FIXED, win_path_media_class(L"C:\\x.txt"));
     ASSERT_TRUE(win_path_media_store_allowed(L"C:\\x.txt"));
     ASSERT_FALSE(win_path_media_store_allowed(L"\\\\srv\\share\\x.txt"));
+    /* both slash forms are UNC: CreateFileW treats //srv as remote too */
+    ASSERT_EQ(WIN_PATH_MEDIA_REMOTE,
+              win_path_media_class(L"//srv/share/x.txt"));
+    ASSERT_FALSE(win_path_media_store_allowed(L"//srv/share/x.txt"));
 }
 
 UTEST_F(MruFixture, ErrorPolicy)

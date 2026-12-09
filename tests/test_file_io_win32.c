@@ -465,6 +465,37 @@ UTEST_F(IoFixture, ReadLockedFileReportsSharingViolation)
     CloseHandle(hold);
 }
 
+UTEST_F(IoFixture, ReadCappedRefusesBeforeAllocating)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"capped.txt", p));
+    ASSERT_TRUE(write_all(p, "123456789"));
+
+    uint8_t *buf = (uint8_t *)1;
+    size_t len = 99;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_read_bytes_capped(p, 8, &buf, &len, NULL, &err));
+    ASSERT_TRUE(buf == NULL);
+    ASSERT_EQ(0u, len);
+    ASSERT_EQ((DWORD)ERROR_FILE_TOO_LARGE, err);
+    ASSERT_EQ(BRD_FILE_ERR_TOO_LARGE, (int)win_file_error_kind(err));
+
+    err = 0;
+    ASSERT_TRUE(win_file_read_bytes_capped(p, 9, &buf, &len, NULL, &err));
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_EQ(9u, len);
+    ASSERT_EQ(0u, err);
+    ASSERT_TRUE(memcmp(buf, "123456789", 9) == 0);
+    free(buf);
+
+    /* the unlimited wrapper still reads the same file */
+    buf = NULL;
+    len = 0;
+    ASSERT_TRUE(win_file_read_bytes(p, &buf, &len, NULL, NULL));
+    ASSERT_EQ(9u, len);
+    free(buf);
+}
+
 UTEST_F(IoFixture, DirectWriteLockedFileReportsSharingViolation)
 {
     WCHAR p[MAX_PATH];

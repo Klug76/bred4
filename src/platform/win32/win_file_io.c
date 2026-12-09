@@ -4,8 +4,9 @@
 #include <stdio.h>
 #include <wchar.h>
 
-bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
-                         WinFileStat *out_stat, DWORD *out_err)
+bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
+                                uint8_t **out, size_t *out_len,
+                                WinFileStat *out_stat, DWORD *out_err)
 {
     *out = NULL;
     *out_len = 0;
@@ -28,7 +29,9 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
         return false;
     }
     if (sz.QuadPart < 0
-        || (unsigned long long)sz.QuadPart > BRD_MAX_FILE_SIZE) {
+        || (unsigned long long)sz.QuadPart > (unsigned long long)max_len
+        || (uint64_t)sz.QuadPart > UINT32_MAX
+        || (uint64_t)sz.QuadPart > SIZE_MAX - 2u) {
         if (out_err) *out_err = ERROR_FILE_TOO_LARGE;
         CloseHandle(f);
         return false;
@@ -65,6 +68,13 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
     *out     = buf;
     *out_len = (size_t)sz.QuadPart;
     return true;
+}
+
+bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
+                         WinFileStat *out_stat, DWORD *out_err)
+{
+    return win_file_read_bytes_capped(path, BRD_MAX_FILE_SIZE, out, out_len,
+                                      out_stat, out_err);
 }
 
 static void file_err_set(DWORD *out_err, DWORD err)
@@ -658,7 +668,9 @@ bool win_path_equal_canonical(const WCHAR *a, const WCHAR *b)
 WinPathMedia win_path_media_class(const WCHAR *path)
 {
     if (!path || !path[0]) return WIN_PATH_MEDIA_OTHER;
-    if (path[0] == L'\\' && path[1] == L'\\') return WIN_PATH_MEDIA_REMOTE;
+    if ((path[0] == L'\\' || path[0] == L'/')
+        && path[1] == path[0])
+        return WIN_PATH_MEDIA_REMOTE;
 
     bool letter = (path[0] >= L'A' && path[0] <= L'Z')
                || (path[0] >= L'a' && path[0] <= L'z');
