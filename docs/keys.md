@@ -175,10 +175,10 @@ Application — режим при изменении файла на диске 
 Контекстное меню панели (правый клик, Shift+F10 или VK_APPS) повторяет пункты Edit.
 Правый клик ставит каретку в точку клика; если точка внутри выделения, выделение
 сохраняется.
-## TTY-линия (br4, актуально на 2026-11-24)
+## TTY-линия (br4, актуально на 2026-12-09)
 
 Клавиши повторяют таблицы выше, если не указано иное. Источник —
-`src/platform/tty/tty_keys.c` (`k_binds`); снимок на конец T5.5.
+`src/platform/tty/tty_keys.c` (`k_binds`); снимок на 09.12.
 
 - **Меню**: F9/F10 или Alt+F (резерв — GUI-мнемоника «Alt+F = File»);
   навигация стрелками, Enter выполняет, Esc закрывает (из подменю —
@@ -186,8 +186,13 @@ Application — режим при изменении файла на диске 
   выбора; клики мышью работают.
 - **Файлы**: Ctrl+O — Open через минибуфер (Tab/Shift+Tab — completion:
   LCP + цикл кандидатов вперёд/назад + панель списка; при показанной
-  панели Up/Down двигают выделение, без панели Up/Down — история
-  find/replace; Esc: первый прячет панель, второй закрывает диалог;
+  панели Up/Down двигают выделение; без панели Up/Down и Ctrl+P/Ctrl+N —
+  история путей Open/Save As: пустое поле — последний каталог
+  (`last_dir/`), затем записи; Up — старше, Down — новее, Down ниже
+  нижней записи возвращает набранное; набранный префикс фильтрует
+  историю (снимок фиксирует первый Up), префилл Save As префиксом не
+  считается; Printer/Pages/Print to PDF/Go to line — стрелки инертны;
+  Esc: первый прячет панель, второй закрывает диалог;
   `~` раскрывается); Save As — меню File; на время модального диалога
   меню-бар притушен и клики по нему игнорируются;
   File → Reload — перечитать файл (грязный — подтверждение; Ctrl+S при
@@ -201,11 +206,14 @@ Application — режим при изменении файла на диске 
 - **Печать**: File → Print... — два минибуфера: Printer [default]
   (префилл из `lpstat -d`, пусто — CUPS-принтер по умолчанию) и
   Pages [All] (`A`, `A-B`, `A-`; пусто — все страницы); File →
-  Print to PDF... — путь (default `<имя документа>.pdf`). Syntax
+  Print to PDF... — путь (default `<имя документа>.pdf`; в историю
+  путей не попадает, но его каталог становится `last_dir` для
+  Open/Save As). Syntax
   colors, Page numbers, размер шрифта (6..24 pt), Paper (A4/Letter/Legal) и
   Orientation (portrait/landscape) — страница Print в Settings
   (ключи `[print]` в settings.ini). Горячей клавиши нет: Ctrl+P занят
-  Find Previous, пункты только в меню.
+  Find Previous (в минибуфере Ctrl+P/Ctrl+N — Up/Down), пункты только
+  в меню.
 - **Печать из командной строки** (win `--print` паритет + page-опции):
   `br4 --print <файл> [--printer <имя>] [--out <pdf>] [--pages A|A-B|A-]
   [--syntax-colors|--no-syntax-colors] [--page-numbers|--no-page-numbers] [--encoding <enc>]
@@ -319,6 +327,7 @@ Application — режим при изменении файла на диске 
 - **Состояние**: `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
   `ambiwidth=narrow`; Settings-диалог переписывает только `[tty]`),
-  mru.ini, find.ini. Env `BR4_TTY_COLOR=256` и
+  mru.ini, find.ini, paths.ini (история путей Open/Save As, `last_dir`,
+  cap 32; владелец `tty_session`). Env `BR4_TTY_COLOR=256` и
   `BR4_TTY_AMBIWIDTH=narrow` старше ini. Каретка/скроллы каждого
   файла восстанавливаются при открытии (mru.ini); под word wrap каретка восстанавливается, а вертикальный скролл выводится из неё (позиция скролла не сохраняется).
