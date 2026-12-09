@@ -894,6 +894,12 @@ bred4_add_test(test_brd_doc)
 add_test(NAME test_brd_doc_perf COMMAND test_brd_doc "--filter=DocPerf*")
 set_tests_properties(test_brd_doc_perf PROPERTIES
   TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
+# Isolated thread run: test order in the main suite can initialize shared
+# test state before the workers start and mask a race.
+add_test(NAME test_brd_doc_threads COMMAND test_brd_doc "--filter=threads.*")
+set_tests_properties(test_brd_doc_threads PROPERTIES
+  TIMEOUT 120 LABELS "fast;core")
+bred4_asan_test_env(test_brd_doc_threads)
 target_compile_definitions(test_brd_doc PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_executable(test_brd_doc_stress tests/test_brd_doc_stress.c ${VMEM_SRC})

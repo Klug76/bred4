@@ -100,3 +100,8 @@
 **Доки.** `PLAN.md` — оба пункта «Инженерного долга» закрыты, TSan добавлен в стратегию тестов; `ARCHITECTURE.md` — TSan в гейтах mac и актуальные числа ctest (72 записи, 70 блокирующих); `memo/facts-macos.md` — TSan-конфиг, pthread-шим и гейты 09.12; `memo/facts-common.md` — остаток B3/TSan закрыт.
 
 **Осталось.** Реальный принтер Q10 (mac GUI), реальный logout/shutdown/restart и fast user switching (recovery), tty-принтер на CentOS 7 — за автором; TSan-гейт Windows-печать не покрывает (GDI job thread, WinRT pool) — у MSVC TSan нет.
+## 2026-12-09 — TSan: изолированный потоковый кейс и финальные числа
+
+**Дополнение к предыдущей записи.** Полный TSan-гейт проходил и до фикса гонки в `posix_vmem.c`: главный поток успевал инициализировать общий статик, поэтому одного `ctest -LE perf` недостаточно для регрессии. Добавлен ctest-кейс `test_brd_doc_threads` (`test_brd_doc --filter=threads.*`, метка `fast;core`, `bred4_asan_test_env`), который запускает workers до остальных тестов; CMake-комментарий фиксирует причину.
+
+**Финальные гейты** (после регистрации кейса): Debug `ctest -LE perf` **71/71** + strict perf 2/2; DebugAsan **59/59**; UBSan **59/59**; TSan **59/59** (`test_brd_doc_threads` 1.0 с, `test_brd_doc_stress` 76 с, гейт 107 с). Числа в PLAN/ARCHITECTURE/facts обновлены.

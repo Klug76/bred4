@@ -140,7 +140,7 @@ use-функции — одна нитка за раз; destruction — посл
 Потоковые тесты — `test_brd_doc` (`threads.DocIdsUniqueAcrossThreads`,
 `threads.LexAttachConcurrent`). Остаток закрыт 09.12: `g_walk`-счётчики `brd_wrap.c`/`brd_grid.c`
 переведены на relaxed-атомики (коммит `7d27189`), TSan-гейт —
-`./build.sh TSan` (C+tty, 58/58; `tests/test_threads.h` даёт
+`./build.sh TSan` (C+tty, 59/59; `tests/test_threads.h` даёт
 pthread-плечо `threads.*` на Apple clang). Windows-печать (GDI job
 thread, WinRT pool) вне TSan-гейта: у MSVC TSan нет.
 

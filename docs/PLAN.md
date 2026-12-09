@@ -1513,7 +1513,9 @@ live-обновлением превью, A4 доезжает до PDF, прав
 - **TSan-гейт (mac clang) — СДЕЛАНО 09.12.** `BRED4_TSAN` по образцу UBSan:
   `-fsanitize=thread` на C/CXX, MSVC и комбинации с ASan/UBSan →
   `FATAL_ERROR`, Swift-таргеты не создаются, `./build.sh TSan` →
-  `build/TSan`, гейт `ctest -LE perf` **58/58**. Apple clang без
+  `build/TSan`, гейт `ctest -LE perf` **59/59** (включая изолированный
+  `test_brd_doc_threads`: полный прогон инициализирует общее состояние
+  до старта workers и может маскировать гонку). Apple clang без
   `<threads.h>` получил pthread-плечо `tests/test_threads.h`, поэтому
   `threads.*` в `test_brd_doc` снова идут на mac. Первый прогон нашёл
   ленивую гонку `page_size()` в `tests/posix_vmem.c` (исправлено

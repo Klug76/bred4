@@ -417,9 +417,9 @@ ctest --test-dir build -LE perf --output-on-failure
   search-only.
 
 - **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 09.12, TSan):**
-  Debug `ctest -LE perf` 70/70 + strict perf; DebugAsan
-  `ctest --test-dir build/DebugAsan -LE perf` 58/58, UBSan-дерево
-  58/58, TSan-дерево 58/58 (Swift-таргетов в санитайзер-деревьях нет;
+  Debug `ctest -LE perf` 71/71 + strict perf; DebugAsan
+  `ctest --test-dir build/DebugAsan -LE perf` 59/59, UBSan-дерево
+  59/59, TSan-дерево 59/59 (Swift-таргетов в санитайзер-деревьях нет;
   `test_print_mac` там не входит); Release `build/Release` — сборка чистая, 62/62,
   strict perf (07.12, до C1–D3; `test_brd_doc_stress` 3.74 с);
   ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
@@ -463,12 +463,13 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **TSan-конфиг (09.12):** `./build.sh TSan` → `build/TSan` с
   `-DBRED4_TSAN=ON`; Swift-цели не создаются, гейт
-  `ctest --test-dir build/TSan -LE perf` (58 тестов, ~2 мин; стресс
-  79 с). Флаги — genex'ы C/CXX (`-fsanitize=thread
+  `ctest --test-dir build/TSan -LE perf` (59 тестов, ~107 с; стресс
+  76 с). Флаги — genex'ы C/CXX (`-fsanitize=thread
   -fno-omit-frame-pointer`), MSVC/ASan/UBSan-комбинации отсекаются
   FATAL_ERROR. Первый прогон нашёл ленивую гонку `page_size()` в
   `tests/posix_vmem.c` (два потока писали статик) — поле `_Atomic
-  long`; полный ctest её маскировал, ловил только
-  `test_brd_doc '--filter=threads.*'`. Потоковые тесты на mac идут
-  через pthread-шим; Windows-печать (GDI job thread, WinRT pool) в
-  TSan-гейт не входит — у MSVC TSan нет.
+  long`; полный ctest её маскировал, поэтому зарегистрирован отдельный
+  ctest-кейс `test_brd_doc_threads` (`--filter=threads.*`), который
+  стартует workers до инициализации общего состояния. Потоковые тесты
+  на mac идут через pthread-шим; Windows-печать (GDI job thread, WinRT
+  pool) в TSan-гейт не входит — у MSVC TSan нет.
