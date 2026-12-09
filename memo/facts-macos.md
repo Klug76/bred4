@@ -485,4 +485,8 @@ ctest --test-dir build -LE perf --output-on-failure
   PDF всегда открывает страницу (`page_begin` до рядов), поэтому
   пустые/таб-страницы не теряются; футер явно чёрный. Конфиг-коммиты
   (`settings/find/mru/paths`) идут под общим `<dir>/state.lock`
-  (`flock`, `tty_file_io`), лок нереентрантный.
+  (`flock`, `tty_file_io`), лок нереентрантный. Живая приёмка 09.12:
+  pty-драйвер `/tmp/br4_safety/tools/drive.py` — **21/21** (Save As
+  existing y/n, Ctrl+S Untitled, New dirty, PDF existing y/n, same
+  path); Terminal.app — кадр `Overwrite .../exists.txt? (y/n/Esc)`,
+  после `n` файл цел, `flo exit: 0`.

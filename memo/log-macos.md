@@ -116,3 +116,10 @@
 **Гейты.** Debug `ctest -LE perf` **71/71** + strict perf 2/2; DebugAsan **59/59**; UBSan **59/59**; TSan **59/59**; `fs_policy_tty`/`test_hermetic` зелёные.
 
 **Осталось.** Живая приёмка pty/Terminal (нужно явное разрешение на запуск br4); `clear_mru` остаётся blind overwrite — лок защищает только read-merge-write; Win32/mac не менялись.
+## 2026-12-09 — tty safety: живая приёмка этапа 1
+
+**pty.** Драйвер `/tmp/br4_safety/tools/drive.py` (изолированный XDG, 34×110, из pty): **21/21 PASS** — Save As в существующий файл `n`/`y`, возврат в промпт с путём, Ctrl+S на Untitled, File→New на грязном (`n` сохраняет, `y` очищает), Print to PDF в существующий файл `n`/`y`, Save As по текущему пути без вопроса; во всех сессиях `flo exit: 0`. Файл-цель после `n` остался `old\n`, после `y` — `hello`/валидный PDF.
+
+**Terminal.app.** `/tmp/br4_safety/show.command` (pty внутри реального Terminal): кадр `Overwrite /tmp/br4_safety/work/exists.txt? (y/n/Esc)` — подтверждение видно в статусной строке; после `n`/Esc/Ctrl+Q `flo exit: 0 live blocks, 0 bytes`, `exists.txt` = `old\n`. Артефакты: `/tmp/br4_safety/{shot_confirm2.png,shot_done.png,result.txt,snapshots.txt}`.
+
+**Замечание.** После `git pull --rebase` первый прогон захватил бинарник, собранный до rebase (mtime-инвалидация): сценарии с меню пошли по неверным пунктам; после `./build.sh Debug` всё совпало. Для живой приёмки после pull проверять `ls -l build/br4` против исходников.
