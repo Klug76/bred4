@@ -1,8 +1,8 @@
 # Handoff: история путей в минибуфере tty (Open / Save As)
 
 Дата: 2026-12-09. Статус: UX обсуждён, аудит плана выполнен 09.12;
-**S1–S3 сделаны 09.12**, S4 (доки, гейты, живая приёмка) в работе. Этот
-файл — вход в срез и единственный источник плана.
+**S1–S4 сделаны 09.12, срез закрыт**. Этот файл — вход в срез и
+единственный источник плана.
 
 ## 0. Как пользоваться
 
@@ -188,7 +188,7 @@ void tty_path_hist_free(TtyPathHist *);
   `test_tty_app` 165/165 (+7: roundtrip, merge local-first, cap 32, битые
   строки, неверный version, open/save/PDF → last_dir, PDF не в истории).
 
-### S4 — доки и приёмка
+### S4 — доки и приёмка — СДЕЛАНО 09.12
 
 - `docs/keys.md`, блок «Файлы» (~строка 187): Up/Down и Ctrl+P/N — история
   путей Open/Save As; Down возвращает черновик; last_dir на пустом поле;
@@ -205,6 +205,12 @@ void tty_path_hist_free(TtyPathHist *);
   истории, Esc/панель, Ctrl+P/N; `flo exit: 0`.
 - Гейты: Debug `ctest -LE perf`, Asan `ctest -LE perf`; Release — только
   по указанию автора.
+- **Сделано 09.12:** `docs/keys.md` (Файлы/Печать/Состояние) и
+  `memo/facts-common.md`; Debug 70/70, DebugAsan 58/58; живая приёмка
+  pty + Terminal.app — 28/28 (last_dir, история, prefix, Ctrl+P/N,
+  Save As prefill/черновик, PDF saved и не в истории, paths.ini,
+  рестарт с persisted last_dir/history, `flo exit: 0`); артефакты —
+  `/tmp/br4_pathhist/` (snapshots.txt, result.txt, export/out.pdf).
 
 ## 5. Риски и замечания аудита
 
