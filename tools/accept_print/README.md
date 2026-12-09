@@ -21,7 +21,13 @@
 tools\accept_print\run-acceptance.cmd
 ```
 
-или
+Обёртка `run-acceptance.cmd` вызывает `sandbox_run.py`: он берёт общий
+машинный лок `%USERPROFILE%\.wsb\wsb_lock` (одна песочница на машину,
+TTL 45 мин, heartbeat), ждёт teardown чужой песочницы и только затем
+запускает `run-acceptance.ps1`. Коды: 3 — лок занят, 4 — чужие процессы
+не завершились. Параметр `--lock-wait SEC` — ждать лок.
+
+Для отладки можно запускать PS1 напрямую (без лока):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\accept_print\run-acceptance.ps1
@@ -91,13 +97,13 @@ control` допустим только при shutdown с активной пе�
 
 ## Правила проекта
 
-`AGENTS.md` не меняется: запуск `bred4.exe` для приёмки — только с
-разрешения пользователя. Для Windows GUI-приёмки (когда песочница
-допустима) используйте этот харнес: он сам проверяет, что
-`WindowsSandbox.exe` не запущен (иначе Windows показывает модалку «может
-быть запущен только один»), и закрывает песочницу по PID после
-`result.txt`. Другие задачи, запускающие песочницу напрямую, должны
-делать ту же проверку/сериализацию.
+`AGENTS.md` требует общий лок песочницы: запуск `bred4.exe` для приёмки —
+только с разрешения пользователя. Для Windows GUI-приёмки (когда
+песочница допустима) используйте `run-acceptance.cmd` / `sandbox_run.py`:
+он берёт `%USERPROFILE%\.wsb\wsb_lock`, ждёт teardown чужой песочницы и
+закрывает по PID только собственные процессы после `result.txt`. Чужие
+`WindowsSandbox*`/`vmmemSandbox` не убивать: подробности —
+`%USERPROFILE%\.wsb\sandbox-howto.md`.
 
 ## Ограничения
 

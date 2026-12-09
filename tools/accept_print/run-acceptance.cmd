@@ -1,2 +1,2 @@
 @echo off
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0run-acceptance.ps1" %*
+python -I "%~dp0sandbox_run.py" %*

@@ -64,6 +64,10 @@ MSYS_NO_PATHCONV=1 cmd /c test.bat fast
 
 Полный набор и `gate.bat` — конец этапа или крупная переделка, не каждый цикл. Тесты не показывают окон и не активируются: родительские окна скрыты, popup поиска в headless-режиме не выводится. Фокус, клавиатурное состояние и пользовательские настройки тесты не читают напрямую — только через швы `win_edit_debug_focus`/`win_edit_debug_modifiers` и `win_find_set_headless`; автоскролл в тестах идёт по виртуальным часам (`win_edit_debug_advance_ms`), без `Sleep`. За этим следит `test_hermetic`. Новые тесты обязаны сохранять эти свойства.
 
+## Песочница Windows
+
+Одна на машину: `sandbox_run.py` берёт общий лок (`%USERPROFILE%\.wsb\wsb_lock.py`, TTL 45 мин; exit 3 — занято, 4 — чужой процесс/teardown). Чужие `WindowsSandbox*`/`vmmemSandbox` не убивать; подробности — `%USERPROFILE%\.wsb\sandbox-howto.md`.
+
 ## Отладка
 
 Запуск exe приложения (`bred4.exe`) для отладки или ручной приёмки — только по явному разрешению пользователя, в том числе в Autonomous mode: спросить (AskUserQuestion) и дождаться ответа, не запускать до подтверждения. Тестовые exe (ctest, monkey) не подпадают.
