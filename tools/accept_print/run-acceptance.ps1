@@ -150,7 +150,11 @@ if ($PrepareOnly) {
     exit 0
 }
 
-if (Get-Process WindowsSandbox -ErrorAction SilentlyContinue) {
+# 24H2+: WindowsSandboxServer/RemoteSession + vmmemWindowsSandbox.
+$sandboxProcs = @('WindowsSandbox', 'WindowsSandboxClient',
+    'WindowsSandboxServer', 'WindowsSandboxRemoteSession',
+    'vmmemWindowsSandbox')
+if (Get-Process $sandboxProcs -ErrorAction SilentlyContinue) {
     throw 'Windows Sandbox is already running; close it first (only one instance is supported).'
 }
 
@@ -232,8 +236,8 @@ public static class Bred4Fg {
 }
 
 $hidden = $Smoke -and -not $Visible
-$before = @(Get-Process WindowsSandbox, WindowsSandboxClient `
-    -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+$before = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |
+    ForEach-Object { $_.Id })
 $hiddenInfo = $null
 $fgBefore = Get-ForegroundWindow
 if ($hidden) {
@@ -262,8 +266,7 @@ while ($true) {
         Write-Warning "No fresh result.txt after $TimeoutMin min. See $out and $stage."
         exit 2
     }
-    $alive = Get-Process WindowsSandbox, WindowsSandboxClient `
-        -ErrorAction SilentlyContinue
+    $alive = Get-Process $sandboxProcs -ErrorAction SilentlyContinue
     if (-not $alive) {
         Write-Warning "The sandbox exited without result.txt. See $out\console.log, $out\guest-start.txt and $stage\guest-start.txt."
         exit 3
@@ -283,8 +286,7 @@ if ((-not $KeepOpen) -or $hidden) {
     # Close from the host (howto §3/§4): no shutdown from inside, so no
     # "Windows Sandbox is shutting down..." modal.
     Start-Sleep -Seconds 1
-    $new = @(Get-Process WindowsSandbox, WindowsSandboxClient `
-        -ErrorAction SilentlyContinue |
+    $new = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |
         Where-Object { $before -notcontains $_.Id })
     foreach ($proc in $new) {
         try { Stop-Process -Id $proc.Id -Force } catch { }
