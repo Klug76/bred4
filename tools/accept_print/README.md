@@ -48,6 +48,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\accept_print\run-accep
   песочницы на приватном Win32-десктопе, фокус не отбирается), после
   `result.txt` хост закрывает песочницу сам — без модалки «Windows
   Sandbox is shutting down…».
+- `-PreviewStress` — smoke с удержанием WinRT-flyout: гость пишет
+  `out\print-ready.txt` и ждёт `out\finish.txt`, хост делает
+  `winapp target screenshot sandbox` и `target exec` (нужен winapp,
+  Windows 11 24H2+). Полноценные клики по flyout пока невозможны:
+  guest-agent не перечисляет UWP-окно, а `target screenshot` не
+  захватывает его композицию; режим остаётся диагностическим.
 - `-Visible` — показать окно песочницы (отладка/наблюдение).
 - `-KeepOpen` — не закрывать песочницу после `result.txt` (только для
   видимого режима; скрытая закрывается всегда).

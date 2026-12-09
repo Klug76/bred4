@@ -19,12 +19,14 @@ param(
     [switch]$PrepareOnly,
     [switch]$KeepOut,
     [switch]$Smoke,
+    [switch]$PreviewStress,
     [switch]$NoPrinterRedirection,
     [switch]$Visible,
     [switch]$KeepOpen
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PreviewStress) { $Smoke = $true }
 
 $here = $PSScriptRoot
 $root = Split-Path (Split-Path $here -Parent) -Parent
@@ -73,6 +75,11 @@ Set-Content (Join-Path $stage 'heavy_mb.txt') $HeavyMB -Encoding ASCII
 if ($Smoke) {
     Set-Content (Join-Path $stage 'smoke.txt') 'smoke' -Encoding ASCII
 }
+if ($PreviewStress) {
+    Set-Content (Join-Path $stage 'hold.txt') 'hold' -Encoding ASCII
+}
+Remove-Item (Join-Path $out 'print-ready.txt'),
+    (Join-Path $out 'finish.txt') -Force -ErrorAction SilentlyContinue
 
 # -- fixtures ----------------------------------------------------------
 $docs = Join-Path $stage 'docs'
@@ -158,7 +165,7 @@ if (Get-Process $sandboxProcs -ErrorAction SilentlyContinue) {
     throw 'Windows Sandbox is already running; close it first (only one instance is supported).'
 }
 
-# Hidden launch (howto §4): the client runs on a private Win32 desktop,
+# Hidden launch (howto В§4): the client runs on a private Win32 desktop,
 # so its window is invisible and the foreground window does not change.
 function Start-HiddenSandbox([string]$sandboxExe, [string]$wsbPath) {
     if (-not ('Bred4HiddenSandbox' -as [type])) {
@@ -235,6 +242,52 @@ public static class Bred4Fg {
     return [Bred4Fg]::GetForegroundWindow()
 }
 
+function Invoke-WinappUi([string[]]$Arguments, [string]$Log) {
+    Add-Content -Path $Log -Value ('winapp ui ' + ($Arguments -join ' ')) `
+        -Encoding UTF8
+    # winapp writes progress to stderr; a native stderr record would stop
+    # the harness under $ErrorActionPreference = 'Stop'.
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & winapp ui @Arguments --on sandbox 2>&1 |
+        Out-File -FilePath $Log -Append -Encoding UTF8
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = $old
+    Add-Content -Path $Log -Value ('exit={0}' -f $code) -Encoding UTF8
+    return $code
+}
+
+function Invoke-WinappPreviewStress {
+    $shotsDir = Join-Path $out 'screens'
+    New-Item -ItemType Directory -Force -Path $shotsDir | Out-Null
+    $log = Join-Path $shotsDir 'host-winrt-stress.txt'
+    Add-Content -Path $log -Value ('start ' + (Get-Date -Format o)) `
+        -Encoding UTF8
+    if (-not (Get-Command winapp -ErrorAction SilentlyContinue)) {
+        Add-Content -Path $log -Value 'winapp not found; skipped' `
+            -Encoding UTF8
+        return
+    }
+    $shot = Join-Path $shotsDir 'target-winrt.png'
+    Add-Content -Path $log -Value ('winapp target screenshot sandbox -o ' +
+        $shot) -Encoding UTF8
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    & winapp target screenshot sandbox -o $shot 2>&1 |
+        Out-File -FilePath $log -Append -Encoding UTF8
+    $code = $LASTEXITCODE
+    Add-Content -Path $log -Value ('screenshot exit={0}' -f $code) `
+        -Encoding UTF8
+    & winapp target exec sandbox -- cmd /c echo exec-ok 2>&1 |
+        Out-File -FilePath $log -Append -Encoding UTF8
+    Add-Content -Path $log -Value ('exec exit={0}' -f $LASTEXITCODE) `
+        -Encoding UTF8
+    $ErrorActionPreference = $old
+    Start-Sleep -Seconds 1
+    Add-Content -Path $log -Value ('done ' + (Get-Date -Format o)) `
+        -Encoding UTF8
+}
+
 $hidden = $Smoke -and -not $Visible
 $before = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |
     ForEach-Object { $_.Id })
@@ -257,6 +310,9 @@ if ($hidden) {
 
 $started = Get-Date
 $deadline = (Get-Date).AddMinutes($TimeoutMin)
+$ready = Join-Path $out 'print-ready.txt'
+$finish = Join-Path $out 'finish.txt'
+$stressDone = $false
 while ($true) {
     if (Test-Path $result) {
         if ((Get-Item $result).LastWriteTime -ge $started) { break }
@@ -271,6 +327,13 @@ while ($true) {
         Write-Warning "The sandbox exited without result.txt. See $out\console.log, $out\guest-start.txt and $stage\guest-start.txt."
         exit 3
     }
+    if ($PreviewStress -and -not $stressDone -and (Test-Path $ready) -and
+        ((Get-Item $ready).LastWriteTime -ge $started)) {
+        Write-Host 'Preview stress: driving the WinRT print UI via winapp...'
+        Invoke-WinappPreviewStress
+        Set-Content -Path $finish -Value 'done' -Encoding ASCII
+        $stressDone = $true
+    }
     Start-Sleep -Seconds 2
 }
 
@@ -283,7 +346,7 @@ Get-ChildItem $out -Recurse -File |
     ForEach-Object { Write-Host ("{0}  {1} bytes" -f $_.FullName, $_.Length) }
 Write-Host ''
 if ((-not $KeepOpen) -or $hidden) {
-    # Close from the host (howto §3/§4): no shutdown from inside, so no
+    # Close from the host (howto В§3/В§4): no shutdown from inside, so no
     # "Windows Sandbox is shutting down..." modal.
     Start-Sleep -Seconds 1
     $new = @(Get-Process $sandboxProcs -ErrorAction SilentlyContinue |

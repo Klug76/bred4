@@ -28,7 +28,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PS1 = ROOT / "tools" / "accept_print" / "run-acceptance.ps1"
 LOCK_TTL_S = 2700
 HEARTBEAT_S = 300
-TEARDOWN_S = 60
+# 24H2 keeps WindowsSandboxServer/vmmemWindowsSandbox alive longer than
+# the old client pair; wait before declaring the sandbox still busy.
+TEARDOWN_S = 180
 
 
 def main(argv):

@@ -390,6 +390,20 @@ function Invoke-Pass([string]$backend, [string]$label) {
                 -Encoding UTF8
             Save-Shot ('{0}-print-ui.png' -f $label)
             if ($printUi) {
+                if ($label -eq 'winrt' -and
+                    (Test-Path (Join-Path $stage 'hold.txt'))) {
+                    Set-Content -Path (Join-Path $out 'print-ready.txt') `
+                        -Encoding ASCII -Value $label
+                    W ('smoke {0} hold: waiting for finish.txt' -f $label)
+                    $deadline = (Get-Date).AddSeconds(180)
+                    while ((Get-Date) -lt $deadline) {
+                        if (Test-Path (Join-Path $out 'finish.txt')) {
+                            break
+                        }
+                        Start-Sleep -Milliseconds 500
+                    }
+                    W ('smoke {0} hold released' -f $label)
+                }
                 $ws.SendKeys('{ESC}')
                 Start-Sleep -Seconds 2
             }
