@@ -726,6 +726,40 @@ UTEST_F(PrintFixture, InvalidArgsNull)
     close_doc(doc);
 }
 
+UTEST_F(PrintFixture, LayoutClampsTabSize)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "\tab\n\tcd");
+    ASSERT_TRUE(doc != NULL);
+
+    BrdPrintGeom maxg = { 6, 2, BRD_INDENT_TAB_SIZE_MAX };
+    BrdPrintGeom huge = maxg;
+    huge.tab_size = UINT32_MAX;
+    BrdPrintLayout *lm = make_layout(doc, &maxg, NULL);
+    BrdPrintLayout *lh = make_layout(doc, &huge, NULL);
+    ASSERT_TRUE(lm != NULL);
+    ASSERT_TRUE(lh != NULL);
+    ASSERT_EQ((uint32_t)BRD_INDENT_TAB_SIZE_MAX,
+              brd_print_layout_geom(lh).tab_size);
+    ASSERT_EQ(brd_print_layout_rows(lm), brd_print_layout_rows(lh));
+    ASSERT_EQ(brd_print_page_count(lm), brd_print_page_count(lh));
+
+    /* A direct measure clamps too, and still refuses a tab that differs
+     * from the snapshot's. */
+    BrdPrintSnapshot *s = brd_print_layout_snapshot(lh);
+    ASSERT_TRUE(s != NULL);
+    BrdPrintLayout *l2 = brd_print_layout_measure(s, &huge, NULL);
+    ASSERT_TRUE(l2 != NULL);
+    brd_print_layout_destroy(l2);
+    BrdPrintGeom other = huge;
+    other.tab_size = 4;
+    ASSERT_TRUE(brd_print_layout_measure(s, &other, NULL) == NULL);
+    brd_print_snapshot_release(s);
+
+    brd_print_layout_destroy(lh);
+    brd_print_layout_destroy(lm);
+    close_doc(doc);
+}
+
 /* Wide rows at width 6 wrap into 1–2 rows per line: check the page
  * math across many pages, plus the very first byte offset. */
 UTEST_F(PrintFixture, ModeratePagination)

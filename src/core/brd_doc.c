@@ -664,7 +664,7 @@ void brd_doc_set_indent_mode(BrdDoc *doc, BrdIndentMode mode)
 
 bool brd_doc_set_paste_eol(BrdDoc *doc, BrdEol eol)
 {
-    if (!doc || eol > BRD_EOL_CRLF) return false;
+    if (!doc || eol < BRD_EOL_LF || eol > BRD_EOL_CRLF) return false;
     doc->paste_eol = eol;
     return true;
 }
@@ -1073,8 +1073,35 @@ size_t brd_doc_line_array_bytes(int line_count)
 
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
 {
+    if (!file || !pool || file->line_count < 1 || !file->line_index)
+        return NULL;
+    if (file->text_len > 0 && !file->text_buf) return NULL;
+
     BrdDoc *doc = (BrdDoc *)brd_calloc(1, sizeof(*doc));
     if (!doc) return NULL;
+
+    /* text_len of a decoded file already includes the EOLs; a snapshot
+     * rebuild does not, so the sum over the index is the one right
+     * measure for both. */
+    uint64_t text_bytes = 0;
+    uint64_t last_end = 0;
+    for (int i = 0; i < file->line_count; i++) {
+        BrdFileLine *fl = &file->line_index[i];
+        if (fl->off < last_end) {
+            free(doc);
+            return NULL;
+        }
+        if ((uint64_t)fl->off + fl->len > (uint64_t)file->text_len) {
+            free(doc);
+            return NULL;
+        }
+        last_end = (uint64_t)fl->off + fl->len;
+        if (i + 1 == file->line_count && fl->eol != BRD_EOL_NONE) {
+            free(doc);
+            return NULL;
+        }
+        text_bytes += (uint64_t)fl->len + eol_units(fl->eol);
+    }
 
     doc->doc_id     = next_doc_id();
     doc->file       = file;
@@ -1087,7 +1114,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->max_cells_row = -1;
     doc->scratch_row = UINT32_MAX;
     brd_history_init(&doc->hist);
-    doc->text_bytes = file->text_len;
+    doc->text_bytes = text_bytes;
 
     doc->paste_eol = BRD_EOL_CRLF;
     BrdEol first_eol = BRD_EOL_NONE;
@@ -1100,14 +1127,23 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
         }
     }
 
-    size_t need     = (size_t)doc->line_count * sizeof(BrdLine);
+    uint64_t need64 = (uint64_t)doc->line_count * sizeof(BrdLine);
+    if (need64 > SIZE_MAX) {
+        free(doc);
+        return NULL;
+    }
+    size_t need     = (size_t)need64;
+    size_t overhead = flo_block_overhead(need);
     size_t reserved = brd_doc_line_array_bytes(doc->line_count);
-    if (reserved > flo_avail(pool)) {
-        /* the pool contract makes exhaustion fatal; a document that cannot
-         * fit at all is refused here so the caller can tell the user */
-        char detail[64];
-        snprintf(detail, sizeof detail, "pool avail %zu", flo_avail(pool));
-        brd_oom_report("flo", "brd_doc.from_file.guard", reserved, detail);
+    size_t avail    = flo_avail(pool);
+    if (need > avail || overhead > avail - need) {
+        /* the pool contract makes exhaustion fatal; a document whose
+         * line array cannot fit at all is refused here so the caller can
+         * tell the user. Headroom (reserved) is not a condition. */
+        char detail[80];
+        snprintf(detail, sizeof detail, "pool avail %zu need %zu",
+                 avail, need);
+        brd_oom_report("flo", "brd_doc.from_file.guard", need, detail);
         free(doc);
         return NULL;
     }

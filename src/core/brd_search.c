@@ -641,7 +641,7 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
         stats->total = 0;
         stats->rank = 0;
     }
-    if (!doc || doc->line_count <= 0) return false;
+    if (!doc || doc->line_count <= 0 || !q) return false;
 
     clamp_search_from(doc, q, &from_row, &from_col);
 
@@ -700,7 +700,7 @@ bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
                    BrdFindMatch *hit, int32_t *out_rank, int32_t *out_total)
 {
     if (out_rank) *out_rank = 0;
-    if (!doc || doc->line_count <= 0) return false;
+    if (!doc || doc->line_count <= 0 || !q) return false;
 
     clamp_search_from(doc, q, &from_row, &from_col);
 

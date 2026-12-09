@@ -205,8 +205,8 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
             w += copy;
             if (src_len) memcpy(nb + w, src, src_len);
             w += src_len;
-            if (forward) esc_removed += count_escapes_in(cur + at, rem);
-            else         esc_added   += count_escapes_in(src, src_len);
+            if (rem)     esc_removed += count_escapes_in(cur + at, rem);
+            if (src_len) esc_added   += count_escapes_in(src, src_len);
 
             from = at + rem;
             old_off += old_len;
@@ -247,8 +247,8 @@ static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
         brd_deriv_forget_cell(doc, rows[r]);
     }
 
-    if (forward) escapes_sub(doc, esc_removed);
-    else         escapes_add(doc, esc_added);
+    escapes_sub(doc, esc_removed);
+    escapes_add(doc, esc_added);
     brd_doc_touch_content_range(doc, ri ? rows[0] : 0,
                                 ri ? rows[ri - 1] : 0);
     for (uint32_t r = 0; r < ri; r++) cells_bump(doc, rows[r], 0);

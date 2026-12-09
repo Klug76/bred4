@@ -230,6 +230,40 @@ static uint32_t get32(const uint8_t *p)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static void put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+/* A checksummed v2 blob as a pre-checksum one: the structural tests then
+ * exercise the legacy reader instead of the CRC. */
+static void strip_checksum(uint8_t *buf)
+{
+    memset(buf + 26, 0, 6);
+}
+
+/* The same document with the v1 24-byte header (version 1, no odd_tail or
+ * escape_count): the index and body move down by eight bytes. */
+static uint8_t *to_v1(const uint8_t *snap, size_t *out_len)
+{
+    uint32_t lines = get32(snap + 8);
+    uint32_t body  = get32(snap + 12);
+    size_t tail = (size_t)lines * 8u + (size_t)body;
+    size_t vlen = 24u + tail;
+    uint8_t *v1 = (uint8_t *)malloc(vlen);
+    if (!v1) return NULL;
+    memcpy(v1, snap, 24);
+    v1[4] = 1;
+    v1[5] = 0;
+    memset(v1 + 21, 0, 3);
+    memcpy(v1 + 24, snap + 32, tail);
+    *out_len = vlen;
+    return v1;
+}
+
 UTEST_F(SnapFixture, RejectsCorrupt)
 {
     BrdDoc *doc = brd_doc_new(utest_fixture->pool);
@@ -278,6 +312,7 @@ UTEST_F(SnapFixture, RejectsCorrupt)
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     memcpy(copy, snap, len);
+    strip_checksum(copy);
     copy[32 + 4] = (uint8_t)BRD_EOL_LF;             /* non-last line */
     BrdDoc *ok = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
     ASSERT_TRUE(ok != NULL);
@@ -314,6 +349,7 @@ UTEST_F(SnapFixture, RecountsHeaderEscapes)
     uint8_t *copy = (uint8_t *)malloc(len);
     ASSERT_TRUE(copy != NULL);
     memcpy(copy, snap, len);
+    strip_checksum(copy);
     uint32_t wrong = 0;
     memcpy(copy + 22, &wrong, 4);
     BrdDoc *back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
@@ -323,6 +359,7 @@ UTEST_F(SnapFixture, RecountsHeaderEscapes)
     close_doc(back);
 
     memcpy(copy, snap, len);
+    strip_checksum(copy);
     wrong = 999;
     memcpy(copy + 22, &wrong, 4);
     back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
@@ -353,16 +390,19 @@ UTEST_F(SnapFixture, RejectsInvalidBody)
     ASSERT_EQ(3u, get32(snap + 12));
 
     memcpy(copy, snap, len);
+    strip_checksum(copy);
     copy[body] = 0xED; copy[body + 1] = 0xA0; copy[body + 2] = 0x80;
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     memcpy(copy, snap, len);
+    strip_checksum(copy);
     copy[body] = 0xED; copy[body + 1] = 0xB4; copy[body + 2] = 0x80;
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     /* A well-formed escape is valid internal text; the header count is
      * recounted from the body. */
     memcpy(copy, snap, len);
+    strip_checksum(copy);
     copy[body] = 0xED; copy[body + 1] = 0xB2; copy[body + 2] = 0x80;
     BrdDoc *back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
     ASSERT_TRUE(back != NULL);
@@ -371,6 +411,199 @@ UTEST_F(SnapFixture, RejectsInvalidBody)
 
     free(copy);
     free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, ChecksumRejectsFlip)
+{
+    static const char text[] = "abc\ndef";
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                 (const uint8_t *)text, strlen(text),
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+    size_t body = 32u + (size_t)get32(snap + 8) * 8u;
+
+    /* Every flip keeps a value the old reader accepted: only the CRC
+     * separates it from a valid blob. */
+    memcpy(copy, snap, len);
+    copy[19] = copy[19] == 3 ? 1 : 3;               /* paste LF <-> CRLF */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[32 + 5] ^= 0x80;                           /* index padding */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[body] = 'b';                               /* valid UTF-8 body */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[28] ^= 0x01;                               /* checksum byte */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[26] = 2;                                   /* unknown flag */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, LegacyV2Loads)
+{
+    static const uint8_t raw[] = { 'a', 0x80, 'b', '\n', 'c' };
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(1u, doc->escape_count);
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+    memcpy(copy, snap, len);
+    strip_checksum(copy);
+
+    BrdDoc *back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(1u, back->escape_count);
+    ASSERT_EQ(back->escape_count, brd_doc_recount_escapes(back));
+    ASSERT_EQ((int)BRD_EOL_LF, (int)back->paste_eol);
+    ASSERT_TRUE(serialize_equal(doc, back, BRD_ENC_UTF8, false));
+    close_doc(back);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, LegacyV1Loads)
+{
+    static const uint8_t raw[] = { 'a', 0x80, 'b', '\r', '\n', 'c' };
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    size_t vlen = 0;
+    uint8_t *v1 = to_v1(snap, &vlen);
+    ASSERT_TRUE(v1 != NULL);
+
+    ASSERT_EQ(get32(snap + 8), brd_snapshot_line_count(v1, vlen));
+    BrdDoc *back = brd_doc_from_snapshot(v1, vlen, utest_fixture->pool);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)back->file->encoding);
+    ASSERT_EQ(0, (int)back->file->bom_len);
+    ASSERT_FALSE(back->file->odd_tail);   /* v1 could not store the flag */
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)back->paste_eol);
+    ASSERT_FALSE(back->is_mixed_eol);
+    ASSERT_EQ(back->escape_count, brd_doc_recount_escapes(back));
+    ASSERT_TRUE(serialize_equal(doc, back, BRD_ENC_UTF8, false));
+    close_doc(back);
+
+    free(v1);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, RejectsMidLineEolNone)
+{
+    static const char text[] = "abc\ndef";
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                 (const uint8_t *)text, strlen(text),
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+
+    memcpy(copy, snap, len);
+    strip_checksum(copy);
+    copy[32 + 4] = (uint8_t)BRD_EOL_NONE;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, RejectsSplitUtf8AtLineBoundary)
+{
+    /* C3 A9 is a valid "é" as a whole body, but line 0 holds only C3. */
+    size_t blen = 32u + 2u * 8u + 2u;
+    uint8_t *blob = (uint8_t *)calloc(1, blen);
+    ASSERT_TRUE(blob != NULL);
+    put32(blob, BRD_SNAPSHOT_MAGIC);
+    blob[4] = 2;
+    put32(blob + 8, 2);
+    put32(blob + 12, 2);
+    blob[16] = (uint8_t)BRD_ENC_UTF8;
+    blob[19] = (uint8_t)BRD_EOL_LF;
+    put32(blob + 32, 1);
+    blob[32 + 4] = (uint8_t)BRD_EOL_LF;
+    put32(blob + 40, 1);
+    blob[40 + 4] = (uint8_t)BRD_EOL_NONE;
+    blob[48] = 0xC3;
+    blob[49] = 0xA9;
+
+    ASSERT_TRUE(brd_doc_from_snapshot(blob, blen,
+                                      utest_fixture->pool) == NULL);
+    free(blob);
+}
+
+UTEST_F(SnapFixture, RejectsSnapshotPasteNone)
+{
+    static const char text[] = "a\nb";
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                 (const uint8_t *)text, strlen(text),
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+
+    memcpy(copy, snap, len);
+    strip_checksum(copy);
+    copy[19] = (uint8_t)BRD_EOL_NONE;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, TextBytesCountsEolsAfterRestore)
+{
+    static const char text[] = "a\r\nb\r\nc";
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                 (const uint8_t *)text, strlen(text),
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(7u, brd_doc_text_bytes(doc));   /* 1+2 + 1+2 + 1 */
+
+    BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(7u, brd_doc_text_bytes(back));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t ins[] = "X";
+    ASSERT_TRUE(brd_doc_insert_bytes(back, 1, 1, ins, 1, &ei, &nr, &nc));
+    ASSERT_EQ(8u, brd_doc_text_bytes(back));
+    ASSERT_TRUE(brd_doc_validate(back, NULL));
+
+    close_doc(back);
     close_doc(doc);
 }
 

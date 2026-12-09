@@ -12,9 +12,13 @@
  * blob with path/encoding/window metadata for crash recovery.
  *
  * The format is little-endian and written field by field (no struct
- * dumping). Restore validates the whole index before allocating; the
- * returned document is clean (lines reference the rebuilt BrdFile raw
- * buffer) and its file carries the original encoding/BOM/line index.
+ * dumping). Version 2 headers carry a CRC32 in their reserved trailer;
+ * a zero flag means a pre-checksum v2 (and version 1 is the older
+ * 24-byte header), both read through the legacy validation path.
+ * Restore validates the whole index and every line boundary before
+ * allocating; the returned document is clean (lines reference the
+ * rebuilt BrdFile raw buffer) and its file carries the original
+ * encoding/BOM/line index.
  */
 
 #define BRD_SNAPSHOT_MAGIC   0x34524442u
@@ -42,6 +46,6 @@ BrdDoc *brd_doc_clone_internal(BrdDoc *doc, FloPool *pool);
  * fixture uses it to prove a layout build took the direct clone path. */
 uint64_t brd_snapshot_debug_write_count(void);
 
-/* Line count from a recognizable snapshot header; 0 when the input is not
- * a snapshot of the current format version. */
+/* Line count from a recognizable v1/v2 snapshot header; 0 when the input
+ * is not a snapshot this build can consider. */
 uint32_t brd_snapshot_line_count(const uint8_t *buf, size_t len);

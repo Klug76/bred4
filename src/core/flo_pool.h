@@ -166,6 +166,10 @@ bool     flo_try_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved
 /* How many bytes are available in the flo area. */
 size_t   flo_avail  (FloPool *pool);
 
+/* Bytes a flo allocation of `size` consumes beyond `size`: block header
+ * plus alignment padding. SIZE_MAX when the size cannot be represented. */
+size_t   flo_block_overhead(size_t size);
+
 /* Defragment + decommit unused pages. False means the compaction stopped
  * early (commit refused); the pool stays valid, handles stay valid. */
 bool     flo_squeeze(FloPool *pool);

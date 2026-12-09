@@ -330,9 +330,11 @@ ctest --test-dir build -LE perf --output-on-failure
   (override `BRED4_RECOVERY_DIR`) вокруг `brd_doc_snapshot`: magic `MCR4`,
   version 1, UTF-8 path (только абсолютный), encoding/BOM/EOL,
   `MacFileStat`-baseline, `BrdViewPersist`; mkstemp+fsync+rename,
-  битый/чужой — `.bad`, newest по времени заголовка, путь из заголовка не
-  stat’ится. Снимок живёт ⇔ dirty: debounce 3 с (`paneNoteEdited`),
-  немедленно на resign-active/power-off/session end; save/reload/Don’t Save
+  снимок v2 с CRC32 (v1/legacy-v2 читаются), битый/чужой — `.bad`,
+  `AppController` показывает alert о невосстановленном буфере, newest по
+  времени заголовка, путь из заголовка не stat’ится. Снимок живёт ⇔
+  dirty: debounce 3 с (`paneNoteEdited`), немедленно на
+  resign-active/power-off/session end; save/reload/Don’t Save
   удаляют, `closeSession` — нет. `MacSession(recovered:path:)` —
   `recovered=true`, `dirty=brd_edit_dirty(doc, true)`, `has_saved=false`,
   `recoveryURL`/`recoveryView`; кодировка/BOM/EOL/disk из заголовка,

@@ -142,8 +142,12 @@ BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
         || !g->rows_per_page || !g->tab_size)
         return NULL;
     /* Cells, derivs and lex scratch of the shared clone are keyed on one
-     * tab size; a layout cannot re-tabulate it. */
-    if ((uint32_t)g->tab_size != snapshot->tab_size)
+     * tab size; a layout cannot re-tabulate it. Out-of-range geometry is
+     * clamped before the comparison so it cannot reach the wrap. */
+    BrdPrintGeom cg = *g;
+    if (cg.tab_size > BRD_INDENT_TAB_SIZE_MAX)
+        cg.tab_size = BRD_INDENT_TAB_SIZE_MAX;
+    if (cg.tab_size != snapshot->tab_size)
         return NULL;
 
     BrdDoc *clone = snapshot->clone;
@@ -152,8 +156,8 @@ BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
     BrdWrap *w = brd_wrap_create();
     const int lc = clone->line_count;
     if (!w || !brd_wrap_reset(w, lc)
-        || !brd_wrap_set_width(w, lc, g->columns)
-        || !brd_wrap_set_tab_size(w, lc, g->tab_size)) {
+        || !brd_wrap_set_width(w, lc, cg.columns)
+        || !brd_wrap_set_tab_size(w, lc, (int)cg.tab_size)) {
         brd_wrap_destroy(w);
         return NULL;
     }
@@ -198,7 +202,7 @@ BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
      * trailing empty rows are counted on the clone's lines directly (no
      * wrap walk). A partial last page that already holds content stays. */
     uint64_t pages = rows
-        ? (rows + g->rows_per_page - 1) / g->rows_per_page : 0;
+        ? (rows + cg.rows_per_page - 1) / cg.rows_per_page : 0;
     if (pages) {
         uint64_t empty_tail = 0;
         for (int i = clone->line_count - 1; i >= 0; --i) {
@@ -206,10 +210,10 @@ BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
                 break;
             empty_tail++;
         }
-        const uint64_t last_page_rows = rows % g->rows_per_page
-            ? rows % g->rows_per_page : g->rows_per_page;
+        const uint64_t last_page_rows = rows % cg.rows_per_page
+            ? rows % cg.rows_per_page : cg.rows_per_page;
         if (empty_tail >= last_page_rows)
-            pages -= 1 + (empty_tail - last_page_rows) / g->rows_per_page;
+            pages -= 1 + (empty_tail - last_page_rows) / cg.rows_per_page;
     }
 
     BrdPrintLayout *l = (BrdPrintLayout *)calloc(1, sizeof *l);
@@ -219,10 +223,10 @@ BrdPrintLayout *brd_print_layout_measure(BrdPrintSnapshot *snapshot,
     }
     l->snap          = brd_print_snapshot_retain(snapshot);
     l->wrap          = w;
-    l->geom          = *g;
+    l->geom          = cg;
     l->rows          = rows;
     l->pages         = pages;
-    l->rows_per_page = g->rows_per_page;
+    l->rows_per_page = cg.rows_per_page;
     return l;
 }
 
@@ -234,16 +238,19 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     if (!doc || !g || !vmem || !g->columns || !g->rows_per_page
         || !g->tab_size || doc->line_count < 1)
         return NULL;
+    BrdPrintGeom cg = *g;
+    if (cg.tab_size > BRD_INDENT_TAB_SIZE_MAX)
+        cg.tab_size = BRD_INDENT_TAB_SIZE_MAX;
     BrdPrintSnapshot *snap = brd_print_layout_create_snapshot(doc, vmem);
     if (!snap)
         return NULL;
     /* The snapshot is private here (one reference): honor a geometry tab
      * different from the document's, as the old API always did. */
-    if ((uint32_t)g->tab_size != snap->tab_size) {
-        brd_doc_set_tab_size(snap->clone, (int)g->tab_size);
-        snap->tab_size = g->tab_size;
+    if (cg.tab_size != snap->tab_size) {
+        brd_doc_set_tab_size(snap->clone, (int)cg.tab_size);
+        snap->tab_size = cg.tab_size;
     }
-    BrdPrintLayout *l = brd_print_layout_measure(snap, g, hooks);
+    BrdPrintLayout *l = brd_print_layout_measure(snap, &cg, hooks);
     brd_print_snapshot_release(snap);
     return l;
 }

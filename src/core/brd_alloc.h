@@ -4,9 +4,10 @@
 /*
  * brd_alloc.h — allocation seam for the document mutation paths.
  *
- * Every fallible allocation in brd_doc.c, brd_gap.c and brd_history.c goes
- * through these wrappers, so a test can exhaust the C heap at a chosen
- * allocation and check that a failed edit leaves the document untouched.
+ * Every fallible allocation in brd_doc.c, brd_gap.c, brd_history.c and the
+ * paste scaffolding of the edit layer goes through these wrappers, so a
+ * test can exhaust the C heap at a chosen allocation and check that a
+ * failed edit leaves the document untouched (or reports its real delta).
  * Nothing else calls them: the seam exists for that contract, not to
  * intercept every allocation in the program.
  */

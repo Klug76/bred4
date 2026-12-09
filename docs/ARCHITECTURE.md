@@ -186,7 +186,12 @@ find-хит, reload-анкоры и clipboard-движок через
    state-владелец `Application Support/Bred4/Recovery` (override
    `BRED4_RECOVERY_DIR`): контейнер вокруг `brd_doc_snapshot` (UTF-8 path,
    encoding/BOM/EOL, disk baseline, `BrdViewPersist`), atomic
-   temp+fsync+rename. Снимок живёт, пока документ dirty (debounce 3 с;
+   temp+fsync+rename. Снимок v2 несёт CRC32 в резервных байтах заголовка
+   (флаг 0 — старый v2 без checksum); v1 (24-байтный заголовок) и
+   legacy-v2 читаются общим путём с построчной проверкой UTF-8/escape,
+   EOL-инвариантом и запретом `paste == NONE`. Битый снимок отвергается
+   до сборки документа; `AppController` карантинит контейнер и сообщает
+   об этом пользователю. Снимок живёт, пока документ dirty (debounce 3 с;
    resign-active/power-off — немедленно); save/reload/Don’t Save его удаляют,
    session end — оставляет. Restore на старте и в Open/Recent: совпадение
    baseline с запрошенным путём → Restore/Discard, расхождение/нет файла →
@@ -568,7 +573,8 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   пробелов и табов разрешается в пользу табов. Отказ на любом шаге paste
   (удаление выделения, split краевого таба, вставка, конвертация) —
   multi-step-конвенция: применённые шаги остаются, лог/тост, rollback не
-  делается.
+  делается, но doc-note обязан нести фактическую дельту этих шагов
+  (delete + применённые вставки), иначе sibling panes и wrap расходятся.
 - Форма каретки: insert — узкий 2px-бар; overwrite — блок шириной кластера на его границе;
   внутри multi-cell кластера (таб/CJK/emoji) — одна клетка каретки; за концом логической
   строки или визуального ряда — ровно одна клетка (в wrap при END-affinity это правый пад

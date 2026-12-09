@@ -1286,6 +1286,24 @@ static uint8_t *es_paste_rows_blob(const uint8_t *const *rows,
     return blob;
 }
 
+/* A dup paste that stopped after the rectangle delete (or after some row
+ * inserts) still changed the document: report the steps that landed, the
+ * same chain the success path builds. */
+static void es_block_paste_partial_note(BrdEditState *st, EsBlockEdit *be,
+                                        BrdEditInfo *ins, int ins_count)
+{
+    for (int i = 0; i + 1 < ins_count; i++)
+        ins[i].next = &ins[i + 1];
+    const BrdEditInfo *chain = NULL;
+    if (be->changed) {
+        be->ei.next = ins_count ? &ins[0] : NULL;
+        chain = &be->ei;
+    } else if (ins_count) {
+        chain = &ins[0];
+    }
+    if (chain) es_notify_doc_changed(st, chain);
+}
+
 /* Paste clip lines over a BLOCK rectangle.
  *
  * nrows == M (or nrows == 1) replaces the rectangle row by row. Otherwise
@@ -1386,6 +1404,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
         brd_oom_report("malloc", "brd_block.paste.ins",
                        (size_t)2 * m * sizeof *ins, NULL);
         brd_doc_end_group(doc);
+        es_block_paste_partial_note(st, &be, NULL, 0);
         return false;
     }
 
@@ -1403,6 +1422,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
             if (!es_axis_split_tab_at(st, r, c0, &split_ei, &split,
                                       &ins_col)) {
                 brd_doc_end_group(doc);
+                es_block_paste_partial_note(st, &be, ins, ins_count);
                 free(ins);
                 return false;
             }
@@ -1415,6 +1435,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
                                            doc->paste_eol, pad, &blob_len);
         if (!blob) {
             brd_doc_end_group(doc);
+            es_block_paste_partial_note(st, &be, ins, ins_count);
             free(ins);
             return false;
         }
@@ -1425,6 +1446,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
         free(blob);
         if (!ok) {
             brd_doc_end_group(doc);
+            es_block_paste_partial_note(st, &be, ins, ins_count);
             free(ins);
             return false;
         }

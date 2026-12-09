@@ -34,6 +34,8 @@ typedef struct {
     uint64_t now;          /* virtual clock for seal tests */
     int notes;             /* on_doc_note count */
     int chain_len;         /* steps of the last note */
+    BrdEditInfo last_step; /* first step of the last note */
+    bool last_step_valid;
     BrdEditState *foreign; /* sibling pane to apply notes to */
     /* fake clipboard */
     bool clip_on;
@@ -61,6 +63,8 @@ static void es_on_note(void *ud, const BrdEditNote *note)
     int n = 0;
     for (const BrdEditInfo *s = note->steps; s; s = s->next) n++;
     e->chain_len = n;
+    e->last_step_valid = note->steps != NULL;
+    if (note->steps) e->last_step = *note->steps;
     if (e->foreign)
         brd_edit_apply_foreign(e->foreign, note, vp_std());
 }
@@ -2011,6 +2015,64 @@ UTEST(EditState, BlockPasteNeqMFullDuplicate)
     es_expect_doc(&e, D3);
     ASSERT_EQ(0, es_fail);
     es_close(&e);
+}
+
+/* The rectangle delete landed but the first row insert did not: the note
+ * must describe the delete that actually changed the document. */
+UTEST(EditState, BlockPasteDeleteThenInsertFailNotesDelete)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 1, 2, 2);
+    es_clip_prime(&e, "P\r\nQ", false);
+    brd_doc_debug_set_budget(e.doc, brd_doc_text_bytes(e.doc) - 1, 0);
+    int notes = e.notes;
+
+    ASSERT_FALSE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    ASSERT_TRUE(e.notes > notes);
+    ASSERT_TRUE(e.last_step_valid);
+    ASSERT_TRUE(e.last_step.is_series);
+    ASSERT_EQ(3, e.last_step.series_count);
+    es_expect_doc(&e, "ac\r\ndf\r\ngi");
+    ASSERT_TRUE(brd_doc_validate(e.doc, NULL));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* Column paste: the selection delete landed and the steps array could not
+ * be allocated. The delete must still be notified. */
+UTEST(EditState, ColumnPasteDeleteThenStepsFailNotesDelete)
+{
+    es_fail = 0;
+    bool saw_partial = false;
+    for (unsigned k = 1; k <= 12; k++) {
+        EsEnv e;
+        ASSERT_TRUE(es_open(&e, "abc"));
+        es_install_sel(&e, 0, 1, 0, 2);
+        es_clip_prime(&e, "X\r\nY", true);
+        int notes = e.notes;
+
+        brd_alloc_fail_at(k);
+        bool ok = brd_edit_paste(&e.st, false, e.now, vp_std());
+        brd_alloc_fail_at(0);
+
+        size_t n = 0;
+        uint8_t *p = es_doc_bytes(&e, &n);
+        bool deleted_only = p && n == 2 && memcmp(p, "ac", 2) == 0;
+        if (deleted_only) {
+            saw_partial = true;
+            ES_EXPECT(!ok);
+            ES_EXPECT(e.notes > notes);
+            ES_EXPECT(e.last_step_valid);
+            ES_EXPECT(e.last_step.is_range);
+            ES_EXPECT(e.last_step.row == 0 && e.last_step.col == 1);
+        }
+        free(p);
+        es_close(&e);
+    }
+    ES_EXPECT(saw_partial);
+    ASSERT_EQ(0, es_fail);
 }
 
 UTEST(EditState, BlockPasteMarkerKeepsTrailingEmpty)

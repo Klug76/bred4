@@ -947,6 +947,14 @@ size_t flo_avail(FloPool *pool)
     return pool->total_avail_size;
 }
 
+size_t flo_block_overhead(size_t size)
+{
+    if (size > SIZE_MAX - sizeof(FloHeader) - (FLO_GRANULARITY - 1u))
+        return SIZE_MAX;
+    size_t used = FLO_ROUND2(size + sizeof(FloHeader), FLO_GRANULARITY);
+    return used - size;
+}
+
 bool flo_squeeze(FloPool *pool)
 {
     pool_basic_check(pool);

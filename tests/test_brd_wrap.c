@@ -799,6 +799,36 @@ UTEST_F(WrapFixture, edited_estimate_stays_estimate)
     brd_wrap_destroy(w);
 }
 
+/* Any allocation failure in the edit fast path must leave the line an
+ * estimate, never stale breaks measured against the old text. */
+UTEST_F(WrapFixture, edited_oom_invalidates_line)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    put_text(doc, 0, 0, "abcdef");
+    BrdWrap *w = wrap_for(doc, 3);
+    ASSERT_TRUE(w != NULL);
+
+    for (int stage = 1; stage <= 3; stage++) {
+        ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+        uint32_t rows = brd_wrap_line_rows(w, 0);
+        uint64_t total = brd_wrap_total_rows(w);
+        ASSERT_TRUE(rows >= 2);
+
+        uint32_t len = brd_doc_line_len(doc, 0);
+        put_text(doc, 0, (int)len, "x");
+        brd_wrap_debug_fail_edit(stage);
+        brd_wrap_line_edited(w, doc, 0, len, len, 0, 1);
+
+        ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+        ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+        ASSERT_EQ(total - (uint64_t)rows + 1u, brd_wrap_total_rows(w));
+
+        ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+        assert_matches_fresh(utest_result, w, doc, 0, 3);
+    }
+    brd_wrap_destroy(w);
+}
+
 /* ── block-boundary removals ───────────────────────────────────────── */
 
 /* Every line is two rows at width 3, so block 0 has live break lists in

@@ -1,5 +1,6 @@
 #include "brd_edit_state_internal.h"
 
+#include "brd_alloc.h"
 #include "brd_cluster.h"
 #include "brd_oom.h"
 #include "brd_sesc.h"
@@ -292,12 +293,16 @@ static bool es_paste_column(BrdEditState *st, const uint8_t *bytes,
                 ? (uint32_t)v->caret_cell
                 : es_edit_cell_of_col(st, row, (uint32_t)col);
 
-    BrdEditInfo *steps = (BrdEditInfo *)calloc((size_t)nseg * 3 + 2,
-                                               sizeof *steps);
+    BrdEditInfo *steps = (BrdEditInfo *)brd_calloc((size_t)nseg * 3 + 2,
+                                                   sizeof *steps);
     if (!steps) {
         brd_oom_report("malloc", "brd_edit.paste.colsteps",
                        ((size_t)nseg * 3 + 2) * sizeof *steps, NULL);
         es_txn_end(&tx);
+        /* The selection delete already landed: report its real delta. */
+        es_txn_note_delete(&tx);
+        es_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false,
+                      now_us, vp);
         return false;
     }
     int nsteps = 0;

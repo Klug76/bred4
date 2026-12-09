@@ -244,7 +244,8 @@ typedef struct {
     int        lex_scan_row;     /* next row the pass resumes at        */
     bool       lex_scan_active;  /* a background pass is in progress    */
     /* Cached total size (line bytes + EOLs) keyed on content_version.
-     * brd_doc_text_bytes() recomputes it lazily; the lex cap guard uses
+     * brd_doc_text_bytes() recomputes it lazily (from_file seeds it from the
+ * line index with EOL units); the lex cap guard uses
      * the cached value to avoid an O(lines) pass on every edit. */
     uint64_t   text_bytes;
     uint32_t   text_bytes_version;
@@ -267,8 +268,10 @@ static inline BrdLine *brd_doc_line(BrdDoc *doc, int row)
 BrdDoc *brd_doc_new(FloPool *pool);
 
 /* Adopts `file` into a document; the file stays with the caller on NULL.
- * A line array that does not fit the pool's free space is refused instead
- * of letting the pool abort, so the caller can report the refusal. */
+ * A line array whose immediate allocation does not fit the pool's free
+ * space is refused instead of letting the pool abort, so the caller can
+ * report the refusal; the growth headroom is best-effort. The file must
+ * carry a contiguous, in-bounds index ending with an unterminated line. */
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool);
 
 /* Bytes brd_doc_from_file requests from the pool for `line_count` lines:
@@ -373,7 +376,7 @@ uint32_t     brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir);
  * deriv caches go stale, checkpoints are dropped, max_cells is re-primed. */
 void         brd_doc_set_tab_size(BrdDoc *doc, int tab_size);
 
-/* EOL used for new line breaks. Rejects values outside the BrdEol range. */
+/* EOL used for new line breaks: LF, CR or CRLF (NONE is not a break). */
 bool         brd_doc_set_paste_eol(BrdDoc *doc, BrdEol eol);
 
 /* Indent with spaces, tabs, or the detected dominant style (Auto). */

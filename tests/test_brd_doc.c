@@ -1288,6 +1288,161 @@ UTEST_F(DocFixture, ReplaceSpansPerRowBytesAndUndo)
     ASSERT_EQ(version, doc->content_version);
 }
 
+UTEST_F(DocFixture, ReplaceSpansTracksEscapes)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"abc", 3,
+                                     &ei, &nr, &nc));
+    static const uint8_t esc[] = { 0xED, 0xB2, 0x80 };
+    BrdReplaceSpan span = { .row = 0, .col = 1, .old_len = 1,
+                            .new_bytes = esc, .new_len = 3 };
+    ASSERT_TRUE(brd_doc_replace_spans(doc, &span, 1, 0, 0, &ei));
+    ASSERT_EQ(1u, doc->escape_count);
+    ASSERT_EQ(1u, brd_doc_recount_escapes(doc));
+    ASSERT_TRUE(brd_doc_validate(doc, NULL));
+
+    BrdOpSelSnap snap;
+    memset(&snap, 0, sizeof snap);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, &snap));
+    ASSERT_EQ(0u, doc->escape_count);
+    ASSERT_TRUE(doc_bytes_eq(doc, "abc"));
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, &snap));
+    ASSERT_EQ(1u, doc->escape_count);
+    ASSERT_TRUE(brd_doc_validate(doc, NULL));
+
+    BrdReplaceSpan plain = { .row = 0, .col = 1, .old_len = 3,
+                             .new_bytes = (const uint8_t *)"Z",
+                             .new_len = 1 };
+    ASSERT_TRUE(brd_doc_replace_spans(doc, &plain, 1, 0, 0, &ei));
+    ASSERT_EQ(0u, doc->escape_count);
+    ASSERT_TRUE(brd_doc_validate(doc, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, "aZc"));
+}
+
+UTEST_F(DocFixture, ReplaceMatchesTracksEscapes)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"ab", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 2, &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"ab", 2,
+                                     &ei, &nr, &nc));
+    BrdFindMatch m[2] = {
+        { .row = 0, .col = 0, .len = 1, .end_row = 0, .end_col = 1 },
+        { .row = 1, .col = 0, .len = 1, .end_row = 1, .end_col = 1 },
+    };
+    static const uint8_t esc[] = { 0xED, 0xB2, 0x80 };
+    ASSERT_TRUE(brd_doc_replace_matches(doc, m, 2, esc, 3, 0, 0, &ei));
+    ASSERT_EQ(2u, doc->escape_count);
+    ASSERT_EQ(2u, brd_doc_recount_escapes(doc));
+    ASSERT_TRUE(brd_doc_validate(doc, NULL));
+
+    BrdOpSelSnap snap;
+    memset(&snap, 0, sizeof snap);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, &snap));
+    ASSERT_EQ(0u, doc->escape_count);
+    ASSERT_TRUE(doc_bytes_eq(doc, "ab\r\nab"));
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, &snap));
+    ASSERT_EQ(2u, doc->escape_count);
+    ASSERT_TRUE(brd_doc_validate(doc, NULL));
+}
+
+UTEST_F(DocFixture, TextBytesCountsEolUnits)
+{
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc(utest_fixture->pool, "a\r\nb\r\nc", &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(7u, brd_doc_text_bytes(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 1, (const uint8_t *)"X", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(8u, brd_doc_text_bytes(doc));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST(DocFromFileGuard, RejectsMalformed)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = make_file((const uint8_t *)"a\nb", 3);
+    ASSERT_TRUE(file != NULL);
+    ASSERT_EQ(2, file->line_count);
+
+    ASSERT_TRUE(brd_doc_from_file(NULL, pool) == NULL);
+    ASSERT_TRUE(brd_doc_from_file(file, NULL) == NULL);
+
+    int lines = file->line_count;
+    file->line_count = 0;
+    ASSERT_TRUE(brd_doc_from_file(file, pool) == NULL);
+    file->line_count = lines;
+
+    BrdFileLine *index = file->line_index;
+    file->line_index = NULL;
+    ASSERT_TRUE(brd_doc_from_file(file, pool) == NULL);
+    file->line_index = index;
+
+    uint8_t *text = file->text_buf;
+    file->text_buf = NULL;
+    ASSERT_TRUE(brd_doc_from_file(file, pool) == NULL);
+    file->text_buf = text;
+
+    uint32_t len0 = index[0].len;
+    index[0].len = 100;
+    ASSERT_TRUE(brd_doc_from_file(file, pool) == NULL);
+    index[0].len = len0;
+
+    BrdEol eol1 = index[1].eol;
+    index[1].eol = BRD_EOL_LF;
+    ASSERT_TRUE(brd_doc_from_file(file, pool) == NULL);
+    index[1].eol = eol1;
+
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+UTEST(DocFromFileGuard, BigIndexFitsWithoutHeadroom)
+{
+    const int lines = 400001;
+    size_t n = (size_t)lines - 1;
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(buf != NULL);
+    memset(buf, '\n', n);
+    buf[n] = 0;
+    buf[n + 1] = 0;
+    BrdFile *file = brd_file_from_mem(buf, n);
+    ASSERT_TRUE(file != NULL);
+    ASSERT_EQ(lines, file->line_count);
+
+    size_t need = (size_t)lines * sizeof(BrdLine);
+    size_t reserved = brd_doc_line_array_bytes(lines);
+    size_t mb = 13;
+    if (reserved <= mb * 1024u * 1024u
+        || need + 64u * 1024u >= mb * 1024u * 1024u)
+        mb = need / (1024u * 1024u) + 4u;   /* ABI fallback */
+    FloPool *pool = flo_pool_create(mb, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(lines, doc->line_count);
+    ASSERT_EQ((uint64_t)(lines - 1), brd_doc_text_bytes(doc));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 /* cells scalar: since M3 growth is synchronous — short lines re-derive
  * their cells at every edit; deriv stays stale for the render cache. */
 UTEST_F(DocFixture, CellsRederiveSyncOnEdit)
@@ -4404,6 +4559,8 @@ UTEST_F(DocFixture, PasteEolSetterValidates)
     ASSERT_TRUE(brd_doc_set_paste_eol(doc, BRD_EOL_LF));
     ASSERT_EQ(BRD_EOL_LF, doc->paste_eol);
     ASSERT_TRUE(brd_doc_set_paste_eol(doc, BRD_EOL_CRLF));
+    ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
+    ASSERT_FALSE(brd_doc_set_paste_eol(doc, BRD_EOL_NONE));
     ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
     ASSERT_FALSE(brd_doc_set_paste_eol(doc, (BrdEol)4));
     ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);

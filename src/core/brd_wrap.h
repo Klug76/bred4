@@ -187,3 +187,7 @@ void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out);
 /* Test seam: override the byte budget of this pane (0 restores the
  * default). Latched scans re-check it on their next step. */
 void brd_wrap_debug_set_byte_budget(BrdWrap *w, uint64_t bytes);
+
+/* Test seam: make the next brd_wrap_line_edited fail at `stage`
+ * (1 = walk, 2 = compose, 3 = install) and then disarm. */
+void brd_wrap_debug_fail_edit(int stage);

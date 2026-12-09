@@ -228,6 +228,21 @@ UTEST_F(SearchFixture, ForwardAndBackward)
     ASSERT_EQ(2, st.total);
 }
 
+UTEST_F(SearchFixture, NullQueryRejected)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "abc");
+    ASSERT_TRUE(d != NULL);
+    BrdFindMatch hit;
+    BrdFindStats st;
+    ASSERT_FALSE(brd_find_search(d, NULL, 0, 0, false, &hit, &st));
+    ASSERT_FALSE(brd_find_next(d, NULL, 0, 0, false, &hit, NULL, NULL));
+    BrdFindMatch *all = NULL;
+    int32_t count = 0, total = 0;
+    ASSERT_FALSE(brd_find_collect(d, NULL, &all, &count));
+    ASSERT_FALSE(brd_find_count(d, NULL, &total));
+    ASSERT_TRUE(all == NULL);
+}
+
 UTEST_F(SearchFixture, NonOverlappingEnumeration)
 {
     BrdDoc *d = load_utf8(utest_fixture, "aaaa");

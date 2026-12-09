@@ -426,10 +426,26 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func recover(_ candidate: RecoveryStore.Candidate,
                          path: String?) -> MacSession? {
         guard let loaded = recovery.load(candidate) else {
-            _ = recovery.quarantine(candidate.url)
+            reportRecoveryLost(quarantined: recovery.quarantine(candidate.url))
             return nil
         }
         return MacSession(recovered: loaded, path: path)
+    }
+
+    /* The container header was readable but the snapshot did not load.
+     * Quarantine is best-effort, so the message does not promise a name. */
+    private func reportRecoveryLost(quarantined: Bool) {
+        MacLog.event("recovery: lost container (quarantine "
+                     + (quarantined ? "ok" : "failed") + ")")
+        if window == nil { NSApp.activate(ignoringOtherApps: true) }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "The recovered buffer could not be restored."
+        alert.informativeText = quarantined
+            ? "The damaged container was set aside instead of being deleted."
+            : "The damaged container could not be moved aside."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     /* Open/Recent: decide the recovery question and load the chosen copy

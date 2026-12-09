@@ -31,6 +31,7 @@ typedef struct {
 } AtomicWrapWalkStats;
 
 static AtomicWrapWalkStats g_walk;
+static int g_fail_edit_stage;   /* tests, see brd_wrap.h */
 
 void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out)
 {
@@ -749,6 +750,11 @@ bool     brd_wrap_scan_blocked(const BrdWrap *w)
     return w && w->scan_blocked;
 }
 
+void brd_wrap_debug_fail_edit(int stage)
+{
+    g_fail_edit_stage = stage;
+}
+
 void brd_wrap_debug_set_byte_budget(BrdWrap *w, uint64_t bytes)
 {
     if (w) w->budget = bytes ? bytes : BRD_WRAP_BYTES_MAX;
@@ -835,6 +841,9 @@ void brd_wrap_line_edited(BrdWrap *w, BrdDoc *doc, int line,
 {
     if (!w || !doc || line < 0 || line >= w->line_count) return;
 
+    int fail = g_fail_edit_stage;
+    if (fail) g_fail_edit_stage = 0;
+
     uint32_t off;
     uint32_t b = block_of_line(w, line, &off);
     uint32_t v = w->blocks[b].rows[off];
@@ -865,21 +874,42 @@ void brd_wrap_line_edited(BrdWrap *w, BrdDoc *doc, int line,
     WrapPoint start = br ? br->pts[k] : (WrapPoint){ 0, 0 };
     uint32_t n = 0, total = 0, rejoin = 0;
     int64_t delta_cell = 0;
-    if (!wrap_walk(w, &walk, start, &n, &total, &rejoin, &delta_cell))
-        return;   /* out of memory: keep the old breaks */
+    if (fail == 1) {
+        brd_wrap_line_invalidate(w, line);
+        return;
+    }
+    if (!wrap_walk(w, &walk, start, &n, &total, &rejoin, &delta_cell)) {
+        brd_wrap_line_invalidate(w, line);
+        return;
+    }
 
     uint32_t old_rows = br ? br->count - 1 : 1;
     WrapBreaks *nb = NULL;
     uint32_t new_count = 0;
+    if (fail == 2) {
+        brd_wrap_line_invalidate(w, line);
+        return;
+    }
     if (!breaks_compose(br ? br->pts : NULL, k, w->scratch, n,
                         br ? br->pts : NULL, br ? br->count : 0,
                         br ? rejoin : UINT32_MAX,
-                        delta_cell, delta_byte, &nb, &new_count))
-        return;   /* out of memory: the old breaks stay in place */
+                        delta_cell, delta_byte, &nb, &new_count)) {
+        brd_wrap_line_invalidate(w, line);
+        return;
+    }
     uint32_t new_rows = new_count - 1;
 
-    if (nb != br && !block_set_breaks(w, b, off, nb))
-        return;   /* out of memory: the old breaks stay in place */
+    if (fail == 3) {
+        /* The seam skips the install call: release what compose built.
+         * A real block_set_breaks failure frees the list itself. */
+        breaks_free(nb);
+        brd_wrap_line_invalidate(w, line);
+        return;
+    }
+    if (nb != br && !block_set_breaks(w, b, off, nb)) {
+        brd_wrap_line_invalidate(w, line);
+        return;
+    }
     w->blocks[b].rows[off] = new_rows - 1;
     block_apply(w, b, (int64_t)new_rows - (int64_t)old_rows, 0);
 

@@ -91,6 +91,16 @@ bool-семейство вместе с тегом; `LEGACY = 0` остаётс�
 перезаписывает длину после `brd_ei_range` (канонический ±1). Потребители
 пока читают bool-поля; `switch (kind)` — C2c.
 
+**Snapshot восстанавливаемого документа (09.12):** `brd_doc_snapshot`
+пишет v2 (32-байтный заголовок) с CRC32 в резервных байтах `[26,32)`
+(флаг 0 — pre-checksum v2); reader принимает v2 по CRC, а v1
+(24-байтный заголовок) и v2 без флага — legacy-путём с построчным
+`brd_sesc_audit`, запретом `EOL_NONE` у не-последней строки и
+`paste == BRD_EOL_NONE`. Битый блоб отвергается до `brd_doc_from_file`.
+`text_bytes` после restore считается по индексу с EOL-единицами
+(обычная загрузка даёт то же значение, `BrdFile.text_len` уже включает
+EOL). Контейнеры `MCR4`/Win32 recovery свой заголовок не checksum-ят.
+
 **Слои ядра (07.12, D1):** ctest `core_layers` (`fast;policy`) проверяет
 `#include` внутри `src/core/**` по трём слоям: 0 — фундамент
 (pool/grid/wrap/lex/diag/...), 1 — doc/save/snapshot/print/view/series/

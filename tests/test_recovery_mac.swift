@@ -19,6 +19,7 @@ struct TestRecoveryMac {
         testNoName(dir)
         testAtomicReplace(dir)
         testCorrupt(dir)
+        testCorruptSnapshot(dir)
         testNewest(dir)
         testNewestForPath(dir)
         testDelete(dir)
@@ -196,6 +197,46 @@ struct TestRecoveryMac {
         /* A foreign magic/version in the recovery directory is not ours:
          * it is quarantined, not loaded. */
         MacTest.expect(store.newest() == nil, "corrupt dir empty")
+    }
+
+    /* A readable container header with a damaged snapshot body: the scan
+     * still lists it, the load rejects it, and load itself does not
+     * quarantine (that is the controller policy). */
+    private static func testCorruptSnapshot(_ dir: URL) {
+        let store = RecoveryStore(directory: dir.appendingPathComponent("badsnap"))
+        let valid = validContainer()
+        guard valid.count > 64 else {
+            MacTest.expect(false, "badsnap fixture")
+            return
+        }
+        func u32(_ off: Int) -> Int {
+            return Int(valid[off]) | Int(valid[off + 1]) << 8
+                | Int(valid[off + 2]) << 16 | Int(valid[off + 3]) << 24
+        }
+        let headerSize = u32(8)
+        let snapLen = u32(12)
+        guard headerSize > 0, snapLen > 32,
+              headerSize + snapLen <= valid.count else {
+            MacTest.expect(false, "badsnap header")
+            return
+        }
+        var broken = valid
+        broken[headerSize] ^= 0x10   /* a valid UTF-8 byte, wrong CRC */
+        let badDir = dir.appendingPathComponent("badsnap")
+        try? FileManager.default.createDirectory(at: badDir,
+                                                 withIntermediateDirectories: true)
+        let file = badDir.appendingPathComponent("badsnap.brd")
+        guard (try? Data(broken).write(to: file)) != nil else {
+            MacTest.expect(false, "badsnap write")
+            return
+        }
+        guard let candidate = store.newest() else {
+            MacTest.expect(false, "badsnap scans")
+            return
+        }
+        MacTest.expect(store.load(candidate) == nil, "badsnap rejected")
+        MacTest.expect(FileManager.default.fileExists(atPath: file.path),
+                       "badsnap not quarantined by load")
     }
 
     /* MARK: - Selection */
