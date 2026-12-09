@@ -76,6 +76,27 @@ static void mb_clear_candidates(TtyMinibuf *mb)
     mb->name_sel = 0;
 }
 
+static void mb_hist_reset(TtyMinibuf *mb)
+{
+    mb->hist_active = false;
+    mb->hist_dir = false;
+    mb->hist_sel = 0;
+    mb->hist_count = 0;
+    mb->hist_prefix[0] = 0;
+    mb->hist_saved_len = 0;
+}
+
+static void mb_field(BrdTtyApp *a, const char *text)
+{
+    TtyMinibuf *mb = &a->mb;
+    uint32_t n = (uint32_t)strlen(text);
+    if (n >= sizeof mb->buf) n = (uint32_t)sizeof mb->buf - 1;
+    memcpy(mb->buf, text, n);
+    mb->buf[n] = 0;
+    mb->len = n;
+    mb->cur = n;
+}
+
 void tty_minibuf_begin(BrdTtyApp *a, TtyMinibufKind kind,
                        const char *prefill)
 {
@@ -207,6 +228,8 @@ static void mb_insert(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
     memcpy(buf + *pcur, clean, n);
     *pcur += n;
     *plen += n;
+    a->mb.edited = true;
+    mb_hist_reset(&a->mb);
     mb_clear_candidates(&a->mb);
 }
 
@@ -229,6 +252,8 @@ static void mb_delete(BrdTtyApp *a, bool fwd)
         memmove(buf + *pcur, buf + end, *plen - end + 1);
         *plen -= end - *pcur;
     }
+    a->mb.edited = true;
+    mb_hist_reset(&a->mb);
     mb_clear_candidates(&a->mb);
 }
 
@@ -281,6 +306,8 @@ static void mb_splice(BrdTtyApp *a, const char *cand)
     mb->buf[n] = 0;
     mb->len = n;
     mb->cur = n;
+    mb->edited = true;
+    mb_hist_reset(mb);
 }
 
 static char *mb_dup(const char *s, uint32_t n)
@@ -377,6 +404,8 @@ static void mb_load_candidates(BrdTtyApp *a)
             mb->len = llen;
             mb->cur = llen;
             mb->buf[mb->len] = 0;
+            mb->edited = true;
+            mb_hist_reset(mb);
         }
     } else {
         mb_splice(a, cand[0]);
@@ -685,12 +714,14 @@ static void mb_execute(BrdTtyApp *a)
     switch (mb->kind) {
     case TTY_MB_OPEN:
         if (!mb->len) return;
+        tty_path_hist_add(&a->path_hist, mb->buf);
         mb_expand(a, path, sizeof path);
         tty_minibuf_close(a);   /* the message survives the close */
         (void)tty_session_open_file(a, path);
         return;
     case TTY_MB_SAVE_AS: {
         if (!mb->len) return;
+        tty_path_hist_add(&a->path_hist, mb->buf);
         bool resume = a->confirm_save_as;
         mb_expand(a, path, sizeof path);
         /* a failed write must not leave the session on a path that does
@@ -821,7 +852,7 @@ static void mb_execute(BrdTtyApp *a)
 /* ── keys ───────────────────────────────────────────────────────────── */
 
 /* Up/Down walk the find history (name_sel doubles as the cursor). */
-static void mb_history(BrdTtyApp *a, int dir)
+static void mb_find_history(BrdTtyApp *a, int dir)
 {
     TtyMinibuf *mb = &a->mb;
     if (mb->kind != TTY_MB_FIND && mb->kind != TTY_MB_REPLACE) return;
@@ -847,6 +878,113 @@ static void mb_history(BrdTtyApp *a, int dir)
     buf[list[idx].len] = 0;
     *plen = list[idx].len;
     *pcur = list[idx].len;
+}
+
+static bool path_kind(TtyMinibufKind kind)
+{
+    return kind == TTY_MB_OPEN || kind == TTY_MB_SAVE_AS;
+}
+
+/* A prefill is not a typed prefix: only an edited field filters. */
+static void mb_hist_snapshot(BrdTtyApp *a)
+{
+    TtyMinibuf *mb = &a->mb;
+    char prefix[TTY_PATH_HIST_TEXT_MAX];
+    if (mb->edited) {
+        if (!tty_file_expand_path(mb->buf, prefix, (uint32_t)sizeof prefix))
+            snprintf(prefix, sizeof prefix, "%s", mb->buf);
+    } else {
+        prefix[0] = 0;
+    }
+    snprintf(mb->hist_prefix, sizeof mb->hist_prefix, "%s", prefix);
+    mb->hist_count = (int)tty_path_hist_match(&a->path_hist, prefix,
+                                              mb->hist_items);
+}
+
+static void mb_last_dir(BrdTtyApp *a, char *out, size_t cap)
+{
+    size_t n = strlen(a->path_last_dir);
+    if (n && a->path_last_dir[n - 1] == '/')
+        snprintf(out, cap, "%s", a->path_last_dir);
+    else
+        snprintf(out, cap, "%s/", a->path_last_dir);
+}
+
+static void mb_path_history(BrdTtyApp *a, int dir)
+{
+    TtyMinibuf *mb = &a->mb;
+
+    if (dir > 0) {   /* older */
+        if (mb->hist_active) {
+            if (mb->hist_sel + 1 < mb->hist_count) {
+                mb->hist_sel++;
+                mb_field(a, mb->hist_items[mb->hist_sel]);
+            }
+            return;
+        }
+        if (mb->hist_dir) {
+            mb_hist_snapshot(a);
+            if (!mb->hist_count) return;
+            mb->hist_active = true;
+            mb->hist_sel = 0;
+            mb_field(a, mb->hist_items[0]);
+            return;
+        }
+        if (!mb->edited && mb->len == 0 && a->path_last_dir[0]) {
+            char field[sizeof mb->buf];
+            mb_last_dir(a, field, sizeof field);
+            mb->hist_saved_len = 0;
+            mb->hist_saved[0] = 0;
+            mb->hist_dir = true;
+            mb_field(a, field);
+            return;
+        }
+        mb_hist_snapshot(a);
+        if (!mb->hist_count) return;
+        mb->hist_saved_len = mb->len;
+        memcpy(mb->hist_saved, mb->buf, (size_t)mb->len + 1);
+        mb->hist_active = true;
+        mb->hist_sel = 0;
+        mb_field(a, mb->hist_items[0]);
+        return;
+    }
+
+    /* newer */
+    if (mb->hist_dir && !mb->hist_active) {
+        mb->hist_dir = false;
+        mb_field(a, mb->hist_saved_len ? mb->hist_saved : "");
+        mb->hist_saved_len = 0;
+        return;
+    }
+    if (!mb->hist_active) return;
+    if (mb->hist_sel > 0) {
+        mb->hist_sel--;
+        mb_field(a, mb->hist_items[mb->hist_sel]);
+        return;
+    }
+    mb->hist_active = false;
+    mb->hist_count = 0;
+    mb->hist_prefix[0] = 0;
+    if (mb->hist_dir) {
+        char field[sizeof mb->buf];
+        mb_last_dir(a, field, sizeof field);
+        mb_field(a, field);
+        return;
+    }
+    mb_field(a, mb->hist_saved_len ? mb->hist_saved : "");
+    mb->hist_saved_len = 0;
+}
+
+static void mb_arrow(BrdTtyApp *a, int dir)
+{
+    if (a->mb.names) {
+        mb_completion(a, dir > 0);
+        return;
+    }
+    if (path_kind(a->mb.kind))
+        mb_path_history(a, dir);
+    else
+        mb_find_history(a, dir);
 }
 
 static void mb_toggle_flag(BrdTtyApp *a, uint32_t bit, const char *name)
@@ -898,16 +1036,10 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         case BRD_TTY_KEY_TAB:
             mb_completion(a, (ev->mods & BRD_TTY_MOD_SHIFT) != 0);
             return;
-        /* a visible panel takes the arrows; without one they stay the
-         * find/replace history (Open has none, so they are inert) */
-        case BRD_TTY_KEY_UP:
-            if (a->mb.names) mb_completion(a, true);
-            else mb_history(a, 1);
-            return;
-        case BRD_TTY_KEY_DOWN:
-            if (a->mb.names) mb_completion(a, false);
-            else mb_history(a, -1);
-            return;
+        /* a visible panel takes the arrows; without one they walk the
+         * path history (Open / Save As) or the find history */
+        case BRD_TTY_KEY_UP:        mb_arrow(a, 1); return;
+        case BRD_TTY_KEY_DOWN:      mb_arrow(a, -1); return;
         default:                    return;
         }
     }
@@ -928,8 +1060,10 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->mods == BRD_TTY_MOD_CTRL) {
-        if (tty_key_qwerty_letter(tty_ev_first_cp(ev)) == 'v')
-            tty_keys_paste_flow(a, false);
+        uint32_t ch = tty_key_qwerty_letter(tty_ev_first_cp(ev));
+        if (ch == 'v')      tty_keys_paste_flow(a, false);
+        else if (ch == 'p') mb_arrow(a, 1);
+        else if (ch == 'n') mb_arrow(a, -1);
         return;
     }
     if (ev->mods) return;

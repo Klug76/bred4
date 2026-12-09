@@ -1,8 +1,8 @@
 # Handoff: история путей в минибуфере tty (Open / Save As)
 
 Дата: 2026-12-09. Статус: UX обсуждён, аудит плана выполнен 09.12;
-**S1 сделан 09.12** (модуль + unit-тесты), S2–S4 не начаты. Этот файл —
-вход в срез и единственный источник плана.
+**S1–S2 сделаны 09.12**, S3–S4 не начаты. Этот файл — вход в срез и
+единственный источник плана.
 
 ## 0. Как пользоваться
 
@@ -131,7 +131,7 @@ void tty_path_hist_free(TtyPathHist *);
   CMake — `BRED4_TTY_SOURCES` и `bred4_add_tty_test(test_tty_path_hist)`;
   Debug `ctest -LE perf` 70/70, `fs_policy_tty` зелёный.
 
-### S2 — проводка в минибуфер (tty_prompt.c + tty_app.h)
+### S2 — проводка в минибуфер (tty_prompt.c + tty_app.h) — СДЕЛАНО 09.12
 
 - `TtyMinibuf`: поля из §3 (около `name_sel`); `tty_minibuf_begin` обнуляет
   их через существующий `memset` (`edited = false`).
@@ -153,6 +153,12 @@ void tty_path_hist_free(TtyPathHist *);
   Тесты, проверяющие историю, **не должны** зависеть от пользовательского
   `paths.ini`: либо сидировать `a.path_hist` после init, либо ставить
   `XDG_CONFIG_HOME` в temp-каталог до init (как `test_tty_app.c:1713`).
+- **Сделано 09.12:** поля в `TtyMinibuf` (`edited`, `hist_active`,
+  `hist_dir`, `hist_sel/count/items/prefix/saved`), `mb_arrow` +
+  `mb_find_history`/`mb_path_history`, сброс в точках правки, запись в
+  `mb_execute` до close, Ctrl+P/N; `test_tty_app` 158/158 (+8 кейсов:
+  last_dir, черновик, префикс-снимок, Ctrl-алиасы, инертность печати,
+  запись по Enter, Save As, панель).
 
 ### S3 — персист paths.ini (tty_session)
 

@@ -87,6 +87,8 @@ typedef struct BrdTtyApp {
     bool       confirm_save_as;       /* the confirm's y opened Save As */
     int        pending_mru;           /* OPEN_RECENT index awaiting y/n */
     BrdMru       mru;
+    TtyPathHist  path_hist;
+    char         path_last_dir[4096];
     BrdFindPrefs prefs;
     char     find_query[4096];      /* the query behind F3 */
     uint32_t find_len;

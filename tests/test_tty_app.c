@@ -2038,6 +2038,7 @@ UTEST(TtyApp, OpenCompletionShiftTabAndArrows)
     app_feed(&a, "\x1b[A");            /* Up → foo.txt */
     app_step(&a);
     ASSERT_EQ(0, a.mb.name_sel);
+    ASSERT_FALSE(a.mb.hist_active);    /* the panel owns the arrows */
 
     /* a modal prompt dims the menu bar so it does not read as clickable */
     const BrdTtyCell *bar = tty_screen_at(&a.cur, 0, 0);
@@ -5505,6 +5506,324 @@ UTEST(TtyApp, PrintBadRangeKeepsPrompt)
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
 
     tty_print_exec_set_backend(NULL);
+    tty_app_close(&a);
+}
+
+/* ── path history (Open / Save As) ──────────────────────────────────── */
+
+static void hist_seed(BrdTtyApp *a, const char *const *oldest_first, int n)
+{
+    tty_path_hist_free(&a->path_hist);
+    tty_path_hist_init(&a->path_hist, tty_file_names_fold_case());
+    for (int i = 0; i < n; i++)
+        tty_path_hist_add(&a->path_hist, oldest_first[i]);
+}
+
+UTEST(TtyApp, OpenPathHistoryWalksLastDirAndHistory)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *hist[] = { "/old/one.txt", "/proj/two.txt" };
+    hist_seed(&a, hist, 2);
+    snprintf(a.path_last_dir, sizeof a.path_last_dir, "/work");
+
+    app_feed(&a, "\x0f");                 /* Ctrl+O */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ((int)TTY_MB_OPEN, (int)a.mb.kind);
+    ASSERT_EQ(0u, a.mb.len);
+
+    app_feed(&a, "\x1b[A");               /* Up: the last dir */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/work/") == 0);
+    ASSERT_TRUE(a.mb.hist_dir);
+    ASSERT_FALSE(a.mb.hist_active);
+
+    app_feed(&a, "\x1b[A");               /* Up: the newest entry */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/two.txt") == 0);
+    ASSERT_TRUE(a.mb.hist_active);
+    ASSERT_EQ(0, a.mb.hist_sel);
+
+    app_feed(&a, "\x1b[A");               /* Up: older */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/old/one.txt") == 0);
+    ASSERT_EQ(1, a.mb.hist_sel);
+
+    app_feed(&a, "\x1b[A");               /* the oldest: no wrap */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/old/one.txt") == 0);
+
+    app_feed(&a, "\x1b[B");               /* Down: newer */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/two.txt") == 0);
+    ASSERT_EQ(0, a.mb.hist_sel);
+
+    app_feed(&a, "\x1b[B");               /* Down: the last dir */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/work/") == 0);
+    ASSERT_TRUE(a.mb.hist_dir);
+    ASSERT_FALSE(a.mb.hist_active);
+
+    app_feed(&a, "\x1b[B");               /* Down: the empty draft */
+    app_step(&a);
+    ASSERT_EQ(0u, a.mb.len);
+    ASSERT_FALSE(a.mb.hist_dir);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsPrefillIsNotAPrefix)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *hist[] = { "/else/a.txt", "/proj/b.txt" };
+    hist_seed(&a, hist, 2);
+
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, "/doc/current.txt");
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    app_feed(&a, "\x1b[A");               /* the whole history, no filter */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/b.txt") == 0);
+
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/else/a.txt") == 0);
+
+    app_feed(&a, "\x1b[B");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/b.txt") == 0);
+
+    app_feed(&a, "\x1b[B");               /* the prefilled draft returns */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/doc/current.txt") == 0);
+    ASSERT_FALSE(a.mb.hist_active);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsEmptyPrefillOffersLastDir)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    snprintf(a.path_last_dir, sizeof a.path_last_dir, "/work/");
+
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, "");
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/work/") == 0);   /* no doubled slash */
+    ASSERT_TRUE(a.mb.hist_dir);
+
+    app_feed(&a, "\x1b[B");
+    app_step(&a);
+    ASSERT_EQ(0u, a.mb.len);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OpenPathHistoryPrefixSnapshot)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *hist[] = {
+        "/else/c.txt", "/proj/a.txt", "/proj/b.txt"
+    };
+    hist_seed(&a, hist, 3);
+
+    app_feed(&a, "\x0f");
+    app_step(&a);
+    app_feed(&a, "/proj/");
+    app_step(&a);
+    ASSERT_TRUE(a.mb.edited);
+
+    app_feed(&a, "\x1b[A");               /* newest match */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/b.txt") == 0);
+    ASSERT_TRUE(strcmp(a.mb.hist_prefix, "/proj/") == 0);
+
+    app_feed(&a, "\x1b[A");               /* the snapshot stays fixed */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/a.txt") == 0);
+
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/a.txt") == 0);
+
+    app_feed(&a, "\x1b[B");
+    app_step(&a);
+    app_feed(&a, "\x1b[B");               /* the typed draft returns */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/") == 0);
+    ASSERT_FALSE(a.mb.hist_active);
+
+    app_feed(&a, "\x1b[A");               /* walk again, then edit */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/b.txt") == 0);
+    app_feed(&a, "\x7f");                 /* Backspace resets the snapshot */
+    app_step(&a);
+    ASSERT_FALSE(a.mb.hist_active);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/b.tx") == 0);
+
+    app_feed(&a, "\x1b[A");               /* the edited prefix re-filters */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/proj/b.txt") == 0);
+    ASSERT_TRUE(a.mb.hist_active);
+    ASSERT_TRUE(strcmp(a.mb.hist_prefix, "/proj/b.tx") == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PathHistoryCtrlAliases)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *hist[] = { "/old/a", "/new/b" };
+    hist_seed(&a, hist, 2);
+
+    app_feed(&a, "\x0f");
+    app_step(&a);
+
+    app_feed(&a, "\x10");                 /* Ctrl+P: Up */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/new/b") == 0);
+
+    app_feed(&a, "\x10");                 /* Ctrl+P: older */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/old/a") == 0);
+
+    app_feed(&a, "\x0e");                 /* Ctrl+N: newer */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/new/b") == 0);
+
+    app_feed(&a, "\x0e");                 /* Ctrl+N: the draft */
+    app_step(&a);
+    ASSERT_EQ(0u, a.mb.len);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PrintPromptsKeepArrowsInert)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *hist[] = { "/old/a", "/new/b" };
+    hist_seed(&a, hist, 2);
+    snprintf(a.path_last_dir, sizeof a.path_last_dir, "/work");
+
+    tty_minibuf_begin(&a, TTY_MB_PRINT_FILE, "/tmp/out.pdf");
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/tmp/out.pdf") == 0);
+    app_feed(&a, "\x10");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/tmp/out.pdf") == 0);
+    app_feed(&a, "\x1b[B");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "/tmp/out.pdf") == 0);
+    ASSERT_FALSE(a.mb.hist_active);
+
+    tty_minibuf_begin(&a, TTY_MB_GOTO, "");
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_EQ(0u, a.mb.len);
+    app_feed(&a, "\x10");
+    app_step(&a);
+    ASSERT_EQ(0u, a.mb.len);
+
+    tty_minibuf_begin(&a, TTY_MB_PRINT_PAGES, "");
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_EQ(0u, a.mb.len);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PathHistoryRecordsOnlySubmittedPaths)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    hist_seed(&a, NULL, 0);
+    ASSERT_EQ(0u, a.path_hist.count);
+
+    app_feed(&a, "\x0f");
+    app_step(&a);
+    app_feed(&a, "/no/such/file");
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(1u, a.path_hist.count);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&a.path_hist, 0),
+                       "/no/such/file") == 0);
+
+    app_feed(&a, "\x0f");
+    app_step(&a);
+    app_feed(&a, "/tmp/cancelled");
+    app_step(&a);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(1u, a.path_hist.count);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsRecordsSubmittedPath)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    hist_seed(&a, NULL, 0);
+
+    char path[300];
+    td_path(&td, "saved.txt", path, sizeof path);
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, "");
+    app_feed(&a, path);
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.sess.has_path);
+    ASSERT_EQ(1u, a.path_hist.count);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&a.path_hist, 0), path) == 0);
+    char got[64];
+    ASSERT_TRUE(td_read(&td, "saved.txt", got, sizeof got));
+    ASSERT_EQ(0u, strlen(got));            /* the empty document saved */
+
     tty_app_close(&a);
 }
 

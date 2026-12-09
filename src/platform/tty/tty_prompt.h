@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "platform/tty/tty_decode.h"
+#include "platform/tty/tty_path_hist.h"
 
 /*
  * tty_prompt.h — the minibuffer: the statusline row swaps to an input
@@ -41,6 +42,15 @@ typedef struct {
     uint32_t cur;    /* byte cursor */
     char   **names;  /* cycle candidates (full buffer replacements) */
     int      name_count, name_sel;
+    bool     edited;      /* the user changed the field since begin */
+    bool     hist_active; /* walking the path-history snapshot */
+    bool     hist_dir;    /* the last_dir entry is the newest of the walk */
+    int      hist_sel;
+    int      hist_count;
+    const char *hist_items[TTY_PATH_HIST_CAP];
+    char     hist_prefix[TTY_PATH_HIST_TEXT_MAX];
+    char     hist_saved[TTY_PATH_HIST_TEXT_MAX];
+    uint32_t hist_saved_len;
     bool     phase2;   /* REPLACE: the query is set, the field is "with" */
     char     rbuf[4096];
     uint32_t rlen, rcur;
