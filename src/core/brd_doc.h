@@ -245,8 +245,8 @@ typedef struct {
     bool       lex_scan_active;  /* a background pass is in progress    */
     /* Cached total size (line bytes + EOLs) keyed on content_version.
      * brd_doc_text_bytes() recomputes it lazily (from_file seeds it from the
- * line index with EOL units); the lex cap guard uses
-     * the cached value to avoid an O(lines) pass on every edit. */
+     * line index with EOL units); the lex cap guard uses the cached value
+     * to avoid an O(lines) pass on every edit. */
     uint64_t   text_bytes;
     uint32_t   text_bytes_version;
     uint8_t    lex_off;          /* BrdLexAttachResult when A/B is off  */
