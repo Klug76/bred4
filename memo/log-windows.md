@@ -199,3 +199,10 @@
 **Hold-прогон.** Smoke с `-PreviewStress`: WinRT/GDI/CLI все true, `result.txt` записан, dxgi-ошибки в логе, `flo exit: 0`. После PS1 харнес закрывает server/session, но `vmwp`/`vmmemWindowsSandbox` на 24H2 часто живут дольше 180 с — `sandbox_run.py` возвращает 4 при уже записанном результате; VM после этого закрывалась только своими PID (server/session — taskkill, vmwp — elevated UAC). Howto дополнен этим ограничением и DXGI-результатом.
 
 **Гейт.** Debug **69/69** + perf **4/4** (после pull tty path-history/thread-тестов).
+## 2026-12-09 — Sandbox teardown в try/finally
+
+**Харнес.** Ожидание результата и запуск обёрнуты в `try/finally`: при ошибке, таймауте (2) или раннем выходе песочницы (3) харнес всё равно гасит свои `WindowsSandboxServer`/`RemoteSession`/`vmmemWindowsSandbox` (по PID, не по имени) и закрывает hidden-десктоп. Перед запуском снимается снимок `vmwp`; если после закрытия появился новый `vmwp`, печатается его PID и готовая elevated-команда `Stop-Process -Id <pid> -Force` (не все `vmwp` — там WSL2/другие VM). `exit 2/3` заменены на код после `finally`, чтобы очистка не пропускалась.
+
+**Howto.** В `%USERPROFILE%\.wsb\sandbox-howto.md` добавлен §0b: на 24H2 `WM_CLOSE`/`taskkill` без `/F` только открывают XAML-подтверждение, которое на скрытом десктопе некому нажать; раннер обязан чистить в `finally`, ручной `TaskStop` ломает очистку; elevated `vmwp` — последний шаг; SYSTEM-задача допустима только с helper в `Program Files` и фиксированным действием, не со скриптом из user-writable каталога.
+
+**Гейт не нужен** — изменены только PowerShell-скрипты харнеса и документация.
