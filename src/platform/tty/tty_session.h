@@ -68,6 +68,15 @@ void tty_session_clear_mru(struct BrdTtyApp *a);
 /* Merge a->mru with the disk copy and commit it. */
 void tty_session_commit_mru(struct BrdTtyApp *a);
 
+/* ${config}/bred4/paths.ini → a->path_hist and a->path_last_dir. */
+void tty_session_load_paths(struct BrdTtyApp *a);
+
+/* Union a->path_hist with the disk copy (local first) and commit it. */
+void tty_session_commit_paths(struct BrdTtyApp *a);
+
+/* The directory of a completed file operation becomes the last_dir. */
+void tty_session_note_path(struct BrdTtyApp *a, const char *file_path);
+
 /* ${config}/bred4/find.ini → a->prefs; commit merges and writes. */
 void tty_session_load_prefs(struct BrdTtyApp *a);
 void tty_session_commit_prefs(struct BrdTtyApp *a);

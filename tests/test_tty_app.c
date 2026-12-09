@@ -5827,6 +5827,277 @@ UTEST(TtyApp, SaveAsRecordsSubmittedPath)
     tty_app_close(&a);
 }
 
+/* ── paths.ini persistence ──────────────────────────────────────────── */
+
+typedef struct {
+    char keep[1024];
+    bool had;
+} CfgEnv;
+
+static void cfg_begin(CfgEnv *e, TempDir *td)
+{
+    const char *old = getenv("XDG_CONFIG_HOME");
+    e->had = old != NULL;
+    e->keep[0] = 0;
+    if (old) snprintf(e->keep, sizeof e->keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", td->dir, 1);
+}
+
+static void cfg_end(CfgEnv *e)
+{
+    if (e->had) setenv("XDG_CONFIG_HOME", e->keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, PathsIniRoundTrip)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    CfgEnv env;
+    cfg_begin(&env, &cfg);
+    FakeOps f;
+    fake_init(&f);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *hist[] = { "/old/a.txt", "/proj/b.txt" };
+    hist_seed(&a, hist, 2);
+    snprintf(a.path_last_dir, sizeof a.path_last_dir, "/work");
+    tty_session_commit_paths(&a);
+    tty_app_close(&a);
+
+    FakeOps f2;
+    fake_init(&f2);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f2);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_EQ(2u, b.path_hist.count);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&b.path_hist, 0),
+                       "/proj/b.txt") == 0);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&b.path_hist, 1),
+                       "/old/a.txt") == 0);
+    ASSERT_TRUE(strcmp(b.path_last_dir, "/work") == 0);
+    tty_app_close(&b);
+
+    cfg_end(&env);
+}
+
+UTEST(TtyApp, PathsIniMergeLocalFirst)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    CfgEnv env;
+    cfg_begin(&env, &cfg);
+    FakeOps f;
+    fake_init(&f);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    static const char *disk[] = { "/disk/1", "/disk/2" };
+    hist_seed(&a, disk, 2);
+    snprintf(a.path_last_dir, sizeof a.path_last_dir, "/disk");
+    tty_session_commit_paths(&a);
+    tty_app_close(&a);
+
+    FakeOps f2;
+    fake_init(&f2);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f2);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_EQ(2u, b.path_hist.count);
+    tty_path_hist_add(&b.path_hist, "/local/new");
+    snprintf(b.path_last_dir, sizeof b.path_last_dir, "/local");
+    tty_session_commit_paths(&b);
+    tty_app_close(&b);
+
+    FakeOps f3;
+    fake_init(&f3);
+    BrdTtyApp c;
+    BrdTtyOps ops3 = fake_ops(&f3);
+    ASSERT_TRUE(tty_app_init(&c, &ops3));
+    ASSERT_EQ(3u, c.path_hist.count);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&c.path_hist, 0),
+                       "/local/new") == 0);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&c.path_hist, 1),
+                       "/disk/2") == 0);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&c.path_hist, 2),
+                       "/disk/1") == 0);
+    ASSERT_TRUE(strcmp(c.path_last_dir, "/local") == 0);
+    tty_app_close(&c);
+
+    cfg_end(&env);
+}
+
+UTEST(TtyApp, PathsIniMergeCapsAt32)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    CfgEnv env;
+    cfg_begin(&env, &cfg);
+    FakeOps f;
+    fake_init(&f);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    hist_seed(&a, NULL, 0);
+    char item[32];
+    for (int i = 0; i < 40; i++) {
+        snprintf(item, sizeof item, "/d/%d", i);
+        tty_path_hist_add(&a.path_hist, item);
+    }
+    tty_session_commit_paths(&a);
+    tty_app_close(&a);
+
+    FakeOps f2;
+    fake_init(&f2);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f2);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_EQ(32u, b.path_hist.count);
+    tty_path_hist_add(&b.path_hist, "/local/x");
+    tty_session_commit_paths(&b);
+    tty_app_close(&b);
+
+    FakeOps f3;
+    fake_init(&f3);
+    BrdTtyApp c;
+    BrdTtyOps ops3 = fake_ops(&f3);
+    ASSERT_TRUE(tty_app_init(&c, &ops3));
+    ASSERT_EQ(32u, c.path_hist.count);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&c.path_hist, 0),
+                       "/local/x") == 0);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&c.path_hist, 31), "/d/9") == 0);
+    tty_app_close(&c);
+
+    cfg_end(&env);
+}
+
+UTEST(TtyApp, PathsIniSkipsCorruptLines)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    CfgEnv env;
+    cfg_begin(&env, &cfg);
+    char dir[400], path[500];
+    snprintf(dir, sizeof dir, "%s/bred4", cfg.dir);
+    ASSERT_TRUE(tty_file_make_dir(dir));
+    snprintf(path, sizeof path, "%s/paths.ini", dir);
+    static const char *text =
+        "version=1\n[paths]\nlast_dir=/good\n"
+        "p=%2Fok%2Fpath\np=bad%zz\np=%00bad\np=/second\n";
+    ASSERT_TRUE(tty_file_write_direct(path, (const uint8_t *)text,
+                                      strlen(text)));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(2u, a.path_hist.count);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&a.path_hist, 0),
+                       "/ok/path") == 0);
+    ASSERT_TRUE(strcmp(tty_path_hist_at(&a.path_hist, 1), "/second") == 0);
+    ASSERT_TRUE(strcmp(a.path_last_dir, "/good") == 0);
+    tty_app_close(&a);
+
+    cfg_end(&env);
+}
+
+UTEST(TtyApp, PathsIniRejectsBadVersion)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    CfgEnv env;
+    cfg_begin(&env, &cfg);
+    char dir[400], path[500];
+    snprintf(dir, sizeof dir, "%s/bred4", cfg.dir);
+    ASSERT_TRUE(tty_file_make_dir(dir));
+    snprintf(path, sizeof path, "%s/paths.ini", dir);
+    static const char *text = "version=2\n[paths]\np=/x\n";
+    ASSERT_TRUE(tty_file_write_direct(path, (const uint8_t *)text,
+                                      strlen(text)));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(0u, a.path_hist.count);
+    ASSERT_EQ(0u, strlen(a.path_last_dir));
+    tty_app_close(&a);
+
+    cfg_end(&env);
+}
+
+UTEST(TtyApp, OpenAndSaveUpdateLastDir)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    char canon[400];
+    ASSERT_TRUE(tty_file_canonical(td.dir, canon, sizeof canon));
+
+    ASSERT_TRUE(td_write(&td, "doc.txt", "hello\n"));
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    ASSERT_TRUE(tty_app_load(&a, path));
+    ASSERT_TRUE(strcmp(a.path_last_dir, canon) == 0);
+
+    char save_path[300];
+    td_path(&td, "saved.txt", save_path, sizeof save_path);
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, "");
+    app_feed(&a, save_path);
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strcmp(a.path_last_dir, canon) == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PrintToPdfUpdatesLastDirButNotHistory)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    hist_seed(&a, NULL, 0);
+    char canon[400];
+    ASSERT_TRUE(tty_file_canonical(td.dir, canon, sizeof canon));
+
+    app_feed(&a, "hello");
+    app_step(&a);
+    char pdf[300];
+    td_path(&td, "out.pdf", pdf, sizeof pdf);
+    tty_minibuf_begin(&a, TTY_MB_PRINT_FILE, pdf);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strcmp(a.path_last_dir, canon) == 0);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(pdf, &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_EQ(0u, a.path_hist.count);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();

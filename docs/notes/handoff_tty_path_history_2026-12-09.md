@@ -1,8 +1,8 @@
 # Handoff: история путей в минибуфере tty (Open / Save As)
 
 Дата: 2026-12-09. Статус: UX обсуждён, аудит плана выполнен 09.12;
-**S1–S2 сделаны 09.12**, S3–S4 не начаты. Этот файл — вход в срез и
-единственный источник плана.
+**S1–S3 сделаны 09.12**, S4 (доки, гейты, живая приёмка) в работе. Этот
+файл — вход в срез и единственный источник плана.
 
 ## 0. Как пользоваться
 
@@ -160,7 +160,7 @@ void tty_path_hist_free(TtyPathHist *);
   last_dir, черновик, префикс-снимок, Ctrl-алиасы, инертность печати,
   запись по Enter, Save As, панель).
 
-### S3 — персист paths.ini (tty_session)
+### S3 — персист paths.ini (tty_session) — СДЕЛАНО 09.12
 
 - `tty_session_load_paths(a)` / `tty_session_commit_paths(a)`; формат D11,
   запись/чтение через `brd_ini_w_*`/`brd_ini_unescape`, FS — только через
@@ -181,6 +181,12 @@ void tty_path_hist_free(TtyPathHist *);
 - Тесты: roundtrip, merge двух сессий (порядок и дедуп), cap, escape
   (`%`, `\n`, UTF-8), битая строка, отсутствующий файл, last_dir local-first,
   пустой commit не создаёт файл.
+- **Сделано 09.12:** `tty_session_{load,commit}_paths` + `tty_session_note_path`
+  (`tty_file_canonical` + родитель), формат `version=1/[paths]/last_dir=/p=`
+  через `brd_ini_w_key_escaped`/`brd_ini_unescape`; load в `tty_app_init`,
+  commit в `tty_main`; last_dir обновляют open/save/успешный PDF. Тесты
+  `test_tty_app` 165/165 (+7: roundtrip, merge local-first, cap 32, битые
+  строки, неверный version, open/save/PDF → last_dir, PDF не в истории).
 
 ### S4 — доки и приёмка
 

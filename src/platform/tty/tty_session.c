@@ -214,6 +214,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     tty_app_install(a, file, doc, path);
     brd_doc_mark_loaded(s->doc);
     session_abs_path(&a->sess);
+    tty_session_note_path(a, s->path);
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */
     brd_mru_touch(&a->mru, s->path, NULL);
@@ -294,6 +295,7 @@ bool tty_session_save(BrdTtyApp *a)
         return false;
     }
     session_abs_path(s);
+    tty_session_note_path(a, s->path);
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
@@ -450,6 +452,119 @@ void tty_session_commit_mru(BrdTtyApp *a)
     tty_file_make_dir(dir);
     tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
     free(text);
+}
+
+static void parse_paths(TtyPathHist *h, char *last_dir, size_t last_cap,
+                        const char *text, size_t len)
+{
+    BrdIniReader r;
+    if (!brd_ini_r_init(&r, text, len, 1)) return;
+    BrdIniLine l;
+    while (brd_ini_r_next(&r, &l)) {
+        if (!l.key || strcmp(r.section, "paths") != 0) continue;
+        if (l.key_len == 1 && l.key[0] == 'p') {
+            char *raw = brd_ini_unescape(l.value, l.value_len);
+            if (raw) {
+                tty_path_hist_append(h, raw);
+                free(raw);
+            }
+        } else if (l.key_len == 8 && memcmp(l.key, "last_dir", 8) == 0
+                   && !last_dir[0]) {
+            char *dir = brd_ini_unescape(l.value, l.value_len);
+            if (dir) {
+                if (dir[0] == '/') snprintf(last_dir, last_cap, "%s", dir);
+                free(dir);
+            }
+        }
+    }
+}
+
+static char *serialize_paths(const TtyPathHist *h, const char *last_dir,
+                             size_t *out_len)
+{
+    BrdIniWriter w;
+    brd_ini_w_init(&w);
+    brd_ini_w_header(&w, 1);
+    brd_ini_w_section(&w, "paths");
+    if (last_dir && last_dir[0])
+        brd_ini_w_key_escaped(&w, "last_dir",
+                              (const uint8_t *)last_dir, strlen(last_dir));
+    for (uint32_t i = 0; i < h->count; i++) {
+        const char *p = tty_path_hist_at(h, i);
+        brd_ini_w_key_escaped(&w, "p", (const uint8_t *)p, strlen(p));
+    }
+    return brd_ini_w_finish(&w, out_len);
+}
+
+void tty_session_load_paths(BrdTtyApp *a)
+{
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/paths.ini", dir);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) return;
+    parse_paths(&a->path_hist, a->path_last_dir, sizeof a->path_last_dir,
+                (const char *)bytes, len);
+    free(bytes);
+}
+
+void tty_session_commit_paths(BrdTtyApp *a)
+{
+    if (!a->path_hist.count && !a->path_last_dir[0]) return;
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/paths.ini", dir);
+
+    TtyPathHist disk;
+    tty_path_hist_init(&disk, tty_file_names_fold_case());
+    char disk_last[sizeof a->path_last_dir];
+    disk_last[0] = 0;
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) {
+        parse_paths(&disk, disk_last, sizeof disk_last, (const char *)bytes,
+                    len);
+        free(bytes);
+    }
+
+    TtyPathHist merged;
+    tty_path_hist_init(&merged, tty_file_names_fold_case());
+    for (uint32_t i = 0; i < a->path_hist.count; i++)
+        tty_path_hist_append(&merged, tty_path_hist_at(&a->path_hist, i));
+    for (uint32_t i = 0; i < disk.count; i++)
+        tty_path_hist_append(&merged, tty_path_hist_at(&disk, i));
+    const char *last_dir = a->path_last_dir[0] ? a->path_last_dir : disk_last;
+
+    size_t out_len = 0;
+    char *text = serialize_paths(&merged, last_dir, &out_len);
+    if (text) {
+        tty_file_make_dir(dir);
+        tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
+        free(text);
+    }
+    tty_path_hist_free(&merged);
+    tty_path_hist_free(&disk);
+}
+
+void tty_session_note_path(BrdTtyApp *a, const char *file_path)
+{
+    if (!file_path || !file_path[0]) return;
+    char canon[sizeof a->sess.path];
+    if (!tty_file_canonical(file_path, canon, sizeof canon))
+        snprintf(canon, sizeof canon, "%s", file_path);
+    const char *slash = strrchr(canon, '/');
+    if (!slash) {
+        snprintf(a->path_last_dir, sizeof a->path_last_dir, ".");
+    } else if (slash == canon) {
+        snprintf(a->path_last_dir, sizeof a->path_last_dir, "/");
+    } else {
+        size_t n = (size_t)(slash - canon);
+        if (n >= sizeof a->path_last_dir)
+            n = sizeof a->path_last_dir - 1;
+        memcpy(a->path_last_dir, canon, n);
+        a->path_last_dir[n] = 0;
+    }
 }
 
 void tty_session_load_prefs(BrdTtyApp *a)

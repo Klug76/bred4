@@ -774,7 +774,9 @@ static void mb_execute(BrdTtyApp *a)
             TtyPrintOptions o;
             print_options(a, &o);
             char msg[256];
-            (void)tty_print_to_file(a->sess.doc, &o, path, msg, sizeof msg);
+            TtyPrintStatus st = tty_print_to_file(a->sess.doc, &o, path, msg,
+                                                  sizeof msg);
+            if (st == TTY_PRINT_OK) tty_session_note_path(a, path);
             tty_app_notice(a, msg);
         }
         return;
