@@ -278,6 +278,88 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
     return true;
 }
 
+bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
+                           DWORD *out_err)
+{
+    if (out_err) *out_err = 0;
+    if (!path || !path[0] || !out) {
+        file_err_set(out_err, ERROR_INVALID_PARAMETER);
+        return false;
+    }
+    const DWORD pid = GetCurrentProcessId();
+    const ULONGLONG tick = GetTickCount64();
+    for (unsigned attempt = 0; attempt < 16; attempt++) {
+        int k = swprintf(out, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
+                         (unsigned long)pid, tick, attempt);
+        if (k <= 0 || k >= MAX_PATH) {
+            file_err_set(out_err, ERROR_FILENAME_EXCED_RANGE);
+            return false;
+        }
+        HANDLE f = CreateFileW(out, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            CloseHandle(f);
+            return true;
+        }
+        DWORD err = GetLastError();
+        if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) {
+            file_err_set(out_err, err);
+            return false;
+        }
+    }
+    file_err_set(out_err, ERROR_FILE_EXISTS);
+    return false;
+}
+
+bool win_file_temp_commit(const WCHAR *tmp, const WCHAR *path,
+                          DWORD *out_err)
+{
+    if (out_err) *out_err = 0;
+    if (!tmp || !tmp[0] || !path || !path[0]) {
+        file_err_set(out_err, ERROR_INVALID_PARAMETER);
+        return false;
+    }
+    const DWORD attrs = GetFileAttributesW(path);
+    if (attrs != INVALID_FILE_ATTRIBUTES) {
+        if (ReplaceFileW(path, tmp, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS,
+                         NULL, NULL))
+            return true;
+        const DWORD replace_err = GetLastError();
+        /* ReplaceFileW is unsupported on some shares and file systems; a
+         * plain swap keeps the output working there (metadata is lost). */
+        if (MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING
+                                   | MOVEFILE_WRITE_THROUGH))
+            return true;
+        const DWORD move_err = GetLastError();
+        DeleteFileW(tmp);
+        file_err_set(out_err, move_err ? move_err : replace_err);
+        win_log(WIN_LOG_ERROR,
+                "temp commit failed: %ls (replace %lu, move %lu)",
+                path, (unsigned long)replace_err, (unsigned long)move_err);
+        return false;
+    }
+    if (!MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING
+                               | MOVEFILE_WRITE_THROUGH)) {
+        DWORD err = GetLastError();
+        DeleteFileW(tmp);
+        file_err_set(out_err, err);
+        win_log(WIN_LOG_ERROR, "temp move failed: %ls (err %lu)",
+                path, (unsigned long)err);
+        return false;
+    }
+    return true;
+}
+
+void win_file_temp_discard(const WCHAR *tmp)
+{
+    if (!tmp || !tmp[0]) return;
+    if (DeleteFileW(tmp)) return;
+    DWORD err = GetLastError();
+    if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)
+        win_log(WIN_LOG_WARN, "temp discard failed: %ls (err %lu)",
+                tmp, (unsigned long)err);
+}
+
 BrdFileErrorKind win_file_error_kind(DWORD err)
 {
     switch (err) {

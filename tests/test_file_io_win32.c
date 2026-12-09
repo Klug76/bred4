@@ -496,6 +496,50 @@ UTEST_F(IoFixture, ReadCappedRefusesBeforeAllocating)
     free(buf);
 }
 
+UTEST_F(IoFixture, TempOutputReserveCommitDiscard)
+{
+    WCHAR target[MAX_PATH], tmp[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"out.pdf", target));
+
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_temp_reserve(target, tmp, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_TRUE(wcsncmp(tmp, target, wcslen(target)) == 0);
+    ASSERT_TRUE(wcsstr(tmp, L".tmp") != NULL);
+    WinFileStat st;
+    ASSERT_TRUE(win_file_stat_ex(tmp, &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_EQ((size_t)0, st.size);
+
+    /* the producer writes the temp itself; the commit installs it */
+    ASSERT_TRUE(write_all(tmp, "pdf-bytes"));
+    ASSERT_TRUE(win_file_temp_commit(tmp, target, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_FALSE(win_file_stat(tmp).exists);
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(9u, len);
+    ASSERT_TRUE(memcmp(buf, "pdf-bytes", 9) == 0);
+
+    /* a second job replaces the existing target */
+    ASSERT_TRUE(win_file_temp_reserve(target, tmp, &err));
+    ASSERT_TRUE(write_all(tmp, "new-pdf"));
+    ASSERT_TRUE(win_file_temp_commit(tmp, target, &err));
+    ASSERT_EQ(0u, err);
+    len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(7u, len);
+    ASSERT_TRUE(memcmp(buf, "new-pdf", 7) == 0);
+
+    ASSERT_TRUE(win_file_temp_reserve(target, tmp, &err));
+    ASSERT_TRUE(win_file_stat(tmp).exists);
+    win_file_temp_discard(tmp);
+    ASSERT_FALSE(win_file_stat(tmp).exists);
+    win_file_temp_discard(tmp);   /* missing is a no-op */
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
 UTEST_F(IoFixture, DirectWriteLockedFileReportsSharingViolation)
 {
     WCHAR p[MAX_PATH];

@@ -249,13 +249,42 @@ bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
     if (!doc || !colors || !style || !printer || !printer[0]) return false;
 
     HDC hdc = win_print_gdi_printer_dc(printer);
-    bool ok = false;
-    if (hdc) {
-        ok = direct_on_dc(hdc, doc, doc_name, colors, font_px, style,
-                          out_path, range);
-        DeleteDC(hdc);
-    } else {
+    if (!hdc) {
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
+        return false;
+    }
+
+    const bool has_target = out_path && out_path[0];
+    WCHAR tmp[MAX_PATH];
+    const WCHAR *target = out_path;
+    if (has_target) {
+        DWORD terr = 0;
+        if (!win_file_temp_reserve(out_path, tmp, &terr)) {
+            win_log(WIN_LOG_ERROR, "print: gdi: no temp for %ls (err %lu)",
+                    out_path, (unsigned long)terr);
+            win_toast_show(L"Printing failed (see bred4_dbg.log).");
+            DeleteDC(hdc);
+            return false;
+        }
+        target = tmp;
+    }
+    bool ok = direct_on_dc(hdc, doc, doc_name, colors, font_px, style,
+                           target, range);
+    DeleteDC(hdc);
+    if (has_target) {
+        if (ok) {
+            DWORD cerr = 0;
+            if (!win_file_temp_commit(tmp, out_path, &cerr)) {
+                win_log(WIN_LOG_ERROR,
+                        "print: gdi: commit %ls failed (err %lu)",
+                        out_path, (unsigned long)cerr);
+                win_toast_show(L"Printing failed (see bred4_dbg.log).");
+                ok = false;
+            }
+        } else {
+            /* the job path already reported its own failure */
+            win_file_temp_discard(tmp);
+        }
     }
     win_log(WIN_LOG_INFO, "print: gdi direct %ls -> %ls ok=%d", printer,
             out_path && out_path[0] ? out_path : L"(printer)", ok ? 1 : 0);

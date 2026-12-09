@@ -49,6 +49,22 @@ bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
 bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
                            size_t len, DWORD *out_err);
 
+/* Reserves a sibling temp name for a producer that writes the file itself
+ * (a print driver): "<path>.<pid>.<tick>.<n>.tmp" is created empty with
+ * CREATE_NEW and closed, so the producer cannot overwrite a user file.
+ * The caller commits or discards it after the producer finishes. */
+bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
+                           DWORD *out_err);
+
+/* Installs a finished temp at `path`: ReplaceFileW when the target exists
+ * (metadata merge), MoveFileExW otherwise. A failed install removes the
+ * temp and reports the error. */
+bool win_file_temp_commit(const WCHAR *tmp, const WCHAR *path,
+                          DWORD *out_err);
+
+/* Removes a temp file; a missing file is not an error. */
+void win_file_temp_discard(const WCHAR *tmp);
+
 /* Direct single-buffer write into the path's own file object
  * (TRUNCATE_EXISTING, share read-only). NOT atomic: for callers that write
  * their own temp and rename it (recovery, MRU settings). out_err as above. */
