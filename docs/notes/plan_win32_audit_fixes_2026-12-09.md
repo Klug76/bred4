@@ -81,7 +81,7 @@ recovery не меняются.
    GUI GDI тоже не трогаем (`PD_HIDEPRINTTOFILE`, `output == NULL`).
 7. **GDI direct**: `win_print_gdi_direct` передаёт в job не
    пользовательский `out_path`, а sibling temp
-   `<out>.<pid>.<tick>.<n>.tmp`. Новый `win_file_temp_path` резервирует
+   `<out>.<pid>.<tick>.<n>.tmp`. Новый `win_file_temp_reserve` резервирует
    имя через `CreateFileW(CREATE_NEW)` (цикл до 16 попыток, как
    `win_file_write_atomic`), закрывает пустой файл и возвращает имя.
    `StartDocW` его перезаписывает — проверено пробой: `lpszOutput`
@@ -97,7 +97,7 @@ recovery не меняются.
    (`direct_on_dc` уже показал «Printing failed»); ошибка commit —
    discard + один тост.
 9. Новые хелперы (объявления в `win_file_io.h`, реализация в
-   `win_file_io.c`): `win_file_temp_path`, `win_file_temp_commit`,
+   `win_file_io.c`): `win_file_temp_reserve`, `win_file_temp_commit`,
    `win_file_temp_discard`. Прямых `CreateFileW/MoveFileExW/
    DeleteFileW` в `win_print_gdi*.c` нет — `check_fs_policy` остаётся
    зелёным без исключений.
@@ -172,7 +172,7 @@ recovery не меняются.
 
 ## 3. Файлы
 
-- `src/platform/win32/win_file_io.{c,h}`: `win_file_temp_path/commit/
+- `src/platform/win32/win_file_io.{c,h}`: `win_file_temp_reserve/commit/
   discard`, `win_file_read_bytes_capped`; `win_file_read_bytes` —
   обёртка; `//` в `win_path_media_class`; контракт media class.
 - `src/platform/win32/win_print_gdi.c`: temp-target в

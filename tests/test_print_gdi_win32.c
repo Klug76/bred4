@@ -35,6 +35,10 @@
 #include <string.h>
 #include <wchar.h>
 
+/* A machine without the D2D cross-check stack skips one case; the process
+ * then exits 77 so a release gate can see it (SKIP_RETURN_CODE in CMake). */
+static bool g_skip;
+
 /* ── 32bpp top-down DIB as a drawing surface ───────────────────────── */
 
 typedef struct {
@@ -1225,9 +1229,9 @@ UTEST(Page, cross_check_d2d)
                                       | COINIT_DISABLE_OLE1DDE);
     BrdPrintMachine *m = brd_print_machine_create();
     if (!m) {
-        printf("D2D machine unavailable: Page.cross_check_d2d skipped\n");
         if (SUCCEEDED(co)) CoUninitialize();
-        return;
+        g_skip = true;
+        UTEST_SKIP("D2D machine unavailable");
     }
     FloPool *pool = flo_pool_create(4, test_vmem_ops());
     BrdDoc *doc = doc_from_text(pool, text);
@@ -1756,4 +1760,9 @@ UTEST(Dispatch, the_choice_is_made_once)
     win_print_debug_reset_backend();
 }
 
-UTEST_MAIN();
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+    int rc = utest_main(argc, argv);
+    return (rc == 0 && g_skip) ? 77 : rc;
+}

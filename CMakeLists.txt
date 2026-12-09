@@ -1087,7 +1087,7 @@ bred4_warnings_as_errors(test_print_gdi_win32)
 target_compile_definitions(test_print_gdi_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_print_gdi_win32 COMMAND test_print_gdi_win32)
 set_tests_properties(test_print_gdi_win32 PROPERTIES
-  TIMEOUT 120 LABELS "fast;win32")
+  TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
@@ -1295,7 +1295,7 @@ target_link_libraries(test_file_io_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
-set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
 endif()   # WIN32: GUI integration tests
 

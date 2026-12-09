@@ -32,6 +32,10 @@ struct IoFixture {
     WCHAR dir[MAX_PATH];
 };
 
+/* A volume without ADS/hard links skips a case; the process then exits 77
+ * so a release gate can see it (SKIP_RETURN_CODE in CMake). */
+static bool g_skip;
+
 UTEST_F_SETUP(IoFixture)
 {
     WCHAR tmp[MAX_PATH];
@@ -238,8 +242,10 @@ UTEST_F(IoFixture, AtomicSaveKeepsMotwStream)
     WCHAR p[MAX_PATH];
     ASSERT_TRUE(path_in(utest_fixture->dir, L"downloaded.txt", p));
     ASSERT_TRUE(write_all(p, "old"));
-    if (!stream_write(p, L":Zone.Identifier", motw))
+    if (!stream_write(p, L":Zone.Identifier", motw)) {
+        g_skip = true;
         UTEST_SKIP("volume has no alternate data streams");
+    }
 
     ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
 
@@ -258,8 +264,10 @@ UTEST_F(IoFixture, AtomicSaveKeepsHardLinks)
     ASSERT_TRUE(path_in(utest_fixture->dir, L"other-name.txt", link));
     ASSERT_TRUE(write_all(p, "old"));
     DeleteFileW(link);
-    if (!CreateHardLinkW(link, p, NULL))
+    if (!CreateHardLinkW(link, p, NULL)) {
+        g_skip = true;
         UTEST_SKIP("volume has no hard links");
+    }
     ASSERT_EQ(2ul, link_count(p));
 
     ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
@@ -647,5 +655,5 @@ int main(int argc, const char *const argv[])
     setvbuf(stdout, NULL, _IONBF, 0);
     int rc = utest_main(argc, argv);
     win_log_shutdown();
-    return rc;
+    return (rc == 0 && g_skip) ? 77 : rc;
 }

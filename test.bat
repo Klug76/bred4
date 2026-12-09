@@ -21,7 +21,16 @@ if /I "%MODE%"=="slow"  set "SEL=-L slow"
 if /I "%MODE%"=="full"  set "SEL=-LE perf"
 if not defined SEL goto :usage
 
-ctest --test-dir "%TESTDIR%" %SEL% --output-on-failure -j1 --no-tests=error
+set "JUNIT="
+if /I "%MODE%"=="full" if /I "%CFG%"=="Release" set "JUNIT=%TESTDIR%\ctest-junit.xml"
+if /I "%MODE%"=="full" if /I "%CFG%"=="ReleaseStatic" set "JUNIT=%TESTDIR%\ctest-junit.xml"
+if defined JUNIT (
+  ctest --test-dir "%TESTDIR%" %SEL% --output-on-failure -j1 --no-tests=error --output-junit "%JUNIT%"
+) else (
+  ctest --test-dir "%TESTDIR%" %SEL% --output-on-failure -j1 --no-tests=error
+)
+if errorlevel 1 exit /b %ERRORLEVEL%
+if defined JUNIT cmake -DBRED4_CTEST_JUNIT="%JUNIT%" -P "%ROOT%tests\check_ctest_skips.cmake"
 exit /b %ERRORLEVEL%
 
 :usage
