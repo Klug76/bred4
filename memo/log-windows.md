@@ -179,3 +179,14 @@
 **Гейт после pull.** Пришёл tty path-history + ThreadSanitizer/thread-contract тесты; Windows-гейт: Debug **69/69** (+ `test_brd_doc_threads`) + perf **4/4**, всё зелёное.
 
 **Дальше.** Для F21-стресса превью: hold-режим smoke (гость открывает flyout и ждёт `finish.txt`) + host-side `winapp ui --on sandbox inspect/invoke/screenshot` (Next/Previous, Print syntax colors/Page numbers), затем Esc и закрытие по result.txt.
+## 2026-12-09 — 24H2: winapp, hold-probe и предел автоматизации WinRT-превью
+
+**winapp на 24H2.** ОС обновлена до 24H2 (26100.4349), установлен Windows App Development CLI 0.8.0. `winapp ui --on sandbox` работает: подключается к запущенной песочнице, ставит guest-agent, перечисляет/инспектирует/нажимает обычные гостевые окна (проверено на Start/Поиск/bred4), делает host-side PNG. `winapp target screenshot sandbox` снимает весь десктоп гостя (1520x919), `winapp target exec sandbox -- ...` выполняет команды от гостевого пользователя. Всё это работает и на hidden-десктопе, без фокуса.
+
+**Предел.** UWP-flyout `Windows Print` guest-agent не видит: его нет в `list-windows`, `ui inspect/screenshot/invoke` отвечают «No running app found»/«No usable Sandbox window». `target screenshot` и гостевой `CopyFromScreen` его композицию тоже не захватывают (`target-winrt.png` — только bred4 и рабочий стол, flyout отсутствует). Гостевая UIA2 (UIAutomationClient) UWP-CoreWindow также не видит. Итог: автоматические клики по WinRT-превью на этой машине недоступны ни host-side, ни guest-side.
+
+**Инфраструктура.** В smoke добавлен `-PreviewStress` (hold): гость открывает flyout, пишет `out\print-ready.txt` и ждёт `out\finish.txt`; хост выполняет `winapp target screenshot/exec` и отпускает гостя. Режим диагностический — кликов нет, но он готов для будущего клиента с видимым окном/координатами. `sandbox_run.py`: TEARDOWN_S 60→180 (24H2 дольше держит `WindowsSandboxServer`/`vmmemWindowsSandbox`). Howto обновлён: маркеры процессов 24H2 и проверенные команды winapp.
+
+**Уборка.** Аварийные прогоны оставляли VM без клиента; закрывал только свои PID (`WindowsSandboxServer`/`RemoteSession` — `taskkill`, `vmwp` — elevated UAC), чужие не трогал. `wsb_lock` теперь видит новые процессы; лок после уборки свободен.
+
+**Гейт после pull.** Debug **69/69** + perf **4/4** (tty path-history + thread-contract тесты).
