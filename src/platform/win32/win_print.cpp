@@ -200,7 +200,7 @@ struct PrintJobContext {
     ComPtr<wgp::IPrintTask>        task;
     ComPtr<wgp::IPrintTaskOptionsCore> options_core;
     ComPtr<wgod::IPrintTaskOptionDetails> details;
-    ComPtr<wgod::IPrintOptionDetails> opt_mono, opt_nums;
+    ComPtr<wgod::IPrintOptionDetails> opt_syntax, opt_nums;
     ComPtr<abi::IAsyncOperation<bool>> show_action;
     ComPtr<wgp::IPrintManager>     manager;
     EventRegistrationToken requested_token = {};
@@ -257,7 +257,7 @@ const UINT kPrintDispatch = WM_APP + 20;
  * lost completion. */
 const ULONGLONG kNoTaskIdleMs = 2 * 60 * 1000;
 const ULONGLONG kSessionBackstopMs = 60 * 60 * 1000;
-const wchar_t *kToggleMono = L"bred4Monochrome";
+const wchar_t *kToggleSyntax = L"bred4SyntaxColors";
 const wchar_t *kToggleNums = L"bred4PageNumbers";
 
 void touch_session(const std::shared_ptr<PrintJobContext> &ctx)
@@ -497,7 +497,7 @@ void fill_page(const PrintJobContext &ctx, const LayoutEntry &entry,
     p->img_b = entry.dims.b;
     p->style = style;
     p->colors = ctx.colors;
-    if (style.monochrome) {
+    if (!style.syntax_colors) {
         p->colors.syntax = NULL;
         p->colors.syntax_count = 0;
     }
@@ -1230,16 +1230,16 @@ private:
 
 namespace {
 
-void publish_style(const std::shared_ptr<PrintJobContext> &ctx, bool mono,
+void publish_style(const std::shared_ptr<PrintJobContext> &ctx, bool syntax,
                    bool nums)
 {
     auto s = std::make_shared<BrdPrintStyle>();
-    s->monochrome = mono;
+    s->syntax_colors = syntax;
     s->page_numbers = nums;
     std::atomic_store(&ctx->style,
                       std::static_pointer_cast<const BrdPrintStyle>(s));
-    win_log(WIN_LOG_DEBUG, "print: style mono=%d nums=%d",
-            (int)mono, (int)nums);
+    win_log(WIN_LOG_DEBUG, "print: style syntax=%d nums=%d",
+            (int)syntax, (int)nums);
 }
 
 void invalidate_preview(const std::shared_ptr<PrintJobContext> &ctx)
@@ -1451,15 +1451,15 @@ static HRESULT on_print_task_requested(
             ctx->options_core.Get(), &ctx->details))
         && ctx->details) {
         const auto sty = std::atomic_load(&ctx->style);
-        const bool mono = sty ? sty->monochrome : true;
+        const bool syntax = sty ? sty->syntax_colors : false;
         const bool nums = sty ? sty->page_numbers : true;
-        ComPtr<wgod::IPrintOptionDetails> opt_mono;
+        ComPtr<wgod::IPrintOptionDetails> opt_syntax;
         ComPtr<wgod::IPrintOptionDetails> opt_nums;
         ComPtr<wgod::IPrintTaskOptionDetails2> details2;
         if (SUCCEEDED(ctx->details.As(&details2)) && details2) {
             for (int i = 0; i < 2; i++) {
-                const wchar_t *id = i == 0 ? kToggleMono : kToggleNums;
-                const wchar_t *label = i == 0 ? L"Black and white"
+                const wchar_t *id = i == 0 ? kToggleSyntax : kToggleNums;
+                const wchar_t *label = i == 0 ? L"Print syntax colors"
                                               : L"Page numbers";
                 ComPtr<wgod::IPrintOptionDetails> opt;
                 if (SUCCEEDED(details2->CreateToggleOption(
@@ -1467,28 +1467,28 @@ static HRESULT on_print_task_requested(
                     && opt) {
                     ComPtr<IInspectable> boxed;
                     unsigned char ok_set = FALSE;
-                    if (SUCCEEDED(box_bool(i == 0 ? mono : nums, boxed)))
+                    if (SUCCEEDED(box_bool(i == 0 ? syntax : nums, boxed)))
                         opt->TrySetValue(boxed.Get(), &ok_set);
                     if (i == 0)
-                        opt_mono = opt;
+                        opt_syntax = opt;
                     else
                         opt_nums = opt;
                 }
             }
         }
-        ctx->opt_mono = opt_mono;
+        ctx->opt_syntax = opt_syntax;
         ctx->opt_nums = opt_nums;
         if (have_ui) {
             ComPtr<abic::IVector<HSTRING>> displayed;
             if (SUCCEEDED(ui->get_DisplayedOptions(&displayed)) && displayed) {
-                displayed->Append(WString(kToggleMono).get());
+                displayed->Append(WString(kToggleSyntax).get());
                 displayed->Append(WString(kToggleNums).get());
             }
         }
         ctx->option_handler = Callback<abi::ITypedEventHandler<
             wgod::PrintTaskOptionDetails *,
             wgod::PrintTaskOptionChangedEventArgs *>>(
-            [weak, opt_mono, opt_nums](
+            [weak, opt_syntax, opt_nums](
                 wgod::IPrintTaskOptionDetails *,
                 wgod::IPrintTaskOptionChangedEventArgs *arg) -> HRESULT {
                 return hr_guard("OptionChanged", [&]() -> HRESULT {
@@ -1502,14 +1502,14 @@ static HRESULT on_print_task_requested(
                     if (FAILED(arg->get_OptionId(&id_obj)) || !id_obj)
                         return S_OK;
                     const std::wstring idstr = option_idwstring(id_obj.Get());
-                    if (idstr != kToggleMono && idstr != kToggleNums)
+                    if (idstr != kToggleSyntax && idstr != kToggleNums)
                         return S_OK;
-                    const bool mono_on = toggle_value(opt_mono, true);
+                    const bool syntax_on = toggle_value(opt_syntax, false);
                     const bool nums_on = toggle_value(opt_nums, true);
                     post_ui(sess, "style change",
-                            [mono_on, nums_on](
+                            [syntax_on, nums_on](
                                 const std::shared_ptr<PrintJobContext> &c) {
-                                publish_style(c, mono_on, nums_on);
+                                publish_style(c, syntax_on, nums_on);
                                 invalidate_preview(c);
                             });
                     return S_OK;
@@ -1605,7 +1605,7 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
     ctx->task_handler.Reset();
     ctx->details.Reset();
     ctx->option_handler.Reset();
-    ctx->opt_mono.Reset();
+    ctx->opt_syntax.Reset();
     ctx->opt_nums.Reset();
     ctx->show_action.Reset();
     ctx->show_handler.Reset();
@@ -1878,7 +1878,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     ctx->style_changed = style_changed;
     ctx->cb_ud = ud;
     touch_session(ctx);
-    publish_style(ctx, style->monochrome, style->page_numbers);
+    publish_style(ctx, style->syntax_colors, style->page_numbers);
     ctx->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
     if (!ctx->frozen) {
         win_toast_show(L"Print layout failed.");
@@ -2106,7 +2106,7 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
         const WCHAR *last = doc_basename(doc_name);
         ctx->doc_name.assign(last, last + wcslen(last));
     }
-    publish_style(ctx, style->monochrome, style->page_numbers);
+    publish_style(ctx, style->syntax_colors, style->page_numbers);
     ctx->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
     if (!ctx->frozen) {
         win_toast_show(L"Print layout failed.");

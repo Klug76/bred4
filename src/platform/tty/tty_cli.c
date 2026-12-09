@@ -5,6 +5,8 @@
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
 #include "core/flo_pool.h"
+#include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex.h"
 #include "platform/tty/tty_cli.h"
 #include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_print.h"
@@ -156,10 +158,10 @@ bool tty_cli_parse(int argc, char **argv, TtyCliPrint *out, char *err,
             else
                 out->options.margin_y_mm = v;
             i++;
-        } else if (!strcmp(a, "--bw")) {
-            out->options.monochrome = true;
-        } else if (!strcmp(a, "--no-bw")) {
-            out->options.monochrome = false;
+        } else if (!strcmp(a, "--syntax-colors")) {
+            out->options.syntax_colors = true;
+        } else if (!strcmp(a, "--no-syntax-colors")) {
+            out->options.syntax_colors = false;
         } else if (!strcmp(a, "--page-numbers")) {
             out->options.page_numbers = true;
         } else if (!strcmp(a, "--no-page-numbers")) {
@@ -218,6 +220,18 @@ int tty_cli_run(const TtyCliPrint *cl)
         fprintf(stderr, "br4: print: document does not fit the pool\n");
         flo_pool_destroy(pool);
         return 1;
+    }
+    /* The print layout carries the source lexer, so the language has to
+     * be attached before the snapshot: --syntax-colors needs spans. */
+    if (!file->is_binary) {
+        size_t head_len = file->text_len < BRD_LANG_HEAD_BYTES
+                              ? file->text_len
+                              : BRD_LANG_HEAD_BYTES;
+        BrdLang lang = brd_lang_detect(cl->file,
+                                       (const char *)file->text_buf,
+                                       head_len);
+        if (lang != BRD_LANG_NONE)
+            (void)brd_lex_attach(doc, lang);
     }
     brd_cells_max_prime(doc);
 

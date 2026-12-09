@@ -176,7 +176,7 @@ bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
     p->dim = to_colorref(&colors->dim);
     p->footer = to_colorref(&colors->footer);
     p->syn_count = 0;
-    if (!style->monochrome && colors->syntax && colors->syntax_count > 0) {
+    if (style->syntax_colors && colors->syntax && colors->syntax_count > 0) {
         if (!grow(&p->syn_buf, &p->syn_cap, (uint32_t)colors->syntax_count,
                   sizeof(COLORREF)))
             return false;

@@ -40,7 +40,7 @@ final class PrintController: NSObject {
         guard active == nil, let doc = session.doc,
               brd_doc_has_text(doc) else { return }
         let values = settings?.values ?? MacSettings()
-        let style = BrdPrintStyle(monochrome: values.printMonochrome,
+        let style = BrdPrintStyle(syntax_colors: values.printSyntaxColors,
                                   page_numbers: values.printPageNumbers)
         let job = PrintJob(doc: doc, fontName: "Menlo",
                            fontPt: CGFloat(values.fontPt), style: style)
@@ -146,7 +146,7 @@ final class PrintController: NSObject {
         active.job.style = style
         active.view.needsDisplay = true
         settings?.update {
-            $0.printMonochrome = style.monochrome
+            $0.printSyntaxColors = style.syntax_colors
             $0.printPageNumbers = style.page_numbers
         }
     }

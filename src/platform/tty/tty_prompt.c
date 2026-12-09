@@ -659,7 +659,7 @@ static void mb_expand(BrdTtyApp *a, char *out, uint32_t cap)
 static void print_options(BrdTtyApp *a, TtyPrintOptions *o)
 {
     tty_print_options_default(o);
-    o->monochrome = a->settings_print_bw;
+    o->syntax_colors = a->settings_print_syntax;
     o->page_numbers = a->settings_print_pn;
     o->font_pt = a->settings_print_pt;
     o->paper = (TtyPrintPaper)a->settings_print_paper;

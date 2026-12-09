@@ -42,7 +42,7 @@ UTEST(Cli, Defaults)
     ASSERT_TRUE(p.opts.printer[0] == 0);
     ASSERT_TRUE(p.opts.out[0] == 0);
     ASSERT_TRUE(!p.opts.has_pages);
-    ASSERT_EQ(-1, p.opts.bw);
+    ASSERT_EQ(-1, p.opts.syntax_colors);
     ASSERT_EQ(-1, p.opts.nums);
     ASSERT_EQ(BRD_ENC_AUTO, p.opts.encoding);
 }
@@ -82,7 +82,7 @@ UTEST(Cli, PrintRequiresPrinter)
 UTEST(Cli, PrintOptionWithoutPrint)
 {
     {
-        WCHAR *argv[] = { L"bred4", L"--bw" };
+        WCHAR *argv[] = { L"bred4", L"--syntax-colors" };
         WinCliParse p = parse_args(argv, 2);
         ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
         ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_OPTION_WITHOUT_PRINT));
@@ -138,24 +138,24 @@ UTEST(Cli, MissingValues)
 UTEST(Cli, StyleFlags)
 {
     WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
-                      L"--bw", L"--page-numbers" };
+                      L"--syntax-colors", L"--page-numbers" };
     WinCliParse p = parse_args(argv, 7);
     ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_PRINT);
-    ASSERT_EQ(1, p.opts.bw);
+    ASSERT_EQ(1, p.opts.syntax_colors);
     ASSERT_EQ(1, p.opts.nums);
 
     WCHAR *off[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
-                     L"--no-bw", L"--no-page-numbers" };
+                     L"--no-syntax-colors", L"--no-page-numbers" };
     WinCliParse q = parse_args(off, 7);
     ASSERT_TRUE(win_cli_mode(&q) == WIN_CLI_MODE_PRINT);
-    ASSERT_EQ(0, q.opts.bw);
+    ASSERT_EQ(0, q.opts.syntax_colors);
     ASSERT_EQ(0, q.opts.nums);
 
     WCHAR *last[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
-                      L"--bw", L"--no-bw" };
+                      L"--syntax-colors", L"--no-syntax-colors" };
     WinCliParse r = parse_args(last, 7);
     ASSERT_TRUE(win_cli_mode(&r) == WIN_CLI_MODE_PRINT);
-    ASSERT_EQ(0, r.opts.bw);
+    ASSERT_EQ(0, r.opts.syntax_colors);
 }
 
 UTEST(Cli, EncodingFlag)
@@ -371,15 +371,15 @@ UTEST(Cli, ExtraPositional)
 UTEST(Cli, Terminator)
 {
     {
-        WCHAR *argv[] = { L"bred4", L"--", L"--bw" };
+        WCHAR *argv[] = { L"bred4", L"--", L"--syntax-colors" };
         WinCliParse p = parse_args(argv, 3);
         ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_EDITOR);
-        ASSERT_TRUE(path_is(p.opts.open_path, L"--bw"));
-        ASSERT_EQ(-1, p.opts.bw);
+        ASSERT_TRUE(path_is(p.opts.open_path, L"--syntax-colors"));
+        ASSERT_EQ(-1, p.opts.syntax_colors);
     }
     {
         WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
-                          L"--", L"--bw" };
+                          L"--", L"--syntax-colors" };
         WinCliParse p = parse_args(argv, 7);
         ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
         ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_EXTRA_ARG));
@@ -439,7 +439,7 @@ UTEST(Cli, CaseInsensitive)
     ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_PRINT);
     ASSERT_TRUE(path_is(p.opts.print_path, L"a"));
     ASSERT_TRUE(path_is(p.opts.printer, L"p"));
-    ASSERT_EQ(1, p.opts.bw);
+    ASSERT_EQ(1, p.opts.syntax_colors);
     ASSERT_EQ(1, p.opts.nums);
     ASSERT_EQ(2u, p.opts.pages_first);
 }

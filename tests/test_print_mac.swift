@@ -16,7 +16,7 @@ struct TestPrintMac {
         testPagination()
         testPainterPixels()
         testContinuationRow()
-        testMonoAndColor()
+        testSyntaxColors()
         testWrappedRowSpans()
         testFarPageSpans()
         testSnapshotVersion()
@@ -94,7 +94,7 @@ struct TestPrintMac {
 
     static func render(_ layout: OpaquePointer, page: UInt64, total: UInt64,
                        geometry: PrintPageGeometry,
-                       monochrome: Bool,
+                       syntaxColors: Bool,
                        pageNumbers: Bool = true) -> NSBitmapImageRep? {
         let s = PrintPageGeometry.units
         let w = max(1, Int(geometry.imgW / s))
@@ -106,11 +106,11 @@ struct TestPrintMac {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         ctx.scaleBy(x: 1 / s, y: 1 / s)
-        let style = BrdPrintStyle(monochrome: monochrome,
+        let style = BrdPrintStyle(syntax_colors: syntaxColors,
                                   page_numbers: pageNumbers)
         var spans: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
         var spanCount: UInt32 = 0
-        if !monochrome {
+        if syntaxColors {
             if brd_print_page_spans(layout, page, &spans, &spanCount)
                 != BRD_PRINT_SPANS_OK {
                 spanCount = 0
@@ -267,7 +267,7 @@ struct TestPrintMac {
         defer { brd_print_layout_destroy(l) }
 
         guard let rep = render(l, page: 1, total: 1, geometry: g,
-                               monochrome: true) else {
+                               syntaxColors: false) else {
             MacTest.expect(false, "painter render"); return
         }
         let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
@@ -291,7 +291,7 @@ struct TestPrintMac {
         MacTest.expect(footerOn.count > 2, "footer N / M painted")
 
         guard let offRep = render(l, page: 1, total: 1, geometry: g,
-                                  monochrome: true, pageNumbers: false) else {
+                                  syntaxColors: false, pageNumbers: false) else {
             MacTest.expect(false, "footer off render"); return
         }
         let footerOff = ink(offRep, x0: rep.pixelsWide * 3 / 4,
@@ -322,7 +322,7 @@ struct TestPrintMac {
                          "continuation starts at the wrap cell")
 
         guard let rep = render(l, page: 1, total: 1, geometry: g,
-                               monochrome: true, pageNumbers: false) else {
+                               syntaxColors: false, pageNumbers: false) else {
             MacTest.expect(false, "wrap render"); return
         }
         let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
@@ -334,7 +334,7 @@ struct TestPrintMac {
                        "continuation row is rebased to the page left edge")
     }
 
-    static func testMonoAndColor() {
+    static func testSyntaxColors() {
         guard let f = makeFixture("int a = 42; // k\n") else {
             MacTest.expect(false, "syntax fixture"); return
         }
@@ -353,7 +353,7 @@ struct TestPrintMac {
         let y0 = 0, y1 = Int(lineH) + 1
 
         guard let color = render(l, page: 1, total: 1, geometry: g,
-                                 monochrome: false, pageNumbers: false) else {
+                                 syntaxColors: true, pageNumbers: false) else {
             MacTest.expect(false, "colour render"); return
         }
         let cInk = ink(color, x0: x0, y0: y0, x1: x1, y1: y1)
@@ -362,7 +362,7 @@ struct TestPrintMac {
                        "comment uses the green syntax slot")
 
         guard let mono = render(l, page: 1, total: 1, geometry: g,
-                                monochrome: true, pageNumbers: false) else {
+                                syntaxColors: false, pageNumbers: false) else {
             MacTest.expect(false, "mono render"); return
         }
         let mInk = ink(mono, x0: x0, y0: y0, x1: x1, y1: y1)
@@ -409,7 +409,7 @@ struct TestPrintMac {
         let y0 = Int(lineH * 2) + 1, y1 = Int(lineH * 3) + 1
 
         guard let color = render(l, page: 1, total: 1, geometry: g,
-                                 monochrome: false, pageNumbers: false) else {
+                                 syntaxColors: true, pageNumbers: false) else {
             MacTest.expect(false, "wrapped span render"); return
         }
         let cInk = ink(color, x0: x0, y0: y0, x1: x1, y1: y1)
@@ -418,7 +418,7 @@ struct TestPrintMac {
                        "wrapped comment keeps its green span")
 
         guard let mono = render(l, page: 1, total: 1, geometry: g,
-                                monochrome: true, pageNumbers: false) else {
+                                syntaxColors: false, pageNumbers: false) else {
             MacTest.expect(false, "wrapped mono render"); return
         }
         let mInk = ink(mono, x0: x0, y0: y0, x1: x1, y1: y1)
@@ -497,7 +497,7 @@ struct TestPrintMac {
     // MARK: - Frontend
 
     static func makeJob(_ f: Fixture, style: BrdPrintStyle =
-                        BrdPrintStyle(monochrome: true, page_numbers: true))
+                        BrdPrintStyle(syntax_colors: false, page_numbers: true))
         -> PrintJob {
         PrintJob(doc: f.doc, fontName: "Menlo", fontPt: 12, style: style)
     }
@@ -617,7 +617,7 @@ struct TestPrintMac {
         }
         defer { close(f) }
         _ = brd_lex_attach_ex(f.doc, BRD_LANG_CS)
-        let job = makeJob(f, style: BrdPrintStyle(monochrome: false,
+        let job = makeJob(f, style: BrdPrintStyle(syntax_colors: true,
                                                   page_numbers: true))
         defer { job.destroy() }
         let g = geometry()
@@ -730,16 +730,16 @@ struct TestPrintMac {
         guard let store = SettingsStore(fileURL: file) else {
             MacTest.expect(false, "print settings store"); return
         }
-        MacTest.expect(store.values.printMonochrome, "print mono default on")
+        MacTest.expect(!store.values.printSyntaxColors, "print syntax colors default off")
         MacTest.expect(store.values.printPageNumbers, "print footer default on")
         store.update {
-            $0.printMonochrome = false
+            $0.printSyntaxColors = true
             $0.printPageNumbers = false
         }
         guard let reloaded = SettingsStore(fileURL: file) else {
             MacTest.expect(false, "print settings reload"); return
         }
-        MacTest.expect(!reloaded.values.printMonochrome, "print mono persisted")
+        MacTest.expect(reloaded.values.printSyntaxColors, "print syntax colors persisted")
         MacTest.expect(!reloaded.values.printPageNumbers, "print footer persisted")
     }
 
@@ -1010,7 +1010,7 @@ struct TestPrintMac {
             MacTest.expect(false, "binary control pages"); return
         }
         guard let rep = render(layout, page: 1, total: job.pageCount,
-                               geometry: g, monochrome: true,
+                               geometry: g, syntaxColors: false,
                                pageNumbers: false) else {
             MacTest.expect(false, "binary control render"); return
         }
@@ -1059,7 +1059,7 @@ struct TestPrintMac {
         }
         let drawStart = CFAbsoluteTimeGetCurrent()
         let rep = render(layout, page: job.pageCount, total: job.pageCount,
-                         geometry: g, monochrome: true, pageNumbers: false)
+                         geometry: g, syntaxColors: false, pageNumbers: false)
         let drawMs = (CFAbsoluteTimeGetCurrent() - drawStart) * 1000
         let cellW = GridMetrics.make(size: 12, scale: PrintPageGeometry.units).cellW
             / PrintPageGeometry.units

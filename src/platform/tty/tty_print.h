@@ -30,8 +30,8 @@ typedef enum {
 } TtyPrintPaper;
 
 typedef struct {
-    bool     monochrome;   /* default true: plain black ink         */
-    bool     page_numbers; /* default true: footer "N / M"          */
+    bool     syntax_colors; /* default false: plain black ink       */
+    bool     page_numbers;  /* default true: footer "N / M"         */
     uint32_t font_pt;      /* 6..24, default 10                     */
     uint32_t first_page;   /* 0 = from the first page               */
     uint32_t last_page;    /* 0 = through the last page             */

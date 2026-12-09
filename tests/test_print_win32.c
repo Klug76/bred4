@@ -207,7 +207,7 @@ UTEST(print, paint_page_smoke)
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ((uint64_t)4, brd_print_layout_rows(l));
 
-    BrdPrintStyle style = { true, true };
+    BrdPrintStyle style = { false, true };
     BrdPrintPage p = make_page(20, 4, style, default_colors(), NULL, 0);
     BrdDCmdList *page_cl = paint_page(l, 1, &p);
     ASSERT_TRUE(page_cl != NULL);
@@ -307,12 +307,12 @@ UTEST(print, paint_page_footer_toggle)
     ASSERT_TRUE(l != NULL);
 
     uint32_t ink = 0;
-    BrdPrintStyle on = { true, true };
+    BrdPrintStyle on = { false, true };
     BrdPrintPage p_on = make_page(20, 4, on, default_colors(), NULL, 0);
     ASSERT_TRUE(footer_ink(l, 1, &p_on, &ink));
     ASSERT_TRUE(ink > 0);
 
-    BrdPrintStyle off = { true, false };
+    BrdPrintStyle off = { false, false };
     BrdPrintPage p_off = make_page(20, 4, off, default_colors(), NULL, 0);
     ASSERT_TRUE(footer_ink(l, 1, &p_off, &ink));
     ASSERT_EQ(0u, ink);
@@ -333,7 +333,7 @@ UTEST(print, paint_page_partial_last)
     ASSERT_EQ((uint64_t)7, brd_print_layout_rows(l));
     ASSERT_EQ((uint64_t)2, brd_print_page_count(l));
 
-    BrdPrintStyle style = { true, false };
+    BrdPrintStyle style = { false, false };
     BrdPrintPage p = make_page(40, 4, style, default_colors(), NULL, 0);
     BrdDCmdList *page1 = paint_page(l, 1, &p);
     BrdDCmdList *page2 = paint_page(l, 2, &p);
@@ -371,7 +371,7 @@ UTEST(print, replay_deterministic)
     ASSERT_TRUE(doc != NULL);
     BrdPrintLayout *l = layout_of(doc, 40, 3);
     ASSERT_TRUE(l != NULL);
-    BrdPrintStyle style = { true, true };
+    BrdPrintStyle style = { false, true };
     BrdPrintPage p = make_page(40, 3, style, default_colors(), NULL, 0);
     BrdDCmdList *page_cl = paint_page(l, 1, &p);
     ASSERT_TRUE(page_cl != NULL);
@@ -412,7 +412,7 @@ UTEST(print, mono_vs_color)
     colors.syntax_count = 1;
 
     for (int pass = 0; pass < 2; pass++) {
-        const BrdPrintStyle style = { pass == 0, false };   /* mono first */
+        const BrdPrintStyle style = { pass != 0, false };   /* plain ink first */
         BrdPrintPage p = make_page(40, 2, style, colors, spans, 1);
         BrdDCmdList *page_cl = paint_page(l, 1, &p);
         ASSERT_TRUE(page_cl != NULL);
@@ -432,7 +432,7 @@ UTEST(print, mono_vs_color)
                 if (b8 > r8 + 60 && b8 > g8 + 60 && b8 > 180) blue_px++;
                 ink_px++;
             }
-        if (pass == 0) {   /* monochrome: no syntax color in the row */
+        if (pass == 0) {   /* plain ink: no syntax color in the row */
             if (blue_px) printf("mono pass: blue_px=%u\n", blue_px);
             ASSERT_EQ(0u, blue_px);
             ASSERT_TRUE(ink_px > 100);
@@ -461,7 +461,7 @@ UTEST(print, job_close_produces_bytes)
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ((uint64_t)3, brd_print_page_count(l));
 
-    BrdPrintStyle style = { true, true };
+    BrdPrintStyle style = { false, true };
     BrdPrintPage p = make_page(40, 4, style, default_colors(), NULL, 0);
     BrdDCmdList *pages[3];
     for (int i = 0; i < 3; i++) {
@@ -512,7 +512,7 @@ UTEST(print, job_cancel_and_reuse)
     ASSERT_TRUE(doc != NULL);
     BrdPrintLayout *l = layout_of(doc, 40, 2);
     ASSERT_TRUE(l != NULL);
-    BrdPrintStyle style = { true, true };
+    BrdPrintStyle style = { false, true };
     BrdPrintPage p = make_page(40, 2, style, default_colors(), NULL, 0);
     BrdDCmdList *page_cl = paint_page(l, 1, &p);
     ASSERT_TRUE(page_cl != NULL);
@@ -564,7 +564,7 @@ UTEST(print, invalid_args_null)
     ASSERT_TRUE(doc != NULL);
     BrdPrintLayout *l = layout_of(doc, 40, 2);
     ASSERT_TRUE(l != NULL);
-    BrdPrintStyle style = { true, true };
+    BrdPrintStyle style = { false, true };
     BrdPrintPage p = make_page(40, 2, style, default_colors(), NULL, 0);
 
     BrdDCmdList *page = NULL;

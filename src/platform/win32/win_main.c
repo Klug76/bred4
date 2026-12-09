@@ -295,14 +295,14 @@ static void print_style_persist(void *ud, const BrdPrintStyle *style)
     (void)ud;
     if (!style) return;
     WinSettings v = *win_prefs_get();
-    v.print_monochrome = style->monochrome;
+    v.print_syntax_colors = style->syntax_colors;
     v.print_page_numbers = style->page_numbers;
     win_prefs_set(&v);
 }
 
 /* The light palette both print paths use (paper is white: the dark
  * theme's ink is invisible on it — p1.pdf lesson). cli (may be NULL)
- * carries the CLI print overrides; bw/nums are tri-state. */
+ * carries the CLI print overrides; syntax/nums are tri-state. */
 static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st,
                                const WinCliOptions *cli)
 {
@@ -317,8 +317,9 @@ static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st,
     pc->syntax = sync_palette;
     pc->syntax_count = BRD_LEX_SYNTAX_COUNT;
     const WinSettings *prefs = win_prefs_get();
-    st->monochrome = cli && cli->bw >= 0 ? cli->bw != 0
-                                        : prefs->print_monochrome;
+    st->syntax_colors = cli && cli->syntax_colors >= 0
+                            ? cli->syntax_colors != 0
+                            : prefs->print_syntax_colors;
     st->page_numbers = cli && cli->nums >= 0 ? cli->nums != 0
                                             : prefs->print_page_numbers;
 }

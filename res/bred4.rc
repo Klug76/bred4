@@ -93,7 +93,7 @@ BEGIN
     LTEXT           "",IDC_PRINT_TOTAL,99,365,40,12,NOT WS_GROUP
     PUSHBUTTON      ">>",IDC_PRINT_NEXT,143,362,22,16
     PUSHBUTTON      ">|",IDC_PRINT_LAST,169,362,22,16
-    CONTROL         "Black and white",IDC_PRINT_BW,"Button",BS_AUTOCHECKBOX |
+    CONTROL         "Syntax colors",IDC_PRINT_SYNTAX,"Button",BS_AUTOCHECKBOX |
                     WS_TABSTOP,196,363,98,12
     CONTROL         "Page numbers",IDC_PRINT_NUMS,"Button",BS_AUTOCHECKBOX |
                     WS_TABSTOP,196,377,98,12

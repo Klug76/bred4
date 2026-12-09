@@ -359,7 +359,7 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
             if (FAILED(hr)) break;
             hr = brd_d2d_target_create_brush(rt, p->colors.footer, &br.foot);
             if (FAILED(hr)) break;
-            if (!p->style.monochrome && p->colors.syntax
+            if (p->style.syntax_colors && p->colors.syntax
                 && p->colors.syntax_count > 0) {
                 br.syn.assign((size_t)p->colors.syntax_count, NULL);
                 for (int i = 0; i < p->colors.syntax_count; i++) {

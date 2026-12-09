@@ -125,7 +125,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     brd_oom_set_hook(app_oom_report);
     tty_theme_dark(&a->theme);
     a->gutter = true;   /* win parity: Show Line Numbers on */
-    a->settings_print_bw = true;
+    a->settings_print_syntax = false;
     a->settings_print_pn = true;
     a->settings_print_pt = 10;
     a->settings_print_paper = 0;          /* TTY_PAPER_A4 */

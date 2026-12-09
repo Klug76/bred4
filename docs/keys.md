@@ -201,14 +201,14 @@ Application — режим при изменении файла на диске 
 - **Печать**: File → Print... — два минибуфера: Printer [default]
   (префилл из `lpstat -d`, пусто — CUPS-принтер по умолчанию) и
   Pages [All] (`A`, `A-B`, `A-`; пусто — все страницы); File →
-  Print to PDF... — путь (default `<имя документа>.pdf`). B&W, Page
-  numbers, размер шрифта (6..24 pt), Paper (A4/Letter/Legal) и
+  Print to PDF... — путь (default `<имя документа>.pdf`). Syntax
+  colors, Page numbers, размер шрифта (6..24 pt), Paper (A4/Letter/Legal) и
   Orientation (portrait/landscape) — страница Print в Settings
   (ключи `[print]` в settings.ini). Горячей клавиши нет: Ctrl+P занят
   Find Previous, пункты только в меню.
 - **Печать из командной строки** (win `--print` паритет + page-опции):
   `br4 --print <файл> [--printer <имя>] [--out <pdf>] [--pages A|A-B|A-]
-  [--bw|--no-bw] [--page-numbers|--no-page-numbers] [--encoding <enc>]
+  [--syntax-colors|--no-syntax-colors] [--page-numbers|--no-page-numbers] [--encoding <enc>]
   [--paper a4|letter|legal] [--orientation portrait|landscape]
   [--font-pt N] [--margin-x-mm N] [--margin-y-mm N]`. Без `--printer` —
   CUPS-принтер по умолчанию; `--out` без принтера — только PDF.

@@ -359,7 +359,7 @@ UTEST(TtyPrintOptions, DefaultsAndClamps)
 {
     TtyPrintOptions o;
     tty_print_options_default(&o);
-    ASSERT_TRUE(o.monochrome);
+    ASSERT_FALSE(o.syntax_colors);
     ASSERT_TRUE(o.page_numbers);
     ASSERT_EQ(10u, o.font_pt);
     o.font_pt = 1;
@@ -429,7 +429,7 @@ UTEST_F(JobFixture, WritesPdfWithFooter)
     ASSERT_TRUE(has(buf, len, "/Count 1"));
     ASSERT_TRUE(has(buf, len, "/Subtype /Type0"));
     ASSERT_TRUE(has(buf, len, "<0031>"));      /* footer "1 / 1" */
-    ASSERT_TRUE(!has(buf, len, " rg"));        /* monochrome: no color */
+    ASSERT_TRUE(!has(buf, len, " rg"));        /* plain ink: no color */
     free(buf);
     unlink(path);
     doc_close(doc);
@@ -573,7 +573,7 @@ UTEST_F(JobFixture, ColorFollowsSyntax)
     ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
     TtyPrintOptions o;
     tty_print_options_default(&o);
-    o.monochrome = false;
+    o.syntax_colors = true;
     char msg[256], path[512];
     tmp_file(path, sizeof path, "color");
     ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
@@ -583,7 +583,7 @@ UTEST_F(JobFixture, ColorFollowsSyntax)
     ASSERT_TRUE(has(buf, len, "0 128 0 rg"));   /* comment slot */
     free(buf);
     unlink(path);
-    o.monochrome = true;
+    o.syntax_colors = false;
     ASSERT_EQ(TTY_PRINT_OK, tty_print_to_file(doc, &o, path, msg, sizeof msg));
     buf = slurp(path, &len);
     ASSERT_TRUE(buf != NULL);
@@ -659,7 +659,8 @@ UTEST(TtyCli, ParseFull)
 {
     char *argv[] = {
         "br4", "--print", "f.txt", "--printer", "P", "--out", "o.pdf",
-        "--pages", "2-3", "--no-bw", "--no-page-numbers", "--encoding",
+        "--pages", "2-3", "--syntax-colors", "--no-page-numbers",
+        "--encoding",
         "cp1251", "--paper", "letter", "--orientation", "landscape",
         "--font-pt", "12", "--margin-x-mm", "10", "--margin-y-mm", "5",
     };
@@ -673,7 +674,7 @@ UTEST(TtyCli, ParseFull)
     ASSERT_EQ(2u, cl.options.first_page);
     ASSERT_EQ(3u, cl.options.last_page);
     ASSERT_TRUE(cl.pages_set);
-    ASSERT_FALSE(cl.options.monochrome);
+    ASSERT_TRUE(cl.options.syntax_colors);
     ASSERT_FALSE(cl.options.page_numbers);
     ASSERT_EQ(BRD_ENC_CP1251, cl.encoding);
     ASSERT_EQ(TTY_PAPER_LETTER, cl.options.paper);
@@ -688,7 +689,7 @@ UTEST(TtyCli, ParseErrors)
     TtyCliPrint cl;
     char err[256];
     {
-        char *argv[] = { "br4", "--bw", "f" };
+        char *argv[] = { "br4", "--syntax-colors", "f" };
         ASSERT_FALSE(tty_cli_parse(3, argv, &cl, err, sizeof err));
     }
     {
@@ -754,6 +755,43 @@ UTEST(TtyCli, RunOutOnly)
     uint8_t *buf = slurp(pdf, &len);
     ASSERT_TRUE(buf != NULL);
     ASSERT_TRUE(has(buf, len, "%PDF-1.4"));
+    free(buf);
+    unlink(pdf);
+    unlink(doc);
+}
+
+UTEST(TtyCli, RunSyntaxColors)
+{
+    const char *dir = getenv("TMPDIR");
+    if (!dir || !*dir) dir = "/tmp";
+    char doc[512], pdf[512];
+    snprintf(doc, sizeof doc, "%s/br4_cli_color_%ld.cs", dir, (long)getpid());
+    snprintf(pdf, sizeof pdf, "%s/br4_cli_color_%ld.pdf", dir, (long)getpid());
+    FILE *f = fopen(doc, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("// hi\n", f);
+    fclose(f);
+
+    TtyCliPrint cl;
+    memset(&cl, 0, sizeof cl);
+    cl.file = doc;
+    cl.out = pdf;
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    cl.options.syntax_colors = true;
+    ASSERT_EQ(0, tty_cli_run(&cl));
+    uint32_t len = 0;
+    uint8_t *buf = slurp(pdf, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(has(buf, len, "0 128 0 rg"));   /* comment slot */
+    free(buf);
+    unlink(pdf);
+
+    cl.options.syntax_colors = false;
+    ASSERT_EQ(0, tty_cli_run(&cl));
+    buf = slurp(pdf, &len);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_TRUE(!has(buf, len, " rg"));
     free(buf);
     unlink(pdf);
     unlink(doc);

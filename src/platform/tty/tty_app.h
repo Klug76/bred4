@@ -70,7 +70,7 @@ typedef struct BrdTtyApp {
     bool       settings_invis_set, settings_invis_on;
     bool       settings_wrap_set, settings_wrap_on;
     bool       settings_ambi_narrow;
-    bool       settings_print_bw;     /* print: Black & white */
+    bool       settings_print_syntax; /* print: syntax colors */
     bool       settings_print_pn;     /* print: page numbers  */
     uint32_t   settings_print_pt;     /* print: font size, pt */
     uint32_t   settings_print_paper;  /* print: TtyPrintPaper */

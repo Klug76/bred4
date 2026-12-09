@@ -24,7 +24,7 @@
 
 static const char *const k_label[SETTINGS_ITEMS] = {
     "Word Wrap", "Show Invisibles", "Line Numbers", "Color", "Ambiwidth",
-    "Print B&W", "Page Numbers", "Print Size", "Paper", "Orientation",
+    "Syntax Colors", "Page Numbers", "Print Size", "Paper", "Orientation",
 };
 
 static bool item_on(BrdTtyApp *a, int i)
@@ -34,7 +34,7 @@ static bool item_on(BrdTtyApp *a, int i)
     case 1: return a->edit[a->pane].view.show_invisibles;
     case 2: return a->gutter;
     case 3: return a->color256;
-    case 5: return a->settings_print_bw;
+    case 5: return a->settings_print_syntax;
     case 6: return a->settings_print_pn;
     default: return a->settings_ambi_narrow;
     }
@@ -90,7 +90,7 @@ static void settings_toggle(BrdTtyApp *a, int i)
         tty_screen_init(&a->prev);
         break;
     case 5:
-        a->settings_print_bw = !a->settings_print_bw;
+        a->settings_print_syntax = !a->settings_print_syntax;
         break;
     case 6:
         a->settings_print_pn = !a->settings_print_pn;

@@ -5,12 +5,12 @@ import Bred4Core
  * key paths make the built-in preview redraw on change; onChange persists
  * the style immediately, matching win print_style_persist. */
 final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizing {
-    @objc dynamic var monochrome: Bool
+    @objc dynamic var syntaxColors: Bool
     @objc dynamic var pageNumbers: Bool
     var onChange: ((BrdPrintStyle) -> Void)?
 
     init(style: BrdPrintStyle) {
-        monochrome = style.monochrome
+        syntaxColors = style.syntax_colors
         pageNumbers = style.page_numbers
         super.init(nibName: nil, bundle: nil)
     }
@@ -21,32 +21,32 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
 
     override func loadView() {
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 52))
-        let mono = NSButton(checkboxWithTitle: "Black & white text",
-                            target: self, action: #selector(monoToggled(_:)))
-        mono.frame = NSRect(x: 0, y: 28, width: 300, height: 20)
-        mono.state = monochrome ? .on : .off
+        let syntax = NSButton(checkboxWithTitle: "Print syntax colors",
+                             target: self, action: #selector(syntaxToggled(_:)))
+        syntax.frame = NSRect(x: 0, y: 28, width: 300, height: 20)
+        syntax.state = syntaxColors ? .on : .off
         let numbers = NSButton(checkboxWithTitle: "Page numbers",
                                target: self, action: #selector(numbersToggled(_:)))
         numbers.frame = NSRect(x: 0, y: 4, width: 300, height: 20)
         numbers.state = pageNumbers ? .on : .off
-        root.addSubview(mono)
+        root.addSubview(syntax)
         root.addSubview(numbers)
         view = root
     }
 
     func localizedSummaryItems() -> [[NSPrintPanel.AccessorySummaryKey: String]] {
-        [[.itemName: "Black & white text",
-          .itemDescription: monochrome ? "On" : "Off"],
+        [[.itemName: "Print syntax colors",
+          .itemDescription: syntaxColors ? "On" : "Off"],
          [.itemName: "Page numbers",
           .itemDescription: pageNumbers ? "On" : "Off"]]
     }
 
     func keyPathsForValuesAffectingPreview() -> Set<String> {
-        ["monochrome", "pageNumbers"]
+        ["syntaxColors", "pageNumbers"]
     }
 
-    @objc private func monoToggled(_ sender: NSButton) {
-        monochrome = sender.state == .on
+    @objc private func syntaxToggled(_ sender: NSButton) {
+        syntaxColors = sender.state == .on
         notifyChange()
     }
 
@@ -56,7 +56,7 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
     }
 
     private func notifyChange() {
-        onChange?(BrdPrintStyle(monochrome: monochrome,
+        onChange?(BrdPrintStyle(syntax_colors: syntaxColors,
                                 page_numbers: pageNumbers))
     }
 }

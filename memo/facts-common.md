@@ -256,8 +256,8 @@ U+0009). **PDF** — Type0/Identity-H, DW = advance пробела в 1000-й с
 `tty_file_temp_write/cleanup` (FS-owner, mkstemp в TMPDIR).
 **UI** — File → Print... (минибуферы Printer [default] → Pages [All]:
 `A|A-B|A-`), Print to PDF... (default `<имя>.pdf`); страница Print в
-Settings (B&W, Page numbers, Print Size ←/→); ключи `[print]
-print_monochrome/print_page_numbers/print_font_pt` — settings.ini общий
+Settings (Syntax colors, Page numbers, Print Size ←/→); ключи `[print]
+print_syntax_colors/print_page_numbers/print_font_pt` — settings.ini общий
 с GUI, tty переписывает `[tty]`+`[print]`, чужие секции сохраняет.
 Хоткея нет (Ctrl+P — Find Previous, `tty_keys.c:125`). Тесты
 `test_print_tty` (21 кейс) и +4 print-кейса `test_tty_app`; CMake-макросы
@@ -268,7 +268,7 @@ Print to PDF → `Print: saved`, PDF проверен pdfinfo/pdftotext
 (кириллица, CJK→□); Print → реальный CUPS-job `Dummy_PDF_Printer`
 («request id is …»); `flo exit: 0`. **CLI и page-опции (09.12)**:
 `tty_cli.c` — `br4 --print FILE [--printer] [--out] [--pages]
-[--bw/--no-bw] [--page-numbers/--no-page-numbers] [--encoding …]
+[--syntax-colors/--no-syntax-colors] [--page-numbers/--no-page-numbers] [--encoding …]
 [--paper a4|letter|legal] [--orientation portrait|landscape]
 [--font-pt N] [--margin-x-mm N] [--margin-y-mm N]` — headless-ветка в
 `tty_main` до alt-screen, без MRU/settings/recovery, exit 0/1, win-

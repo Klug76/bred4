@@ -492,10 +492,10 @@ void tty_session_load_settings(BrdTtyApp *a)
                 bool off = l.value_len == 3
                            && strncmp(l.value, "off", 3) == 0;
                 if (strcmp(r.section, "print") == 0) {
-                    if (l.key_len == 16
-                        && strncmp(l.key, "print_monochrome", 16) == 0
+                    if (l.key_len == 19
+                        && strncmp(l.key, "print_syntax_colors", 19) == 0
                         && (on || off))
-                        a->settings_print_bw = on;
+                        a->settings_print_syntax = on;
                     else if (l.key_len == 18
                              && strncmp(l.key, "print_page_numbers", 18) == 0
                              && (on || off))
@@ -684,11 +684,11 @@ void tty_session_commit_settings(BrdTtyApp *a)
         build_ok = buf_add(&out, &n, &cap, sect, (size_t)sn) && build_ok;
     char psect[256];
     int ps = snprintf(psect, sizeof psect,
-                      "[print]\nprint_monochrome=%s\n"
+                      "[print]\nprint_syntax_colors=%s\n"
                       "print_page_numbers=%s\nprint_font_pt=%u\n"
                       "print_paper=%s\nprint_orientation=%s\n"
                       "print_margin_x_mm=%u\nprint_margin_y_mm=%u\n",
-                      a->settings_print_bw ? "on" : "off",
+                      a->settings_print_syntax ? "on" : "off",
                       a->settings_print_pn ? "on" : "off",
                       (unsigned)a->settings_print_pt,
                       tty_print_paper_name(

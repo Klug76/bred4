@@ -1159,7 +1159,7 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 печати, painter-smoke тест — print_objs + render_objs без WinRT.
 
 - **Core** (`src/core/brd_print.{h,c}`): `BrdPrintGeom` (columns/rows_per_page/
-  tab_size), `BrdPrintStyle` (monochrome/page_numbers, default on),
+  tab_size), `BrdPrintStyle` (syntax_colors/page_numbers, default off),
   `BrdPrintPageRange`; `BrdPrintLayout` — снапшот раскладки с собственным
   `BrdWrap`, ключ `(content_version, geom)`; клон (прямой внутренний,
   без snapshot-blob'а) живёт в приватном `FloPool`, созданном по
@@ -1183,7 +1183,7 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   через `IPrintPreviewDxgiPackageTarget::DrawPage` (лениво, система зовёт
   `MakePage`), печать — `ID2D1PrintControl` (`CreatePrintControl`/`AddPage`/
   `Close`) в системный job target. Опции до показа UI: A4 — `put_MediaSize(
-  IsoA4)`; тумблеры `CreateToggleOption` (B&W, page numbers); диапазоны —
+  IsoA4)`; тумблеры `CreateToggleOption` (syntax colors, page numbers); диапазоны —
   `PageRangeOptions` (`Allow*`), чтение `CustomPageRanges` (INT32).
 - **Threading-контракт** — `docs/notes/design_print_threading_2026-12-01.md`:
   data-колбэки системы (Paginate/MakePage/MakeDocument) приходят на
@@ -1235,7 +1235,7 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   (`[print]` — bool-ключи те же, что win/mac, merge-паттерн
   settings.ini). CLI (win `--print` паритет, 09.12): `tty_cli.c` —
   строгий парсер в `tty_main` до alt-screen, `br4 --print FILE
-  [--printer] [--out] [--pages] [--bw/--no-bw]
+  [--printer] [--out] [--pages] [--syntax-colors|--no-syntax-colors]
   [--page-numbers/--no-page-numbers] [--encoding] [--paper]
   [--orientation] [--font-pt] [--margin-x-mm/--margin-y-mm]`; `--printer`
   опционален (CUPS default), `--out` без принтера — только PDF, auto-
@@ -1261,7 +1261,7 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 - mac (СДЕЛАНО 03.12): Swift/AppKit slice — `NSPrintOperation`/
   `NSPrintPanel`/`NSPageLayout`, `PrintJob` (base-клон + LRU(2)),
   `PrintView` (imageable-страйпы), `PrintController` (operation-first,
-  async sheet), accessory B&W/Page numbers, `CoreTextGrid` поверх
+  async sheet), accessory syntax colors/Page numbers, `CoreTextGrid` поверх
   RowSource/GridMetrics, `brd_print`/`brd_print_spans` через Bred4Core;
   план — `docs/notes/plan_print_mac_2026-12-03.md`. Остаток — реальный
   принтер (Q10) и lifecycle-края панели (⌘Q/Close).

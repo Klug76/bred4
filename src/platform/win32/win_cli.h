@@ -28,7 +28,7 @@ typedef struct {
     bool     has_pages;              /* --pages A | A-B | A-             */
     uint32_t pages_first;
     uint32_t pages_last;
-    int      bw;                     /* -1 unset, 0 off, 1 on            */
+    int      syntax_colors;          /* -1 unset, 0 off, 1 on            */
     int      nums;                   /* -1 unset, 0 off, 1 on            */
     int      encoding;               /* BRD_ENC_AUTO or BrdEncoding      */
 } WinCliOptions;

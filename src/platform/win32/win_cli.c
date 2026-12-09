@@ -119,7 +119,7 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
 {
     if (!out) return;
     memset(out, 0, sizeof *out);
-    out->opts.bw = -1;
+    out->opts.syntax_colors = -1;
     out->opts.nums = -1;
     out->opts.encoding = BRD_ENC_AUTO;
 
@@ -196,14 +196,14 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
                     else
                         push_issue(out, WIN_CLI_ISSUE_BAD_ENCODING, v);
                 }
-            } else if (flag_is(tok, L"--bw")) {
+            } else if (flag_is(tok, L"--syntax-colors")) {
                 style_seen = true;
                 if (!first_print_opt) first_print_opt = tok;
-                out->opts.bw = 1;
-            } else if (flag_is(tok, L"--no-bw")) {
+                out->opts.syntax_colors = 1;
+            } else if (flag_is(tok, L"--no-syntax-colors")) {
                 style_seen = true;
                 if (!first_print_opt) first_print_opt = tok;
-                out->opts.bw = 0;
+                out->opts.syntax_colors = 0;
             } else if (flag_is(tok, L"--page-numbers")) {
                 style_seen = true;
                 if (!first_print_opt) first_print_opt = tok;

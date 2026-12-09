@@ -103,7 +103,7 @@ typedef struct {
     int font_pt;                  /* base editor font size in points */
     int split_permille;   /* 50..950; invalid becomes the default */
     bool find_avoid_occlusion;   /* move the find widget off the match */
-    bool print_monochrome;       /* [print] B&W print toggle, default on */
+    bool print_syntax_colors;    /* [print] syntax colors, default off */
     bool print_page_numbers;     /* [print] "N / M" footer, default on  */
     uint8_t type_count;
     WinTypeSyntax types[WIN_PREFS_TYPE_MAX];

@@ -943,7 +943,7 @@ static bool page_open(PageFx *f, int columns, int rows, const char *text,
 static bool paint_page(PageFx *f, uint64_t page, bool mono, bool numbers,
                        const BrdPrintSpanStyle *spans, uint32_t count)
 {
-    BrdPrintStyle style = { mono, numbers };
+    BrdPrintStyle style = { !mono, numbers };
     return win_gdi_page_paint(f->painter, f->canvas, f->layout, page,
                               &f->setup, &style, &f->colors, spans, count);
 }
@@ -1072,10 +1072,10 @@ UTEST(Page, footer_right_aligned_and_optional)
     PAGE_CLOSE(&f);
 }
 
-/* Monochrome is the color mode with the syntax palette folded into ink;
+/* With syntax colors off the palette folds into ink;
  * a dim cluster takes the dim color in both modes. Images are compared
  * pixel by pixel, so antialiasing does not matter. */
-UTEST(Page, monochrome_drops_syntax_and_keeps_dim)
+UTEST(Page, syntax_colors_off_drops_syntax)
 {
     LIVE_ZERO();
     PageFx f;
@@ -1250,7 +1250,7 @@ UTEST(Page, cross_check_d2d)
     p.img_b = 50.0f + 1022.5f;
     p.page_w = 794.0f;
     p.page_h = 1123.0f;
-    p.style = (BrdPrintStyle){ true, false };
+    p.style = (BrdPrintStyle){ false, false };
     p.colors = page_colors();
     BrdDCmdList *cmd = NULL;
     ASSERT_EQ((HRESULT)S_OK, brd_print_machine_paint_page(m, l2, 1, &p, &cmd));

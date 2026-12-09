@@ -107,7 +107,8 @@ ctest --test-dir build -LE perf --output-on-failure
 Headless-печать (без терминала, win `--print` паритет): `./build/br4
 --print файл --printer <имя>` — задание в CUPS; без `--printer` —
 принтер по умолчанию; `--out <pdf>` — свой PDF (можно без принтера);
-`--pages A|A-B|A-`, `--bw/--no-bw`, `--page-numbers/--no-page-numbers`,
+`--pages A|A-B|A-`, `--syntax-colors/--no-syntax-colors`,
+`--page-numbers/--no-page-numbers`,
 `--encoding …`, `--paper a4|letter|legal`, `--orientation
 portrait|landscape`, `--font-pt N`, `--margin-x-mm/--margin-y-mm N`;
 exit 0/1. Строки MRU/settings CLI не читает и не пишет.

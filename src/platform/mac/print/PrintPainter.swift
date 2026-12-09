@@ -30,11 +30,11 @@ enum PrintPainter {
         ctx.fill(CGRect(x: 0, y: 0, width: g.imgW, height: g.imgH))
 
         let geom = brd_print_layout_geom(context.layout)
-        let ink = context.style.monochrome ? CGColor(gray: 0, alpha: 1)
-                                          : theme.fg
+        let ink = context.style.syntax_colors ? theme.fg
+                                         : CGColor(gray: 0, alpha: 1)
 
-        let spans = context.style.monochrome ? nil : context.spans
-        let spanCount = context.style.monochrome ? 0 : context.spanCount
+        let spans = context.style.syntax_colors ? context.spans : nil
+        let spanCount = context.style.syntax_colors ? context.spanCount : 0
 
         let metrics = GridMetrics.make(fontName: context.fontName,
                                        size: context.fontPt,
@@ -92,8 +92,8 @@ enum PrintPainter {
                 cellBase: row.start_cell, hScroll: 0,
                 clipEndCell: row.end_cell,
                 colorForStyle: { style in
-                    context.style.monochrome
-                        ? ink : RowPainter.syntaxColor(style: style, theme: theme)
+                    context.style.syntax_colors
+                        ? RowPainter.syntaxColor(style: style, theme: theme) : ink
                 })
         }
 

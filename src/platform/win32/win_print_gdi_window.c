@@ -79,14 +79,14 @@ static void update_ui(PrintSession *s)
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_NEXT), !busy && s->page < count);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_LAST), !busy && s->page < count);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_PAGE), !busy);
-    EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_BW), !busy);
+    EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_SYNTAX), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_NUMS), !busy);
     /* IDOK is the Cancel button while a job runs: restore it after the
      * manual disable on "Cancelling...", never disable it here. */
     if (!busy)
         EnableWindow(GetDlgItem(s->dlg, IDOK), TRUE);
-    CheckDlgButton(s->dlg, IDC_PRINT_BW,
-                   s->style.monochrome ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(s->dlg, IDC_PRINT_SYNTAX,
+                   s->style.syntax_colors ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(s->dlg, IDC_PRINT_NUMS,
                    s->style.page_numbers ? BST_CHECKED : BST_UNCHECKED);
     SetDlgItemTextW(s->dlg, IDOK, busy ? L"Cancel" : L"Print...");
@@ -760,11 +760,11 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         case IDC_PRINT_PAGE:
             if (HIWORD(wp) == EN_CHANGE && !s->ui_quiet) page_from_edit(s);
             return FALSE;
-        case IDC_PRINT_BW:
+        case IDC_PRINT_SYNTAX:
         case IDC_PRINT_NUMS:
             if (!s->ui_quiet) {
-                s->style.monochrome
-                    = IsDlgButtonChecked(dlg, IDC_PRINT_BW) == BST_CHECKED;
+                s->style.syntax_colors
+                    = IsDlgButtonChecked(dlg, IDC_PRINT_SYNTAX) == BST_CHECKED;
                 s->style.page_numbers
                     = IsDlgButtonChecked(dlg, IDC_PRINT_NUMS) == BST_CHECKED;
                 if (s->style_changed)

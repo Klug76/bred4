@@ -46,7 +46,7 @@ typedef struct {
 /* Immutable print style. The core does not read it; it lives here so
  * the print pipeline shares one definition of the user-facing toggles. */
 typedef struct {
-    bool monochrome;        /* default true                         */
+    bool syntax_colors;     /* default false: plain black ink       */
     bool page_numbers;      /* default true                         */
 } BrdPrintStyle;
 

@@ -10,7 +10,7 @@
  * tty_cli.h — the headless print command of br4 (win --print parity):
  *
  *   br4 --print FILE [--printer NAME] [--out PDF]
- *       [--pages A|A-B|A-] [--bw|--no-bw]
+ *       [--pages A|A-B|A-] [--syntax-colors|--no-syntax-colors]
  *       [--page-numbers|--no-page-numbers]
  *       [--encoding auto|utf-8|utf-16le|utf-16be|windows-1251|cp866|koi8-r]
  *       [--paper a4|letter|legal] [--orientation portrait|landscape]

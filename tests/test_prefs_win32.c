@@ -697,7 +697,7 @@ UTEST_F(PrefsFixture, PrintStyleRoundTrip)
 {
     (void)utest_fixture;
     ASSERT_FALSE(win_prefs_load());
-    ASSERT_TRUE(win_prefs_get()->print_monochrome);
+    ASSERT_FALSE(win_prefs_get()->print_syntax_colors);
     ASSERT_TRUE(win_prefs_get()->print_page_numbers);
 
     WinSettings v = {
@@ -707,23 +707,23 @@ UTEST_F(PrefsFixture, PrintStyleRoundTrip)
         .syntax_highlight = true,
         .theme = WIN_THEME_MODE_AUTO,
         .renderer = WIN_RENDER_AUTO,
-        .print_monochrome = false,
+        .print_syntax_colors = true,
         .print_page_numbers = false,
         .font_pt = WIN_FONT_PT_DEFAULT,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_TRUE(win_prefs_load());
-    ASSERT_FALSE(win_prefs_get()->print_monochrome);
+    ASSERT_TRUE(win_prefs_get()->print_syntax_colors);
     ASSERT_FALSE(win_prefs_get()->print_page_numbers);
 
     /* A corrupt value keeps its default; a valid sibling key applies. */
     WCHAR file[MAX_PATH];
     prefs_file(utest_fixture->dir, file);
     ASSERT_TRUE(write_text_file(file,
-        "version=1\n[print]\nprint_monochrome=7\nprint_page_numbers=0\n"));
+        "version=1\n[print]\nprint_syntax_colors=7\nprint_page_numbers=0\n"));
     ASSERT_TRUE(win_prefs_load());
-    ASSERT_TRUE(win_prefs_get()->print_monochrome);
+    ASSERT_FALSE(win_prefs_get()->print_syntax_colors);
     ASSERT_FALSE(win_prefs_get()->print_page_numbers);
 }
 

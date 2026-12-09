@@ -5323,7 +5323,7 @@ UTEST(TtyApp, PrintSettingsPersist)
     ASSERT_TRUE(tty_file_make_dir(sub));
     td_write(&cfg, "bred4/settings.ini",
              "version=1\n[settings]\ntheme=dark\n"
-             "[print]\nprint_monochrome=off\nprint_page_numbers=off\n"
+             "[print]\nprint_syntax_colors=off\nprint_page_numbers=off\n"
              "print_font_pt=14\n");
 
     const char *ox = getenv("XDG_CONFIG_HOME");
@@ -5334,14 +5334,14 @@ UTEST(TtyApp, PrintSettingsPersist)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
-    ASSERT_FALSE(a.settings_print_bw);
+    ASSERT_FALSE(a.settings_print_syntax);
     ASSERT_FALSE(a.settings_print_pn);
     ASSERT_EQ(14u, a.settings_print_pt);
 
     tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
-    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r");  /* Print B&W on */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r");  /* Syntax Colors on */
     app_step(&a);
-    ASSERT_TRUE(a.settings_print_bw);
+    ASSERT_TRUE(a.settings_print_syntax);
     app_feed(&a, "\x1b[B\r");                          /* Page numbers on */
     app_step(&a);
     ASSERT_TRUE(a.settings_print_pn);
@@ -5363,7 +5363,7 @@ UTEST(TtyApp, PrintSettingsPersist)
     ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
     ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
     ASSERT_TRUE(strstr(buf, "[print]") != NULL);
-    ASSERT_TRUE(strstr(buf, "print_monochrome=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_syntax_colors=on") != NULL);
     ASSERT_TRUE(strstr(buf, "print_page_numbers=on") != NULL);
     ASSERT_TRUE(strstr(buf, "print_font_pt=15") != NULL);
     ASSERT_TRUE(strstr(buf, "print_paper=Letter") != NULL);

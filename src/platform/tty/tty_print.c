@@ -54,7 +54,7 @@ static const TtyPrintFont *print_font(void)
 void tty_print_options_default(TtyPrintOptions *opt)
 {
     memset(opt, 0, sizeof *opt);
-    opt->monochrome = true;
+    opt->syntax_colors = false;
     opt->page_numbers = true;
     opt->font_pt = 10;
     opt->paper = TTY_PAPER_A4;
@@ -253,7 +253,8 @@ static void paint_row(TtyPrintPdf *pdf, const TtyPrintFont *font,
                       BrdPrintLayout *layout, uint64_t page, uint32_t row,
                       uint32_t rows_per_page, const PrintGeometry *g,
                       const BrdPrintSpanStyle *spans, uint32_t span_n,
-                      bool mono, uint16_t *out16, BrdDisplayCluster *cl)
+                      bool syntax_colors, uint16_t *out16,
+                      BrdDisplayCluster *cl)
 {
     BrdWrapRow wr;
     if (!brd_print_row_at(layout, page, row, &wr))
@@ -269,7 +270,7 @@ static void paint_row(TtyPrintPdf *pdf, const TtyPrintFont *font,
         const BrdDisplayCluster *c = &cl[i];
         if (c->kind == BRD_CLUSTER_TAB)
             continue;
-        if (!mono) {
+        if (syntax_colors) {
             uint8_t style = c->style;
             if (style >= 2) {
                 const uint8_t *rgb = k_palette[style - 2 < 15 ? style - 2 : 14];
@@ -381,11 +382,11 @@ static TtyPrintStatus render_pdf(BrdDoc *doc, const TtyPrintOptions *opt,
     for (uint64_t page = first; page <= last; page++) {
         BrdPrintSpanStyle *spans = NULL;
         uint32_t span_n = 0;
-        if (!o.monochrome)
+        if (o.syntax_colors)
             (void)brd_print_page_spans(layout, page, &spans, &span_n);
         for (uint32_t row = 0; row < geom.rows_per_page; row++) {
             paint_row(pdf, font, layout, page, row, geom.rows_per_page,
-                      &g, spans, span_n, o.monochrome, u16, cl);
+                      &g, spans, span_n, o.syntax_colors, u16, cl);
         }
         free(spans);
         if (o.page_numbers)

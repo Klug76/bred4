@@ -44,7 +44,7 @@ extern "C" {
 
 typedef struct BrdPrintMachine BrdPrintMachine;
 
-/* Ink colors of one page. syntax maps cluster style 2..N; monochrome
+/* Ink colors of one page. syntax maps cluster style 2..N; syntax_colors off
  * painting passes NULL syntax (the shared renderer falls back to ink). */
 typedef struct {
     BrdColor ink, dim, footer;   /* text / substitutions / footer  */

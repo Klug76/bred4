@@ -70,7 +70,7 @@ final class PrintView: NSView {
         guard first <= last else { return }
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        let color = !job.style.monochrome
+        let color = job.style.syntax_colors
         for page in first...last {
             ctx.saveGState()
             ctx.scaleBy(x: 1 / s, y: 1 / s)

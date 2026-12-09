@@ -71,7 +71,7 @@ void win_gdi_page_painter_destroy(WinGdiPagePainter *p);
  * must be the one of the setup the layout was built from. Rows come
  * from brd_print_row_clusters, a tab is a blank of its width; the
  * footer "N / M" sits right aligned in the last line_h of the printable
- * area when style.page_numbers is set. Monochrome drops the syntax
+ * area when style.page_numbers is set. With syntax_colors off the painter drops the syntax
  * palette; a dim cluster is dim before it is syntax, as in the D2D
  * painter. False for invalid arguments or when a buffer cannot grow. */
 bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
