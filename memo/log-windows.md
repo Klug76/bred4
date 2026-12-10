@@ -34,3 +34,10 @@
 **Проверка на Windows.** `build.bat Debug` чисто; `test.bat fast` — 67/67, в т.ч. `test_hermetic` с новыми токенами и `test_brd_grid` с `BRED4_TEST_ASSETS_DIR`; strict perf (`ctest -L perf`) — 4/4; `test_brd_doc --filter=no.such.case --fail-on-empty` → exit 1, `--filter=threads.*` → 0, `--help` показывает флаг; без `assets/perf/sample_minified.js` grid → exit 1, `test_render_win32 --filter=render.sample_minified*` → exit 78 при «OK» у всех кейсов (ctest это падение, не skip) — ассет возвращён, дерево чистое.
 
 **Осталось и замечание.** Release-прогон Windows не делался (только по указанию автора). Сообщения «... not found, skipping (run from repo/build dir)» в `tests/test_render_win32.c` и `tests/test_edit_win32.c` (17 мест) теперь противоречат поведению: пропажа ассета — падение процесса, а не skip; переименовать при следующем касании этих файлов.
+## 2026-12-10 — Сообщения об ассетах и Release-гейт
+
+**Правка.** В `tests/test_render_win32.c` (11 мест) и `tests/test_edit_win32.c` (6) сообщения «... not found, skipping (run from repo/build dir)» заменены на «... not found (missing checked-in asset)»: пропажа ассета — падение процесса (exit 78), а не skip, и сообщение больше не врёт.
+
+**Инцидент с окончаниями.** `test_render_win32.c` в репо LF (соседний `test_edit_win32.c` — CRLF); Serena с `line_ending: crlf` переписала render-файл целиком в CRLF — diff на 3562 строки. Вернул LF через `sed -i 's/\r$//'`, после правки diff — ровно 17 строк. Факт `facts-common.md` про EOL дополнен (LF-исключение в `tests/`).
+
+**Release-гейт (по разрешению автора).** `gate.bat release`: Debug blocking 69/69 + perf 4/4; Release blocking 69/69, `release gate: no skipped tests`, Release perf 4/4; предупреждений/ошибок сборки нет. Debug-бинарь render после `sed` оказался на 4 с старше источника — пересобрал `build.bat Debug` (1 файл + линк) и перепрогнал `test.bat fast` — 67/67; Release-бинари были новее правок.
