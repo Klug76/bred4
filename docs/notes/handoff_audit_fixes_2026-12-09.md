@@ -8,6 +8,9 @@
 read-only срезами (core, platform, tests/CI, docs/deps); его находки
 сведены в этапы ниже.
 
+Обновление 10.12: этапы 1–4 закрыты; актуальный handoff —
+`docs/notes/handoff_stages5_6_2026-12-10.md`.
+
 ## 0. Как пользоваться
 
 - Читать: этот файл; `docs/notes/plan_tty_safety_2026-12-09.md`
