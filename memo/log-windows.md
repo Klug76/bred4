@@ -27,3 +27,10 @@
 **У нас.** `tools/accept_print/run-acceptance.ps1` держал broker в `$sandboxProcs`: fail-fast «песочница уже запущена» срабатывал при живом broker, `$alive` не давал заметить выход VM, а `$new` мог убить новый broker-PID. Убрал broker из списка, комментарий поправлен; `sandbox_run.py` — только комментарий (список берётся из общего `wsb_lock`). `README.md` и `AGENTS.md`: маркеры — `WindowsSandboxRemoteSession`/`vmmemWindowsSandbox` (и старые имена), broker — не маркер занятости.
 
 **Проверка.** PowerShell-парсер `run-acceptance.ps1` — parse ok; `wsb_lock.py self-test` — 8/8 PASS; `sandbox_run.py` компилируется. Гейт не нужен: менялись харнес-скрипт и документация, код приложения не тронут.
+## 2026-12-10 — Проверка pull 467bd7b (тестовая инфраструктура)
+
+**Дифф.** Fast-forward `6cbaff5..467bd7b`: план/аудит этапа, `utest --fail-on-empty` (exit 1 при нулевом фильтре) в пяти ctest-записях, `asset_exit_code` → 78 и снятый `SKIP_RETURN_CODE 77` у render/edit (77 остался у print/file_io), `test_hermetic` сканирует `tests/*.h` и clipboard/exec-токены, grid-тест ищет ассет через `asset_find_path` и падает жёстко, у mac-тестов флаг `PROD` (`test_perf_mac` на production-ядре, остальные на `bred4_glyphs_test`), `fs_policy_mac` переведён на `APPLE`, smoke на `guard`/`exit(1)`.
+
+**Проверка на Windows.** `build.bat Debug` чисто; `test.bat fast` — 67/67, в т.ч. `test_hermetic` с новыми токенами и `test_brd_grid` с `BRED4_TEST_ASSETS_DIR`; strict perf (`ctest -L perf`) — 4/4; `test_brd_doc --filter=no.such.case --fail-on-empty` → exit 1, `--filter=threads.*` → 0, `--help` показывает флаг; без `assets/perf/sample_minified.js` grid → exit 1, `test_render_win32 --filter=render.sample_minified*` → exit 78 при «OK» у всех кейсов (ctest это падение, не skip) — ассет возвращён, дерево чистое.
+
+**Осталось и замечание.** Release-прогон Windows не делался (только по указанию автора). Сообщения «... not found, skipping (run from repo/build dir)» в `tests/test_render_win32.c` и `tests/test_edit_win32.c` (17 мест) теперь противоречат поведению: пропажа ассета — падение процесса, а не skip; переименовать при следующем касании этих файлов.
