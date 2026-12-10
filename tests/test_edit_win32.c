@@ -5809,7 +5809,7 @@ UTEST(Edit, MegaWrapTabUndoCost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
 
@@ -6925,7 +6925,7 @@ UTEST(Edit, MegaLineArrowExecCost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_mega.json", &len);
     if (!raw) {
-        printf("sample_mega.json not found, skipping (run from repo/build dir)\n");
+        printf("sample_mega.json not found (missing checked-in asset)\n");
         return;
     }
 
@@ -7012,7 +7012,7 @@ UTEST(Edit, MegaEnterAutoIndentCost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
 
@@ -7060,7 +7060,7 @@ UTEST(Edit, MegaTabSizeChangeCost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
 
@@ -7097,7 +7097,7 @@ UTEST(Edit, MegaBlockCopyDeleteCost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
 
@@ -7148,7 +7148,7 @@ UTEST(Edit, MegaWrapCaretCost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
 

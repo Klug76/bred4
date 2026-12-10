@@ -425,7 +425,7 @@ UTEST(render, foo_asset_clusters)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("foo.txt", &len);
     if (!raw) {
-        printf("foo.txt not found, skipping\n");
+        printf("foo.txt not found (missing checked-in asset)\n");
         return;
     }
 
@@ -592,7 +592,7 @@ UTEST(render, foo3_asset_rows)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
     if (!raw) {
-        printf("foo3.txt not found, skipping\n");
+        printf("foo3.txt not found (missing checked-in asset)\n");
         return;
     }
 
@@ -654,7 +654,7 @@ UTEST(render, eol_marker_follows_content)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
     if (!raw) {
-        printf("foo3.txt not found, skipping\n");
+        printf("foo3.txt not found (missing checked-in asset)\n");
         return;
     }
 
@@ -708,7 +708,7 @@ UTEST(render, glyph_slots_foo3_rows)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
     if (!raw) {
-        printf("foo3.txt not found, skipping\n");
+        printf("foo3.txt not found (missing checked-in asset)\n");
         return;
     }
 
@@ -1476,7 +1476,7 @@ UTEST(render, frames_asset_box_chars_single_cell)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("frames.txt", &len);
     if (!raw) {
-        printf("frames.txt not found, skipping\n");
+        printf("frames.txt not found (missing checked-in asset)\n");
         return;
     }
 
@@ -1678,7 +1678,7 @@ UTEST(render, sample_minified_h_scroll_frames)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
     ASSERT_TRUE(len > 100000u);
@@ -1757,7 +1757,7 @@ UTEST(render, sample_minified_two_pane_keystroke_frames)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
     ASSERT_TRUE(len > 100000u);
@@ -2694,7 +2694,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
     FloPool *pool = flo_pool_create(64, test_vmem_ops());
@@ -3218,7 +3218,7 @@ UTEST(render, sample_minified_wrap_frames)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        printf("sample_minified.js not found (missing checked-in asset)\n");
         return;
     }
 
@@ -3357,7 +3357,7 @@ UTEST(render, wrap_caret_painted_at_row_starts)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("1.hx", &len);
     if (!raw) {
-        printf("1.hx not found, skipping (run from repo/build dir)\n");
+        printf("1.hx not found (missing checked-in asset)\n");
         return;
     }
     FloPool *pool = flo_pool_create(8, test_vmem_ops());
@@ -3424,7 +3424,7 @@ UTEST(render, mega_wrap_glyph_pipeline_cost)
     size_t len = 0;
     uint8_t *raw = asset_open_or_skip("sample_mega.json", &len);
     if (!raw) {
-        printf("sample_mega.json not found, skipping (run from repo/build dir)\n");
+        printf("sample_mega.json not found (missing checked-in asset)\n");
         return;
     }
     FloPool *pool = flo_pool_create(64, test_vmem_ops());
