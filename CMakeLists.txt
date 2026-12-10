@@ -528,12 +528,17 @@ if (BRED4_MAC_SWIFT)
     tests/posix_vmem.c)
 
   function(bred4_add_test_mac name)
+    cmake_parse_arguments(ARG "PROD" "" "" ${ARGN})
     add_executable(${name} tests/${name}.swift ${BRED4_MAC_TEST_SOURCES})
     target_include_directories(${name} PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/src
       ${CMAKE_CURRENT_SOURCE_DIR}/tests
       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
-    target_link_libraries(${name} PRIVATE bred4_glyphs)
+    if (ARG_PROD)
+      target_link_libraries(${name} PRIVATE bred4_glyphs)
+    else()
+      target_link_libraries(${name} PRIVATE bred4_glyphs_test)
+    endif()
     set_property(TARGET ${name} PROPERTY JOB_POOL_LINK bred4_swift_link)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
@@ -548,7 +553,7 @@ if (BRED4_MAC_SWIFT)
   bred4_add_test_mac(test_view_mac)
   bred4_add_test_mac(test_monkey_mac)
   bred4_add_test_mac(test_recovery_mac)
-  bred4_add_test_mac(test_perf_mac)
+  bred4_add_test_mac(test_perf_mac PROD)
 
   # Perf budgets are asserted only in the perf pass (mirrors the Win32
   # BRED4_STRICT_TIMING entries); the fast pass above prints the baseline.
@@ -891,12 +896,14 @@ target_compile_definitions(test_brd_snapshot PRIVATE
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
-add_test(NAME test_brd_doc_perf COMMAND test_brd_doc "--filter=DocPerf*")
+add_test(NAME test_brd_doc_perf COMMAND test_brd_doc "--filter=DocPerf*"
+         "--fail-on-empty")
 set_tests_properties(test_brd_doc_perf PROPERTIES
   TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 # Isolated thread run: test order in the main suite can initialize shared
 # test state before the workers start and mask a race.
-add_test(NAME test_brd_doc_threads COMMAND test_brd_doc "--filter=threads.*")
+add_test(NAME test_brd_doc_threads COMMAND test_brd_doc "--filter=threads.*"
+         "--fail-on-empty")
 set_tests_properties(test_brd_doc_threads PROPERTIES
   TIMEOUT 120 LABELS "fast;core")
 bred4_asan_test_env(test_brd_doc_threads)
@@ -926,6 +933,8 @@ bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_width)
 bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)
+target_compile_definitions(test_brd_grid PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_wrap)
 bred4_add_test(test_brd_view)
 bred4_add_test(test_edit_state)
@@ -1042,12 +1051,13 @@ target_link_libraries(test_render_win32 PRIVATE bred4_core_test bred4_glyphs_tes
 bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 set_tests_properties(test_render_win32 PROPERTIES
-  TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
-add_test(NAME test_render_win32_perf COMMAND test_render_win32 "--filter=render.sample_minified*")
-add_test(NAME test_render_win32_perf_big COMMAND test_render_win32 "--filter=render.big_file*")
+  TIMEOUT 120 LABELS "fast;win32")
+add_test(NAME test_render_win32_perf COMMAND test_render_win32 "--filter=render.sample_minified*"
+         "--fail-on-empty")
+add_test(NAME test_render_win32_perf_big COMMAND test_render_win32 "--filter=render.big_file*"
+         "--fail-on-empty")
 set_tests_properties(test_render_win32_perf test_render_win32_perf_big PROPERTIES
-  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1"
-  SKIP_RETURN_CODE 77)
+  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
                                                       BRED4_RENDER_DIAGNOSTICS
                                                       BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -1106,11 +1116,11 @@ target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 set_tests_properties(test_edit_win32 PROPERTIES
-  TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
-add_test(NAME test_edit_win32_perf COMMAND test_edit_win32 "--filter=Edit.Mega*")
+  TIMEOUT 120 LABELS "fast;win32")
+add_test(NAME test_edit_win32_perf COMMAND test_edit_win32 "--filter=Edit.Mega*"
+         "--fail-on-empty")
 set_tests_properties(test_edit_win32_perf PROPERTIES
-  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1"
-  SKIP_RETURN_CODE 77)
+  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
                                                    BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
@@ -1343,9 +1353,10 @@ if (WIN32)
                        LABELS "fast;policy")
 endif()
 
-if (BRED4_MAC_SWIFT)
+if (APPLE)
   # The same policy for the mac Swift layer: reads, writes and the file
-  # panels are confined to their owner modules.
+  # panels are confined to their owner modules. The script scans sources,
+  # so it runs whenever the mac tree is configured, not only with Swift.
   add_test(NAME fs_policy_mac
            COMMAND ${CMAKE_COMMAND}
                    -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

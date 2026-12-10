@@ -7,7 +7,8 @@ if (NOT DEFINED BRED4_SOURCE_DIR)
   message(FATAL_ERROR "test hermetic check: BRED4_SOURCE_DIR not provided")
 endif()
 
-file(GLOB TEST_FILES "${BRED4_SOURCE_DIR}/tests/*.c")
+file(GLOB TEST_FILES "${BRED4_SOURCE_DIR}/tests/*.c"
+                      "${BRED4_SOURCE_DIR}/tests/*.h")
 file(GLOB TEST_SWIFT "${BRED4_SOURCE_DIR}/tests/*.swift")
 if (NOT TEST_FILES AND NOT TEST_SWIFT)
   message(FATAL_ERROR "test hermetic check: no files found under tests")
@@ -27,7 +28,16 @@ set(forbidden
     "SetKeyboardState\\("
     "GetSystemMetrics\\("
     "MessageBox\\("
-    "TaskDialog")
+    "TaskDialog"
+    "OpenClipboard"
+    "GetClipboardData"
+    "SetClipboardData"
+    "CloseClipboard"
+    "popen\\("
+    "system\\("
+    "execl"
+    "execv"
+    "posix_spawn")
 
 # mac tests drive the hidden EditView through the mac_edit_debug_* seams:
 # no shared application, no window ordering, no desktop focus, no system

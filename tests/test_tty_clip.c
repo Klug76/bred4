@@ -183,12 +183,8 @@ UTEST(TtyClipExec, BackendSeam)
     ASSERT_TRUE(tty_clip_exec_write((const uint8_t *)"x", 1));
     ASSERT_EQ(1, stub_writes);
 
-    /* restore the prod (popen) backend; a smoke read either works or
-     * fails cleanly — the tests never assert real clipboard content */
+    /* restore the prod backend; the seam must not leak the stub */
     tty_clip_exec_set_backend(NULL, NULL);
-    bytes = NULL;
-    (void)tty_clip_exec_read(&bytes, &len);
-    free(bytes);
 }
 
 UTEST_MAIN()

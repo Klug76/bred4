@@ -12,7 +12,8 @@ struct TestPerfMac {
     static func main() {
         guard let mega = asset("sample_minified.js"),
               let lang = asset("sample_lang.json") else {
-            print("perf assets not found, skipping")
+            print("perf assets not found")
+            MacTest.expect(false, "perf assets")
             MacTest.finish()
         }
         testRenderHScroll(mega)

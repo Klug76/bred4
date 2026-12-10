@@ -10,6 +10,7 @@
 #include "core/brd_cluster.h"
 #include "core/brd_sesc.h"
 #include "test_vmem.h"
+#include "test_asset_paths.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -1047,40 +1048,32 @@ UTEST(grid, col_step_walks_clusters)
 
 /* ── the 2.3 MB single-line asset ───────────────────────────────────── */
 
-static uint8_t *read_file(const char *path, size_t *out_len)
+static uint8_t *read_asset(const char *name, size_t *out_len)
 {
-    static const char *tries[] = {
-        "assets/", "../assets/", "../../assets/", "../../../assets/"
-    };
-    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
-        char full[512];
-        snprintf(full, sizeof(full), "%s%s", tries[i], path);
-        FILE *f = fopen(full, "rb");
-        if (!f) continue;
-        fseek(f, 0, SEEK_END);
-        long sz = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (sz <= 0) { fclose(f); return NULL; }
-        uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
-        if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
-            free(buf); fclose(f); return NULL;
-        }
-        fclose(f);
-        buf[sz] = buf[sz + 1] = 0;
-        *out_len = (size_t)sz;
-        return buf;
+    char full[512];
+    *out_len = 0;
+    if (!asset_find_path(name, full, sizeof full)) return NULL;
+    FILE *f = fopen(full, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0) { fclose(f); return NULL; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+    if (!buf || fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        free(buf); fclose(f); return NULL;
     }
-    return NULL;
+    fclose(f);
+    buf[sz] = buf[sz + 1] = 0;
+    *out_len = (size_t)sz;
+    return buf;
 }
 
 UTEST(grid, sample_minified_asset_windows_and_slices)
 {
     size_t len = 0;
-    uint8_t *raw = read_file("sample_minified.js", &len);
-    if (!raw) {
-        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
-        return;
-    }
+    uint8_t *raw = read_asset("sample_minified.js", &len);
+    ASSERT_TRUE(raw != NULL);
     ASSERT_TRUE(len > 100000u);
 
     FloPool *pool = flo_pool_create(64, test_vmem_ops());

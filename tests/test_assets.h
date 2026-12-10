@@ -10,9 +10,11 @@
 
 static bool g_test_asset_missing;
 
-/* Open an asset and record a process-level skip when it is absent. The
- * caller treats NULL as "test body done" and returns; main converts a
- * successful utest run into exit code 77 for CTest's SKIP_RETURN_CODE. */
+/* Open an asset and record a missing-asset failure when it is absent.
+ * The caller treats NULL as "test body done" and returns; main turns the
+ * flag into exit code 78, which ctest reports as a failure. Assets are
+ * checked in, so a missing one is a broken checkout, not an environment
+ * skip (77 stays reserved for ADS/hard-link/D2D skips). */
 static uint8_t *asset_open_or_skip(const char *name, size_t *out_len)
 {
     char full[512];
@@ -60,7 +62,7 @@ static uint8_t *asset_open_or_skip(const char *name, size_t *out_len)
 
 static int asset_exit_code(int rc)
 {
-    return (rc == 0 && g_test_asset_missing) ? 77 : rc;
+    return (rc == 0 && g_test_asset_missing) ? 78 : rc;
 }
 
 #endif

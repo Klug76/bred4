@@ -1723,6 +1723,7 @@ int utest_main(int argc, const char *const argv[]) {
   size_t skipped_testcases_length = 0;
   const char *filter = UTEST_NULL;
   utest_uint64_t ran_tests = 0;
+  int fail_on_empty = 0;
   int enable_mixed_units = 0;
   int random_order = 0;
   utest_uint32_t seed = 0;
@@ -1744,6 +1745,7 @@ int utest_main(int argc, const char *const argv[]) {
     const char list_str[] = "--list-tests";
     /* Test config switches */
     const char filter_str[] = "--filter=";
+    const char fail_on_empty_str[] = "--fail-on-empty";
     const char output_str[] = "--output=";
     const char enable_mixed_units_str[] = "--enable-mixed-units";
     const char random_order_str[] = "--random-order";
@@ -1755,6 +1757,8 @@ int utest_main(int argc, const char *const argv[]) {
              "  --help                  Show this message and exit.\n"
              "  --filter=<filter>       Filter the test cases to run (EG. "
              "MyTest*.a would run MyTestCase.a but not MyTestCase.b).\n"
+             "  --fail-on-empty         Exit non-zero when the filter matched "
+             "no test cases.\n"
              "  --list-tests            List testnames, one per line. Output "
              "names can be passed to --filter.\n");
       printf("  --output=<output>       Output an xunit XML file to the file "
@@ -1769,6 +1773,9 @@ int utest_main(int argc, const char *const argv[]) {
                UTEST_STRNCMP(argv[index], filter_str, strlen(filter_str))) {
       /* user wants to filter what test cases run! */
       filter = argv[index] + strlen(filter_str);
+    } else if (0 == UTEST_STRNCMP(argv[index], fail_on_empty_str,
+                                  strlen(fail_on_empty_str))) {
+      fail_on_empty = 1;
     } else if (0 ==
                UTEST_STRNCMP(argv[index], output_str, strlen(output_str))) {
       utest_state.output = utest_fopen(argv[index] + strlen(output_str), "w+");
@@ -1832,6 +1839,13 @@ int utest_main(int argc, const char *const argv[]) {
     }
 
     ran_tests++;
+  }
+
+  if (fail_on_empty && 0 == ran_tests) {
+    printf("%s[==========]%s No test cases matched the filter.\n",
+           colours[RED], colours[RESET]);
+    failed = 1;
+    goto cleanup;
   }
 
   printf("%s[==========]%s Running %" UTEST_PRIu64 " test cases.\n",

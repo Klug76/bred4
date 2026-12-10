@@ -101,6 +101,14 @@ bool-семейство вместе с тегом; `LEGACY = 0` остаётс�
 (обычная загрузка даёт то же значение, `BrdFile.text_len` уже включает
 EOL). Контейнеры `MCR4`/Win32 recovery свой заголовок не checksum-ят.
 
+**Тестовая инфраструктура (10.12):** `utest --fail-on-empty` (exit 1
+при нуле совпадений фильтра) стоит во всех ctest-записях с `--filter=`;
+пропажа отслеживаемого ассета — не skip: на Windows `asset_exit_code`
+возвращает 78, на mac grid-тест падает жёстко (77 остаётся ADS/hard
+link/D2D environment-skip'ам). `check_test_hermetic` сканирует и
+`tests/*.h`, ищет clipboard/exec-токены (`OpenClipboard`, `popen(`,
+`system(` и т.п.).
+
 **Слои ядра (07.12, D1):** ctest `core_layers` (`fast;policy`) проверяет
 `#include` внутри `src/core/**` по трём слоям: 0 — фундамент
 (pool/grid/wrap/lex/diag/...), 1 — doc/save/snapshot/print/view/series/

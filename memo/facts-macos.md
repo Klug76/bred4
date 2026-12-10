@@ -494,3 +494,15 @@ ctest --test-dir build -LE perf --output-on-failure
   existing y/n, Ctrl+S Untitled, New dirty, PDF existing y/n, same
   path); Terminal.app — кадр `Overwrite .../exists.txt? (y/n/Esc)`,
   после `n` файл цел, `flo exit: 0`.
+
+**Тестовая инфраструктура (10.12).** Swift-тесты mac линкуют
+`bred4_glyphs_test` (`FLO_DEBUG_MODE=2`, verify-цепочка), кроме
+`test_perf_mac` — он на production `bred4_glyphs` ради perf-бюджетов;
+признак линковки в Release — символ `text_verify` (у не-perf тестов
+есть, у `test_perf_mac` нет). `fs_policy_mac` регистрируется на `APPLE`,
+поэтому выполняется и в Asan/UBSan/TSan. `utest --fail-on-empty`
+обязателен для всех `--filter=`-записей ctest. Ассеты в блокирующем
+наборе не skip: grid-тест ищет `assets/perf/sample_minified.js` и падает
+без него, Windows render/edit возвращают 78 (77 остаётся environment
+skip'ам). `test_hermetic` сканирует `tests/*.h` и clipboard/exec-токены;
+`test_tty_clip` не читает живой клипборд.
