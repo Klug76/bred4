@@ -420,11 +420,12 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3; с M8.5-печатью 03.12; прогон 09.12, TSan):**
-  Debug `ctest -LE perf` 71/71 + strict perf; DebugAsan
-  `ctest --test-dir build/DebugAsan -LE perf` 59/59, UBSan-дерево
-  59/59, TSan-дерево 59/59 (Swift-таргетов в санитайзер-деревьях нет;
-  `test_print_mac` там не входит); Release `build/Release` — сборка чистая, 62/62,
+- **Гейты mac (T5.3; с M8.5-печатью 03.12; актуально на 10.12, после
+  этапа 5):** Debug `ctest -LE perf` 75/75 + strict perf; DebugAsan
+  `ctest --test-dir build/DebugAsan -LE perf` 64/64, UBSan-дерево
+  64/64, TSan-дерево 64/64 (Swift-таргетов в санитайзер-деревьях нет;
+  `test_print_mac` там не входит); Release `build/Release` — сборка
+  чистая, 71/71 (10.12, до этапа 5; после этапа 5 не перепроверялся),
   strict perf (07.12, до C1–D3; `test_brd_doc_stress` 3.74 с);
   ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
@@ -505,4 +506,7 @@ ctest --test-dir build -LE perf --output-on-failure
 наборе не skip: grid-тест ищет `assets/perf/sample_minified.js` и падает
 без него, Windows render/edit возвращают 78 (77 остаётся environment
 skip'ам). `test_hermetic` сканирует `tests/*.h` и clipboard/exec-токены;
-`test_tty_clip` не читает живой клипборд.
+`test_tty_clip` не читает живой клипборд. С этапа 5 (10.12) — ctest
+`generated_tables` (lex B/lang/font/UCD/fold/file-type `--check`),
+`generated_lex_vm` (slow, ~44 с) и `grammars_manifest` (65 файлов,
+bytes/sha256); все три требуют Python3.

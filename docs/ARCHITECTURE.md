@@ -55,7 +55,10 @@ bred4/
                           # (VirtualAlloc),
                           # render/ (vtable + win_edit_renderer_types.h +
                           # d2d-реализация + glyph-policy),
-                          # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
+                          # d2d_com/ (C++: win_d2d_wrap.cpp — цели,
+                          # win_d2d_print.cpp; печать — win_print.cpp;
+                          # тёмный хром и системные диалоги —
+                          # win_dark.cpp, win_dlg_system.cpp),
                           # меню/тулбар/статусбар/диалоги (меню и контекстное
                           # меню собираются кодом, тулбар — win_toolbar.c,
                           # статусбар — win_statusbar.c)
@@ -331,8 +334,9 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   (NONE/LF/CR/CRLF) → смешанные переводы строк сохраняются по построению. Файл, кончающийся
   EOL, не получает лишней пустой строки. BOM (UTF-8/UTF-16 LE/BE) детектится и пропускается;
   эвристики без BOM (слайс-веса: UTF-8 максимальный вес, чистый ASCII — по ext-подсказке
-  (bat/cmd → 866), скоринг 1251/866/koi8-r, UTF-16 по нулям — решение 2026-10-23) — M5
-  (закрыт 2026-10-27). Таблица ext→ожидаемая кодировка/BOM-политика — `win_file_type.c`:
+  (bat/cmd → 866, текстовые форматы → UTF-8), скоринг 1251/866/koi8-r, UTF-16 по нулям — решение 2026-10-23) — M5
+  (закрыт 2026-10-27). Таблица ext→ожидаемая кодировка/BOM-политика — генерируемая
+  `src/core/brd_file_types.{c,h}` (`tools/file_types.py`; Windows-адаптер — `win_file_type.c`):
   из неё берут подсказку детект, строка `Detected` и save-тосты. Binary-детект: NUL в
   первых 8 КБ для байтовых кодировок; для UTF-16 — после декодирования по текстовому
   качеству (NUL/control/escape-пороги), потому что сырые NUL — нормальный признак UTF-16.
@@ -351,7 +355,7 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   без hotkeys (F3 зарезервирована под Find); новых load-time тостов нет.
   Память: пул 512 МБ; комфортная зона ≈25–30 МБ текста при строках ~30 байт
   (≈1 млн активных строк) или ~100–110 МБ при строках ~1 КБ; активная строка стоит
-  `2·len+~170` байт пула. Норматив и замеры — `memo.md`, «Пул памяти (норматив)».
+  `2·len+~170` байт пула. Норматив и замеры — `memo/facts-common.md`, «Пул памяти (норматив)».
 - `BrdLine` (32 байта, больше не растёт): чистая строка = `{text_off, text_len}` — вид в
   text_buf, ноль копий; первая правка **активирует** строку: `brd_sesc_decode` raw-спана в
   пер-строчный байтовый гэп (`BrdGap`: буфер в пуле, ctrl из `BrdGapSlab` на документ —
@@ -698,9 +702,12 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   Win32-тесты только при `WIN32`; на macOS/Linux собираются `bred4_core`,
   core-тесты, policy-проверки и `test_render_glyphs` (чистый C). Флаги
   MSVC (`/W4 /utf-8 /WX`) и runtime применяются только к MSVC, на clang/gcc —
-  `-Wall -Wextra` без `-Werror`. `FLO_PAGE_SIZE` равен странице ОС (16 КиБ на
+  `-Wall -Wextra -Werror` (`bred4_warnings_as_errors`; исключения — bench/probe
+  и вендоренный Darkmodelib). `FLO_PAGE_SIZE` равен странице ОС (16 КиБ на
   Apple Silicon, иначе 4 КиБ): guard-страницы и decommit-единицы пула не должны
-  делить страницу с живыми данными. CI — `.github/workflows/macos-core.yml`.
+  делить страницу с живыми данными. CI-конфиги: `.github/workflows/macos-core.yml`
+  и `linux-core.yml` — только `workflow_dispatch` (push/PR-триггеры выключены),
+  release-workflow — по тегам/вручную.
   На macOS с генератором Ninja собирается и Swift-слой (`BRED4_MAC_SWIFT`:
   бандл `bred4_mac` + набор `test_*_mac`); TTY-линия (`src/platform/tty`)
   собирается там же (roadmap — `docs/notes/plan_tty_2026-11-20.md`).
@@ -712,21 +719,24 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   ENVIRONMENT); TSan — `./build.sh TSan` + `ctest --test-dir
   build/TSan -LE perf` (`BRED4_TSAN`, 09.12); утечки Swift↔C —
   `leaks --atExit -- ./build/test_*_mac`.
-- ctest (2026-12-09, mac Debug): 73 записи, 71 блокирующая
-  (`-LE perf`): 69 `fast` + 2 `slow` (`test_brd_doc_stress`,
-  `test_brd_soak`); метки `core` 63, `policy` 7 (`core_pure`,
-  `core_layers`, `fs_policy`, `print_gdi_policy`, `fs_policy_mac`,
-  `fs_policy_tty`, `test_hermetic`), `tty` 11, `win32` 1.
-  Asan/UBSan/TSan деревья — 59 блокирующих (Swift-таргетов там нет).
+- ctest (2026-12-10, mac Debug, после этапа 5): 77 записей, 75 блокирующих
+  (`-LE perf`): 72 `fast` + 3 `slow` (`test_brd_doc_stress`,
+  `test_brd_soak`, `generated_lex_vm`); метки `core` 64, `policy` 10
+  (`core_pure`, `core_layers`, `fs_policy`, `print_gdi_policy`,
+  `fs_policy_mac`, `fs_policy_tty`, `test_hermetic`, `generated_tables`,
+  `generated_lex_vm`, `grammars_manifest`), `tty` 11, `win32` 1.
+  Asan/UBSan/TSan деревья — 64 блокирующих (65 с perf; Swift-таргетов там нет).
   Win32-линия
-  добавляет свои 18 целей (glyphs/render/edit/matrix/monkey/...);
+  добавляет 24 записи (21 blocking + 3 perf), policy `print_winrt_imports`
+  и `test_render_glyphs` (метка `win32` на всех платформах — итого 22);
   её число проверяется `build.bat Debug` на Windows. Perf-записи
   (`test_render_win32_perf*`, `test_edit_win32_perf`,
-  `test_perf_mac_strict`) в блокирующий гейт не входят.
-- Метки: `fast` (62), `slow` (`test_brd_doc_stress`: мега-строки и paste
+  `test_perf_mac_strict`, `test_brd_doc_perf`) в блокирующий гейт не входят.
+- Метки: `fast` (72), `slow` (`test_brd_doc_stress`: мега-строки и paste
   storm, ~13.5 с Debug / ~23 с ASan; `test_brd_soak`: детерминированный
-  edit/reload, <1 с), `core`, `win32`, `policy`, `perf`.
-  Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
+  edit/reload, <1 с; `generated_lex_vm`: ~45 с), `core`, `win32`, `policy`,
+  `perf`.
+  Быстрый цикл — `test.bat fast` (~20 с Debug); `test.bat core|win32` — быстрые
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
   (`Release`, `Asan`). `build.bat` собирает всё,
   но запускает только тривиальный `test_core`; `gate.bat` прогоняет блокирующий
@@ -1108,7 +1118,7 @@ Trim — сдвиг `head` и освобождение целых чанков, 
 - `docs/third_party.md` — MIT VS Code + upstream-авторы; CSV `rainbow_csv`; тема — H4.
 - Рост числа языков → per-language объектники/CMake-опции при необходимости.
 
-## 13. Печать (frontend B; план M8.5)
+## 13. Печать (frontend B; M8.5, реализовано 02–09.12)
 
 Слои (v3, решение 2026-12-01 — frontend B):
 
