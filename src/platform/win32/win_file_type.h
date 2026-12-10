@@ -3,9 +3,9 @@
 #include "core/brd_detect.h"
 
 /*
- * win_file_type.h — the extension table behind the encoding expectation.
- * Detection takes its hint, the open dialog its display name, and the
- * save path its encoding/BOM policy; adding a type is one table entry.
+ * win_file_type.h — the Windows adapter over the generated core table
+ * (src/core/brd_file_types). Detection takes its hint from the core,
+ * the open dialog its display name, and the save path its BOM policy.
  */
 
 typedef enum {
@@ -14,7 +14,6 @@ typedef enum {
 } WinTypeBomPolicy;
 
 typedef struct {
-    const WCHAR      *ext;
     BrdEncoding       encoding;       /* BRD_ENC_AUTO: no expectation */
     const WCHAR      *encoding_name;
     WinTypeBomPolicy  bom;

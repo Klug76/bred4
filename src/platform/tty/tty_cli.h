@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "core/brd_detect.h"
 #include "core/brd_file.h"
 #include "platform/tty/tty_print.h"
 
@@ -35,6 +36,9 @@ typedef struct {
  * malformed command line. */
 bool tty_cli_parse(int argc, char **argv, TtyCliPrint *out, char *err,
                    size_t err_cap);
+
+/* Extension hint of the print command (the shared generated table). */
+BrdEncHint tty_cli_hint_for_path(const char *path);
 
 /* Runs the command: load (auto-detect or the explicit encoding), render
  * the PDF, write --out and/or submit to lp. Success lines go to stdout,

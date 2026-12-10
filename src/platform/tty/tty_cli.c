@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "core/brd_detect.h"
+#include "core/brd_file_types.h"
 #include "core/brd_doc.h"
 #include "core/flo_pool.h"
 #include "core/lex/brd_lang.h"
@@ -44,17 +45,9 @@ static int enc_from_name(const char *s)
     return -2;
 }
 
-static BrdEncHint hint_for_path(const char *path)
+BrdEncHint tty_cli_hint_for_path(const char *path)
 {
-    const char *dot = strrchr(path, '.');
-    if (!dot)
-        return BRD_HINT_NONE;
-    if (!strcmp(dot, ".bat") || !strcmp(dot, ".cmd"))
-        return BRD_HINT_CP866;
-    if (!strcmp(dot, ".md") || !strcmp(dot, ".json") || !strcmp(dot, ".yml")
-        || !strcmp(dot, ".yaml"))
-        return BRD_HINT_UTF8;
-    return BRD_HINT_NONE;
+    return brd_file_hint_for_path(path);
 }
 
 static void set_err(char *err, size_t cap, const char *text, const char *arg)
@@ -204,7 +197,7 @@ int tty_cli_run(const TtyCliPrint *cl)
     if (cl->encoding == BRD_ENC_AUTO) {
         size_t slice = raw_len < BRD_DETECT_SLICE ? raw_len : BRD_DETECT_SLICE;
         BrdEncoding pick = brd_detect_no_bom(raw, slice,
-                                             hint_for_path(cl->file));
+                                             tty_cli_hint_for_path(cl->file));
         file = brd_file_from_mem_enc(raw, raw_len, pick);
     } else {
         file = brd_file_from_mem_force(raw, raw_len, (BrdEncoding)cl->encoding);

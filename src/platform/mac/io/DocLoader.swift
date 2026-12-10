@@ -129,14 +129,9 @@ enum DocLoader {
         return Snapshot(data: data, before: before, after: after)
     }
 
-    /* Extension hint for detection: bat/cmd lean CP866 (win_file_type),
-     * md/json/yml lean UTF-8, everything else neutral. */
+    /* Extension hint for detection from the shared generated table
+     * (bat/cmd lean CP866, text formats lean UTF-8, else neutral). */
     private static func hint(ext path: String) -> BrdEncHint {
-        let ext = (path as NSString).pathExtension.lowercased()
-        switch ext {
-        case "bat", "cmd": return BRD_HINT_CP866
-        case "md", "json", "yml", "yaml": return BRD_HINT_UTF8
-        default: return BRD_HINT_NONE
-        }
+        brd_file_hint_for_path(path)
     }
 }

@@ -6,6 +6,7 @@
 #include "core/brd_file.h"
 #include "core/brd_file_error.h"
 #include "core/brd_detect.h"
+#include "core/brd_file_types.h"
 #include "core/brd_doc.h"
 #include "core/brd_print.h"
 #include "core/brd_print_spans.h"

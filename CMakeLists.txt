@@ -170,6 +170,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_file.c
   src/core/brd_codepages.c
   src/core/brd_detect.c
+  src/core/brd_file_types.c
   src/core/brd_sesc.c
   src/core/brd_clip.c
   src/core/brd_gap.c
@@ -882,6 +883,7 @@ bred4_add_test(test_brd_oom)
   bred4_add_test(test_brd_sesc)
   bred4_add_test(test_brd_codepages)
   bred4_add_test(test_brd_detect)
+  bred4_add_test(test_brd_file_types)
   bred4_add_test(test_brd_print)
   target_link_libraries(test_brd_print PRIVATE bred4_glyphs_test)
 target_compile_definitions(test_brd_detect PRIVATE

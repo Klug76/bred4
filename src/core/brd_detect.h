@@ -12,8 +12,9 @@
 
 #define BRD_DETECT_SLICE  (64u * 1024u)
 
-/* How the file extension leans the decision: md/json/yml/yaml -> UTF8,
- * bat/cmd -> CP866 (the ext table); anything else -> NONE. */
+/* How the file extension leans the decision; the table lives in the
+ * generated brd_file_types (md/json/yml/yaml/ps1/psm1/psd1/reg/cmake ->
+ * UTF8, bat/cmd -> CP866), anything else -> NONE. */
 typedef enum {
     BRD_HINT_NONE = 0,
     BRD_HINT_UTF8,

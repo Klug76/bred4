@@ -745,6 +745,18 @@ UTEST(TtyCli, ParseFull)
     ASSERT_EQ(5u, cl.options.margin_y_mm);
 }
 
+UTEST(TtyCli, HintForPath)
+{
+    ASSERT_EQ(BRD_HINT_CP866, tty_cli_hint_for_path("deploy.BAT"));
+    ASSERT_EQ(BRD_HINT_CP866, tty_cli_hint_for_path("build.cmd"));
+    ASSERT_EQ(BRD_HINT_UTF8, tty_cli_hint_for_path("module.psm1"));
+    ASSERT_EQ(BRD_HINT_UTF8, tty_cli_hint_for_path("tweak.REG"));
+    ASSERT_EQ(BRD_HINT_UTF8, tty_cli_hint_for_path("CMakeLists.cmake"));
+    ASSERT_EQ(BRD_HINT_UTF8, tty_cli_hint_for_path("notes.md"));
+    ASSERT_EQ(BRD_HINT_NONE, tty_cli_hint_for_path("notes.txt"));
+    ASSERT_EQ(BRD_HINT_NONE, tty_cli_hint_for_path("no_extension"));
+}
+
 UTEST(TtyCli, ParseErrors)
 {
     TtyCliPrint cl;
