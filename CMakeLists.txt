@@ -582,6 +582,39 @@ if(Python3_Interpreter_FOUND)
     COMMENT "Regenerating the language registry")
 endif()
 
+# Checked-in generator outputs and the grammar manifest must stay in
+# sync with their sources. Python-only, like the gen targets above.
+if(Python3_Interpreter_FOUND)
+  add_test(NAME generated_tables
+           COMMAND ${CMAKE_COMMAND}
+                   -DPYTHON=${Python3_EXECUTABLE}
+                   -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                   -DLEX_VM=0
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_generated_tables.cmake)
+  set_tests_properties(generated_tables PROPERTIES TIMEOUT 120
+                       LABELS "fast;policy"
+                       ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+
+  add_test(NAME generated_lex_vm
+           COMMAND ${CMAKE_COMMAND}
+                   -DPYTHON=${Python3_EXECUTABLE}
+                   -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                   -DLEX_VM=1
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_generated_tables.cmake)
+  set_tests_properties(generated_lex_vm PROPERTIES TIMEOUT 300
+                       LABELS "slow;policy"
+                       ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+
+  add_test(NAME grammars_manifest
+           COMMAND ${CMAKE_COMMAND}
+                   -DPYTHON=${Python3_EXECUTABLE}
+                   -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_grammars_manifest.cmake)
+  set_tests_properties(grammars_manifest PROPERTIES TIMEOUT 60
+                       LABELS "fast;policy"
+                       ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1")
+endif()
+
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
 # conversion, print row clusters. Plain C with core headers; no Win32 or
 # DirectWrite.

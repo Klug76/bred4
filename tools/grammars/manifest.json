@@ -2,6 +2,10 @@
   "repo": "microsoft/vscode",
   "requested_branch": "main",
   "commit": "90ca413deb758b0b07058d6401c2608423635eb3",
+  "path_semantics": {
+    "extensions": "files[].path is relative to tools/grammars/",
+    "external": "files[].path is upstream-relative; the local file is tools/grammars/<dir>/<name>"
+  },
   "extensions": {
     "json": {
       "api_error": null,
@@ -345,7 +349,7 @@
       "files": [
         {
           "name": "shell-unix-bash.tmLanguage.json",
-          "path": "shellscript/shell-unix-bash.tmLanguage.json",
+          "path": "sh/shell-unix-bash.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/shellscript/syntaxes/shell-unix-bash.tmLanguage.json",
           "bytes": 56349,
           "sha256": "838a597b9bbc29bcfc89ca0190118550ae57517ec3e4b4baa1f8500edcf601d1",
@@ -353,7 +357,7 @@
         },
         {
           "name": "language-configuration.json",
-          "path": "shellscript/language-configuration.json",
+          "path": "sh/language-configuration.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/shellscript/language-configuration.json",
           "bytes": 562,
           "sha256": "fb8dec83d74b1fc928862b966fd86adac1d7fab5eaa9d425ba813c92169c8a89",
@@ -387,7 +391,7 @@
       "files": [
         {
           "name": "diff.tmLanguage.json",
-          "path": "diff/syntaxes/diff.tmLanguage.json",
+          "path": "diff/diff.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/diff/syntaxes/diff.tmLanguage.json",
           "bytes": 3670,
           "sha256": "cba6db0303642b5218a7a3ef8e946df05d17745ece381a978ff171d29a51e2f0",
@@ -408,7 +412,7 @@
       "files": [
         {
           "name": "git-commit.tmLanguage.json",
-          "path": "git-base/syntaxes/git-commit.tmLanguage.json",
+          "path": "git-base/git-commit.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/git-base/syntaxes/git-commit.tmLanguage.json",
           "bytes": 2322,
           "sha256": "ab22b2dab5076daf6a8f990f02bdf6a9b9db99bb647c0d8bbcf15e3eb31f1005",
@@ -416,7 +420,7 @@
         },
         {
           "name": "git-rebase.tmLanguage.json",
-          "path": "git-base/syntaxes/git-rebase.tmLanguage.json",
+          "path": "git-base/git-rebase.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/git-base/syntaxes/git-rebase.tmLanguage.json",
           "bytes": 1516,
           "sha256": "3c45cc21be0af9a599fb25b35207db9e2a438a84eaa17e54812875235a2266f0",
@@ -424,7 +428,7 @@
         },
         {
           "name": "git-commit.language-configuration.json",
-          "path": "git-base/languages/git-commit.language-configuration.json",
+          "path": "git-base/git-commit.language-configuration.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/git-base/languages/git-commit.language-configuration.json",
           "bytes": 504,
           "sha256": "10c17a7c62d360a0f97bce821e263e809ed4b755ccfbca1c955b9a9c0d0b1e1c",
@@ -437,7 +441,7 @@
       "files": [
         {
           "name": "docker.tmLanguage.json",
-          "path": "docker/syntaxes/docker.tmLanguage.json",
+          "path": "docker/docker.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/docker/syntaxes/docker.tmLanguage.json",
           "bytes": 2576,
           "sha256": "4702cc4b636c67fb31627a19f77d7e8b33f8655aced4aef8764eba626257421d",
@@ -458,10 +462,13 @@
       "files": [
         {
           "name": "make.tmLanguage.json",
-          "path": "make/syntaxes/make.tmLanguage.json",
+          "path": "make/make.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/make/syntaxes/make.tmLanguage.json",
-          "bytes": 13193,
-          "sha256": "09c59caddf7731489e43c03f3aaa117785618753dd37f53c023590c531f12379",
+          "bytes": 22762,
+          "sha256": "47bb0e205d882481af41e9449af4b9de23dddf92dffbcac32ac8be1764d961eb",
+          "source_bytes": 13193,
+          "source_sha256": "09c59caddf7731489e43c03f3aaa117785618753dd37f53c023590c531f12379",
+          "conversion": "tabs -> 4 spaces; target/recipe end regex changed to a negative lookahead of a trailing backslash",
           "status": "ok"
         },
         {
@@ -626,7 +633,8 @@
           "name": "systemverilog.tmLanguage.json",
           "path": "syntaxes/systemverilog.tmLanguage.json",
           "url": "https://raw.githubusercontent.com/mshr-h/vscode-verilog-hdl-support/0d80d252c8e12cde307fdff2c643e124145338b7/syntaxes/systemverilog.tmLanguage.json",
-          "bytes": 40241,
+          "bytes": 40316,
+          "source_bytes": 40241,
           "sha256": "0c20c549b254cbaa1227d3a2146f614ae8aa8ae1fa7993dd341f0e2b50a33c6b",
           "source_sha256": "c27624043627d022691dc15a1f61d481476a4c74975edb6ea5469d665d6ff1d1",
           "conversion": "scope patch: string.regexp.systemverilog -> keyword.control.preprocessor.systemverilog",
@@ -644,7 +652,7 @@
           "name": "LICENSE.eirikpre.txt",
           "path": "LICENSE",
           "url": "https://raw.githubusercontent.com/eirikpre/VSCode-SystemVerilog/master/LICENSE",
-          "bytes": 1084,
+          "bytes": 1077,
           "sha256": "45c04ee8082e62644ac03446c7b9c52ad640f70d62d81494c6d56fedcc72fb49",
           "status": "ok"
         },
@@ -652,7 +660,7 @@
           "name": "LICENSE.mshr-h.txt",
           "path": "LICENSE",
           "url": "https://raw.githubusercontent.com/mshr-h/vscode-verilog-hdl-support/0d80d252c8e12cde307fdff2c643e124145338b7/LICENSE",
-          "bytes": 1084,
+          "bytes": 1082,
           "sha256": "5e016b98f958fc8c8f511b57d6b1286087a40bf5184c6c0c1d4f78f9901cc6f6",
           "status": "ok"
         }
@@ -669,7 +677,8 @@
           "name": "tcl.tmLanguage.json",
           "path": "syntaxes/tcl.tmlanguage.json",
           "url": "https://raw.githubusercontent.com/mshr-h/vscode-verilog-hdl-support/0d80d252c8e12cde307fdff2c643e124145338b7/syntaxes/tcl.tmlanguage.json",
-          "bytes": 40494,
+          "bytes": 40503,
+          "source_bytes": 40494,
           "sha256": "86f3bcce64f071514e8641f0c46a0534e0f23adfbb85fd9e3d155122ef2c670c",
           "source_sha256": "fdf645ea35d2dd5191010c5cefdc3714d4f004b1ab1340b8b938b51e7164c7c7",
           "conversion": "brackets begin: negative lookbehind for escaped '['",
@@ -687,7 +696,7 @@
           "name": "LICENSE.digital-ide.txt",
           "path": "LICENSE",
           "url": "https://raw.githubusercontent.com/Digital-EDA/Digital-IDE/main/LICENSE",
-          "bytes": 1071,
+          "bytes": 1061,
           "sha256": "e2dc445cb44c837d75aeaa62b7aa01c8d0dd7a3b38f719a7013dd1f1455613f3",
           "status": "ok"
         },
@@ -695,7 +704,7 @@
           "name": "LICENSE.mshr-h.txt",
           "path": "LICENSE",
           "url": "https://raw.githubusercontent.com/mshr-h/vscode-verilog-hdl-support/0d80d252c8e12cde307fdff2c643e124145338b7/LICENSE",
-          "bytes": 1084,
+          "bytes": 1082,
           "sha256": "5e016b98f958fc8c8f511b57d6b1286087a40bf5184c6c0c1d4f78f9901cc6f6",
           "status": "ok"
         }

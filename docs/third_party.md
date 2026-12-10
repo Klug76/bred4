@@ -61,7 +61,11 @@ SystemVerilog и Tcl взяты из `mshr-h/vscode-verilog-hdl-support` (MIT), 
 `keyword.control.preprocessor` (иначе `` `include ``/`` `ifdef `` красились как
 строки), у Tcl открывающая `[` получила negative lookbehind `(?<!\\)`, чтобы
 `\[` в именах сигналов не считалась command substitution. Правки записаны в
-`conversion` манифеста, `source_sha256` хранит исходный файл.
+`conversion` манифеста, `source_sha256` хранит исходный файл. `path_semantics`
+в шапке фиксирует, что `extensions[].files[].path` — локальный путь от
+`tools/grammars/`, а `external[].files[].path` — upstream-путь (локальный
+файл — `<dir>/<name>`); `tools/check_grammars_manifest.py` сверяет
+bytes/sha256 всех локальных файлов (ctest `grammars_manifest`).
 
 LaTeX взят из `jlelong/vscode-latex-basics` (MIT, commit `6bab82bd`):
 `LaTeX.tmLanguage.json` включает `text.tex` из `TeX.tmLanguage.json`,
@@ -112,6 +116,34 @@ B-таблицы).
 текста не содержат. Исторические образцы (`VIRLIST.TXT`, старый `KOI8.TXT`,
 `B_RTF.TXT`) в публичный репозиторий не входят и хранятся только локально
 в `local-assets/` (gitignored); в истории git до 03.12.2026 они остаются.
+
+## Unicode Character Database (UCD)
+
+`tools/data/ucd/` — официальные файлы **Unicode 18.0.0** (Unicode, Inc.;
+условия использования — `https://www.unicode.org/terms_of_use.html`,
+уведомление продублировано в шапке каждого файла):
+
+| Файл | Дата | Источник (`https://www.unicode.org/Public/18.0.0/ucd/`) |
+|---|---|---|
+| `EastAsianWidth.txt` | 2026-06-29 | `EastAsianWidth.txt` |
+| `DerivedCoreProperties.txt` | 2026-08-07 | `DerivedCoreProperties.txt` |
+| `DerivedGeneralCategory.txt` | 2026-06-29 | `extracted/DerivedGeneralCategory.txt` |
+| `emoji-data.txt` | 2026-01-30 | `emoji/emoji-data.txt` |
+| `CaseFolding.txt` | 2026-02-03 | `CaseFolding.txt` |
+
+Таблицы `src/core/brd_unicode_tables.{c,h}` (EAW, Grapheme_Extend +
+Emoji_Modifier, Extended_Pictographic, Alphabetic | Nd) и
+`src/core/brd_fold_table.{c,h}` (простое case folding, статусы C/S)
+генерируются `tools/gen_tables.py` и `tools/gen_fold_table.py`,
+чек-инятся и проверяются ctest `generated_tables` (режим `--check`,
+сверка с источниками). Баннер таблицы перечисляет все источники с
+версиями. Обновление UCD — замена файлов в `tools/data/ucd/`
+(плоские имена) и регенерация.
+
+`src/core/brd_width_table.c` — отдельная генерируемая таблица ширин
+глифов **Consolas 7.00** (`tools/gen_width_table.py`; нужен
+Windows-шрифт и fontTools). В ctest она не входит — регенерация
+ручная на Windows; правки ширины проверяются `test_brd_width`.
 
 ## Не поставляется (только пробники/референсы)
 

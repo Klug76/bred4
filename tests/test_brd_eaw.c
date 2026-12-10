@@ -1,6 +1,6 @@
 /*
  * tests/test_brd_eaw.c — East Asian Width cell classification.
- * Control codepoints from the Unicode 16.0 tables plus a full-plane sweep.
+ * Control codepoints from the Unicode 18.0 tables plus a full-plane sweep.
  */
 
 #include "utest.h"
