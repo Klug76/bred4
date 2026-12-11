@@ -66,6 +66,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* Set when the user already answered the save prompt, so the second
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
+    /* The quit event may lack kAEQuitReason; the power-off notification
+     * still marks the session as ending. */
+    private var powerOffPending = false
     private var evictTimer: Timer?
     private var diskCheckInProgress = false
     private let recovery = RecoveryStore()
@@ -215,17 +218,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         closeConfirmed || confirmDestructiveAction()
     }
 
-    /* Only a quit Apple Event carries kAEQuitReason; loginwindow sets a
-     * logout/shutdown/restart reason there. That path must never show a
-     * modal prompt: it would cancel the session end. */
+    /* A session end must never show a modal prompt: it would cancel the
+     * logout. The quit event may carry kAEQuitReason, or only the workspace
+     * power-off notification tells us the session is ending. */
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         printController.abort()
         let reason = MacQuitPolicy.currentReason()
-        if let reason = reason {
+        let sessionEnding = MacQuitPolicy.sessionEnding(
+            reason, powerOffPending: powerOffPending)
+        if reason != nil || powerOffPending {
+            let why = powerOffPending ? " (workspace power off)" : ""
             MacLog.event("quit reason: \(MacQuitPolicy.name(reason))"
-                         + " session-ending=\(MacQuitPolicy.isSessionEnding(reason))")
+                         + " session-ending=\(sessionEnding)\(why)")
         }
-        if MacQuitPolicy.isSessionEnding(reason) {
+        if sessionEnding {
             if documentDirty { flushRecovery(force: true) }
             closeConfirmed = true
             return .terminateNow
@@ -579,9 +585,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                            object: nil)
     }
 
-    /* power-off cannot be vetoed: this is the last chance to snapshot. The
-     * quit Apple Event remains the primary session-end signal. */
+    /* power-off cannot be vetoed: this is the last chance to snapshot and a
+     * session-ending signal even when the quit event has no reason. */
     @objc private func workspaceWillPowerOff(_ notification: Notification) {
+        powerOffPending = true
         MacLog.event("workspace: power off")
         flushRecovery(force: true)
     }

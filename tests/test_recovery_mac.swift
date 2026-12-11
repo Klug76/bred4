@@ -360,6 +360,13 @@ struct TestRecoveryMac {
             MacQuitPolicy.code("quia")), "quit-all stays a regular quit")
         MacTest.expect(!MacQuitPolicy.isSessionEnding(
             MacQuitPolicy.code("zzzz")), "unknown reason is a regular quit")
+        MacTest.expect(MacQuitPolicy.sessionEnding(nil, powerOffPending: true),
+                       "power off ends the session")
+        MacTest.expect(!MacQuitPolicy.sessionEnding(nil, powerOffPending: false),
+                       "a regular quit is not a session end")
+        MacTest.expect(MacQuitPolicy.sessionEnding(
+            MacQuitPolicy.code("rlgo"), powerOffPending: false),
+            "logout ends the session without power off")
 
         setenv("BRED4_QUIT_REASON", "rlgo", 1)
         MacTest.expectEq(MacQuitPolicy.currentReason(),

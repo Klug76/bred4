@@ -2,10 +2,12 @@ import AppKit
 import CoreServices
 import Darwin
 
-/* Why the process is terminating. Only a quit Apple Event carries a reason:
- * loginwindow sends logout/shutdown/restart, while Cmd+Q and Dock Quit have
- * no attribute. BRED4_QUIT_REASON (a four-char code) is the test seam for a
- * live session-end check without logging out. */
+/* Why the process is terminating. A quit Apple Event may carry
+ * kAEQuitReason (logout/shutdown/restart), but macOS can omit it and some
+ * quits have no attribute at all (Cmd+Q, Dock Quit). The workspace
+ * power-off notification is the second session-ending signal. BRED4_QUIT_REASON
+ * (a four-char code) is the test seam for a live session-end check without
+ * logging out. */
 enum MacQuitPolicy {
     static let reasonEnv = "BRED4_QUIT_REASON"
 
@@ -32,6 +34,12 @@ enum MacQuitPolicy {
         return reason == UInt32(kAEReallyLogOut)
             || reason == UInt32(kAEShutDown)
             || reason == UInt32(kAERestart)
+    }
+
+    /* A power-off notification means the session is ending even when the
+     * quit event carries no kAEQuitReason. */
+    static func sessionEnding(_ reason: UInt32?, powerOffPending: Bool) -> Bool {
+        powerOffPending || isSessionEnding(reason)
     }
 
     static func name(_ reason: UInt32?) -> String {
