@@ -59,3 +59,8 @@
 ## 2026-12-11 — Fast user switching на mac
 
 **Проверка.** PID 7323, маркер `MARKER-FUS-1`, Lock Screen / Switch User → возврат: процесс жив, контейнер `rec-7323-…brd` (239 Б) обновлён сразу, `MARKER-FUS-1` внутри снимка, `live.txt` не изменён, строк `quit reason`/`flo exit` у PID 7323 нет. После `Cmd+S` маркер в файле, контейнер удалён.
+## 2026-12-11 — Ветки Discard/Cancel на mac
+
+**Discard.** Снимок `rec-7559-…brd` (255 Б, `MARKER-DISCARD-1`) создан через шов `BRED4_QUIT_REASON=rlgo` (лог `quit reason: logout session-ending=true`), затем запуск без шва → prompt → Discard: контейнер удалён, загружена дисковая копия без маркера.
+
+**Cancel.** Снимок `rec-7611-…brd` (254 Б, `MARKER-CANCEL-1`) → Cancel: контейнер остался, приложение показало дисковую копию без маркера; следующий запуск снова дал prompt, Discard удалил контейнер. Диск (`live.txt`) не менялся ни в Discard, ни в Cancel.
