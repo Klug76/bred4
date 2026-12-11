@@ -273,7 +273,7 @@ UTEST_F(SaveFixture, BomWrittenWhenAsked)
 
 UTEST_F(SaveFixture, UnrepresentableCountedAndReplaced)
 {
-    const uint8_t raw[] = "\xd2\xe5\xf1\xf2";   /* "тест" in 1251 */
+    const uint8_t raw[] = "\xd2\xe5\xf1\xf2";   /* Russian "test" in 1251 */
     BrdDoc *doc = doc_from_bytes(utest_fixture, raw, 4, BRD_ENC_CP1251);
     ASSERT_TRUE(doc != NULL);
 
@@ -298,7 +298,7 @@ UTEST_F(SaveFixture, UnrepresentableCountedAndReplaced)
 UTEST_F(SaveFixture, CrossEncodingEscapeReplaced)
 {
     const uint8_t raw[] = "\xd2\xe5\xf1\xf2\x98";   /* 0x98: 1251 escape;
-                                                     * 0xD2 = capital Т */
+                                                     * 0xD2 = capital TE */
     BrdDoc *doc = doc_from_bytes(utest_fixture, raw, 5, BRD_ENC_CP1251);
     ASSERT_TRUE(doc != NULL);
 

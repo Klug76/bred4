@@ -389,7 +389,7 @@ UTEST(file, Utf16BinaryDetection)
     ASSERT_FALSE(f->is_binary);
     brd_file_close(f);
 
-    const uint8_t cyr[] = { 0x1F, 0x04, 0x40, 0x04 };   /* ПР */
+    const uint8_t cyr[] = { 0x1F, 0x04, 0x40, 0x04 };   /* Cyrillic PE, ER */
     f = force_file(cyr, sizeof cyr, BRD_ENC_UTF16_LE);
     ASSERT_TRUE(f != NULL);
     ASSERT_FALSE(f->is_binary);

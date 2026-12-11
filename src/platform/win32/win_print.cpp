@@ -146,14 +146,12 @@ struct PrintJobContext {
     BrdPrintMachine       *machine = NULL;   /* owned, destroyed last  */
     DWORD                  ui_tid = 0;
     std::atomic<HWND>      msg_wnd{ nullptr };   /* pool reads for posts */
-    HWND                   owner = NULL;
     BrdDoc                *src_doc = NULL;   /* UI thread only, until
                                               * the session is closed  */
     uint32_t               snapshot_version = 0;
     BrdPrintSnapshot      *frozen = NULL;   /* one clone for all layouts */
     uint32_t               tab_size = 4;
-    float                  cell_w = 0, line_h = 0, ascent = 0;
-    float                  font_px = 0;
+    float                  cell_w = 0, line_h = 0;
     BrdPrintColors         colors = {};      /* syntax → syntax_palette */
     std::vector<BrdColor>  syntax_palette;
     std::wstring           doc_name = L"Untitled";
@@ -1974,14 +1972,11 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     auto ctx = std::make_shared<PrintJobContext>();
     ctx->machine = machine_owner.release();
     ctx->ui_tid = GetCurrentThreadId();
-    ctx->owner = owner;
     ctx->src_doc = doc;
     ctx->snapshot_version = doc->content_version;
     ctx->tab_size = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
     ctx->cell_w = cw;
     ctx->line_h = lh;
-    ctx->ascent = asc;
-    ctx->font_px = font_px;
     ctx->colors = *colors;
     ctx->syntax_palette.assign(colors->syntax,
                                colors->syntax + colors->syntax_count);
@@ -2224,8 +2219,6 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
     ctx->tab_size = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
     ctx->cell_w = cw;
     ctx->line_h = lh;
-    ctx->ascent = asc;
-    ctx->font_px = font_px;
     ctx->colors = *colors;
     ctx->syntax_palette.assign(colors->syntax,
                                colors->syntax + colors->syntax_count);

@@ -36,6 +36,9 @@ orig=${1:-Release}
 gen=""
 if command -v ninja >/dev/null 2>&1; then
     gen="-G Ninja"
+elif [ "$(uname -s)" = Darwin ]; then
+    echo "build.sh: Ninja not found — the macOS GUI, smoke and Swift test" \
+         "targets will NOT be built; ctest counts will be lower." >&2
 fi
 
 # shellcheck disable=SC2086

@@ -533,7 +533,8 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
     /* desc->clusterMap is indexed by character: clusterMap[c] = first
      * glyph of the cluster holding char c. The walk needs the inverse
      * (per-glyph cluster start); reading it per glyph scrambles every
-     * composed cluster (й = two chars -> one glyph shifts all later
+     * composed cluster (Cyrillic short i = two chars -> one glyph shifts
+     * all later
      * mapping left). Values repeat within a cluster and step at cluster
      * boundaries, so equal runs of entries share the glyph range up to
      * the next distinct value. */

@@ -468,7 +468,7 @@ UTEST(render, emoji_sandwich_row)
     BrdDoc *doc = brd_doc_new(pool);
     ASSERT_TRUE(doc != NULL);
 
-    /* "А" + JP flag + "Б" + CJK cat + "В" + fire + "Г": the sandwich
+    /* Cyrillic A + JP flag + Cyrillic BE + CJK cat + Cyrillic VE + fire + Cyrillic GHE: the sandwich
      * case — narrow and 2-cell clusters must strictly alternate */
     static const uint8_t line[] =
         "\xD0\x90" "\xF0\x9F\x87\xAF\xF0\x9F\x87\xB5" "\xD0\x91"
@@ -563,7 +563,7 @@ UTEST(render, combining_not_widened)
     BrdDoc *doc = brd_doc_new(pool);
     ASSERT_TRUE(doc != NULL);
 
-    /* "й й е́ ё": combining marks are zero-width, every cluster must
+    /* Cyrillic short i, i + breve, e + acute, yo: combining marks are zero-width, every cluster must
      * stay exactly 1 cell (the screenshot showed a gap before the EOL
      * arrows — a pair suspected of coercing to 2) */
     static const uint8_t line[] =

@@ -738,16 +738,7 @@ bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
     return true;
 }
 
-bool win_path_equal_canonical(const WCHAR *a, const WCHAR *b)
-{
-    WCHAR ca[MAX_PATH], cb[MAX_PATH];
-    if (!win_path_canonical(a, ca) || !win_path_canonical(b, cb))
-        return false;
-    if (!ca[0] || !cb[0]) return ca[0] == cb[0];
-    return CompareStringOrdinal(ca, -1, cb, -1, TRUE) == CSTR_EQUAL;
-}
-
-WinPathMedia win_path_media_class(const WCHAR *path)
+bool win_path_media_class(const WCHAR *path)
 {
     if (!path || !path[0]) return WIN_PATH_MEDIA_OTHER;
     if ((path[0] == L'\\' || path[0] == L'/')

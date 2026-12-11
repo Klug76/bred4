@@ -55,12 +55,6 @@ foreach(src IN LISTS platform_sources)
     endforeach()
   endif()
 
-  string(FIND "${text}" "win_path_equal_canonical" pos)
-  if(NOT pos EQUAL -1 AND NOT name STREQUAL "win_file_io.c")
-    message(FATAL_ERROR
-      "${name}: win_path_equal_canonical opens both paths; compare stored strings instead")
-  endif()
-
   string(FIND "${text}" "win_path_canonical" pos)
   if(NOT pos EQUAL -1
      AND NOT name STREQUAL "win_file_io.c"

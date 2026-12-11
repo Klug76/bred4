@@ -132,11 +132,6 @@ bool win_path_is_absolute_lexical(const WCHAR *path);
  * the head ends inside a dropped directory when the budget allows. */
 void win_path_brief(const WCHAR *path, size_t max_chars, WCHAR out[MAX_PATH]);
 
-/* Canonical, case-insensitive comparison. Opens BOTH paths; never call
- * it on paths that may live on sleeping or disconnected media. Hot-path
- * callers compare stored/canonical strings with CompareStringOrdinal. */
-bool win_path_equal_canonical(const WCHAR *a, const WCHAR *b);
-
 /* Media class of an absolute lexical path. UNC paths (both slash forms)
  * are recognized without touching the network; drive letters go through
  * GetDriveTypeW, which reads the mount manager, not the media. Safe for

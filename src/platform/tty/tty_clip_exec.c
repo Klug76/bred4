@@ -1,14 +1,20 @@
 #include "tty_clip_exec.h"
 
-#include <stdio.h>
+#include <errno.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "platform/tty/tty_exec.h"
 
 /*
  * Tool probes run once and cache: macOS ships pbpaste/pbcopy; Linux
  * boxes have xclip or xsel with their own flag dialects. Every command
- * is a fixed argv — the clipboard payload travels over the pipe, never
- * through the shell.
+ * is a fixed argv resolved through PATH by execvp — the clipboard
+ * payload travels over the pipe, never through a shell.
  */
 
 typedef struct {
@@ -16,109 +22,266 @@ typedef struct {
     bool (*write)(const uint8_t *bytes, size_t len);
 } ClipExec;
 
-static ClipExec s_popen_backend;
-static bool     s_popen_ready;
+static ClipExec s_backend;
+static bool     s_probe_ready;
 static int      s_tool;   /* index into the tool table, -1 = unknown */
 
-static bool popen_ready(void);
-static bool popen_read(uint8_t **out, size_t *out_len);
-static bool popen_write(const uint8_t *bytes, size_t len);
+static const char *const k_pbpaste[] = { "pbpaste", NULL };
+static const char *const k_pbcopy[] = { "pbcopy", NULL };
+static const char *const k_xclip_read[] = {
+    "xclip", "-o", "-selection", "clipboard", NULL
+};
+static const char *const k_xclip_write[] = {
+    "xclip", "-i", "-selection", "clipboard", NULL
+};
+static const char *const k_xsel_read[] = {
+    "xsel", "-o", "--clipboard", NULL
+};
+static const char *const k_xsel_write[] = {
+    "xsel", "-b", "--input", NULL
+};
 
 static const struct {
-    const char *read_cmd;
-    const char *write_cmd;
+    const char *const *read_argv;
+    const char *const *write_argv;
 } k_tools[] = {
-    { "pbpaste", "pbcopy" },
-    { "xclip -o -selection clipboard", "xclip -i -selection clipboard" },
-    { "xsel -o --clipboard", "xsel -b --input" },
+    { k_pbpaste, k_pbcopy },
+    { k_xclip_read, k_xclip_write },
+    { k_xsel_read, k_xsel_write },
 };
+
+/* Runs argv as a child in its own process group; child_fd becomes stdin
+ * (child_reads) or stdout, stderr is closed, the other std streams are
+ * closed so a tool cannot touch the terminal. */
+static pid_t spawn(const char *const argv[], int child_fd, bool child_reads)
+{
+    pid_t pid = fork();
+    if (pid < 0)
+        return -1;
+    if (pid == 0) {
+        setpgid(0, 0);
+        if (child_reads) {
+            dup2(child_fd, STDIN_FILENO);
+            close(STDOUT_FILENO);
+        } else {
+            dup2(child_fd, STDOUT_FILENO);
+            close(STDIN_FILENO);
+        }
+        close(STDERR_FILENO);
+        close(child_fd);
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+    (void)setpgid(pid, pid);
+    return pid;
+}
+
+static bool reap(pid_t pid, int64_t deadline)
+{
+    int status = 0;
+    if (!tty_exec_wait(pid, deadline, &status)) {
+        tty_exec_kill(pid);
+        (void)tty_exec_wait(pid, tty_exec_now_ms() + 1000, &status);
+        return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
+{
+    int fds[2];
+    if (pipe(fds) != 0)
+        return false;
+    pid_t pid = spawn(argv, fds[1], false);
+    close(fds[1]);
+    if (pid < 0) {
+        close(fds[0]);
+        return false;
+    }
+
+    bool want = out != NULL;
+    uint8_t *buf = NULL;
+    size_t cap = 0, len = 0;
+    if (want) {
+        cap = 4096;
+        buf = (uint8_t *)malloc(cap);
+        if (!buf) {
+            close(fds[0]);
+            tty_exec_kill(pid);
+            (void)reap(pid, tty_exec_now_ms() + 1000);
+            return false;
+        }
+    }
+
+    int64_t deadline = tty_exec_now_ms() + tty_exec_timeout_ms();
+    char scratch[4096];
+    bool timed_out = false;
+    for (;;) {
+        int64_t left = deadline - tty_exec_now_ms();
+        if (left <= 0) {
+            timed_out = true;
+            break;
+        }
+        struct pollfd pfd = { fds[0], POLLIN, 0 };
+        int pr = poll(&pfd, 1, left > 1000 ? 1000 : (int)left);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (pr == 0)
+            continue;
+        if (pfd.revents & (POLLERR | POLLNVAL))
+            break;
+        if (!(pfd.revents & (POLLIN | POLLHUP)))
+            continue;
+        ssize_t got = read(fds[0], scratch, sizeof scratch);
+        if (got < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (got == 0)
+            break;
+        if (!want)
+            continue;
+        size_t need = len + (size_t)got;
+        if (need > cap) {
+            size_t next = cap;
+            while (next < need)
+                next *= 2;
+            uint8_t *grown = (uint8_t *)realloc(buf, next);
+            if (!grown) {
+                free(buf);
+                close(fds[0]);
+                tty_exec_kill(pid);
+                (void)reap(pid, tty_exec_now_ms() + 1000);
+                return false;
+            }
+            buf = grown;
+            cap = next;
+        }
+        memcpy(buf + len, scratch, (size_t)got);
+        len = need;
+    }
+    close(fds[0]);
+    if (timed_out) {
+        tty_exec_kill(pid);
+        (void)reap(pid, tty_exec_now_ms() + 1000);
+        free(buf);
+        return false;
+    }
+    if (!reap(pid, deadline)) {
+        free(buf);
+        return false;
+    }
+    if (want) {
+        *out = buf;
+        *out_len = len;
+    }
+    return true;
+}
+
+static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len)
+{
+    int fds[2];
+    if (pipe(fds) != 0)
+        return false;
+    pid_t pid = spawn(argv, fds[0], true);
+    close(fds[0]);
+    if (pid < 0) {
+        close(fds[1]);
+        return false;
+    }
+
+    struct sigaction old_pipe, ignore_pipe;
+    sigaction(SIGPIPE, NULL, &old_pipe);
+    ignore_pipe = old_pipe;
+    ignore_pipe.sa_handler = SIG_IGN;
+    ignore_pipe.sa_flags = 0;
+    sigaction(SIGPIPE, &ignore_pipe, NULL);
+
+    int64_t deadline = tty_exec_now_ms() + tty_exec_timeout_ms();
+    size_t off = 0;
+    bool timed_out = false;
+    while (off < len) {
+        int64_t left = deadline - tty_exec_now_ms();
+        if (left <= 0) {
+            timed_out = true;
+            break;
+        }
+        struct pollfd pfd = { fds[1], POLLOUT, 0 };
+        int pr = poll(&pfd, 1, left > 1000 ? 1000 : (int)left);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (pr == 0)
+            continue;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+            break;
+        if (!(pfd.revents & POLLOUT))
+            continue;
+        size_t chunk = len - off > 4096 ? 4096 : len - off;
+        ssize_t put = write(fds[1], bytes + off, chunk);
+        if (put < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        off += (size_t)put;
+    }
+    close(fds[1]);
+    sigaction(SIGPIPE, &old_pipe, NULL);
+
+    if (timed_out) {
+        tty_exec_kill(pid);
+        (void)reap(pid, tty_exec_now_ms() + 1000);
+        return false;
+    }
+    if (off != len)
+        tty_exec_kill(pid);
+    return reap(pid, deadline);
+}
+
+static bool probe_ready(void)
+{
+    if (s_probe_ready)
+        return s_tool >= 0;
+    s_probe_ready = true;
+    s_tool = -1;
+    for (size_t i = 0; i < sizeof k_tools / sizeof k_tools[0]; i++)
+        if (run_read(k_tools[i].read_argv, NULL, NULL)) {
+            s_tool = (int)i;
+            break;
+        }
+    return s_tool >= 0;
+}
 
 static bool exec_read(uint8_t **out, size_t *out_len)
 {
-    if (s_popen_backend.read) return s_popen_backend.read(out, out_len);
-    if (!popen_ready()) return false;
-    return popen_read(out, out_len);
+    if (s_backend.read) return s_backend.read(out, out_len);
+    if (!probe_ready()) return false;
+    return run_read(k_tools[s_tool].read_argv, out, out_len);
 }
 
 static bool exec_write(const uint8_t *bytes, size_t len)
 {
-    if (s_popen_backend.write) return s_popen_backend.write(bytes, len);
-    if (!popen_ready()) return false;
-    return popen_write(bytes, len);
-}
-
-/* Probe the tool table with the read side: non-destructive (a write
- * probe would run pbcopy with empty stdin and CLEAR the clipboard). A
- * missing tool still spawns sh, so the exit status decides. */
-static bool popen_ready(void)
-{
-    if (s_popen_ready) return s_tool >= 0;
-    s_popen_ready = true;
-    s_tool = -1;
-    for (size_t i = 0; i < sizeof k_tools / sizeof k_tools[0]; i++) {
-        FILE *p = popen(k_tools[i].read_cmd, "r");
-        if (!p) continue;
-        char drain[256];
-        while (fread(drain, 1, sizeof drain, p) > 0) {
-        }
-        if (pclose(p) == 0) {
-            s_tool = (int)i;
-            break;
-        }
-    }
-    return s_tool >= 0;
-}
-
-static bool popen_read(uint8_t **out, size_t *out_len)
-{
-    FILE *p = popen(k_tools[s_tool].read_cmd, "r");
-    if (!p) return false;
-    size_t cap = 4096, len = 0;
-    uint8_t *buf = (uint8_t *)malloc(cap);
-    if (!buf) {
-        pclose(p);
-        return false;
-    }
-    for (;;) {
-        if (len == cap) {
-            size_t next = cap * 2;
-            uint8_t *grown = (uint8_t *)realloc(buf, next);
-            if (!grown) break;
-            buf = grown;
-            cap = next;
-        }
-        size_t n = fread(buf + len, 1, cap - len, p);
-        len += n;
-        if (n == 0) break;
-    }
-    int rc = pclose(p);
-    if (rc != 0) {
-        free(buf);
-        return false;
-    }
-    *out = buf;
-    *out_len = len;
-    return true;
-}
-
-static bool popen_write(const uint8_t *bytes, size_t len)
-{
-    FILE *p = popen(k_tools[s_tool].write_cmd, "w");
-    if (!p) return false;
-    size_t n = fwrite(bytes, 1, len, p);
-    int rc = pclose(p);
-    return n == len && rc == 0;
+    if (s_backend.write) return s_backend.write(bytes, len);
+    if (!probe_ready()) return false;
+    return run_write(k_tools[s_tool].write_argv, bytes, len);
 }
 
 void tty_clip_exec_set_backend(bool (*read)(uint8_t **, size_t *),
                                bool (*write)(const uint8_t *, size_t))
 {
     if (read && write) {
-        s_popen_backend.read = read;
-        s_popen_backend.write = write;
+        s_backend.read = read;
+        s_backend.write = write;
     } else {
-        s_popen_backend.read = NULL;
-        s_popen_backend.write = NULL;
+        s_backend.read = NULL;
+        s_backend.write = NULL;
     }
 }
 

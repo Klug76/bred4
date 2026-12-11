@@ -50,7 +50,7 @@ static uint32_t put_utf8(uint8_t *p)
 {
     static const uint8_t extra[3][3] = {
         { 0xC3, 0xA9, 0 },          /* é */
-        { 0xD0, 0xB6, 0 },          /* ж */
+        { 0xD0, 0xB6, 0 },          /* Cyrillic ZHE */
         { 0xE2, 0x86, 0x92 },       /* → */
     };
     uint32_t k = rnd_below(3);

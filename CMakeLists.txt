@@ -67,6 +67,17 @@ if (APPLE AND CMAKE_GENERATOR STREQUAL "Ninja"
          "${CMAKE_Swift_FLAGS_RELWITHDEBINFO}")
 endif()
 
+if (APPLE AND NOT BRED4_MAC_SWIFT)
+  if (BRED4_ASAN OR BRED4_UBSAN OR BRED4_TSAN)
+    message(STATUS "Swift/GUI targets are not built in sanitizer trees")
+  else()
+    message(WARNING
+      "Swift/GUI targets are not built: the macOS app, smoke, test_*_mac "
+      "and perf targets are missing and ctest counts will be lower. "
+      "Configure with -G Ninja for the full macOS build.")
+  endif()
+endif()
+
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -351,6 +362,7 @@ if (NOT WIN32)
       src/platform/tty/tty_path_hist.c
       src/platform/tty/tty_theme.c
       src/platform/tty/tty_clip_exec.c
+      src/platform/tty/tty_exec.c
       src/platform/tty/tty_scan.c
       src/platform/tty/tty_cli.c
       src/platform/tty/tty_print.c

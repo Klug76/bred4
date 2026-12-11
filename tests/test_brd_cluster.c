@@ -224,7 +224,7 @@ UTEST(cluster, cyrillic_i_short_combining)
 {
     uint8_t buf[4];
     uint32_t n = 0;
-    n += put_cp(buf + n, 0x0438);     /* и               */
+    n += put_cp(buf + n, 0x0438);     /* CYRILLIC I      */
     n += put_cp(buf + n, 0x0306);     /* combining breve */
     ASSERT_EQ(4u, n);
     BrdCluster c = at(buf, n, 0, 4, 0);
@@ -264,7 +264,7 @@ UTEST(cluster, component_split)
     uint32_t n = 0;
     BrdCluster c;
 
-    /* и + combining breve: base and mark are ONE component */
+    /* CYRILLIC I + combining breve: base and mark are ONE component */
     n += put_cp(buf + n, 0x0438);
     n += put_cp(buf + n, 0x0306);
     c = at(buf, n, 0, 4, 0);

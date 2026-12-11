@@ -1,7 +1,11 @@
 #include <errno.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "platform/tty/tty_exec.h"
 #include "platform/tty/tty_print_exec.h"
 
 static bool (*g_backend)(const char *const argv[], char *out, size_t out_cap,
@@ -20,6 +24,7 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
         return false;
     }
     if (pid == 0) {
+        setpgid(0, 0);
         dup2(fds[1], STDOUT_FILENO);
         dup2(fds[1], STDERR_FILENO);
         close(fds[0]);
@@ -27,10 +32,32 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
         execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
+    (void)setpgid(pid, pid);
     close(fds[1]);
+
+    int64_t deadline = tty_exec_now_ms() + tty_exec_timeout_ms();
     size_t n = 0;
     char scratch[512];
+    bool timed_out = false;
     for (;;) {
+        int64_t left = deadline - tty_exec_now_ms();
+        if (left <= 0) {
+            timed_out = true;
+            break;
+        }
+        struct pollfd pfd = { fds[0], POLLIN, 0 };
+        int pr = poll(&pfd, 1, left > 1000 ? 1000 : (int)left);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (pr == 0)
+            continue;
+        if (pfd.revents & (POLLERR | POLLNVAL))
+            break;
+        if (!(pfd.revents & (POLLIN | POLLHUP)))
+            continue;
         ssize_t got = read(fds[0], scratch, sizeof scratch);
         if (got < 0) {
             if (errno == EINTR)
@@ -45,9 +72,19 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
     close(fds[0]);
     if (out_cap)
         out[n] = 0;
+
     int status = 0;
-    if (waitpid(pid, &status, 0) < 0)
-        return false;
+    bool reaped = false;
+    if (!timed_out)
+        reaped = tty_exec_wait(pid, deadline, &status);
+    if (!reaped) {
+        tty_exec_kill(pid);
+        (void)tty_exec_wait(pid, tty_exec_now_ms() + 1000, &status);
+        if (out_cap)
+            snprintf(out, out_cap, "timed out");
+        *exit_code = 124;
+        return true;
+    }
     *exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return true;
 }

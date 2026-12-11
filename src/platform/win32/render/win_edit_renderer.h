@@ -24,8 +24,8 @@ typedef struct EditRenderer EditRenderer;
  * the diagnostics method below (client-px geometry). */
 typedef enum {
     BRD_FILL_SEL = 0,       /* selection highlight (STREAM / BLOCK) */
-    BRD_FILL_XHAIR_ROW,     /* Т15 band behind the caret row        */
-    BRD_FILL_XHAIR_COL,     /* Т15 band behind the caret column     */
+    BRD_FILL_XHAIR_ROW,     /* T15 band behind the caret row        */
+    BRD_FILL_XHAIR_COL,     /* T15 band behind the caret column     */
     BRD_FILL_CARET,         /* caret bar / block                    */
     BRD_FILL_BRACKET,       /* T7 matching bracket cell             */
     BRD_FILL_SCAN_PROGRESS, /* tier-A scan mark at the right edge  */

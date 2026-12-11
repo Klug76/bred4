@@ -1503,13 +1503,13 @@ UTEST(TtyApp, MinibufferRendersUtf8)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
 
-    app_feed(&a, "\xd0\x9f\xd1\x80\xd0\xb8");   /* При */
+    app_feed(&a, "\xd0\x9f\xd1\x80\xd0\xb8");   /* Russian "Pri" */
     app_step(&a);
 
     int32_t row = TTY_ROWS - 1;
-    ASSERT_TRUE(cell_is(&a, row, 6, 0x041F));   /* П */
-    ASSERT_TRUE(cell_is(&a, row, 7, 0x0440));   /* р */
-    ASSERT_TRUE(cell_is(&a, row, 8, 0x0438));   /* и */
+    ASSERT_TRUE(cell_is(&a, row, 6, 0x041F));   /* PE (capital) */
+    ASSERT_TRUE(cell_is(&a, row, 7, 0x0440));   /* ER (lower) */
+    ASSERT_TRUE(cell_is(&a, row, 8, 0x0438));   /* I (lower) */
     const BrdTtyCell *c = tty_screen_at(&a.cur, row, 6);
     ASSERT_TRUE(c != NULL);
     ASSERT_EQ(1u, c->width);
@@ -1567,7 +1567,7 @@ UTEST(TtyApp, MinibufferCursorFollowsInput)
     ASSERT_EQ(TTY_ROWS - 1, a.caret_row);
     ASSERT_EQ(6, a.caret_col);                  /* "Find: " */
 
-    app_feed(&a, "\xd0\x9f\xd1\x80\xd0\xb8");  /* При */
+    app_feed(&a, "\xd0\x9f\xd1\x80\xd0\xb8");  /* Russian "Pri" */
     app_step(&a);
     ASSERT_EQ(TTY_ROWS - 1, a.caret_row);
     ASSERT_EQ(9, a.caret_col);
@@ -3638,7 +3638,7 @@ UTEST(TtyApp, StatusRendersUtf8Path)
     int32_t row = a.cur.rows - 1;
     for (int32_t c = 0; c < a.cur.cols; c++) {
         const BrdTtyCell *cell = tty_screen_at(&a.cur, row, c);
-        if (cell && cell->cp == 0x0444) found = true;   /* 'ф' */
+        if (cell && cell->cp == 0x0444) found = true;   /* Cyrillic EF */
     }
     ASSERT_TRUE(found);
 
@@ -5188,21 +5188,21 @@ UTEST(TtyApp, AltShortcutsFollowRussianLayout)
     app_step(&a);
 
     ASSERT_FALSE(a.edit[0].view.wrap);
-    app_feed(&a, "\x1b\xd1\x8f");     /* Alt+Я = Alt+Z on ЙЦУКЕН */
+    app_feed(&a, "\x1b\xd1\x8f");     /* Alt+YA = Alt+Z on JCUKEN */
     app_step(&a);
     ASSERT_TRUE(a.edit[0].view.wrap);
     app_feed(&a, "\x1b\xd1\x8f");
     app_step(&a);
     ASSERT_FALSE(a.edit[0].view.wrap);
 
-    /* Alt+С inside the find prompt toggles match case */
+    /* Alt+ES (Cyrillic) inside the find prompt toggles match case */
     app_feed(&a, "abc");
     app_step(&a);
     app_feed(&a, "\x06");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
     bool before = (a.prefs.flags & BRD_FIND_MATCH_CASE) != 0;
-    app_feed(&a, "\x1b\xd1\x81");     /* Alt+С */
+    app_feed(&a, "\x1b\xd1\x81");     /* Alt+ES */
     app_step(&a);
     ASSERT_TRUE(((a.prefs.flags & BRD_FIND_MATCH_CASE) != 0) != before);
 
@@ -5222,7 +5222,7 @@ UTEST(TtyApp, ConfirmAnswersInRussian)
     app_feed(&a, "\x11");              /* Ctrl+Q → save confirm */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
-    app_feed(&a, "\xd1\x82");         /* т = no */
+    app_feed(&a, "\xd1\x82");         /* TE = no */
     app_step(&a);
     ASSERT_TRUE(a.quit);
     tty_app_close(&a);
@@ -5237,7 +5237,7 @@ UTEST(TtyApp, ConfirmAnswersInRussian)
     app_feed(&b, "\x11");
     app_step(&b);
     ASSERT_EQ(TTY_MODE_CONFIRM, b.mode);
-    app_feed(&b, "\xd0\xbd");         /* н = yes; unnamed → Save As */
+    app_feed(&b, "\xd0\xbd");         /* EN = yes; unnamed → Save As */
     app_step(&b);
     ASSERT_EQ(TTY_MODE_PROMPT, b.mode);
     ASSERT_EQ((int)TTY_MB_SAVE_AS, (int)b.mb.kind);

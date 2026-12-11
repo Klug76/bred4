@@ -11,7 +11,7 @@ UTEST(eaw, control_points)
     /* narrow / neutral */
     EXPECT_EQ(1u, brd_eaw_cells('A'));
     EXPECT_EQ(1u, brd_eaw_cells(' '));
-    EXPECT_EQ(1u, brd_eaw_cells(0x0431));      /* Cyrillic 'б'  */
+    EXPECT_EQ(1u, brd_eaw_cells(0x0431));      /* Cyrillic BE    */
     EXPECT_EQ(1u, brd_eaw_cells(0x00A0));      /* NBSP          */
     /* ambiguous -> 1 (single-width policy, like vim's default) */
     EXPECT_EQ(1u, brd_eaw_cells(0x00B0));      /* degree sign   */

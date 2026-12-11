@@ -65,7 +65,7 @@ void tty_keys_paste_flow(struct BrdTtyApp *a, bool plain);
 /* First codepoint of a TEXT event; 0 when the event carries no text. */
 uint32_t tty_ev_first_cp(const BrdTtyEvent *ev);
 
-/* The QWERTY letter printed at the same physical key (ЙЦУКЕН → QWERTY),
+/* The QWERTY letter printed at the same physical key (JCUKEN → QWERTY),
  * so Alt+letter shortcuts do not depend on the input layout. */
 uint32_t tty_key_qwerty_letter(uint32_t cp);
 

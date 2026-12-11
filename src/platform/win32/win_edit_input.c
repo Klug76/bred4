@@ -932,7 +932,7 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
     if (shift) {
         armed = win_edit_click_hit(st, BRD_EDIT_CLICK_EXTEND, &hit);
     } else if (alt) {
-        /* block selection under wrap is unavailable (Т12): Alt+click
+        /* block selection under wrap is unavailable (T12): Alt+click
          * falls through to a plain click */
         armed = win_edit_click_hit(st, BRD_EDIT_CLICK_BLOCK, &hit)
              || win_edit_click_hit(st, BRD_EDIT_CLICK, &hit);

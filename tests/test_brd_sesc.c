@@ -278,7 +278,7 @@ UTEST(sesc, RandomCorpusRoundTripsUtf16BothEndians)
 
 UTEST(sesc, SingleByteCyrillicRoundTrips)
 {
-    /* "тест" in cp1251: 4 bytes -> 4 letters -> 8 internal bytes */
+    /* Russian "test" in cp1251: 4 bytes -> 4 letters -> 8 internal bytes */
     const uint8_t raw[] = { 0xF2, 0xE5, 0xF1, 0xF2 };
     const uint8_t utf8[] = "\xd1\x82\xd0\xb5\xd1\x81\xd1\x82";
     size_t dl = 0;
@@ -294,7 +294,7 @@ UTEST(sesc, SingleByteCyrillicRoundTrips)
     ASSERT_EQ(0, memcmp(e, raw, el));
     free(e);
 
-    /* KOI8-R: "т" is D4, "а" is C1 (transliteration layout) */
+    /* KOI8-R: TE is D4, A is C1 (transliteration layout) */
     const uint8_t koi[] = { 0xD4, 0xC5, 0xD3, 0xD4 };
     size_t kl = 0;
     d = brd_sesc_decode(BRD_ENC_KOI8_R, koi, sizeof koi, &kl, NULL);

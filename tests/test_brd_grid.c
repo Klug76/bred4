@@ -669,7 +669,7 @@ UTEST_F(GridFixture, line_cells_and_max)
     ASSERT_EQ(9u, utest_fixture->doc->max_cells);
 }
 
-/* "А" + JP flag + "Б" + CJK cat + "В" + fire + "Г": cells 1-2-1-2-1-2-1 */
+/* Cyrillic A + JP flag + Cyrillic BE + CJK cat + Cyrillic VE + fire + Cyrillic GHE: cells 1-2-1-2-1-2-1 */
 static const char SANDWICH_LINE[] =
     "\xD0\x90" "\xF0\x9F\x87\xAF\xF0\x9F\x87\xB5" "\xD0\x91"
     "\xE7\x8C\xAB" "\xD0\x92" "\xF0\x9F\x94\xA5" "\xD0\x93";
@@ -693,7 +693,7 @@ UTEST_F(GridFixture, sandwich_grid)
     ASSERT_EQ(10u, brd_grid_line_cells(utest_fixture->doc, 0));
 }
 
-/* "А日本語Б日本語В": Cyrillic columns stay on cells 0 / 7 / 14 */
+/* Cyrillic A, CJK, Cyrillic BE, CJK, Cyrillic VE: Cyrillic columns stay on cells 0 / 7 / 14 */
 static const char CYR_CJK_LINE[] =
     "\xD0\x90" "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" "\xD0\x91"
     "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" "\xD0\x92";
@@ -718,7 +718,7 @@ UTEST_F(GridFixture, cyr_cjk_alternation)
 
 UTEST_F(GridFixture, mixed_wide_line_cells)
 {
-    /* "Привет" + waving hand + "日本語" = 6 + 2 + 6 cells */
+    /* Russian "Privet" + waving hand + CJK = 6 + 2 + 6 cells */
     insert_line(utest_fixture->doc,
                 "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"
                 "\xF0\x9F\x91\x8B"

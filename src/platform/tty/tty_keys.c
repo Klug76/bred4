@@ -157,7 +157,7 @@ uint32_t tty_key_qwerty_letter(uint32_t cp)
         { 0x0447, 'x' }, { 0x0441, 'c' }, { 0x043C, 'v' }, { 0x0438, 'b' },
         { 0x0442, 'n' }, { 0x044C, 'm' }, { 0x0451, '`' },
     };
-    if (cp == 0x0401) return '`';             /* Ё */
+    if (cp == 0x0401) return '`';             /* CYRILLIC LETTER YO */
     bool upper = false;
     uint32_t lower = cp;
     if (cp >= 0x0410 && cp <= 0x042F) {

@@ -332,7 +332,7 @@ UTEST_F(SearchFixture, CaseFoldingCyrillic)
 
 UTEST_F(SearchFixture, CyrillicMatchesAcrossEncodings)
 {
-    /* "Привет мир" in windows-1251 */
+    /* Russian "Privet mir" in windows-1251 */
     static const uint8_t cp1251[] = { 0xCF,0xF0,0xE8,0xE2,0xE5,0xF2, 0x20,
                                       0xEC,0xE8,0xF0 };
     BrdDoc *d = load_bytes(utest_fixture, cp1251, sizeof(cp1251),

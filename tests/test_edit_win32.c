@@ -5557,7 +5557,7 @@ UTEST(Edit, WrapDisablesBlockSelection)
     ASSERT_TRUE(v.sel_mode != BRD_SEL_BLOCK);
 }
 
-/* Block selection is unavailable under wrap (Т12), so Alt+down must fall
+/* Block selection is unavailable under wrap (T12), so Alt+down must fall
  * through to a plain caret click and the drag stays byte-based. */
 UTEST(Edit, AltDragUnderWrapFallsBackToStream)
 {

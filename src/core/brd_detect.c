@@ -28,8 +28,8 @@
 #define BRD_DETECT_SBCS_MARGIN_NUM       3
 
 /* Russian letter frequency (relative weight x10), indexed by cp-0x410.
- * Uppercase positions carry the weight of their lowercase pairs:
- * А..Я = а б в г д е ж з и й к л м н о п р с т у ф х ц ч ш щ ъ ы ь э ю я */
+ * Uppercase positions carry the weight of their lowercase pairs; the
+ * table is in the standard 32-letter order (a..ya, without yo). */
 static const uint16_t k_ru_freq[32] = {
     85, 15, 44, 16, 29, 85,  8, 16, 75, 10, 35, 42, 32, 65, 110, 28,
     46, 56, 63, 26,  2,  9,  4, 14,  6,  3,  1, 19, 17,  3,  6, 22,
@@ -38,7 +38,7 @@ static const uint16_t k_ru_freq[32] = {
 static uint16_t cp_weight(uint32_t cp)
 {
     if (cp >= 0x2500 && cp <= 0x25FF) return 40;          /* box drawing */
-    if (cp == 0x0401 || cp == 0x0451) return 2;           /* Ё ё */
+    if (cp == 0x0401 || cp == 0x0451) return 2;           /* YO, upper/lower */
     if (cp >= 0x0410 && cp <= 0x044F)
         return k_ru_freq[(cp - 0x0410) & 31];   /* case-insensitive table */
     if ((cp >= 0x0402 && cp <= 0x045F) || cp == 0x0490

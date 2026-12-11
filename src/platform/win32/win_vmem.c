@@ -11,10 +11,6 @@
  * section runs before main and routes the exit-time malloc leak dump to
  * stderr. Report only — nothing fails on leaks. BRED4_BREAK_ALLOC=<n>
  * int3's on allocation #n (run under a debugger to get its stack). */
-/* Every binary links this TU (the app and all tests): the CRT startup
- * section runs before main and routes the exit-time malloc leak dump to
- * stderr. Report only — nothing fails on leaks. BRED4_BREAK_ALLOC=<n>
- * int3's on allocation #n (run under a debugger to get its stack). */
 static void brd_crt_leak_report_init(void)
 {
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);

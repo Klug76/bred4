@@ -201,7 +201,7 @@ UTEST(TtyDecode, LinuxConsoleFunctionKeys)
 UTEST(TtyDecode, AltCyrillicLetter)
 {
     RecStream s;
-    rec_run(&s, ESC "\xd1\x8f", false, false);   /* Alt+Я (RU z key) */
+    rec_run(&s, ESC "\xd1\x8f", false, false);   /* Alt+YA (RU z key) */
     ASSERT_EQ(0, s.fail);
     ASSERT_EQ(1, s.n);
     rec_expect_text(&s, 0, BRD_TTY_MOD_ALT, "\xd1\x8f");

@@ -649,19 +649,20 @@ UTEST_F(RecFixture, FreshClaimSurvivesCleanup)
     close_doc(doc);
 }
 
-UTEST_F(RecFixture, PathCanonicalEqual)
+UTEST_F(RecFixture, PathCanonical)
 {
     WCHAR empty_canon[MAX_PATH];
     ASSERT_TRUE(win_path_canonical(L"", empty_canon));
     ASSERT_EQ(0, empty_canon[0]);
-    ASSERT_TRUE(win_path_equal_canonical(L"", L""));
-    ASSERT_FALSE(win_path_equal_canonical(L"", L"x"));
 
     WCHAR a[MAX_PATH], b[MAX_PATH];
     ASSERT_TRUE(swprintf(a, MAX_PATH, L"%ls\\a.txt", utest_fixture->dir) > 0);
     ASSERT_TRUE(swprintf(b, MAX_PATH, L"%ls\\b.txt", utest_fixture->dir) > 0);
     ASSERT_TRUE(write_file_text(a, "a"));
     ASSERT_TRUE(write_file_text(b, "b"));
+
+    WCHAR ca[MAX_PATH], cx[MAX_PATH];
+    ASSERT_TRUE(win_path_canonical(a, ca));
 
     WCHAR upper[MAX_PATH], slashes[MAX_PATH];
     wcscpy(upper, a);
@@ -670,10 +671,12 @@ UTEST_F(RecFixture, PathCanonicalEqual)
     for (WCHAR *p = slashes; *p; p++)
         if (*p == L'\\') *p = L'/';
 
-    ASSERT_TRUE(win_path_equal_canonical(a, a));
-    ASSERT_TRUE(win_path_equal_canonical(a, upper));
-    ASSERT_TRUE(win_path_equal_canonical(a, slashes));
-    ASSERT_FALSE(win_path_equal_canonical(a, b));
+    ASSERT_TRUE(win_path_canonical(upper, cx));
+    ASSERT_EQ(0, wcscmp(ca, cx));
+    ASSERT_TRUE(win_path_canonical(slashes, cx));
+    ASSERT_EQ(0, wcscmp(ca, cx));
+    ASSERT_TRUE(win_path_canonical(b, cx));
+    ASSERT_NE(0, wcscmp(ca, cx));
 
     /* relative paths resolve against the current directory */
     WCHAR cwd[MAX_PATH];
@@ -687,9 +690,15 @@ UTEST_F(RecFixture, PathCanonicalEqual)
     ASSERT_TRUE(swprintf(rel_dot, 96, L".\\%ls", name) > 0);
     ASSERT_TRUE(swprintf(rel_up, 128, L"nonexistent\\..\\%ls", name) > 0);
     ASSERT_TRUE(write_file_text(abs, "x"));
-    ASSERT_TRUE(win_path_equal_canonical(name, abs));
-    ASSERT_TRUE(win_path_equal_canonical(rel_dot, abs));
-    ASSERT_TRUE(win_path_equal_canonical(rel_up, abs));
+
+    WCHAR cabs[MAX_PATH], crel[MAX_PATH];
+    ASSERT_TRUE(win_path_canonical(abs, cabs));
+    ASSERT_TRUE(win_path_canonical(name, crel));
+    ASSERT_EQ(0, wcscmp(cabs, crel));
+    ASSERT_TRUE(win_path_canonical(rel_dot, crel));
+    ASSERT_EQ(0, wcscmp(cabs, crel));
+    ASSERT_TRUE(win_path_canonical(rel_up, crel));
+    ASSERT_EQ(0, wcscmp(cabs, crel));
     DeleteFileW(abs);
 }
 

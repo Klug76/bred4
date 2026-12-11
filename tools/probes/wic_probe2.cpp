@@ -136,7 +136,7 @@ int main(void)
                          DWRITE_FONT_STRETCH_NORMAL, 48.0f, L"en-US", &fmt);
     fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
-    /* u16 d0438 0306 0020 0435 0301 = "й е́" */
+    /* u16 0438 0306 0020 0435 0301 = short i + breve, space, e + acute */
     const WCHAR text[] = { 0x0438, 0x0306, 0x0020, 0x0435, 0x0301 };
     IDWriteTextLayout *layout = NULL;
     dw->CreateTextLayout(text, 5, fmt, 220.0f, 70.0f, &layout);

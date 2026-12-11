@@ -230,8 +230,8 @@ UTEST(detect, CyrillicShort1251Wins)
 
 UTEST(detect, ExtHintBreaksTheTie)
 {
-    /* byte E5 scores identically under 1251 (е) and koi8 (Е) = 85, while
-     * 866 reads it as х = 9; three of them (lead-3, lead-3, cut) form a
+    /* byte E5 scores identically under 1251 (Cyrillic e) and koi8 (Cyrillic E) = 85, while
+     * 866 reads it as Cyrillic ha = 9; three of them (lead-3, lead-3, cut) form a
      * real tie the ext hint must decide */
     const uint8_t buf[] = { 0xE5, 0xE5, 0xE5 };
     ASSERT_EQ(BRD_ENC_CP1251, brd_detect_no_bom(buf, sizeof buf,
