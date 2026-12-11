@@ -359,8 +359,10 @@ ctest --test-dir build -LE perf --output-on-failure
   контейнер на месте, Restore → маркер → Save → файл, контейнер удалён;
   fast user switching — процесс жив, снимок на resign-active, без quit, Save
   удаляет контейнер; Discard/Cancel на startup prompt — контейнер удаляется/
-  сохраняется, после Cancel prompt повторяется. Shutdown/restart и реальный
-  `kAEQuitAll` — за автором.
+  сохраняется, после Cancel prompt повторяется; 11.12 shutdown — без диалога,
+  лог session-ending; **macOS 27 очищает `/tmp` при загрузке** (стенд и
+  контейнер исчезли), поэтому survival проверяется в persistent-каталоге.
+  Restart и реальный `kAEQuitAll` — за автором.
 
 - **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
   из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через

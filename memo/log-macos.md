@@ -64,3 +64,8 @@
 **Discard.** Снимок `rec-7559-…brd` (255 Б, `MARKER-DISCARD-1`) создан через шов `BRED4_QUIT_REASON=rlgo` (лог `quit reason: logout session-ending=true`), затем запуск без шва → prompt → Discard: контейнер удалён, загружена дисковая копия без маркера.
 
 **Cancel.** Снимок `rec-7611-…brd` (254 Б, `MARKER-CANCEL-1`) → Cancel: контейнер остался, приложение показало дисковую копию без маркера; следующий запуск снова дал prompt, Discard удалил контейнер. Диск (`live.txt`) не менялся ни в Discard, ни в Cancel.
+## 2026-12-11 — Shutdown на mac и очистка /tmp при загрузке
+
+**Проверка.** PID 7784, `MARKER-SHUTDOWN-1`, Apple menu → Shut Down: диалога нет; лог `workspace: power off` → `quit reason: none session-ending=true (workspace power off)` → `flo exit: 0`.
+
+**Находка.** Стенд был в `/tmp/bred4-end-power-2026-12-11`; после boot macOS 27 очистил `/tmp` целиком — контейнер и `live.txt` исчезли. Для survival нужен persistent-каталог; повторяем на Restart в `~/bred4-end-restart-2026-12-11`.

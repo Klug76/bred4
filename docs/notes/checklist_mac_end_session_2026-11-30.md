@@ -222,5 +222,6 @@ AX-кнопки `NSAlert` (Save Over, Don’t Save) через System Events н�
 - §6: Fast user switching — процесс **7323** жив, контейнер `rec-7323-…brd` (239 Б) обновлён, `MARKER-FUS-1` внутри снимка, диск не изменён, `quit reason`/`flo exit` нет; Save → маркер в файле, контейнер удалён.
 - §3.5 Discard: снимок `rec-7559-…brd` (255 Б, `MARKER-DISCARD-1`) → prompt → Discard: контейнер удалён, загружена дисковая копия без маркера.
 - §3.6 Cancel: снимок `rec-7611-…brd` (254 Б, `MARKER-CANCEL-1`) → Cancel: контейнер остался, дисковая копия без маркера; следующий запуск снова дал prompt, Discard удалил контейнер.
+- §4 Shutdown: PID 7784, `MARKER-SHUTDOWN-1` → без диалога, лог `quit reason: none session-ending=true (workspace power off)`, `flo exit: 0`; survival контейнера не проверен — стенд был в `/tmp`, macOS 27 очистил его при загрузке.
 - Найден и исправлен дефект: quit AppleEvent без `kAEQuitReason`; session-end теперь также по `NSWorkspace.willPowerOffNotification` (`67ca443`).
-- Осталось: §4 Shutdown, §5 Restart, §8 реальный `kAEQuitAll`.
+- Осталось: §5 Restart (повтор в persistent-каталоге), §8 реальный `kAEQuitAll`.
