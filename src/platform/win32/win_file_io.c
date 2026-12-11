@@ -738,7 +738,7 @@ bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
     return true;
 }
 
-bool win_path_media_class(const WCHAR *path)
+WinPathMedia win_path_media_class(const WCHAR *path)
 {
     if (!path || !path[0]) return WIN_PATH_MEDIA_OTHER;
     if ((path[0] == L'\\' || path[0] == L'/')
