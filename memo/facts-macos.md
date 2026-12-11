@@ -356,8 +356,9 @@ ctest --test-dir build -LE perf --output-on-failure
   снимка и `quia`-шов пройдены; 09.12: битый CRC-снимок → alert,
   `.bad`, открытие диска, v1-снимок восстановлен; 11.12: реальный logout —
   без диалога, `quit reason: none session-ending=true (workspace power off)`,
-  контейнер на месте, Restore → маркер → Save → файл, контейнер удалён.
-  Shutdown/restart, fast user switching и реальный `kAEQuitAll` — за автором.
+  контейнер на месте, Restore → маркер → Save → файл, контейнер удалён;
+  fast user switching — процесс жив, снимок на resign-active, без quit, Save
+  удаляет контейнер. Shutdown/restart и реальный `kAEQuitAll` — за автором.
 
 - **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
   из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через

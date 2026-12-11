@@ -56,3 +56,6 @@
 **Проверка (изолированные env, PID 6383).** Маркер `MARKER-LOGOUT-2`, сразу Log Out: диалога нет, `workspace: power off` → `quit reason: none session-ending=true (workspace power off)` → `flo exit: 0`; контейнер `rec-6383-…brd` 227 Б (`MCR4 0100`), `live.txt` не изменён. После входа relaunch (PID 7323) → prompt Restore → Save: `live.txt` получил `line2MARKER-LOGOUT-2`, контейнер удалён, лог `recovery: restored …`.
 
 **Осталось.** Fast user switching, shutdown/restart, реальный `kAEQuitAll`; ветки Discard/Cancel на prompt восстановления.
+## 2026-12-11 — Fast user switching на mac
+
+**Проверка.** PID 7323, маркер `MARKER-FUS-1`, Lock Screen / Switch User → возврат: процесс жив, контейнер `rec-7323-…brd` (239 Б) обновлён сразу, `MARKER-FUS-1` внутри снимка, `live.txt` не изменён, строк `quit reason`/`flo exit` у PID 7323 нет. После `Cmd+S` маркер в файле, контейнер удалён.

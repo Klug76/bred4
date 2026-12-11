@@ -219,5 +219,6 @@ AX-кнопки `NSAlert` (Save Over, Don’t Save) через System Events н�
 ## Результаты 11.12.2026 (реальный logout)
 
 - §3.2/§3.4: dirty-буфер → автоснимок `rec-6383-…brd` (227 Б, `MCR4 0100`) → Log Out без диалога → `quit reason: none session-ending=true (workspace power off)`; `live.txt` не изменён; relaunch → Restore → Save → маркер в файле, контейнер удалён.
+- §6: Fast user switching — процесс **7323** жив, контейнер `rec-7323-…brd` (239 Б) обновлён, `MARKER-FUS-1` внутри снимка, диск не изменён, `quit reason`/`flo exit` нет; Save → маркер в файле, контейнер удалён.
 - Найден и исправлен дефект: quit AppleEvent без `kAEQuitReason`; session-end теперь также по `NSWorkspace.willPowerOffNotification` (`67ca443`).
-- Осталось: §3.5 Discard, §3.6 Cancel, §4 Shutdown, §5 Restart, §6 Fast user switching, §8 реальный `kAEQuitAll`.
+- Осталось: §3.5 Discard, §3.6 Cancel, §4 Shutdown, §5 Restart, §8 реальный `kAEQuitAll`.
