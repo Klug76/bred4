@@ -3,6 +3,8 @@
 # Invoked as:
 #   cmake -DBRED4_SOURCE_DIR=<project root> -P <this script>
 
+cmake_minimum_required(VERSION 3.28)
+
 if (NOT DEFINED BRED4_SOURCE_DIR)
   message(FATAL_ERROR "test hermetic check: BRED4_SOURCE_DIR not provided")
 endif()

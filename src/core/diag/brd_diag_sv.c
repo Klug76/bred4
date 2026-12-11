@@ -506,7 +506,7 @@ static void sv_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     uint16_t p = SV_CKPT_HDR;
     for (int i = 0; i < s->depth; i++) {
         SvFrame *f = &s->stack[i];
-        if (i < stored && p + 12 <= len && p + 12 <= BRD_DIAG_CKPT_BLOB_MAX) {
+        if (i < stored && p + 12 <= len && p + 12 <= (int)BRD_DIAG_CKPT_BLOB_MAX) {
             f->row = rd32(blob + p);
             f->off = rd32(blob + p + 4);
             f->kind = blob[p + 8];

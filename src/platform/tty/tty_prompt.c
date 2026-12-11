@@ -816,11 +816,15 @@ static void mb_execute(BrdTtyApp *a)
         save_as_commit(a, path, resume);
         return;
     }
-    case TTY_MB_PRINT:
-        snprintf(a->print_printer, sizeof a->print_printer, "%s", mb->buf);
+    case TTY_MB_PRINT: {
+        size_t n = mb->len < sizeof a->print_printer - 1
+                       ? mb->len : sizeof a->print_printer - 1;
+        memcpy(a->print_printer, mb->buf, n);
+        a->print_printer[n] = 0;
         tty_minibuf_close(a);
         tty_minibuf_begin(a, TTY_MB_PRINT_PAGES, "");
         return;
+    }
     case TTY_MB_PRINT_PAGES: {
         uint32_t first = 0, last = 0;
         if (!tty_print_parse_pages(mb->buf, mb->len, &first, &last)) {

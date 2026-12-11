@@ -803,7 +803,9 @@ UTEST(TtyApp, PrintToPdfExistingTargetConfirms)
     tty_keys_exec_action(&a, TTY_ACT_PRINT_PDF, 0, false);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
     char pdf[512];
-    snprintf(pdf, sizeof pdf, "%s", a.mb.buf);
+    size_t pdf_len = a.mb.len < sizeof pdf - 1 ? a.mb.len : sizeof pdf - 1;
+    memcpy(pdf, a.mb.buf, pdf_len);
+    pdf[pdf_len] = 0;
     ASSERT_TRUE(tty_file_write_direct(pdf, (const uint8_t *)"old", 3));
 
     app_feed(&a, "\r");
