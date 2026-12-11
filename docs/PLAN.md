@@ -5,14 +5,19 @@
 рендера доказан экспериментом `d2d_two_lines1`. Требования — `docs/REQUIREMENTS.md`,
 архитектура — `docs/ARCHITECTURE.md`.
 
-**Статус на 2026-12-10.** Аудит-этапы 1–4 закрыты (tty safety, recovery
-snapshot v2, тест-инфраструктура/Release mac, Win32); этап 5
-(документация/провенанс) реализован 10.12, Windows-прогон — после pull.
-Реализованы и сданы: Win32 GUI
-(M0–M8, D3D-бэкенд 19.11), mac GUI (M9), TTY `br4` (T1–T6), печать
-M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI 04.12, tty 09.12). Открыты
-только живые приёмки: Win7 VM ×2 и физические принтеры, Q10, live GDI
-`--out`, реальный logout/shutdown mac, CentOS `lp`. CI core-workflow —
+**Статус на 2026-12-11.** Аудит-этапы 1–6 закрыты: tty safety, recovery
+snapshot v2, тест-инфраструктура/Release mac, Win32, документация/провенанс
+(10.12) и гигиена/прунинг истории (11.12). Windows-прогон этапов 5–6
+зелёный (`test.bat fast` 70/70, `gate.bat` 73/73 + 4/4 perf,
+`test_print_win32` 13/13, `test_recovery_win32` 15/15); tty проверен в WSL
+(Ubuntu 24.04 и 22.04 — по 63/63), релизный workflow публикует вторым
+ассетом Linux-сборку `br4` (ubuntu-22.04, glibc 2.35+).
+Реализованы и сданы: Win32 GUI (M0–M8, D3D-бэкенд 19.11), mac GUI (M9),
+TTY `br4` (T1–T6), печать M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
+04.12, tty 09.12). Открыты только живые приёмки: Win7 VM ×2, физические
+принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена, реальный
+logout/shutdown mac, CentOS `lp`, TUI-приёмка `br4`; реальный запуск
+release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».
 
@@ -1543,7 +1548,9 @@ live-обновлением превью, A4 доезжает до PDF, прав
   smoke-набор, а проверка, что бинарники собрались.
 - **Быстрый цикл** (2026-11-05): `test.bat fast` — метка `fast`, все лёгкие кейсы
   (~20 с Debug). Модульный быстрый срез — `test.bat core` / `test.bat win32`.
-- **Полный `ctest`** (2026-12-10, mac Debug: 77 записей, 75 блокирующих): core +
+- **Полный `ctest`** (2026-12-11: mac Debug — 77 записей, 75 блокирующих;
+  Windows — 73 блокирующих + 4 perf; Linux/WSL — 63 блокирующих, 64 записи
+  с perf): core +
   render numeric + edit/matrix/monkey +
   recovery/MRU/prefs/find_store + policy-проверки (`core_pure`/`fs_policy`/
   `test_hermetic`/`generated_tables`/`generated_lex_vm`/`grammars_manifest`) — гейт после

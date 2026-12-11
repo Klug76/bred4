@@ -9,9 +9,12 @@ sh /netdir/files/bred4/unpack_bred4.sh          # → ~/bred4-src
 sh /netdir/files/bred4/unpack_bred4.sh ~/src    # свой каталог
 ```
 
-Бинарники из CI (`br4-linux-x64`) собраны на Ubuntu 24.04 и требуют
-glibc >= 2.34 — на CentOS 7 (glibc 2.17) не запустятся, поэтому собираем
-локально.
+Релизный ассет `bred4-<версия>-linux-x86_64.tar.gz` (tty `br4`) собирается
+workflow'ом на Ubuntu 22.04 и требует glibc >= 2.35 (Ubuntu 22.04+/Debian
+12+; максимум символов в бинарнике — GLIBC_2.34). Debug-артефакт
+`br4-linux-x64` из `linux-core.yml` собран на Ubuntu 24.04 и требует
+glibc >= 2.34. На CentOS 7 (glibc 2.17) оба не запустятся, поэтому
+собираем локально.
 
 ## 0. Проверить окружение
 

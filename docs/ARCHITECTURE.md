@@ -706,7 +706,8 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   Apple Silicon, иначе 4 КиБ): guard-страницы и decommit-единицы пула не должны
   делить страницу с живыми данными. CI-конфиги: `.github/workflows/macos-core.yml`
   и `linux-core.yml` — только `workflow_dispatch` (push/PR-триггеры выключены),
-  release-workflow — по тегам/вручную.
+  release-workflow — по тегам/вручную: `version` → `windows`/`linux`
+  (ubuntu-22.04, glibc 2.35+) → единый `publish` с exe и tar.gz.
   На macOS с генератором Ninja собирается и Swift-слой (`BRED4_MAC_SWIFT`:
   бандл `bred4_mac` + набор `test_*_mac`); TTY-линия (`src/platform/tty`)
   собирается там же (roadmap — `docs/notes/plan_tty_2026-11-20.md`).
@@ -718,7 +719,7 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   ENVIRONMENT); TSan — `./build.sh TSan` + `ctest --test-dir
   build/TSan -LE perf` (`BRED4_TSAN`, 09.12); утечки Swift↔C —
   `leaks --atExit -- ./build/test_*_mac`.
-- ctest (2026-12-10, mac Debug, после этапа 5): 77 записей, 75 блокирующих
+- ctest (2026-12-11, после этапа 6): mac Debug — 77 записей, 75 блокирующих
   (`-LE perf`): 72 `fast` + 3 `slow` (`test_brd_doc_stress`,
   `test_brd_soak`, `generated_lex_vm`); метки `core` 64, `policy` 10
   (`core_pure`, `core_layers`, `fs_policy`, `print_gdi_policy`,
@@ -728,7 +729,8 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   Win32-линия
   добавляет 24 записи (21 blocking + 3 perf), policy `print_winrt_imports`
   и `test_render_glyphs` (метка `win32` на всех платформах — итого 22);
-  её число проверяется `build.bat Debug` на Windows. Perf-записи
+  её число проверяется `gate.bat` на Windows — 73 блокирующих + 4 perf;
+  Linux/WSL — 63 блокирующих (64 записи с perf). Perf-записи
   (`test_render_win32_perf*`, `test_edit_win32_perf`,
   `test_perf_mac_strict`, `test_brd_doc_perf`) в блокирующий гейт не входят.
 - Метки: `fast` (72), `slow` (`test_brd_doc_stress`: мега-строки и paste

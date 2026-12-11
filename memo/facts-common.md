@@ -308,3 +308,13 @@ MediaBox, CLI --out/lp-argv), `test_tty_app` 150/150. Реальный бума�
 **tty exec (11.12, этап 6):** общий `src/platform/tty/tty_exec.{c,h}` — дедлайн 30 с (`BRED4_TTY_EXEC_TIMEOUT_MS`, 1..600000), `setpgid`+`SIGKILL` группы, `WNOHANG`-reap. `tty_print_exec.c` читает stdout/stderr через `poll` с тем же дедлайном; таймаут → exit 124 и `"timed out"` в выводе. `tty_clip_exec.c` — без shell/popen: фиксированные argv через `fork`+`execvp` (PATH), read-probe неразрушающая, write — pipe в stdin с SIGPIPE-игнором, partial/EINTR-циклом и закрытым stderr; таймаут применим к probe/read/write. Policy `fs_policy_tty` больше не содержит popen-исключения.
 
 **История git (11.12, этап 6):** старые версии генерируемых lex-таблиц вырезаны `git filter-repo --strip-blobs-with-ids` (225 блобов, 531 МиБ распакованных; изменённый file-change удаляется, старые теги теряют эти файлы). Pack: 130 → **37.5 МиБ** локально (rehearsal-клон 39.6), HEAD-tree не изменился (`60cec9c…`). Теги `v0.2.0`/`v0.2.1` переписаны (source-архивы старых тегов без генерируемых таблиц; release-бинарники целы), tag-workflows на время push отключались. Backup — `/tmp/bred4-pre-prune-2026-12-11.bundle` (временный). **Старые клоны требуют re-clone или `git fetch && git reset --hard origin/main && git fetch --tags --force`.** LFS не используем: он не дельтит, 531 МиБ версий ушли бы в LFS; для будущих тяжёлых бинарных ассетов — точечно, без миграции истории.
+
+**Релизные ассеты (11.12):** `release.yml` — четыре job'а (`version` →
+`windows`/`linux` → единый `publish`); Windows — `ReleaseStatic` exe, Linux —
+`ubuntu-22.04`, Ninja, `ctest -LE perf`, `strip`, `tar.gz` с `br4`.
+Публикация только по тегу, два файла в одном `action-gh-release`; заявленный
+пол glibc 2.35 (Ubuntu 22.04+/Debian 12+), фактический максимум символов —
+`GLIBC_2.34`, `ldd` — только libc и загрузчик. Проверено локально на Ubuntu
+22.04 (GCC 11.4): сборка `-Werror` чистая, 63/63, tar 6 502 616 Б, режим
+0755, headless PDF smoke. `linux-core.yml` остаётся Debug-артефактом
+`br4-linux-x64` на ubuntu-latest (24.04, glibc 2.34).
