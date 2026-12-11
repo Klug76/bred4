@@ -176,14 +176,18 @@ cd ~/bred4-src && ./build.sh Release
 sh /netdir/files/bred4/unpack_bred4.sh ~/bred4-src-new
 ```
 
-Если на машине есть сеть, удобнее клонировать репозиторий (приватный,
-вместо пароля — personal access token, scope `repo`):
+Если на машине есть сеть, удобнее клонировать репозиторий (публичный;
+для push — personal access token, scope `repo`):
 
 ```
-git clone https://<TOKEN>@github.com/Klug76/bred4.git
+git clone https://github.com/Klug76/bred4.git
 ```
 
-Дальше — обычный `git pull`. Git 1.8.3.1 с GitHub по HTTPS обычно работает
+Дальше — обычный `git pull`. **После переписывания истории 2026-12-11
+(прунинг старых lex-таблиц) старые клоны `git pull` не обновят:**
+переклонировать либо выполнить `git fetch origin`, `git reset --hard
+origin/main`, `git fetch --tags --force`. Git 1.8.3.1 с GitHub по HTTPS
+обычно работает
 (TLS 1.2); при `SSL connect error` обновить git/curl-nss.
 
 ## 10. mc: br4 как редактор вместо mcedit
