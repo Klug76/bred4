@@ -47,3 +47,12 @@
 **Пройдено (pty).** F10-меню и Alt+F; Enter по пункту Open; Ctrl+F (`match 1 of 2`, `match 1 of 1`), F3, Ctrl+G, Ctrl+R; JSON-диагностика `4 err`, F8 по двум ошибкам и Shift+F8 назад; клик мышью (Ln 2, Col 4) и колесо (скролл); F6 split + Ctrl+W focus; Tab-completion в Open; File → Print to PDF (PDF 1.4); Ctrl+S, dirty-промпт `[Modified] Save changes? (y/n/Esc)`, Esc-отмена и `n`-discard; Ctrl+Q → exit 0. F9-меню и Settings Alt+Enter проверены в первом прогоне.
 
 **Гейты.** `./build.sh Debug` чисто; `ctest --test-dir build -LE perf` — **75/75** после правки. Харнесс и `pyte` — временные, в репозиторий не входят.
+## 2026-12-11 — Реальный logout на mac: session-end без диалога
+
+**Находка.** Первый реальный logout с dirty-буфером показал обычный save-диалог и блокировал выход. В логе: `Handling Quit AppleEvent`, `workspace: power off`, но строки `quit reason:` нет — macOS 27 прислал quit AppleEvent без `kAEQuitReason`; `applicationShouldTerminate` видел `reason == nil` и шёл в `confirmDestructiveAction()`. Автоснимок при этом работал: контейнер `MCR4 0100` появлялся.
+
+**Исправление.** `NSWorkspace.willPowerOffNotification` теперь выставляет `powerOffPending`; `MacQuitPolicy.sessionEnding(reason, powerOffPending:)` считает такое завершение session-end; `applicationShouldTerminate` пишет `quit reason: none session-ending=true (workspace power off)`, делает forced flush и возвращает `NSTerminateNow` без диалога. Коммит `67ca443`; `test_recovery_mac` дополнен тремя проверками `sessionEnding`, `ctest -LE perf` — **75/75**.
+
+**Проверка (изолированные env, PID 6383).** Маркер `MARKER-LOGOUT-2`, сразу Log Out: диалога нет, `workspace: power off` → `quit reason: none session-ending=true (workspace power off)` → `flo exit: 0`; контейнер `rec-6383-…brd` 227 Б (`MCR4 0100`), `live.txt` не изменён. После входа relaunch (PID 7323) → prompt Restore → Save: `live.txt` получил `line2MARKER-LOGOUT-2`, контейнер удалён, лог `recovery: restored …`.
+
+**Осталось.** Fast user switching, shutdown/restart, реальный `kAEQuitAll`; ветки Discard/Cancel на prompt восстановления.

@@ -341,8 +341,11 @@ ctest --test-dir build -LE perf --output-on-failure
   `brd_cells_max_prime` после snapshot. `MacQuitPolicy` (`QuitPolicy.swift`)
   читает `kAEQuitReason` в `applicationShouldTerminate`: `rlgo`/`shut`/`rest`
   → синхронный flush + `NSTerminateNow` без диалога, `quia` пока обычный
-  quit; шов `BRED4_QUIT_REASON` (4-char code). Обычный `⌘Q`/Close — прежний
-  Save/Cancel/Don’t Save. Restore — `openWithRecovery` для CLI/Open/Recent:
+  quit; шов `BRED4_QUIT_REASON` (4-char code). macOS может прислать quit
+  AppleEvent **без** `kAEQuitReason`; тогда `NSWorkspace.willPowerOffNotification`
+  выставляет `powerOffPending`, и сессия всё равно завершается без диалога
+  (`sessionEnding(reason, powerOffPending:)`, 11.12). Обычный `⌘Q`/Close —
+  прежний Save/Cancel/Don’t Save. Restore — `openWithRecovery` для CLI/Open/Recent:
   stat запрошенного пути (класс 2) vs baseline → Restore/Discard или
   Restore Buffer/Open from Disk/Cancel; no-arg — Restore/Discard по
   метаданным (baseline `missing` + появившийся файл → changed на первом
@@ -351,9 +354,10 @@ ctest --test-dir build -LE perf --output-on-failure
   Живая приёмка 30.11 и 07.12: обычный Quit (Save/Don't Save/Cancel),
   disk-changed (Open from Disk/Save Over/Reload from Disk), lifecycle
   снимка и `quia`-шов пройдены; 09.12: битый CRC-снимок → alert,
-  `.bad`, открытие диска, v1-снимок восстановлен; реальный
-  logout/shutdown/restart, fast user switching и реальный `kAEQuitAll` —
-  за автором.
+  `.bad`, открытие диска, v1-снимок восстановлен; 11.12: реальный logout —
+  без диалога, `quit reason: none session-ending=true (workspace power off)`,
+  контейнер на месте, Restore → маркер → Save → файл, контейнер удалён.
+  Shutdown/restart, fast user switching и реальный `kAEQuitAll` — за автором.
 
 - **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
   из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через
