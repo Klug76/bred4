@@ -51,9 +51,11 @@ static const struct {
 };
 
 /* Runs argv as a child in its own process group; child_fd becomes stdin
- * (child_reads) or stdout, stderr is closed, the other std streams are
- * closed so a tool cannot touch the terminal. */
-static pid_t spawn(const char *const argv[], int child_fd, bool child_reads)
+ * (child_reads) or stdout, stderr is closed, and the parent's pipe end is
+ * closed in the child — otherwise a writer keeps the pipe open and the
+ * tool never sees EOF. */
+static pid_t spawn(const char *const argv[], int child_fd, int parent_fd,
+                   bool child_reads)
 {
     pid_t pid = fork();
     if (pid < 0)
@@ -68,6 +70,8 @@ static pid_t spawn(const char *const argv[], int child_fd, bool child_reads)
             close(STDIN_FILENO);
         }
         close(STDERR_FILENO);
+        if (parent_fd != child_fd)
+            close(parent_fd);
         close(child_fd);
         execvp(argv[0], (char *const *)argv);
         _exit(127);
@@ -92,7 +96,7 @@ static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
     int fds[2];
     if (pipe(fds) != 0)
         return false;
-    pid_t pid = spawn(argv, fds[1], false);
+    pid_t pid = spawn(argv, fds[1], fds[0], false);
     close(fds[1]);
     if (pid < 0) {
         close(fds[0]);
@@ -187,7 +191,7 @@ static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len
     int fds[2];
     if (pipe(fds) != 0)
         return false;
-    pid_t pid = spawn(argv, fds[0], true);
+    pid_t pid = spawn(argv, fds[0], fds[1], true);
     close(fds[0]);
     if (pid < 0) {
         close(fds[1]);

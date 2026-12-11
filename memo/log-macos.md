@@ -36,3 +36,14 @@
 **Прогон.** `gh workflow run release.yml --ref main` → run `48772027200` (без тега, версия `0.0.0-dev`): `version` 6 с, `windows` 3m36s, `linux` 3m4s, `publish` пропущен (тег не ставился). Windows: `ReleaseStatic` собрался, `ctest -L core` 40/40, `-L policy` 9/9; Linux (ubuntu-22.04): 63/63, `strip` + `tar.gz` с `br4`. Артефакты `bred4-0.0.0-dev-windows-x64` и `bred4-0.0.0-dev-linux-x86_64` загружены (zip Linux-артефакта 5.31 МБ).
 
 **Замечание.** Единственная аннотация — deprecation Node.js 20 у `actions/checkout@v4`, `actions/upload-artifact@v4`, `microsoft/setup-msbuild@v2`; на результат не влияет, обновить actions при следующем касании workflow.
+## 2026-12-11 — Живая приёмка TUI br4 и дедлок pbcopy
+
+**Стенд.** Одноразовый pty-харнесс (`/tmp/br4_term.py` + `pyte` в `/tmp/br4_py`, вне репозитория): `build/br4` под pty 120×40, `TERM=xterm-256color`, изолированные `XDG_CONFIG_HOME`/`HOME`; сценарии — `/tmp/br4_tui_accept.py`. Кадр проверяется эмуляцией экрана, не сырыми escape-последовательностями.
+
+**Найденный дефект.** `Ctrl+A`/`Ctrl+C` в TUI не обновлял системный буфер: `tty_clip_exec.c:spawn` наследовал в ребёнке **write-конец** pipe, поэтому `pbcopy` не получал EOF и висел до 30-с таймаута; UI блокировался, `pbpaste` был пуст. Причина — переписывание clipboard-пути в этапе 6; fake-швы тестов её не видели, поймала живая приёмка.
+
+**Исправление.** `spawn(argv, child_fd, parent_fd, child_reads)` закрывает в ребёнке `parent_fd`; `run_read` передаёт `fds[0]`, `run_write` — `fds[1]`. После правки: `pbpaste` получает `CLIPMARK-123\nsecond clip line\n`, `Ctrl+Q` выходит с кодом 0; внешняя вставка (`pbcopy` → `Ctrl+V` → Save) даёт `EXTMARK-456` в файле.
+
+**Пройдено (pty).** F10-меню и Alt+F; Enter по пункту Open; Ctrl+F (`match 1 of 2`, `match 1 of 1`), F3, Ctrl+G, Ctrl+R; JSON-диагностика `4 err`, F8 по двум ошибкам и Shift+F8 назад; клик мышью (Ln 2, Col 4) и колесо (скролл); F6 split + Ctrl+W focus; Tab-completion в Open; File → Print to PDF (PDF 1.4); Ctrl+S, dirty-промпт `[Modified] Save changes? (y/n/Esc)`, Esc-отмена и `n`-discard; Ctrl+Q → exit 0. F9-меню и Settings Alt+Enter проверены в первом прогоне.
+
+**Гейты.** `./build.sh Debug` чисто; `ctest --test-dir build -LE perf` — **75/75** после правки. Харнесс и `pyte` — временные, в репозиторий не входят.
