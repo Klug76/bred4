@@ -406,14 +406,14 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
             BlockRun *r = &runs[nrun++];
             r->row       = row;
             r->old_count = 1;
-            r->new_count = 1 + (j - i) * (int32_t)lf;
+            r->new_count = 1;
             r->first_col = matches[i].col;
             r->mi_begin  = i;
             r->mi_end    = j;
         } else {
             BlockRun *r = &runs[nrun - 1];
             r->old_count++;
-            r->new_count += 1 + (j - i) * (int32_t)lf;
+            r->new_count += 1;
             r->mi_end = j;
         }
         i = j;
@@ -433,13 +433,29 @@ bool brd_doc_replace_block(BrdDoc *doc, const BrdFindMatch *matches,
             int32_t j = k;
             while (j < r->mi_end && matches[j].row == row) j++;
             uint32_t removed = 0;
-            for (int32_t m = k; m < j; m++) removed += matches[m].len;
+            uint32_t lf_removed = 0;
+            for (int32_t m = k; m < j; m++) {
+                removed += matches[m].len;
+                const uint8_t *ms = lb.ptr + matches[m].col;
+                for (uint32_t b = 0; b < matches[m].len; b++)
+                    if (ms[b] == '\n') lf_removed++;
+            }
             uint32_t nm = (uint32_t)(j - k);
             k = j;
             uint64_t out_len = (uint64_t)lb.len - removed
                              + (uint64_t)nm * rep_len;
-            uint64_t out_lines = 1 + (uint64_t)nm * lf;
-            need += out_len - (uint64_t)nm * lf + out_lines * 5;
+            uint32_t lf_line = 0;
+            for (uint32_t b = 0; b < lb.len; b++)
+                if (lb.ptr[b] == '\n') lf_line++;
+            /* The build pass splits `out` at every LF it holds: line bytes
+             * not removed, plus one per replacement. A raw LF inside a
+             * line body is legal API state (insert_bytes does not split);
+             * missing it here under-counts the payload and writes past
+             * its end. */
+            uint64_t lf_out = (uint64_t)lf_line - lf_removed
+                            + (uint64_t)nm * lf;
+            need += out_len - lf_out + (1 + lf_out) * 5;
+            r->new_count += (int32_t)lf_out;
             if (need > UINT32_MAX) { free(runs); return false; }
         }
     }

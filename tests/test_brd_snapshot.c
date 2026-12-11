@@ -101,6 +101,13 @@ static void close_doc(BrdDoc *doc)
     brd_doc_close(doc);
 }
 
+static bool line_eq(BrdDoc *doc, int row, const char *text)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    size_t n = strlen(text);
+    return (size_t)lb.len == n && (n == 0 || memcmp(lb.ptr, text, n) == 0);
+}
+
 static bool serialize_equal(BrdDoc *a, BrdDoc *b, BrdEncoding enc, bool bom)
 {
     BrdSaveOpts o = { enc, BRD_EOL_NONE, bom };
@@ -156,6 +163,57 @@ UTEST_F(SnapFixture, Cp1251EscapeWithEdit)
     ASSERT_EQ(0u, line0->text_off);
     brd_doc_insert_bytes(back, back->line_count - 1, 0, ins, 1,
                          &ei, &nr, &nc);
+
+    close_doc(back);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, ReplaceBlockAfterRestoreWithRawLfBody)
+{
+    /* a raw LF inside a line body survives the snapshot round trip (the
+     * writer stores internal bytes verbatim); the restored document must
+     * survive a multi-line Replace All — the block payload used to be
+     * budgeted without the body's own LFs and overflowed. */
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                 (const uint8_t *)"head\ntail", 9,
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ii;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 4, (const uint8_t *)"\nm\n", 3,
+                                     &ii, &nr, &nc));
+
+    size_t len = 0;
+    uint8_t *blob = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(blob != NULL);
+    BrdDoc *back = brd_doc_from_snapshot(blob, len, utest_fixture->pool);
+    free(blob);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(2, back->line_count);
+    {
+        BrdLineBytes lb = brd_doc_line_bytes(back, 0);
+        ASSERT_EQ(7u, lb.len);
+        ASSERT_TRUE(lb.ptr && memcmp(lb.ptr, "head\nm\n", 7) == 0);
+    }
+
+    BrdFindMatch m;
+    memset(&m, 0, sizeof m);
+    m.row = 0;
+    m.col = 5;
+    m.len = 1;
+    m.end_row = 0;
+    m.end_col = 6;
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_block(back, &m, 1, (const uint8_t *)"P\nQ", 3,
+                                      0, 0, &ei));
+    /* "head\nm\n": the LF at index 4 survives the match, the replacement
+     * adds one more split */
+    ASSERT_EQ(5, back->line_count);
+    ASSERT_TRUE(line_eq(back, 0, "head"));
+    ASSERT_TRUE(line_eq(back, 1, "P"));
+    ASSERT_TRUE(line_eq(back, 2, "Q"));
+    ASSERT_TRUE(line_eq(back, 3, ""));
+    ASSERT_TRUE(line_eq(back, 4, "tail"));
 
     close_doc(back);
     close_doc(doc);

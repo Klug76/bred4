@@ -1167,6 +1167,104 @@ UTEST_F(SearchFixture, ReplaceBlockSplitEols)
     free(all);
 }
 
+UTEST_F(SearchFixture, ReplaceBlockSplitsRawLfInLine)
+{
+    /* insert_bytes does not split, so a line body may hold raw LFs; the
+     * block replace must budget every split point it later emits (the
+     * size pass used to count only the replacement's LFs and write past
+     * the payload). */
+    BrdDoc *d = load_utf8(utest_fixture, "head\ntail");
+    ASSERT_TRUE(d != NULL);
+    BrdEditInfo ii;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(d, 0, 4, (const uint8_t *)"\nmid\n", 5,
+                                     &ii, &nr, &nc));
+    ASSERT_EQ(2, d->line_count);
+
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"mid", .len = 3 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(1, count);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_block(d, all, count,
+                                      (const uint8_t *)"P\nQ", 3, 0, 0,
+                                      &ei));
+    /* the LF at index 4 survives the match, so "head\nmid\n" splits into
+     * four lines; the replacement contributes one more split */
+    ASSERT_EQ(1, ei.block_run_count);
+    ASSERT_EQ(3, ei.delta_rows);
+    ASSERT_EQ(5, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 0, "head"));
+    ASSERT_TRUE(line_text_eq(d, 1, "P"));
+    ASSERT_TRUE(line_text_eq(d, 2, "Q"));
+    ASSERT_TRUE(line_text_eq(d, 3, ""));
+    ASSERT_TRUE(line_text_eq(d, 4, "tail"));
+    ASSERT_TRUE(brd_doc_validate(d, NULL));
+
+    BrdEditInfo uei;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    ASSERT_TRUE(brd_doc_undo(d, &uei, &nr, &nc, &more, &range, &pre));
+    ASSERT_EQ(2, d->line_count);
+    {
+        BrdLineBytes lb = brd_doc_line_bytes(d, 0);
+        ASSERT_EQ(9u, lb.len);
+        ASSERT_TRUE(lb.ptr && memcmp(lb.ptr, "head\nmid\n", 9) == 0);
+    }
+    ASSERT_TRUE(brd_doc_redo(d, &uei, &nr, &nc, &more, &range, &pre));
+    ASSERT_EQ(5, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 1, "P"));
+    free(all);
+}
+
+UTEST_F(SearchFixture, ReplaceBlockMatchSpansRawLf)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "head\ntail");
+    ASSERT_TRUE(d != NULL);
+    BrdEditInfo ii;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(d, 0, 4, (const uint8_t *)"a\nb", 3,
+                                     &ii, &nr, &nc));
+
+    /* the search engine sanitizes patterns, so the LF-covering match is
+     * built directly: "a\nb" at cols 4..7 of "heada\nb" */
+    BrdFindMatch *all = (BrdFindMatch *)calloc(1, sizeof *all);
+    ASSERT_TRUE(all != NULL);
+    int32_t count = 1;
+    all[0].row = 0;
+    all[0].col = 4;
+    all[0].len = 3;
+    all[0].end_row = 0;
+    all[0].end_col = 7;
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_block(d, all, count,
+                                      (const uint8_t *)"P\nQ", 3, 0, 0,
+                                      &ei));
+    ASSERT_EQ(1, ei.block_run_count);
+    ASSERT_EQ(3, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 0, "headP"));
+    ASSERT_TRUE(line_text_eq(d, 1, "Q"));
+    ASSERT_TRUE(line_text_eq(d, 2, "tail"));
+    ASSERT_TRUE(brd_doc_validate(d, NULL));
+
+    BrdEditInfo uei;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    ASSERT_TRUE(brd_doc_undo(d, &uei, &nr, &nc, &more, &range, &pre));
+    ASSERT_EQ(2, d->line_count);
+    {
+        BrdLineBytes lb = brd_doc_line_bytes(d, 0);
+        ASSERT_EQ(7u, lb.len);
+        ASSERT_TRUE(lb.ptr && memcmp(lb.ptr, "heada\nb", 7) == 0);
+    }
+    free(all);
+}
+
 UTEST_F(SearchFixture, ReplaceAllWithEmptyReplacement)
 {
     BrdDoc *d = load_utf8(utest_fixture, "a-b-c\nab-c");
