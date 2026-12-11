@@ -1,15 +1,16 @@
 ---
 name: release-windows-tag
-description: Cut a new Bred4 Windows release tag. Use when the user asks to publish a release, bump the release version, create or push a version tag, or update the GitHub release notes. Covers the version source, release notes, Debug/ReleaseStatic gates, annotated tag, CI verification, and the memo log.
+description: Cut a new Bred4 release tag with the Windows exe and the Linux br4 tarball. Use when the user asks to publish a release, bump the release version, create or push a version tag, or update the GitHub release notes. Covers the version source, release notes, Debug/ReleaseStatic gates, the WSL Release tty tree, annotated tag, CI verification, and the memo log.
 ---
 
 # Release a Bred4 Windows build
 
 Project: `E:/cpp/work/bred4`. Platform: Windows, Git Bash. `gh` is authenticated.
-The release workflow builds `ReleaseStatic` and publishes one Windows asset.
-`macos-release.yml` runs on the same tag but only uploads an Actions artifact.
-There is no `CHANGELOG.md`: release notes live in the GitHub Release body and
-the memo log.
+The release workflow builds `ReleaseStatic` on Windows and the `br4` tty
+front-end on Ubuntu 22.04, then a single publish job attaches both assets to
+the tag's release. `macos-release.yml` runs on the same tag but only uploads an
+Actions artifact. There is no `CHANGELOG.md`: release notes live in the GitHub
+Release body and the memo log.
 
 ## Checklist
 
@@ -17,10 +18,11 @@ the memo log.
 - [ ] Bump `CMakeLists.txt` and update version-bearing docs
 - [ ] Update the release body in `.github/workflows/release.yml`
 - [ ] Run `gate.bat release`, then `build.bat ReleaseStatic` + `test.bat full ReleaseStatic`
+- [ ] Build and test the tty Release tree in WSL (`ctest -LE perf`)
 - [ ] Check `VersionInfo` of `build/ReleaseStatic/bred4.exe`
 - [ ] Commit and push `main`
 - [ ] Create and push annotated tag `vX.Y.Z`
-- [ ] Verify the GitHub Release, asset and `VersionInfo`
+- [ ] Verify the GitHub Release, both assets and the Windows `VersionInfo`
 - [ ] Append the release entry to `memo/log-windows.md`
 
 ## 1. Preflight
@@ -111,6 +113,16 @@ MSYS_NO_PATHCONV=1 cmd /c test.bat full ReleaseStatic
 **not** build `ReleaseStatic`; the second pair is required because the published
 asset is `ReleaseStatic`.
 
+The Linux job publishes the tty front-end, and GCC's `-O3` enables warnings that
+the Debug tree hides (`-Wformat-truncation`, `-Wunused-result`), so build and
+test the Release tty tree in WSL before tagging:
+
+```sh
+wsl.exe -e bash -lc 'cmake -S /mnt/e/cpp/work/bred4 -B $HOME/bred4-build-release -DCMAKE_BUILD_TYPE=Release'
+wsl.exe -e bash -lc 'cmake --build $HOME/bred4-build-release --parallel 12'
+wsl.exe -e bash -lc 'ctest --test-dir $HOME/bred4-build-release -LE perf --output-on-failure'
+```
+
 Inspect the shipped exe without launching it:
 
 ```sh
@@ -147,11 +159,12 @@ gh release view vX.Y.Z --json tagName,name,isPrerelease,assets
 gh release view vX.Y.Z --json body --jq .body
 ```
 
-Expected: the Windows run succeeds (tag guard, `ReleaseStatic`, core/policy
-tests); the release title is `Bred4 X.Y.Z`, prerelease is true for `0.x`, and
-there is exactly one asset `bred4-X.Y.Z-windows-x64.exe`. The macOS run
-succeeds and exposes an Actions artifact named `bred4-X.Y.Z-macos`; it is not
-attached to the release.
+Expected: the version job passes the tag guard; the Windows run succeeds
+(`ReleaseStatic`, core/policy tests) and the Linux run succeeds (Release tty
+build, every non-perf test); the release title is `Bred4 X.Y.Z`, prerelease is
+true for `0.x`, and there are two assets: `bred4-X.Y.Z-windows-x64.exe` and
+`bred4-X.Y.Z-linux-x86_64.tar.gz`. The macOS run succeeds and exposes an
+Actions artifact named `bred4-X.Y.Z-macos`; it is not attached to the release.
 
 Download the asset to a temp directory and verify `VersionInfo` again:
 
@@ -161,6 +174,18 @@ mkdir -p "$TMPDIR"
 gh release download vX.Y.Z --pattern "bred4-X.Y.Z-windows-x64.exe" --dir "$TMPDIR"
 powershell -NoProfile -Command "(Get-Item '$TMPDIR/bred4-X.Y.Z-windows-x64.exe').VersionInfo | Format-List FileVersion,ProductVersion,FileDescription"
 ```
+
+Verify the Linux archive as well; the glibc floor belongs to the build image,
+so confirm the symbol versions instead of assuming them:
+
+```sh
+gh release download vX.Y.Z --pattern "bred4-X.Y.Z-linux-x86_64.tar.gz" --dir "$TMPDIR"
+tar -tzf "$TMPDIR/bred4-X.Y.Z-linux-x86_64.tar.gz"
+wsl.exe -e bash -lc 'objdump -T /tmp/br4 | grep -o "GLIBC_[0-9.]*" | sort -Vu'
+```
+
+Extract the archive into `/tmp` inside WSL first; the highest `GLIBC_*` symbol
+must stay at or below 2.35.
 
 If the body has a typo, fix it with `gh release edit vX.Y.Z --notes-file <file>`;
 do not rebuild or move the tag for a text fix.
@@ -199,6 +224,12 @@ Commit and push the memo entry.
 - Do not create or rewrite published tags, and never force-push a tag. If CI
   fails before the release is published, stop and ask before deleting the tag;
   if the release is already published, ship a follow-up instead.
+- Only the `publish` job owns the release; build jobs must not call
+  `action-gh-release` (concurrent calls race on release creation and the body).
+- The Linux asset is built on `ubuntu-22.04`: the advertised floor is glibc
+  2.35, and a local 24.04 build is not evidence for anything older.
+- GCC warns differently at `-O3` than in Debug; the WSL Release tree exists to
+  catch `-Wformat-truncation` and `-Wunused-result` before the tag exists.
 - `macos-release.yml` cannot publish release assets (`contents: read`); its
   artifact is expected and not a failure.
 - There is no `CHANGELOG.md`; do not add one as part of a release.
@@ -206,8 +237,8 @@ Commit and push the memo entry.
 ## Definition of done
 
 - `vX.Y.Z` exists, points at the version-bump commit and is pushed.
-- The Windows workflow succeeded and the GitHub Release has the expected title,
-  body, prerelease flag and one asset.
+- The Windows and Linux jobs succeeded and the GitHub Release has the expected
+  title, body, prerelease flag and two assets (Windows exe, Linux tarball).
 - The downloaded asset reports the new version.
 - macOS produced its Actions artifact.
 - The release entry is in `memo/log-windows.md`.

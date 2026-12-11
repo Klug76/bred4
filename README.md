@@ -70,6 +70,10 @@ Visual C++ Redistributable. Printing (Ctrl+P) uses the system print UI on
 Windows 10 version 1803 and later; on Windows 7 a built-in print window with the
 classic print dialog takes over (no color emoji there).
 
+Linux builds are published as `bred4-<version>-linux-x86_64.tar.gz` with the
+`br4` terminal front-end. Requirements: x86_64, glibc 2.35 or later (Ubuntu
+22.04+, Debian 12+) and a UTF-8 terminal; the archive needs no assets.
+
 macOS builds are produced by the `macos-release` workflow as an unsigned
 `bred4-<version>-macos.zip` artifact. The console frontend is built from source;
 `./install.sh` installs `br4` (and the terminal frontend needs no assets).

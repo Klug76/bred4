@@ -15,14 +15,13 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  version:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
 
       - name: Resolve version
         id: version
@@ -44,6 +43,16 @@ jobs:
             exit 1
           fi
 
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
       - name: Configure
         run: cmake -S . -B build -A x64
 
@@ -58,28 +67,86 @@ jobs:
 
       - name: Stage artifact
         shell: pwsh
-        run: Copy-Item build/ReleaseStatic/bred4.exe "bred4-${{ steps.version.outputs.version }}-windows-x64.exe"
+        run: Copy-Item build/ReleaseStatic/bred4.exe "bred4-${{ needs.version.outputs.version }}-windows-x64.exe"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: bred4-${{ steps.version.outputs.version }}-windows-x64
-          path: bred4-${{ steps.version.outputs.version }}-windows-x64.exe
+          name: bred4-${{ needs.version.outputs.version }}-windows-x64
+          path: bred4-${{ needs.version.outputs.version }}-windows-x64.exe
           if-no-files-found: error
 
+  # The tty front-end is built on the oldest runner image still offered, so
+  # the published binary targets glibc 2.35 (Ubuntu 22.04+, Debian 12+).
+  linux:
+    needs: version
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Host
+        run: |
+          cc --version | head -1
+          ldd --version | head -1
+
+      - name: Configure
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (perf excluded)
+        run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error
+
+      - name: Package
+        run: |
+          strip build/br4
+          tar -C build -czf "bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz" br4
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bred4-${{ needs.version.outputs.version }}-linux-x86_64
+          path: bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  # A single publisher collects both build artifacts: concurrent
+  # action-gh-release calls would race on creating the release and body.
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [version, windows, linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: bred4-*
+          merge-multiple: true
+
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          name: Bred4 ${{ steps.version.outputs.version }}
-          prerelease: ${{ startsWith(steps.version.outputs.version, '0.') }}
-          files: bred4-${{ steps.version.outputs.version }}-windows-x64.exe
+          name: Bred4 ${{ needs.version.outputs.version }}
+          prerelease: ${{ startsWith(needs.version.outputs.version, '0.') }}
+          files: |
+            dist/bred4-${{ needs.version.outputs.version }}-windows-x64.exe
+            dist/bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
           body: |
-            Bred4 ${{ steps.version.outputs.version }} — beta update.
+            Bred4 ${{ needs.version.outputs.version }} — beta update.
 
-            A from-scratch Windows text editor: a custom monospace grid,
-            large-file editing, syntax highlighting, search and replace,
-            dark theme, split view and crash recovery.
+            A from-scratch text editor: a custom monospace grid, large-file
+            editing, syntax highlighting, search and replace, dark theme,
+            split view and crash recovery. The Windows GUI is joined by
+            `br4`, a terminal front-end sharing the same core.
+
+            **Assets**
+            - `bred4-${{ needs.version.outputs.version }}-windows-x64.exe` —
+              the Windows editor, a single self-contained exe.
+            - `bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz` —
+              `br4`, the terminal front-end.
 
             **In this build**
             - Added SystemVerilog/Verilog, Tcl and Surfer Script syntax
@@ -89,13 +156,20 @@ jobs:
               DPI and tab-size changes and background scan publication now
               keep the parked caret in place.
 
-            **Requirements:** Windows 7 SP1 or later, 64-bit. The exe is
-            self-contained: the C/C++ runtime is linked in, so no Visual C++
-            Redistributable is required.
+            **Windows requirements:** Windows 7 SP1 or later, 64-bit. The exe
+            is self-contained: the C/C++ runtime is linked in, so no Visual
+            C++ Redistributable is required.
 
-            **Printing** (Ctrl+P) uses the system print UI on Windows 10
-            version 1803 and later; on Windows 7 a built-in print window
-            with the classic print dialog takes over (no color emoji there).
+            **Linux requirements:** x86_64, glibc 2.35 or later (Ubuntu 22.04+,
+            Debian 12+), a UTF-8 terminal. The archive contains the `br4`
+            executable and needs no runtime beyond the C library. Headless PDF
+            printing: `br4 --print FILE --out OUT.pdf`; printing to paper goes
+            through the CUPS `lp` command.
+
+            **Printing (Windows):** (Ctrl+P) uses the system print UI on
+            Windows 10 version 1803 and later; on Windows 7 a built-in print
+            window with the classic print dialog takes over (no color emoji
+            there).
 
             This is a beta: the settings, MRU and recovery formats may change
             between builds. Please report issues at
