@@ -53,3 +53,15 @@
 **Гейты.** Windows: `test.bat fast` 70/70 (набор вырос: `generated_tables`, `grammars_manifest`, `test_brd_file_types`); `gate.bat` 73/73 blocking + 4/4 perf — до и после правок; отдельно `test_print_win32` 13/13 и `test_recovery_win32` 15/15. WSL: `ctest -LE perf` — 63/63 (11 tty, 9 policy, 3 slow, core 53, ~125 с; `generated_lex_vm` 60 с и `core_layers` 41 с упираются в drvfs). Headless smoke tty-версии: `br4 --print /tmp/br4-smoke.txt --out /tmp/br4-smoke.pdf` → `Print: saved`, PDF 342 951 байт, `%PDF-1.4`. TUI-приёмка br4 (интерактивный терминал) — за автором.
 
 **Факты.** WSL-процедура, ловушки GCC 13 и CMP0057 внесены в `facts-windows.md`.
+
+## 2026-12-11 — Linux-ассет в релизе: ubuntu-22.04, tar.gz, единый publish
+
+**Решение автора.** Linux-бинарник tty-версии включается в релиз по тегу вторым ассетом; сборка на `ubuntu-22.04`, заявленный пол glibc 2.35 (Ubuntu 22.04+, Debian 12+), поставка архивом (`tar` сохраняет бит +x), явная строка требований в теле релиза. Тег и версия не трогались.
+
+**Workflow.** `release.yml` переписан на четыре job'а: `version` (resolve + tag-guard; единственный источник версии через `needs.version.outputs.version`), `windows` (ReleaseStatic + core/policy, как раньше), `linux` (ubuntu-22.04, Ninja, `-DCMAKE_BUILD_TYPE=Release`, `ctest -LE perf`, `strip`, `tar -C build -czf bred4-<v>-linux-x86_64.tar.gz br4`, upload-artifact) и `publish` с `needs: [version, windows, linux]` — скачивает оба артефакта (`download-artifact` с `pattern`/`merge-multiple`) и один раз вызывает `action-gh-release` с двумя файлами; публикация только на теге. Один публикатор выбран, чтобы не было гонки на создание релиза и тело. В тело добавлены блок Assets и требования Linux (x86_64, glibc 2.35+, UTF-8, `--print … --out` для PDF, бумага через CUPS `lp`).
+
+**Release-ловушки GCC.** Локальное Release-дерево (`~/bred4-build-release`) вскрыло предупреждения, которых Debug не видел: `-Wformat-truncation` на `snprintf("%s")` из 4-КиБ `mb.buf` в `print_printer[128]` (закрыт раньше), затем `mb_last_dir` (`"%s/"` в буфер того же размера) и `job_title` (имя файла в `title[128]`); плюс `-Wunused-result` на `(void)chdir` в тесте. Первая версия правки `mb_last_dir` копировала NUL вместо добавления слэша — поймал `TtyApp.OpenPathHistoryWalksLastDirAndHistory` в Release (169/170); после исправления Release 63/63, Debug tty 11/11.
+
+**Паковка и совместимость.** `strip` + `tar` проверены вручную: внутри `br4`, режим 755, stripped Release прошёл headless smoke (`Print: saved`). `objdump -T` по Release: максимум `GLIBC_2.34`, то есть заявленный пол 2.35 консервативен; локальная сборка на 24.04 — не доказательство совместимости со старыми дистрибутивами.
+
+**Документация.** `SKILL.md` (`release-windows-tag`) обновлён: два ассета, WSL Release-гейт, проверка tar и glibc, запрет публиковать из build-job'ов; README/README_RU — раздел Linux; факты Windows (версия/релиз, Win7, WSL-блок) поправлены in place.
