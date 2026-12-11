@@ -317,4 +317,7 @@ MediaBox, CLI --out/lp-argv), `test_tty_app` 150/150. Реальный бума�
 `GLIBC_2.34`, `ldd` — только libc и загрузчик. Проверено локально на Ubuntu
 22.04 (GCC 11.4): сборка `-Werror` чистая, 63/63, tar 6 502 616 Б, режим
 0755, headless PDF smoke. `linux-core.yml` остаётся Debug-артефактом
-`br4-linux-x64` на ubuntu-latest (24.04, glibc 2.34).
+`br4-linux-x64` на ubuntu-latest (24.04, glibc 2.34). Прогон
+`workflow_dispatch` 48772027200 (11.12, без тега): `version` 6 с, `windows`
+3m36s (ReleaseStatic, core 40/40, policy 9/9), `linux` 3m4s (63/63),
+`publish` пропущен; артефакты `bred4-0.0.0-dev-{windows-x64,linux-x86_64}`.

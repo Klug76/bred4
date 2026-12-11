@@ -31,3 +31,8 @@
 **Проверка mac.** `./build.sh Debug` — чисто (только прежние `ld: warning: ignoring duplicate libraries`); `ctest --test-dir build -LE perf` — **75/75** (77 записей), tty 11/11, `generated_lex_vm` 46.9 с, `test_brd_doc_stress` 13.4 с. HEAD `64933f0`.
 
 **Итог.** Этапы аудита 1–6 закрыты на обеих машинах: Windows — `test.bat fast` 70/70, `gate.bat` 73/73 + 4/4 perf, `test_print_win32` 13/13, `test_recovery_win32` 15/15; WSL Ubuntu 24.04/22.04 — по 63/63. Остаются живые приёмки (принтеры, GDI `--out`, logout/shutdown mac, CentOS `lp`, TUI `br4`, clipboard-фолбэк) и реальный прогон release-workflow/ReleaseStatic перед публикацией.
+## 2026-12-11 — Проверка release-workflow через workflow_dispatch
+
+**Прогон.** `gh workflow run release.yml --ref main` → run `48772027200` (без тега, версия `0.0.0-dev`): `version` 6 с, `windows` 3m36s, `linux` 3m4s, `publish` пропущен (тег не ставился). Windows: `ReleaseStatic` собрался, `ctest -L core` 40/40, `-L policy` 9/9; Linux (ubuntu-22.04): 63/63, `strip` + `tar.gz` с `br4`. Артефакты `bred4-0.0.0-dev-windows-x64` и `bred4-0.0.0-dev-linux-x86_64` загружены (zip Linux-артефакта 5.31 МБ).
+
+**Замечание.** Единственная аннотация — deprecation Node.js 20 у `actions/checkout@v4`, `actions/upload-artifact@v4`, `microsoft/setup-msbuild@v2`; на результат не влияет, обновить actions при следующем касании workflow.
