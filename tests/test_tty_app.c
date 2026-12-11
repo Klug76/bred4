@@ -4539,7 +4539,10 @@ UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
     ASSERT_EQ('/', a.mru.items[0].path[0]);
 
     tty_app_close(&a);
-    if (have_cwd) (void)chdir(cwd);
+    if (have_cwd) {
+        int rc = chdir(cwd);
+        ASSERT_EQ(0, rc);
+    }
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
 }

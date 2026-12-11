@@ -699,12 +699,17 @@ static void print_options(BrdTtyApp *a, TtyPrintOptions *o)
 
 static void job_title(BrdTtyApp *a, char *out, size_t cap)
 {
-    if (!a->sess.has_path) {
-        snprintf(out, cap, "Untitled");
-        return;
+    if (!cap) return;
+    const char *src = "Untitled";
+    if (a->sess.has_path) {
+        src = a->sess.path;
+        const char *base = strrchr(src, '/');
+        if (base) src = base + 1;
     }
-    const char *base = strrchr(a->sess.path, '/');
-    snprintf(out, cap, "%s", base ? base + 1 : a->sess.path);
+    size_t n = strlen(src);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, src, n);
+    out[n] = 0;
 }
 
 /* sess.path is already canonical (open/save); only the path the user
@@ -979,11 +984,13 @@ static void mb_hist_snapshot(BrdTtyApp *a)
 
 static void mb_last_dir(BrdTtyApp *a, char *out, size_t cap)
 {
+    if (!cap) return;
     size_t n = strlen(a->path_last_dir);
-    if (n && a->path_last_dir[n - 1] == '/')
-        snprintf(out, cap, "%s", a->path_last_dir);
-    else
-        snprintf(out, cap, "%s/", a->path_last_dir);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, a->path_last_dir, n);
+    bool has_slash = n > 0 && out[n - 1] == '/';
+    if (!has_slash && n + 1 < cap) out[n++] = '/';
+    out[n] = 0;
 }
 
 static void mb_path_history(BrdTtyApp *a, int dir)
