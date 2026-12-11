@@ -69,3 +69,6 @@
 **Проверка.** PID 7784, `MARKER-SHUTDOWN-1`, Apple menu → Shut Down: диалога нет; лог `workspace: power off` → `quit reason: none session-ending=true (workspace power off)` → `flo exit: 0`.
 
 **Находка.** Стенд был в `/tmp/bred4-end-power-2026-12-11`; после boot macOS 27 очистил `/tmp` целиком — контейнер и `live.txt` исчезли. Для survival нужен persistent-каталог; повторяем на Restart в `~/bred4-end-restart-2026-12-11`.
+## 2026-12-11 — Restart на mac: контейнер пережил reboot
+
+**Проверка.** Persistent-стенд `~/bred4-end-restart-2026-12-11`, PID 1382, `MARKER-RESTART-1`, Apple menu → Restart: без диалога, лог `workspace: power off` → `quit reason: none session-ending=true (workspace power off)` → `flo exit: 0`. После reboot контейнер `rec-1382-…brd` (252 Б) на месте, `MARKER-RESTART-1` внутри, `live.txt` не изменён. Relaunch (PID 1375) → Restore → Save: маркер в файле, контейнер удалён, лог `recovery: restored …`. Стенд убран.
