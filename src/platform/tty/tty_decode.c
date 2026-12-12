@@ -333,6 +333,20 @@ static void seq_reset(BrdTtyDecode *d)
     d->seq_utf8 = false;
 }
 
+/* Drop every partial sequence and paste/OSC collection: input in flight
+ * when the process is stopped must not leak into the resumed session. */
+void tty_decode_reset_input(BrdTtyDecode *d)
+{
+    seq_reset(d);
+    d->osc_len = 0;
+    d->osc_skip = false;
+    d->osc_skip_esc = false;
+    d->x10_left = 0;
+    d->paste_hold_len = 0;
+    d->in_paste = false;
+    d->utf8_hold_len = 0;
+}
+
 static bool seq_complete(const BrdTtyDecode *d)
 {
     if (d->seq_ss3) return d->seq_len == 3;   /* ESC O <final> */

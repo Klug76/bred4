@@ -41,11 +41,22 @@ static void sig_quit_handler(int sig)
     g_sig_quit = 1;
 }
 
+/* The stop itself happens at the loop boundary: the handler only records
+ * the request, so no terminal state is touched asynchronously. */
+static volatile sig_atomic_t g_sig_stop;
+
+static void sig_tstp_handler(int sig)
+{
+    (void)sig;
+    g_sig_stop = 1;
+}
+
 static void app_install_signals(void)
 {
     signal(SIGINT, sig_quit_handler);
     signal(SIGTERM, sig_quit_handler);
     signal(SIGHUP, sig_quit_handler);
+    signal(SIGTSTP, sig_tstp_handler);
 }
 
 static bool app_signal_quit(void)
@@ -336,6 +347,36 @@ void tty_app_leave_screen(BrdTtyApp *a)
     a->ops.raw_leave(a->ops.ud);
 }
 
+/* Stop support: the state transition is separate from the self-stop so
+ * tests can drive it without sending signals. */
+bool tty_app_suspend(BrdTtyApp *a)
+{
+    if (!a || a->suspended) return false;
+    tty_app_leave_screen(a);
+    tty_decode_reset_input(&a->dec);
+    a->paste_on = false;
+    a->paste_len = 0;
+    a->paste_pending = false;
+    a->suspended = true;
+    return true;
+}
+
+bool tty_app_resume(BrdTtyApp *a)
+{
+    if (!a || !a->suspended) return true;
+    a->suspended = false;
+    /* the screen was cleared while stopped: the next diff is a full one */
+    tty_screen_close(&a->prev);
+    tty_screen_init(&a->prev);
+    if (!tty_app_enter_screen(a)) {
+        a->failed = true;
+        a->quit = true;
+        return false;
+    }
+    a->needs_paint = true;
+    return true;
+}
+
 /* ── the loop ───────────────────────────────────────────────────────── */
 
 static void drain_and_dispatch(BrdTtyApp *a)
@@ -413,6 +454,14 @@ void tty_app_iterate(BrdTtyApp *a)
     if (app_signal_quit()) {
         a->quit = true;   /* terminal death: the leave path still runs */
         return;
+    }
+    if (g_sig_stop) {
+        g_sig_stop = 0;
+        tty_app_suspend(a);
+        signal(SIGTSTP, SIG_DFL);
+        raise(SIGTSTP);
+        signal(SIGTSTP, sig_tstp_handler);
+        if (!tty_app_resume(a)) return;
     }
     if (a->ops.winch_pop(a->ops.ud)) tty_app_on_resize(a);
     if (a->quit) return;

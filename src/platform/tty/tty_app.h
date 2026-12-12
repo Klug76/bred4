@@ -80,6 +80,7 @@ typedef struct BrdTtyApp {
     char       print_printer[128];    /* the Printer prompt's answer */
     int        settings_sel;          /* Settings dialog row */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
+    bool       suspended;             /* stopped; resume must re-enter */
     TtyMode    mode;
     TtyMenuState menu;
     TtyMinibuf   mb;
@@ -151,6 +152,10 @@ void tty_app_focus_pane(BrdTtyApp *a, int pane);
 /* Alt-screen enter/leave (raw mode, 1049h/l, bracketed paste 2004h/l). */
 bool tty_app_enter_screen(BrdTtyApp *a);
 void tty_app_leave_screen(BrdTtyApp *a);
+/* Stop/resume state transitions (SIGTSTP): suspend leaves the alt screen
+ * and drops input in flight; resume re-enters and forces a full frame. */
+bool tty_app_suspend(BrdTtyApp *a);
+bool tty_app_resume(BrdTtyApp *a);
 
 /* Terminal size changed (SIGWINCH or CSI 8;t): resize the screen, sync
  * the wrap layout, mark the frame dirty. */

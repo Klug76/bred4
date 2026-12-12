@@ -320,6 +320,73 @@ UTEST(TtyApp, BootstrapSequence)
     tty_app_close(&a);
 }
 
+/* Stop support: suspend leaves the alt screen and drops input in flight;
+ * resume re-enters and invalidates the previous frame. */
+UTEST(TtyApp, SuspendResumeRestoresScreen)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    app_step(&a);
+    ASSERT_EQ(1, f.enters);
+
+    out_reset(&a);
+    ASSERT_TRUE(tty_app_suspend(&a));
+    ASSERT_EQ(1, f.leaves);
+    ASSERT_FALSE(a.alt_entered);
+    ASSERT_TRUE(a.suspended);
+    ASSERT_TRUE(out_has(&a, "\x1b[?2004l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1000;1002;1006l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049l"));
+
+    out_reset(&a);
+    ASSERT_TRUE(tty_app_resume(&a));
+    ASSERT_EQ(2, f.enters);
+    ASSERT_TRUE(a.alt_entered);
+    ASSERT_FALSE(a.suspended);
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049h"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?2004h"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1000;1002;1006h"));
+
+    out_reset(&a);
+    app_step(&a);
+    ASSERT_TRUE(out_has(&a, "\x1b[2J"));
+    for (int i = 0; i < 5; i++)
+        ASSERT_TRUE(cell_is(&a, 1, i, (uint32_t)("hello"[i])));
+
+    ASSERT_TRUE(tty_app_resume(&a));    /* already running: no re-entry */
+    ASSERT_EQ(2, f.enters);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SuspendResumeRawFailureStops)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    ASSERT_TRUE(tty_app_suspend(&a));
+    f.raw_ok = false;
+    ASSERT_FALSE(tty_app_resume(&a));
+    ASSERT_TRUE(a.failed);
+    ASSERT_TRUE(a.quit);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, OpenRendersTextAndStatusline)
 {
     FakeOps f;

@@ -111,4 +111,6 @@ void tty_decode_close(BrdTtyDecode *dec);
 void tty_decode_feed(BrdTtyDecode *dec, const uint8_t *data, uint32_t len);
 /* A bare ESC held for the next read resolves into an ESC key press. */
 void tty_decode_flush(BrdTtyDecode *dec);
+/* Drop partial sequences, paste state and OSC collection (suspend). */
+void tty_decode_reset_input(BrdTtyDecode *dec);
 bool tty_decode_pop(BrdTtyDecode *dec, BrdTtyEvent *out);
