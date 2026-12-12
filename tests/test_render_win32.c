@@ -1952,6 +1952,88 @@ UTEST(render, selection_block_fills)
     close_mem_doc(file, doc, pool);
 }
 
+/* Cell indices past 2^24 lose whole cells when the start coordinate is
+ * built from separate float conversions. */
+UTEST(render, selection_block_far_cells)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("ab\r\nab", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    brd_view_set_block(&view, 0, 2, 1, 5);
+    const int32_t base = 16777216;   /* 2^24: float spacing is 2 */
+    view.blk_c0 = base + 3;
+    view.blk_c1 = view.blk_c0 + 2;
+    view.h_scroll = base - 2;
+    view.caret_cell = view.h_scroll + 7;
+    view.caret_row = 0;
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    for (int row = 0; row < 2; row++) {
+        uint32_t i = find_fill(f, n, BRD_FILL_SEL, row);
+        ASSERT_TRUE(i != UINT32_MAX);
+        ASSERT_NEAR(f[i].x, pl + 5.0f * cw, 0.05f);
+        ASSERT_NEAR(f[i].w, 2.0f * cw, 0.05f);
+    }
+    uint32_t c = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(c != UINT32_MAX);
+    ASSERT_NEAR(f[c].x, pl + 7.0f * cw, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
+/* Block rectangles are client-clipped: an off-screen block publishes no
+ * fill, a partially visible one starts/ends at the client edge. */
+UTEST(render, selection_block_clips_to_viewport)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("abcdef\r\nabcdef", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    brd_view_set_block(&view, 0, 0, 0, 10);
+    view.caret_cell = -1;
+
+    BrdFillRect f[32];
+    uint32_t n;
+
+    /* entirely left of the viewport */
+    view.h_scroll = 100;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    ASSERT_TRUE(find_fill(f, n, BRD_FILL_SEL, 0) == UINT32_MAX);
+
+    /* entirely right of the viewport */
+    view.h_scroll = 0;
+    view.blk_c0 = 1000;
+    view.blk_c1 = 1010;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    ASSERT_TRUE(find_fill(f, n, BRD_FILL_SEL, 0) == UINT32_MAX);
+
+    /* crossing the left edge: clipped to the client origin */
+    view.h_scroll = 10;
+    view.blk_c0 = 0;
+    view.blk_c1 = 10;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t i = find_fill(f, n, BRD_FILL_SEL, 0);
+    ASSERT_TRUE(i != UINT32_MAX);
+    ASSERT_NEAR(f[i].x, 0.0f, 0.05f);
+    ASSERT_NEAR(f[i].w, pl, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
 /* bug.txt regression: two WWW words on one row must share the Consolas
  * baseline. The ✅ (U+2705 < 0x2E80) used to fall through the symbol-slot
  * gate into the base segment, its fallback run lifted the segment's

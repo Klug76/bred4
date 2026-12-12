@@ -1607,17 +1607,20 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
      * keeps its fill and marks the active edge the same way. */
     if (!wrap && view->sel_mode == BRD_SEL_BLOCK && view->has_selection
         && view->caret_cell >= 0) {
-        float ax = origin_x(r, view)
-                 + ((float)view->caret_cell - (float)view->h_scroll) * r->cell_w;
-        if (ax >= left_inset(r, view->doc)
-            && ax + 2.0f <= (float)r->width) {
+        /* The cell index may be past 2^24: subtract in double, publish a
+         * viewport-local float. */
+        double ax = (double)origin_x(r, view)
+                  + ((double)view->caret_cell - (double)view->h_scroll)
+                    * (double)r->cell_w;
+        if (ax >= (double)left_inset(r, view->doc)
+            && ax + 2.0 <= (double)r->width) {
             int ar0 = view->blk_r0 > (int)first_v ? view->blk_r0
                                                   : (int)first_v;
             int ar1 = view->blk_r1 < (int)last_v - 1 ? view->blk_r1
                                                      : (int)last_v - 1;
             for (int row = ar0; row <= ar1; row++) {
                 push_fill(out, cap, &n, BRD_FILL_CARET, row,
-                          ax, row_top_y(r, view, row),
+                          (float)ax, row_top_y(r, view, row),
                           2.0f, r->line_h - 2.0f);
             }
         }
@@ -1704,13 +1707,18 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                && view->sel_mode == BRD_SEL_BLOCK) {
         int r0 = view->blk_r0 >= first_v ? view->blk_r0 : (int)first_v;
         int r1 = view->blk_r1 < (int)last_v ? view->blk_r1 : (int)last_v - 1;
-        float xa = origin_x(r, view)
-                 + ((float)view->blk_c0 - (float)view->h_scroll) * r->cell_w;
-        float w  = (float)(view->blk_c1 - view->blk_c0) * r->cell_w;
-        if (w > 0.0f)
+        double xa = (double)origin_x(r, view)
+                  + ((double)view->blk_c0 - (double)view->h_scroll)
+                    * (double)r->cell_w;
+        double xb = xa + (double)(view->blk_c1 - view->blk_c0)
+                         * (double)r->cell_w;
+        double x0 = xa > 0.0 ? xa : 0.0;
+        double x1 = xb < (double)r->width ? xb : (double)r->width;
+        if (x1 > x0)
             for (int row = r0; row <= r1; row++)
-                push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
-                          row_top_y(r, view, row), w, r->line_h);
+                push_fill(out, cap, &n, BRD_FILL_SEL, row, (float)x0,
+                          row_top_y(r, view, row), (float)(x1 - x0),
+                          r->line_h);
     }
 
     /* Tier-A scan progress: a narrow segment at the client's right edge,
