@@ -734,6 +734,19 @@ struct TestEditMac {
                          "caret y from the top padding and scroll")
         MacTest.expectEq(MemoryLayout<BrdOpSelSnap>.size, 52,
                          "selection snapshot fits the core payload")
+
+        let view = EditGeometry.viewRect(fromPainter: caret, viewPxH: pxH,
+                                         scale: scale)
+        MacTest.expectEq(view.minY, (pxH - caret.maxY) / scale,
+                         "painter rect flips into view coordinates")
+        MacTest.expect(view.minY < pxH / 2, "a top row maps near the top")
+        let low = EditGeometry.caretRect(row: rows - 2, cell: 0, metrics: metrics,
+                                         hScroll: 0, vScroll: 0, viewPxH: pxH,
+                                         width: 2 * scale)
+        let lowView = EditGeometry.viewRect(fromPainter: low, viewPxH: pxH,
+                                            scale: scale)
+        MacTest.expect(lowView.minY > view.minY,
+                       "lower rows map below the top row")
     }
 
     /* MARK: - Wrap */
@@ -2928,6 +2941,33 @@ struct TestEditMac {
             MacTest.expect(state.redo(), "replacement redo")
             MacTest.expectEq(line(doc, 0), "hello there",
                              "redo reapplies the replacement")
+        }
+
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.replaceText(
+                byteRange: NSRange(location: 1, length: Int.max), with: "X"),
+                "overflow length replacement")
+            MacTest.expectEq(line(doc, 0), "hX", "overflow length clamps")
+        }
+
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.replaceText(
+                byteRange: NSRange(location: Int.max - 1, length: Int.max),
+                with: "!"), "overflow location replacement")
+            MacTest.expectEq(line(doc, 0), "hello world!",
+                             "overflow location clamps to the end")
+        }
+
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            let r1 = state.substring(byteRange: NSRange(location: 1,
+                                                        length: Int.max))
+            MacTest.expectEq(r1?.text, "ello world", "substring length clamps")
+            let r2 = state.substring(byteRange: NSRange(location: Int.max - 1,
+                                                        length: 2))
+            MacTest.expectEq(r2?.text, "", "substring location clamps")
         }
 
         withDoc("aa\nbb\ncc") { doc in

@@ -23,6 +23,7 @@ struct TestRecoveryMac {
         testNewest(dir)
         testNewestForPath(dir)
         testDelete(dir)
+        testRetire(dir)
         testEnvOverride(dir)
         testQuitPolicy()
         testRestorePolicy()
@@ -312,6 +313,27 @@ struct TestRecoveryMac {
         MacTest.expect(!FileManager.default.fileExists(atPath: url.path),
                        "delete removes the file")
         MacTest.expect(store.delete(url), "delete missing is success")
+    }
+
+    private static func testRetire(_ dir: URL) {
+        let store = RecoveryStore(directory: dir.appendingPathComponent("retire"))
+        guard let session = makeDoc("r"), let doc = session.doc else {
+            MacTest.expect(false, "retire doc")
+            return
+        }
+        defer { session.close() }
+        guard let url = store.write(doc: doc, info: info("/tmp/r.txt"),
+                                    replacing: nil) else {
+            MacTest.expect(false, "retire write")
+            return
+        }
+        MacTest.expect(store.newest(forPath: "/tmp/r.txt") != nil,
+                       "candidate before retire")
+        MacTest.expect(store.retire(url), "retire succeeds")
+        MacTest.expect(store.newest(forPath: "/tmp/r.txt") == nil,
+                       "retired candidate is not offered")
+        MacTest.expect(FileManager.default.fileExists(atPath: url.path + ".notnow"),
+                       "retire keeps the bytes")
     }
 
     private static func testEnvOverride(_ dir: URL) {

@@ -94,13 +94,21 @@ extension EditState {
      * (autocorrect, dictation): replace the byte range and insert the text
      * as one undo group. The text goes through composeInsert because
      * insertText's newline/Tab commands close the outer group. */
+    /* Clamp an input-method byte range without overflowing Int: the length
+     * is bounded by the remaining bytes before it is added. */
+    private static func clampedByteRange(_ range: NSRange,
+                                         total: Int) -> (start: Int, end: Int) {
+        let start = min(max(0, range.location), total)
+        let end = start + min(range.length, total - start)
+        return (start, end)
+    }
+
     @discardableResult
     func replaceText(byteRange range: NSRange, with text: String) -> Bool {
         guard range.location != NSNotFound, range.location >= 0,
               range.length >= 0 else { return insertText(text) }
         let total = Int(brd_doc_text_bytes(doc))
-        let start = min(range.location, total)
-        let end = min(start + range.length, total)
+        let (start, end) = Self.clampedByteRange(range, total: total)
         guard start < end else {
             if let pos = bytePosition(atByteOffset: start) {
                 setCaret(row: pos.row, col: UInt32(max(0, pos.col)),
@@ -358,9 +366,8 @@ extension EditState {
         guard range.location != NSNotFound, range.location >= 0,
               range.length >= 0 else { return nil }
         let total = Int(brd_doc_text_bytes(doc))
-        let start = min(range.location, total)
-        let end = min(max(start, range.location + range.length),
-                      min(total, start + Self.substringCap))
+        let (start, clampedEnd) = Self.clampedByteRange(range, total: total)
+        let end = min(clampedEnd, start + Self.substringCap)
         guard let pos = bytePosition(atByteOffset: start) else { return nil }
 
         var pieces: [String] = []

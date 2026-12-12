@@ -214,15 +214,26 @@ final class RecoveryStore {
     /* Moves a file out of the scan namespace; never deletes. */
     @discardableResult
     func quarantine(_ url: URL) -> Bool {
+        return moveOut(url, suffix: ".bad", verb: "quarantined")
+    }
+
+    /* A declined ("Not now") container: keep the bytes but stop offering
+     * it on every launch. */
+    @discardableResult
+    func retire(_ url: URL) -> Bool {
+        return moveOut(url, suffix: ".notnow", verb: "retired")
+    }
+
+    private func moveOut(_ url: URL, suffix base: String, verb: String) -> Bool {
         for attempt in 0..<64 {
-            let suffix = attempt == 0 ? ".bad" : ".bad.\(attempt)"
+            let suffix = attempt == 0 ? base : "\(base).\(attempt)"
             let dst = URL(fileURLWithPath: url.path + suffix)
             if Self.rename(url, dst) {
-                MacLog.event("recovery: quarantined \(url.lastPathComponent)\(suffix)")
+                MacLog.event("recovery: \(verb) \(url.lastPathComponent)\(suffix)")
                 return true
             }
         }
-        MacLog.event("recovery: quarantine failed: \(url.lastPathComponent)")
+        MacLog.event("recovery: \(verb) failed: \(url.lastPathComponent)")
         return false
     }
 

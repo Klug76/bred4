@@ -72,6 +72,15 @@ enum EditGeometry {
                       width: width, height: metrics.lineH)
     }
 
+    /* Painter coordinates (y-up) to the flipped view's local points
+     * (y-down), with pixels scaled back to points. */
+    static func viewRect(fromPainter px: CGRect, viewPxH: CGFloat,
+                         scale: CGFloat) -> CGRect {
+        return CGRect(x: px.minX / scale,
+                      y: (viewPxH - px.maxY) / scale,
+                      width: px.width / scale, height: px.height / scale)
+    }
+
     /* Selection rect of one row in painter coordinates; spans cells
      * cell0..cell1 of that screen row. Width may be zero. */
     static func selectionRect(row: Int, cell0: Int, cell1: Int,

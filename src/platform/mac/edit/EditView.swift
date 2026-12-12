@@ -1676,9 +1676,11 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             vScroll: Int(state.view.v_scroll),
             viewPxH: bounds.height * scale, width: 2 * scale,
             gutter: vp.gutter)
-        let top = convert(NSPoint(x: px.minX / scale, y: px.minY / scale),
-                          to: nil)
-        let bottom = convert(NSPoint(x: px.minX / scale, y: px.maxY / scale),
+        let local = EditGeometry.viewRect(fromPainter: px,
+                                          viewPxH: bounds.height * scale,
+                                          scale: scale)
+        let top = convert(NSPoint(x: local.minX, y: local.minY), to: nil)
+        let bottom = convert(NSPoint(x: local.minX, y: local.maxY),
                              to: nil)
         let screenTop = window.convertPoint(toScreen: top)
         let screenBottom = window.convertPoint(toScreen: bottom)

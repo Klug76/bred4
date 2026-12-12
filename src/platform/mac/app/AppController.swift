@@ -377,8 +377,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             _ = recovery.delete(candidate.url)
             return disk
         case .cancel:
-            /* "Not now": the container stays for the next launch. */
-            return openDisk(requested, failure: &failure)
+            /* "Not now": keep the bytes but retire the container so the
+             * next launch does not offer a stale buffer. */
+            guard let disk = openDisk(requested, failure: &failure) else {
+                return nil
+            }
+            _ = recovery.retire(candidate.url)
+            return disk
         }
     }
 
