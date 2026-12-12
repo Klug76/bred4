@@ -155,5 +155,9 @@ typedef struct {
 
 void brd_grid_debug_walk_stats(BrdGridWalkStats *out);
 
+/* Test seam: the next brd_grid_col_of_cell call returns UINT32_MAX
+ * (the map-refused sentinel) and disarms. */
+void brd_grid_debug_fail_col_of_cell_once(void);
+
 /* Snap counters live here because brd_doc_snap_col walks in the doc layer. */
 void brd_grid_debug_note_snap(uint32_t calls, uint32_t clusters);

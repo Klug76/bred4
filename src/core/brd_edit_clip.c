@@ -362,6 +362,10 @@ static bool es_paste_column(BrdEditState *st, const uint8_t *bytes,
             nsteps++;
         }
         uint32_t ins_pos = brd_grid_col_of_cell(doc, r, (int32_t)c0);
+        if (ins_pos == UINT32_MAX) {
+            failed = true;
+            break;
+        }
 
         if (v->overwrite && !tx.had_sel) {
             uint32_t ncl = es_clip_clusters(bytes + seg[i].off, seg[i].len);
@@ -439,8 +443,13 @@ static bool es_paste_ex(BrdEditState *st, const uint8_t *bytes, uint32_t n,
     if (plain) column = false;
 
     /* An empty clip with nothing selected has nothing to paste; a bulk
-     * insert of zero bytes would leave a zero-length undo op behind. */
-    if (n == 0 && !v->has_selection) return true;
+     * insert of zero bytes would leave a zero-length undo op behind. An
+     * empty axis is a no-op too (mac emptyPasteNoop); a rectangle is
+     * cleared below as one operation. */
+    if (n == 0) {
+        if (!v->has_selection) return true;
+        if (es_block_is_axis(st)) return true;
+    }
 
     uint32_t nseg = 0;
     EsPasteSeg *seg = NULL;
@@ -479,7 +488,8 @@ static bool es_paste_ex(BrdEditState *st, const uint8_t *bytes, uint32_t n,
             rows[i] = n ? bytes + seg[i].off : &empty_row;
             lens[i] = n ? seg[i].len : 0;
         }
-        bool ok = es_block_paste_rows(st, rows, lens, (int)nseg, plain,
+        bool force_full = plain && n > 0;
+        bool ok = es_block_paste_rows(st, rows, lens, (int)nseg, force_full,
                                       now_us, vp);
         free(rows);
         free(lens);

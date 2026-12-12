@@ -17,6 +17,13 @@
 #define MAP_BACK_MARGIN 1024u
 #define MAP_FWD_MARGIN   256u
 
+static bool g_fail_col_of_cell;
+
+void brd_grid_debug_fail_col_of_cell_once(void)
+{
+    g_fail_col_of_cell = true;
+}
+
 /* The editor thread and the print worker walk these counters; relaxed
  * atomics keep the debug path free of data races. */
 typedef struct {
@@ -629,6 +636,10 @@ uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell)
 {
     if (cell <= 0) return 0;
     if (!doc || row < 0 || row >= doc->line_count) return UINT32_MAX;
+    if (g_fail_col_of_cell) {
+        g_fail_col_of_cell = false;
+        return UINT32_MAX;
+    }
 
     /* A stale mega-line count refuses instead of walking the whole line;
      * the goal-anchored window below still resolves the cell. */

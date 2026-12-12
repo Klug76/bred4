@@ -2274,6 +2274,72 @@ UTEST(EditState, EmptyClipNoSelectionNoop)
     es_close(&e);
 }
 
+UTEST(EditState, EmptyPlainPasteOnAxisNoop)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\tabc\r\nx"));
+    es_install_block(&e, 0, 2, 1, 2);
+    es_clip_prime(&e, "", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, true, e.now, vp_std()));
+    es_expect_doc(&e, "\tabc\r\nx");
+    ES_EXPECT(!brd_doc_can_undo(e.doc));
+    ES_EXPECT(!brd_edit_dirty(e.doc, false));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, EmptyPlainPasteClearsRectWithoutPad)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abcdef\r\nxy"));
+    es_install_block(&e, 0, 1, 1, 3);
+    es_clip_prime(&e, "", false);
+    int notes = e.notes;
+    ASSERT_TRUE(brd_edit_paste(&e.st, true, e.now, vp_std()));
+    es_expect_doc(&e, "adef\r\nx");
+    ES_EXPECT(e.notes > notes);
+    ASSERT_TRUE(brd_doc_can_undo(e.doc));
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abcdef\r\nxy");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PlainPasteOverBlockStillDuplicates)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 1, 1, 1);
+    es_clip_prime(&e, "P\r\nQ", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, true, e.now, vp_std()));
+    es_expect_doc(&e, "aP\r\nQbc\r\ndP\r\nQef\r\nghi");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ColumnPasteMapOomNoColumnZero)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abcdef"));
+    es_install(&e, 0, 0, 0, 2);
+    e.st.view.vspace = true;
+    e.st.view.caret_cell = 2;
+    es_clip_prime(&e, "XY", true);
+
+    brd_grid_debug_fail_col_of_cell_once();
+    ASSERT_FALSE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "abcdef");
+
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "abXYcdef");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, CutStreamRestoresOnUndo)
 {
     es_fail = 0;
