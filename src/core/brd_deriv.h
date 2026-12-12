@@ -96,8 +96,9 @@ void brd_deriv_mark_record(BrdDoc *doc, BrdDeriv *d,
  * Allocation failure is silent. */
 void brd_deriv_note_cell(BrdDoc *doc, int row, uint32_t byte, uint32_t cell);
 
-/* Read the recorded boundary; false when there is none or it no longer
- * fits the line. */
+/* Read the recorded boundary; false when there is none, it no longer
+ * fits the line, or its byte stopped being a cluster start (Extend, ZWJ
+ * or RI at that byte). */
 bool brd_deriv_known_cell(BrdDoc *doc, int row, uint32_t *out_byte,
                           uint32_t *out_cell);
 
@@ -105,13 +106,23 @@ bool brd_deriv_known_cell(BrdDoc *doc, int row, uint32_t *out_byte,
  * brd_deriv_note_edit). */
 void brd_deriv_forget_cell(BrdDoc *doc, int row);
 
+/* True when `byte` may start a cluster walk on the line: in range, and
+ * its codepoint is neither a UTF-8 continuation nor one that joins the
+ * preceding cluster. */
+bool brd_deriv_boundary_at(const BrdLineBytes *lb, uint32_t byte);
+
+/* Drop the recorded landmarks (a tab-size change turns their cell
+ * coordinates into a different metric). */
+void brd_deriv_forget_marks(BrdDoc *doc, int row);
+
 /* An edit replaced bytes [edit_byte, edit_byte+old_len) with new_len bytes
  * on `row`. Shifts the cached landmarks onto the new content and invalidates
  * the map entries, so the next window rebuild seeds from a nearby landmark
  * instead of rescanning the whole prefix. `delta_cells` is the exact
  * whole-line cell delta, valid only from `stable_byte` on: before that point
  * tab stops make the shift non-uniform, so those landmarks are dropped
- * (UINT32_MAX = no uniform point at all). */
+ * (UINT32_MAX = no uniform point at all). A tab-size change drops them all
+ * (brd_doc_set_tab_size). */
 void brd_deriv_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
                          uint32_t old_len, uint32_t new_len,
                          int64_t delta_cells, uint32_t stable_byte);
@@ -163,7 +174,7 @@ bool brd_cluster_walk(const BrdLineBytes *lb,
                       BrdClusterHit *out, uint32_t *out_walked);
 
 /* Nearest verified seed at or before col: checkpoint, then a landmark of
- * the current content version; (0,0) when neither is usable. */
+ * the current content version and tab size; (0,0) when neither is usable. */
 void brd_deriv_seed(BrdDoc *doc, int row, uint32_t col,
                     uint32_t *out_byte, uint32_t *out_cell);
 

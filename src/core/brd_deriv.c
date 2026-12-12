@@ -192,16 +192,24 @@ void brd_deriv_seed(BrdDoc *doc, int row, uint32_t col,
 
         BrdLine *line = brd_doc_line(doc, row);
         BrdDeriv *map = line ? line->deriv : NULL;
-        if (map && map->version == doc->content_version && map->mark_count) {
+        if (map && map->version == doc->content_version
+            && map->tab_size == doc->tab_size && map->mark_count) {
             uint32_t lo = 0, hi = map->mark_count;
             while (lo < hi) {
                 uint32_t mid = lo + (hi - lo) / 2;
                 if (map->marks[mid].byte <= col) lo = mid + 1;
                 else                             hi = mid;
             }
-            if (lo > 0 && map->marks[lo - 1].byte > byte) {
-                byte = map->marks[lo - 1].byte;
-                cell = map->marks[lo - 1].cell;
+            BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+            while (lo > 0) {
+                const BrdGridMark *m = &map->marks[lo - 1];
+                if (m->byte <= byte) break;
+                if (brd_deriv_boundary_at(&lb, m->byte)) {
+                    byte = m->byte;
+                    cell = m->cell;
+                    break;
+                }
+                lo--;
             }
         }
     }
@@ -223,6 +231,24 @@ void brd_deriv_note_cell(BrdDoc *doc, int row, uint32_t byte, uint32_t cell)
     d->ck_valid = true;
 }
 
+bool brd_deriv_boundary_at(const BrdLineBytes *lb, uint32_t byte)
+{
+    if (!lb || !lb->ptr || byte > lb->len) return false;
+    if (byte == 0 || byte == lb->len) return true;
+    if ((lb->ptr[byte] & 0xC0) == 0x80) return false;
+    uint32_t cp = brd_sesc_cp_at(lb->ptr + byte, lb->len - byte);
+    return !brd_cluster_cp_joins_left(cp);
+}
+
+/* A checkpoint claims a cluster boundary: the byte must still fit the
+ * line and must not continue or join the preceding cluster. */
+static bool ck_boundary_ok(const BrdDoc *doc, int row, const BrdDeriv *d)
+{
+    if (!d->ck_valid) return false;
+    BrdLineBytes lb = brd_doc_line_bytes((BrdDoc *)doc, row);
+    return brd_deriv_boundary_at(&lb, d->ck_byte);
+}
+
 bool brd_deriv_known_cell(BrdDoc *doc, int row, uint32_t *out_byte,
                           uint32_t *out_cell)
 {
@@ -230,20 +256,9 @@ bool brd_deriv_known_cell(BrdDoc *doc, int row, uint32_t *out_byte,
     BrdLine *line = brd_doc_line(doc, row);
     BrdDeriv *d = line ? line->deriv : NULL;
     if (!d || !d->ck_valid) return false;
-    uint32_t len = brd_doc_line_len(doc, row);
-    if (d->ck_byte > len) {
+    if (!ck_boundary_ok(doc, row, d)) {
         d->ck_valid = false;
         return false;
-    }
-    /* An edit around the checkpoint can leave it inside a multibyte
-     * sequence; a walk seeded there would count cells from a bogus
-     * cluster start. */
-    if (d->ck_byte > 0 && d->ck_byte < len) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
-        if (lb.ptr && (lb.ptr[d->ck_byte] & 0xC0) == 0x80) {
-            d->ck_valid = false;
-            return false;
-        }
     }
     if (out_byte) *out_byte = d->ck_byte;
     if (out_cell) *out_cell = d->ck_cell;
@@ -255,6 +270,13 @@ void brd_deriv_forget_cell(BrdDoc *doc, int row)
     if (!doc || row < 0 || row >= doc->line_count) return;
     BrdLine *line = brd_doc_line(doc, row);
     if (line && line->deriv) line->deriv->ck_valid = false;
+}
+
+void brd_deriv_forget_marks(BrdDoc *doc, int row)
+{
+    if (!doc || row < 0 || row >= doc->line_count) return;
+    BrdLine *line = brd_doc_line(doc, row);
+    if (line && line->deriv) line->deriv->mark_count = 0;
 }
 
 void brd_deriv_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,

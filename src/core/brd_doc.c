@@ -651,6 +651,7 @@ void brd_doc_set_tab_size(BrdDoc *doc, int tab_size)
         line->flags |= BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
         line->cells  = BRD_CELLS_UNKNOWN;
         brd_deriv_forget_cell(doc, row);
+        brd_deriv_forget_marks(doc, row);
     }
     brd_cells_max_prime(doc);
 }
@@ -2285,6 +2286,10 @@ static bool insert_range_prepare(BrdDoc *doc, int row, uint32_t col,
     prep->lilen    = brd_gap_len(row_gap);
     if (col > prep->lilen) goto fail;
     prep->orig_eol = (BrdEol)brd_doc_line(doc, row)->eol;
+
+    uint32_t ck_byte, ck_cell;
+    if (brd_deriv_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= col)
+        brd_deriv_forget_cell(doc, row);
 
     for (uint32_t i = 0; i < n; i++)
         prep->added += count_escapes_in(prep->pieces[i].text,

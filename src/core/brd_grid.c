@@ -71,8 +71,8 @@ static void mark_clear(BrdDeriv *d)
     d->mark_count = 0;
 }
 
-static void mark_seed(BrdDeriv *d, uint32_t target_cell,
-                      uint32_t *off, uint32_t *cell)
+static void mark_seed(BrdDeriv *d, const BrdLineBytes *lb,
+                      uint32_t target_cell, uint32_t *off, uint32_t *cell)
 {
     /* last mark at or before the target window; keeps a thumb-jump walk
      * within BRD_GRID_MARK_CELLS instead of the whole prefix */
@@ -82,11 +82,16 @@ static void mark_seed(BrdDeriv *d, uint32_t target_cell,
         if (d->marks[mid].cell <= target_cell) lo = mid + 1;
         else                                   hi = mid;
     }
-    if (lo == 0) return;
-    uint32_t m_cell = d->marks[lo - 1].cell;
-    if (m_cell > *cell) {
-        *cell = m_cell;
-        *off  = d->marks[lo - 1].byte;
+    /* an edit can turn the byte of a kept mark into a non-boundary */
+    while (lo > 0) {
+        const BrdGridMark *m = &d->marks[lo - 1];
+        if (m->cell <= *cell) break;
+        if (brd_deriv_boundary_at(lb, m->byte)) {
+            *cell = m->cell;
+            *off  = m->byte;
+            break;
+        }
+        lo--;
     }
 }
 
@@ -139,8 +144,9 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     bool old_usable = old && old_count > 0
         && d->version == doc->content_version
         && d->tab_size == doc->tab_size;
-    if (d->version != doc->content_version)
-        mark_clear(d);   /* landmarks died with the edited content     */
+    if (d->version != doc->content_version
+        || d->tab_size != doc->tab_size)
+        mark_clear(d);   /* landmarks died with the content or tab size */
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
 
@@ -162,14 +168,15 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
         cell = old[lo - 1].first_cell;
     }
     /* the recorded boundary is a free seed for a window past it */
-    if (!have_seed && d->ck_valid && d->ck_cell <= win_first
-        && d->ck_cell > cell && d->ck_byte <= lb.len) {
-        off  = d->ck_byte;
-        cell = d->ck_cell;
+    uint32_t ck_byte = 0, ck_cell = 0;
+    if (!have_seed && brd_deriv_known_cell(doc, row, &ck_byte, &ck_cell)
+        && ck_cell <= win_first && ck_cell > cell) {
+        off  = ck_byte;
+        cell = ck_cell;
     }
     /* landmark seeding: a thumb-jump's walk must not rescan the prefix */
     if (!have_seed && d->mark_count)
-        mark_seed(d, win_first, &off, &cell);
+        mark_seed(d, &lb, win_first, &off, &cell);
     bool from_zero = off == 0 && cell == 0;
     /* Only a walk that starts at the line origin can build a whole-line
      * map. A short line seeded from a checkpoint/landmark/old window is
@@ -177,10 +184,11 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
      * the missing prefix and make cell_to_byte() read before clusters[0]. */
     bool build_whole = from_zero && lb.len <= BRD_GRID_LINE_LIMIT;
     /* A rebuild from cell 0 keeps the landmarks recorded by earlier
-     * walks: they are valid for this content version (a mismatch cleared
-     * them above) and a far window in a sibling pane still needs them —
-     * dropping them here made every such window re-walk the prefix.
-     * mark_record then skips the cells the kept marks already cover. */
+     * walks: they are valid for this content version and tab size (a
+     * mismatch cleared them above), and a far window in a sibling pane
+     * still needs them — dropping them here made every such window
+     * re-walk the prefix. mark_record then skips the cells the kept
+     * marks already cover. */
 
     d->count     = 0;
     d->whole     = false;

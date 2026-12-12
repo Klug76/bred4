@@ -373,7 +373,8 @@ uint32_t     brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col);
 uint32_t     brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir);
 
 /* Change the tab stop width (clamped to >= 1): every line's cells and
- * deriv caches go stale, checkpoints are dropped, max_cells is re-primed. */
+ * deriv caches go stale, checkpoints and landmarks are dropped, max_cells
+ * is re-primed. */
 void         brd_doc_set_tab_size(BrdDoc *doc, int tab_size);
 
 /* EOL used for new line breaks: LF, CR or CRLF (NONE is not a break). */

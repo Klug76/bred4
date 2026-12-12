@@ -1398,6 +1398,277 @@ UTEST_F(GridFixture, CheckpointStructuralInvalidation)
     ASSERT_TRUE(!brd_deriv_known_cell(doc, 1, &kb2, &kc2) || kb2 != 20000);
 }
 
+static bool doc_set_line(BrdDoc *doc, const uint8_t *text, uint32_t len)
+{
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    return brd_doc_insert_bytes(doc, 0, 0, text, len, &ei, &nr, &nc);
+}
+
+/* A shifted checkpoint must not seed a walk: the insert moves bytes past
+ * the checkpoint without translating its cell. */
+UTEST_F(GridFixture, CheckpointInsertBlockForgetsShiftedTail)
+{
+    static const uint8_t blob[] = { 1, 0, 0, 0, 1, 0, 0, 0, 'x',
+                                    BRD_EOL_NONE };
+    enum { HEAD = 29998, TAIL = 10002 };
+    uint8_t *text = (uint8_t *)malloc(HEAD + 1 + TAIL);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', HEAD);
+    text[HEAD] = '\t';
+    memset(text + HEAD + 1, 'a', TAIL);
+
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, HEAD + 1 + TAIL));
+    free(text);
+
+    /* tab 4: the tab at byte 29998 spans cells 29998..29999, so byte
+     * 30000 (an 'a') starts at cell 30001 */
+    brd_deriv_note_cell(doc, 0, 30000, 30001);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, HEAD - 1, blob, sizeof blob,
+                                     &ei, &nr, &nc));
+    /* one byte in: the tab now spans 29999..29999, byte 30000 -> 30000 */
+    ASSERT_EQ(30000u, brd_grid_cell_of_col(doc, 0, 30000));
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    brd_deriv_note_cell(doc, 0, 30000, 30001);
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(30000u, brd_grid_cell_of_col(doc, 0, 30000));
+    brd_doc_close(doc);
+}
+
+/* A checkpoint before the insertion point describes untouched bytes and
+ * stays valid. */
+UTEST_F(GridFixture, CheckpointInsertBlockKeepsPrefix)
+{
+    static const uint8_t blob[] = { 1, 0, 0, 0, 1, 0, 0, 0, 'x',
+                                    BRD_EOL_NONE };
+    uint8_t *text = (uint8_t *)malloc(40000);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', 40000);
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, 40000));
+    free(text);
+
+    brd_deriv_note_cell(doc, 0, 20000, 20000);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, 29997, blob, sizeof blob,
+                                     &ei, &nr, &nc));
+    uint32_t kb, kc;
+    ASSERT_TRUE(brd_deriv_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(20000u, kb);
+    ASSERT_EQ(20000u, brd_grid_cell_of_col(doc, 0, 20000));
+    brd_doc_close(doc);
+}
+
+/* Extend and VS16 at the checkpoint join the preceding cluster; the
+ * checkpoint is no longer a boundary. */
+UTEST_F(GridFixture, CheckpointJoiningMarkInvalidates)
+{
+    static const struct { const char *seq; uint32_t len; } k_joins[] = {
+        { "\xCC\x81", 2 },        /* U+0301 COMBINING ACUTE ACCENT */
+        { "\xEF\xB8\x8F", 3 },    /* U+FE0F VARIATION SELECTOR-16 */
+    };
+    for (size_t c = 0; c < sizeof k_joins / sizeof k_joins[0]; c++) {
+        uint8_t *text = (uint8_t *)malloc(40000);
+        ASSERT_TRUE(text != NULL);
+        memset(text, 'a', 40000);
+        BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+        ASSERT_TRUE(doc != NULL);
+        ASSERT_TRUE(doc_set_line(doc, text, 40000));
+        free(text);
+
+        brd_deriv_note_cell(doc, 0, 20000, 20000);
+        BrdEditInfo ei;
+        int nr = 0, nc = 0;
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 20000,
+                                         (const uint8_t *)k_joins[c].seq,
+                                         k_joins[c].len, &ei, &nr, &nc));
+        uint32_t kb, kc;
+        ASSERT_FALSE(brd_deriv_known_cell(doc, 0, &kb, &kc));
+        ASSERT_EQ(20000u, brd_grid_cell_of_col(doc, 0,
+                                               20000 + k_joins[c].len));
+        brd_doc_close(doc);
+    }
+}
+
+/* A ZWJ between two pictographs extends the left cluster; a checkpoint
+ * at the ZWJ byte is inside it. */
+UTEST_F(GridFixture, CheckpointEmojiZwjInvalidates)
+{
+    static const char emoji[] = "\xF0\x9F\x98\x80";   /* U+1F600 */
+    static const char joined[] = "\xE2\x80\x8D" "\xF0\x9F\x98\x80";
+    uint8_t *text = (uint8_t *)malloc(sizeof emoji - 1 + 40000);
+    ASSERT_TRUE(text != NULL);
+    memcpy(text, emoji, sizeof emoji - 1);
+    memset(text + sizeof emoji - 1, 'a', 40000);
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, sizeof emoji - 1 + 40000));
+    free(text);
+
+    brd_deriv_note_cell(doc, 0, 4, brd_grid_cell_of_col(doc, 0, 4));
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 4, (const uint8_t *)joined,
+                                     sizeof joined - 1, &ei, &nr, &nc));
+    uint32_t kb, kc;
+    ASSERT_FALSE(brd_deriv_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(0u, brd_grid_cell_of_col(doc, 0, 4));
+    brd_doc_close(doc);
+}
+
+/* The second regional indicator of a flag pair is inside the pair
+ * cluster, whatever the single-RI width is. */
+UTEST_F(GridFixture, CheckpointRegionalIndicatorInvalidates)
+{
+    static const char ri_a[] = "\xF0\x9F\x87\xA6";   /* U+1F1E6 */
+    static const char ri_b[] = "\xF0\x9F\x87\xA7";   /* U+1F1E7 */
+    uint8_t *text = (uint8_t *)malloc(20000 + 4 + 20000);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', 20000);
+    memcpy(text + 20000, ri_a, 4);
+    memset(text + 20004, 'a', 20000);
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, 40004));
+    free(text);
+
+    brd_deriv_note_cell(doc, 0, 20004, brd_grid_cell_of_col(doc, 0, 20004));
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 20004, (const uint8_t *)ri_b, 4,
+                                     &ei, &nr, &nc));
+    uint32_t kb, kc;
+    ASSERT_FALSE(brd_deriv_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(20000u, brd_grid_cell_of_col(doc, 0, 20004));
+    brd_doc_close(doc);
+}
+
+/* rebuild_map used to seed from the checkpoint directly, bypassing the
+ * boundary check. */
+UTEST_F(GridFixture, CheckpointRebuildSeedValidated)
+{
+    uint8_t *text = (uint8_t *)malloc(40000);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', 40000);
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, 40000));
+    free(text);
+
+    brd_deriv_note_cell(doc, 0, 20000, 20000);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 20000,
+                                     (const uint8_t *)"\xCC\x81", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_grid_ensure_map(doc, 0, 25000, 100) != NULL);
+    ASSERT_EQ(25998u, brd_grid_cell_of_col(doc, 0, 26000));
+    brd_doc_close(doc);
+}
+
+/* A line-end checkpoint has no byte to classify: reading cp_at there
+ * would leave the line. Byte 0 is a valid boundary even before Extend. */
+UTEST_F(GridFixture, CheckpointLineBounds)
+{
+    uint8_t *text = (uint8_t *)malloc(40000);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', 40000);
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, 40000));
+    free(text);
+    ASSERT_TRUE(brd_deriv_ensure(doc, 0, 40000) != NULL);
+    ASSERT_EQ(40000u, brd_grid_line_cells(doc, 0));
+    uint32_t kb, kc;
+    ASSERT_TRUE(brd_deriv_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(40000u, kb);
+    ASSERT_EQ(40000u, kc);
+    brd_doc_close(doc);
+
+    static const uint8_t lead[] = { 0xCC, 0x81 };
+    uint8_t *lead_text = (uint8_t *)malloc(sizeof lead + 40000);
+    ASSERT_TRUE(lead_text != NULL);
+    memcpy(lead_text, lead, sizeof lead);
+    memset(lead_text + sizeof lead, 'a', 40000);
+    doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, lead_text, sizeof lead + 40000));
+    free(lead_text);
+    brd_deriv_note_cell(doc, 0, 0, 0);
+    ASSERT_TRUE(brd_deriv_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(0u, kb);
+    brd_doc_close(doc);
+}
+
+/* Changing the tab size changes the metric of every landmark. */
+UTEST_F(GridFixture, TabChangeDropsLandmarks)
+{
+    enum { PAIRS = 20000 };
+    uint8_t *text = (uint8_t *)malloc(PAIRS * 2);
+    ASSERT_TRUE(text != NULL);
+    for (int i = 0; i < PAIRS; i++) {
+        text[2 * i] = 'a';
+        text[2 * i + 1] = '\t';
+    }
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, PAIRS * 2));
+    free(text);
+
+    brd_doc_set_tab_size(doc, 8);
+    BrdDeriv *d = brd_grid_ensure_map(doc, 0, 150000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->mark_count > 0);
+    uint32_t version = doc->content_version;
+
+    brd_doc_set_tab_size(doc, 4);
+    ASSERT_EQ(version, doc->content_version);
+    ASSERT_EQ(78000u, brd_grid_cell_of_col(doc, 0, 39000));
+
+    d = brd_grid_ensure_map(doc, 0, 70000, 100);
+    ASSERT_TRUE(d != NULL);
+    int found = -1;
+    for (uint32_t i = 0; i < d->count; i++)
+        if (d->clusters[i].byte_off == 35000) found = (int)i;
+    ASSERT_TRUE(found >= 0);
+    ASSERT_EQ(70000u, d->clusters[found].first_cell);
+    ASSERT_EQ(80000u, brd_grid_line_cells(doc, 0));
+    brd_doc_close(doc);
+}
+
+/* Marks recorded after one change must not survive a return to the old
+ * size: d->tab_size alone cannot describe a mixed list. */
+UTEST_F(GridFixture, TabRevertDropsMarks)
+{
+    enum { PAIRS = 20000 };
+    uint8_t *text = (uint8_t *)malloc(PAIRS * 2);
+    ASSERT_TRUE(text != NULL);
+    for (int i = 0; i < PAIRS; i++) {
+        text[2 * i] = 'a';
+        text[2 * i + 1] = '\t';
+    }
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc_set_line(doc, text, PAIRS * 2));
+    free(text);
+
+    brd_doc_set_tab_size(doc, 8);
+    ASSERT_TRUE(brd_grid_ensure_map(doc, 0, 150000, 100) != NULL);
+    brd_doc_set_tab_size(doc, 4);
+    ASSERT_EQ(78000u, brd_grid_cell_of_col(doc, 0, 39000));
+    brd_doc_set_tab_size(doc, 8);
+    ASSERT_EQ(156000u, brd_grid_cell_of_col(doc, 0, 39000));
+    brd_doc_close(doc);
+}
+
+
 /* Regression for the landmark translation: stable_byte is in NEW byte
  * coordinates, so the shifted (not the old) byte decides. */
 UTEST_F(GridFixture, NoteEditDropsStaleMarkBeforeStable)
