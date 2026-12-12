@@ -36,6 +36,7 @@ MAX_REPEAT_EXPAND = 32      # {m,n} clones beyond this are approximated
 DFA_STATE_CAP = 4000
 
 ALL_BYTES = (1 << 256) - 1
+HEX_DIGITS = "0123456789abcdefABCDEF"
 
 
 def mask(lo, hi):
@@ -431,6 +432,71 @@ class Parser:
                 return Cls([(cp, cp), (cp - 0x20, cp - 0x20)])
         return Lit(cp)
 
+    def _hex_escape(self, e):
+        """Parse \\x, \\u, \\U, \\X after the letter.
+
+        Returns a list of codepoints, or None (with self.unsupported set)
+        when the escape is malformed or cannot be represented."""
+        if e in "UX":
+            return [ord(e)]          # Oniguruma: not an escape, the letter
+        if e == "u":
+            if self._peek() == "{":
+                self.unsupported = "escape-u-brace"
+                end = self.s.find("}", self.i)
+                self.i = self.n if end < 0 else end + 1
+                return None
+            digits = self.s[self.i:self.i + 4]
+            if len(digits) != 4 \
+                    or any(c not in HEX_DIGITS for c in digits):
+                self.unsupported = "escape-u"
+                return None
+            self.i += 4
+            return self._hex_cp(int(digits, 16), "escape-u")
+        if self._peek() == "{":
+            end = self.s.find("}", self.i)
+            if end < 0:
+                self.unsupported = "escape-x-brace"
+                self.i = self.n
+                return None
+            digits = self.s[self.i + 1:end]
+            self.i = end + 1
+            if not 1 <= len(digits) <= 8 \
+                    or any(c not in HEX_DIGITS for c in digits):
+                self.unsupported = "escape-x-brace"
+                return None
+            return self._hex_cp(int(digits, 16), "escape-x-brace")
+        # a bare \xHH is one byte: consecutive escapes form one UTF-8
+        # sequence, so decode the run back into codepoints
+        data = bytearray()
+        while True:
+            start = self.i
+            used = 0
+            while used < 2 and self.i < self.n \
+                    and self.s[self.i] in HEX_DIGITS:
+                self.i += 1
+                used += 1
+            if used == 0:
+                self.unsupported = "escape-x"
+                return None
+            data.append(int(self.s[start:self.i], 16))
+            try:
+                text = bytes(data).decode("utf-8")
+            except UnicodeDecodeError:
+                if len(data) < 4 and self.s.startswith("\\x", self.i) \
+                        and self.i + 2 < self.n \
+                        and self.s[self.i + 2] in HEX_DIGITS:
+                    self.i += 2
+                    continue
+                self.unsupported = "escape-x"
+                return None
+            return [ord(ch) for ch in text]
+
+    def _hex_cp(self, cp, reason):
+        if cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+            self.unsupported = reason
+            return None
+        return [cp]
+
     def _esc(self):
         self.i += 1
         if self.i >= self.n:
@@ -460,18 +526,10 @@ class Parser:
             rng = PROP_RANGES.get(name, PROP_RANGES["L"])
             return Cls(rng, e == "P")
         if e in "xXuU":
-            if self._peek() == "{":
-                end = self.s.find("}", self.i)
-                hexs = self.s[self.i + 1:end] if end >= 0 else "0"
-                self.i = self.n if end < 0 else end + 1
-            else:
-                k = 2 if e == "x" else 4
-                hexs = self.s[self.i:self.i + k]
-                self.i += k
-            try:
-                return self._lit(int(hexs, 16))
-            except ValueError:
+            cps = self._hex_escape(e)
+            if cps is None:
                 return Cat([])
+            return Cat([self._lit(cp) for cp in cps])
         if e in "nrtf":
             return self._lit({"n": 10, "r": 13, "t": 9, "f": 12}[e])
         if e == "e":
@@ -546,18 +604,15 @@ class Parser:
                 b.add_ranges(PROP_RANGES.get(name, PROP_RANGES["L"]))
                 return None
             if e in "xXuU":
-                if self._peek() == "{":
-                    end = self.s.find("}", self.i)
-                    hexs = self.s[self.i + 1:end] if end >= 0 else "0"
-                    self.i = self.n if end < 0 else end + 1
-                else:
-                    k = 2 if e == "x" else 4
-                    hexs = self.s[self.i:self.i + k]
-                    self.i += k
-                try:
-                    return int(hexs, 16)
-                except ValueError:
+                brace = self._peek() == "{"
+                cps = self._hex_escape(e)
+                if cps is None:
                     return None
+                if len(cps) != 1 \
+                        or (e == "x" and not brace and cps[0] >= 0x80):
+                    self.unsupported = "escape-x-class"
+                    return None
+                return cps[0]
             if e in "nrtf":
                 return {"n": 10, "r": 13, "t": 9, "f": 12}[e]
             if e == "e":

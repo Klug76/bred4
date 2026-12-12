@@ -2136,16 +2136,22 @@ class GrammarBuild:
             cached = self.begin_cache[bkey]
             if cached is None:
                 return True          # begin/end still compiling
-            prog, state, kind, entries = cached
-            if state is None:
-                state = self.state_cache.get(state_key)
-            if state is not None:
-                self.add_rule(prog, state, kind, entries, 1, rules,
-                              self.fence_sig.get(id(node)))
-            return True
+            if len(cached) == 2:     # ("fail", depth the build gave up at)
+                if cached[1] is None or depth >= cached[1]:
+                    return False
+                del self.begin_cache[bkey]   # a shallower path may fit
+            else:
+                prog, state, kind, entries = cached
+                if state is None:
+                    state = self.state_cache.get(state_key)
+                if state is not None:
+                    self.add_rule(prog, state, kind, entries, 1, rules,
+                                  self.fence_sig.get(id(node)))
+                return True
         self.begin_cache[bkey] = None
         b_parsed = self.parse(node["begin"])
         if b_parsed is None:
+            self.begin_cache.pop(bkey, None)
             self.skip_reasons["begin-parse"] += 1
             return False
         begin_ast, b_parser = b_parsed
@@ -2154,12 +2160,14 @@ class GrammarBuild:
         if "end" in node:
             e_parsed = self.parse(node["end"], external_ok=True)
             if e_parsed is None:
+                self.begin_cache.pop(bkey, None)
                 self.skip_reasons["end-parse"] += 1
                 return False
             end_ast = e_parsed[0]
         if "while" in node:
             w_parsed = self.parse(node["while"], external_ok=True)
             if w_parsed is None:
+                self.begin_cache.pop(bkey, None)
                 self.skip_reasons["while-parse"] += 1
                 return False
             while_ast = w_parsed[0]
@@ -2198,6 +2206,7 @@ class GrammarBuild:
             if n + max(len(eslots), len(wslots)) > MAX_CAPS - 1:
                 raise UnsupportedRule("caps-over-context")
         except UnsupportedRule as e:
+            self.begin_cache.pop(bkey, None)
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " +
                                str(node.get("begin", ""))[:200]] += 1
@@ -2264,6 +2273,7 @@ class GrammarBuild:
             if bin(ext_mask).count("1") > 8:
                 raise UnsupportedRule("ext-slots")
         except UnsupportedRule as e:
+            self.begin_cache.pop(bkey, None)
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " +
                                str(node.get("begin", ""))[:200] +
@@ -2289,6 +2299,7 @@ class GrammarBuild:
             while_map=(while_map_off, while_map_n), end_last=end_last,
             ext_mask=ext_mask, flags=body_flags)
         if state < 0:
+            self.begin_cache[bkey] = ("fail", depth)
             return False
         self.begin_cache[bkey] = (begin_prog, state, kind, bentries)
         if os.environ.get("R6_ADD") == str(state):
