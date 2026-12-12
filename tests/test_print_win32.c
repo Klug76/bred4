@@ -12,6 +12,7 @@
 
 #include <windows.h>
 #include "utest.h"
+#include "test_timing.h"
 #include "core/flo_pool.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
@@ -478,15 +479,11 @@ UTEST(print, job_close_produces_bytes)
         hr = brd_print_job_add_page(g_m, pages[i], p.page_w, p.page_h);
         ASSERT_EQ_MSG(S_OK, hr, "add page");
     }
-    LARGE_INTEGER t0, t1, freq;
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&t0);
+    double t0 = test_now_ms();
     hr = brd_print_job_close(g_m);
     ASSERT_EQ_MSG(S_OK, hr, "close");
-    QueryPerformanceCounter(&t1);
     printf("print: job add+close(3 pages) %.1f ms\n",
-           (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-           / (double)freq.QuadPart);
+           test_now_ms() - t0);
 
     const uint8_t *bytes = NULL;
     size_t len = 0;

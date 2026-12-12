@@ -6910,13 +6910,9 @@ UTEST(Edit, WrapHomeAtRowEndStaysInThatRow)
  * guard, budget in Debug). */
 static double arrow_bench_ms(int n, WinEditCmd cmd)
 {
-    LARGE_INTEGER f, t0, t1;
-    QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&t0);
+    double t0 = test_now_ms();
     for (int i = 0; i < n; i++) exec(cmd, false);
-    QueryPerformanceCounter(&t1);
-    return (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-         / (double)f.QuadPart / n;
+    return (test_now_ms() - t0) / n;
 }
 
 UTEST(Edit, MegaLineArrowExecCost)
@@ -6957,20 +6953,14 @@ UTEST(Edit, MegaLineArrowExecCost)
     win_edit_set_wrap(g_edit, false);
 }
 
-static LARGE_INTEGER qpc_now(void)
+static double qpc_now(void)
 {
-    LARGE_INTEGER t;
-    QueryPerformanceCounter(&t);
-    return t;
+    return test_now_ms();
 }
 
-static double qpc_ms_since(LARGE_INTEGER t0)
+static double qpc_ms_since(double t0)
 {
-    LARGE_INTEGER t1, f;
-    QueryPerformanceCounter(&t1);
-    QueryPerformanceFrequency(&f);
-    return (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-         / (double)f.QuadPart;
+    return test_now_ms() - t0;
 }
 
 static void print_walk_delta(const char *label,
@@ -7037,7 +7027,7 @@ UTEST(Edit, MegaEnterAutoIndentCost)
 
     BrdGridWalkStats g0;
     brd_grid_debug_walk_stats(&g0);
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     send_char(L'\r');
     double ms = qpc_ms_since(t0);
     BrdGridWalkStats g1;
@@ -7076,7 +7066,7 @@ UTEST(Edit, MegaTabSizeChangeCost)
 
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     win_edit_set_tab_size(g_edit, 8);
     double ms = qpc_ms_since(t0);
     brd_grid_debug_walk_stats(&g1);
@@ -7116,7 +7106,7 @@ UTEST(Edit, MegaBlockCopyDeleteCost)
 
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     exec(BRED4CMD_COPY, false);
     double ms_copy = qpc_ms_since(t0);
     brd_grid_debug_walk_stats(&g1);
@@ -7166,7 +7156,7 @@ UTEST(Edit, MegaWrapCaretCost)
     brd_grid_debug_walk_stats(&g0);
     brd_wrap_debug_walk_stats(&w0);
 
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     win_edit_set_wrap(g_edit, true);
     printf("sample_minified wrap toggle: %.1f ms\n", qpc_ms_since(t0));
     print_walk_delta("toggle", &g0, &w0);
@@ -10491,7 +10481,7 @@ UTEST(Edit, MegaConvertIndentCost)
     win_edit_set_wrap(g_edit, false);
     exec(BRED4CMD_DOC_START, false);
 
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     exec(BRED4CMD_CONVERT_TABS, false);
     double ms = qpc_ms_since(t0);
     printf("convert indent %d lines to tabs: %.1f ms\n", (int)LINES, ms);
@@ -10522,7 +10512,7 @@ UTEST(Edit, MegaTrimTrailingCost)
     win_edit_set_wrap(g_edit, false);
     exec(BRED4CMD_DOC_START, false);
 
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     exec(BRED4CMD_TRIM_TRAILING, false);
     double ms = qpc_ms_since(t0);
     printf("trim trailing whitespace %d lines: %.1f ms\n", (int)LINES, ms);
@@ -10563,7 +10553,7 @@ UTEST(Edit, MegaPasteConversionCost)
     win_edit_use_fake_clipboard(clip, (uint32_t)clip_n);
     free(clip);
 
-    LARGE_INTEGER t0 = qpc_now();
+    double t0 = qpc_now();
     exec(BRED4CMD_PASTE, false);
     double ms = qpc_ms_since(t0);
     printf("paste %d lines + indent conversion under wrap: %.1f ms\n",

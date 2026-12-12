@@ -4,6 +4,7 @@
 # that policy: tty_file_io.c reads documents and writes saves/stats
 # snapshots. A new direct FS call anywhere else in src/platform/tty
 # fails the build, mirroring check_fs_policy.cmake on the Win32 side.
+# Owners are matched by relative path.
 #
 # Usage: cmake -DBRED4_SOURCE_DIR=<repo root> -P check_fs_policy_tty.cmake
 
@@ -13,6 +14,9 @@ endif()
 
 set(tty_dir "${BRED4_SOURCE_DIR}/src/platform/tty")
 file(GLOB_RECURSE tty_sources "${tty_dir}/*.c")
+if (NOT tty_sources)
+  message(FATAL_ERROR "fs policy: no C sources found under src/platform/tty")
+endif()
 
 set(read_owner  "tty_file_io.c")
 
@@ -22,17 +26,17 @@ set(read_owner  "tty_file_io.c")
 set(fs_tokens
     "fopen(" "open(" "openat(" "freopen(" "rename(" "renameat("
     "unlink(" "remove(" "mkdir(" "mkdtemp(" "mkstemp(" "stat("
-    "lstat(" "opendir(" "readdir(" "closedir(" "truncate(" "tmpfile("
-    "pathconf(" "realpath(")
+    "lstat(" "fstatat(" "access(" "opendir(" "readdir(" "closedir("
+    "truncate(" "tmpfile(" "pathconf(" "realpath(" "readlink(")
 
 foreach(src IN LISTS tty_sources)
-  get_filename_component(name "${src}" NAME)
+  file(RELATIVE_PATH rel "${tty_dir}" "${src}")
   file(READ "${src}" text)
   foreach(tok IN LISTS fs_tokens)
     string(FIND "${text}" "${tok}" pos)
-    if(NOT pos EQUAL -1 AND NOT name STREQUAL read_owner)
+    if(NOT pos EQUAL -1 AND NOT rel STREQUAL read_owner)
       message(FATAL_ERROR
-        "${name}: direct filesystem call '${tok}' is outside the policy "
+        "${rel}: direct filesystem call '${tok}' is outside the policy "
         "(allowed: ${read_owner})")
     endif()
   endforeach()

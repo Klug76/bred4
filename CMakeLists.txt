@@ -1430,6 +1430,15 @@ add_test(NAME test_hermetic
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_hermetic.cmake)
 set_tests_properties(test_hermetic PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
+# The policy scripts themselves: each rule must fail on a violating fake
+# tree and pass on the sanctioned form, so a broken regex or glob cannot
+# silently turn a policy green.
+add_test(NAME policy_selftest
+         COMMAND ${CMAKE_COMMAND}
+                 -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_policy_selftest.cmake)
+set_tests_properties(policy_selftest PROPERTIES TIMEOUT 120 LABELS "fast;policy")
+
 # ── bench (separate binary, not in ctest) ─────────────────────────────
 
 add_executable(bred4_bench tests/bench_flo_pool.c ${VMEM_SRC})

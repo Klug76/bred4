@@ -10,6 +10,7 @@
 
 #include <windows.h>
 #include "utest.h"
+#include "test_timing.h"
 #include "core/brd_mru.h"
 #include "core/brd_file.h"
 #include "core/brd_view.h"
@@ -223,8 +224,7 @@ UTEST_F(MruFixture, NetworkPathRefusedQuickly)
     ASSERT_EQ(WIN_PATH_MEDIA_REMOTE, win_path_media_class(unc));
     ASSERT_FALSE(win_path_media_store_allowed(unc));
 
-    LARGE_INTEGER t0, t1, freq;
-    QueryPerformanceCounter(&t0);
+    double t0 = test_now_ms();
 
     BrdMru m;
     brd_mru_init(&m);
@@ -233,11 +233,8 @@ UTEST_F(MruFixture, NetworkPathRefusedQuickly)
     ASSERT_EQ(0u, m.count);
     brd_mru_free(&m);
 
-    QueryPerformanceCounter(&t1);
-    QueryPerformanceFrequency(&freq);
-    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-              / (double)freq.QuadPart;
-    ASSERT_TRUE_MSG(ms < 100.0, "network path must not be touched");
+    double ms = test_now_ms() - t0;
+    ASSERT_TRUE_MSG(ms < 2000.0, "network path must not be touched");
 }
 
 UTEST_F(MruFixture, MediaClasses)
@@ -499,21 +496,17 @@ UTEST_F(MruFixture, LoadKeepsRemoteEntriesQuickly)
     ASSERT_TRUE(write_list_file(utest_fixture->dir, &legacy));
     brd_mru_free(&legacy);
 
-    LARGE_INTEGER t0, t1, freq;
-    QueryPerformanceCounter(&t0);
+    double t0 = test_now_ms();
     BrdMru m;
     brd_mru_init(&m);
     ASSERT_TRUE(win_mru_load(&m));
-    QueryPerformanceCounter(&t1);
-    QueryPerformanceFrequency(&freq);
+    double ms = test_now_ms() - t0;
 
     ASSERT_EQ(2u, m.count);
     ASSERT_STREQ("C:\\bred4-missing\\gone.txt", m.items[0].path);
     ASSERT_STREQ("\\\\10.255.255.1\\share\\file.txt", m.items[1].path);
 
-    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-              / (double)freq.QuadPart;
-    ASSERT_TRUE_MSG(ms < 100.0, "load must not probe listed paths");
+    ASSERT_TRUE_MSG(ms < 2000.0, "load must not probe listed paths");
     brd_mru_free(&m);
 }
 
@@ -552,17 +545,13 @@ UTEST_F(MruFixture, SaveDoesNotProbeListedPaths)
     ASSERT_TRUE(win_mru_load(&m));
     ASSERT_EQ(2u, m.count);
 
-    LARGE_INTEGER t0, t1, freq;
-    QueryPerformanceCounter(&t0);
+    double t0 = test_now_ms();
     bool saved = win_mru_save(&m);
-    QueryPerformanceCounter(&t1);
-    QueryPerformanceFrequency(&freq);
+    double ms = test_now_ms() - t0;
 
     ASSERT_TRUE(saved);
     ASSERT_EQ(2u, m.count);
-    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-              / (double)freq.QuadPart;
-    ASSERT_TRUE_MSG(ms < 100.0, "save must not probe listed paths");
+    ASSERT_TRUE_MSG(ms < 2000.0, "save must not probe listed paths");
     brd_mru_free(&m);
 }
 

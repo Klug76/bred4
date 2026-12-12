@@ -23,7 +23,7 @@ endif()
 # window. The WinRT frontend (win_print.cpp) and the dispatcher
 # (win_print.c) are not part of the backend and are not scanned.
 set(win32_dir "${BRED4_SOURCE_DIR}/src/platform/win32")
-file(GLOB backend_sources
+file(GLOB_RECURSE backend_sources
      "${win32_dir}/win_gdi_*.c"
      "${win32_dir}/win_gdi_*.h"
      "${win32_dir}/win_print_gdi*.c"

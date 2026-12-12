@@ -22,8 +22,7 @@ if /I "%MODE%"=="full"  set "SEL=-LE perf"
 if not defined SEL goto :usage
 
 set "JUNIT="
-if /I "%MODE%"=="full" if /I "%CFG%"=="Release" set "JUNIT=%TESTDIR%\ctest-junit.xml"
-if /I "%MODE%"=="full" if /I "%CFG%"=="ReleaseStatic" set "JUNIT=%TESTDIR%\ctest-junit.xml"
+if /I "%MODE%"=="full" set "JUNIT=%TESTDIR%\ctest-junit.xml"
 if defined JUNIT (
   ctest --test-dir "%TESTDIR%" %SEL% --output-on-failure -j1 --no-tests=error --output-junit "%JUNIT%"
 ) else (

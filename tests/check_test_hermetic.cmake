@@ -1,5 +1,6 @@
 # check_test_hermetic.cmake — tests must not depend on the desktop focus,
-# keyboard state, user settings or the system clipboard.
+# keyboard state, user settings, the system clipboard or a real clock
+# (test_now_ms in test_timing.h is the only sanctioned wall-clock seam).
 # Invoked as:
 #   cmake -DBRED4_SOURCE_DIR=<project root> -P <this script>
 
@@ -9,9 +10,11 @@ if (NOT DEFINED BRED4_SOURCE_DIR)
   message(FATAL_ERROR "test hermetic check: BRED4_SOURCE_DIR not provided")
 endif()
 
-file(GLOB TEST_FILES "${BRED4_SOURCE_DIR}/tests/*.c"
-                      "${BRED4_SOURCE_DIR}/tests/*.h")
-file(GLOB TEST_SWIFT "${BRED4_SOURCE_DIR}/tests/*.swift")
+set(tests_dir "${BRED4_SOURCE_DIR}/tests")
+file(GLOB_RECURSE TEST_FILES
+     "${tests_dir}/*.c"
+     "${tests_dir}/*.h")
+file(GLOB_RECURSE TEST_SWIFT "${tests_dir}/*.swift")
 if (NOT TEST_FILES AND NOT TEST_SWIFT)
   message(FATAL_ERROR "test hermetic check: no files found under tests")
 endif()
@@ -35,11 +38,20 @@ set(forbidden
     "GetClipboardData"
     "SetClipboardData"
     "CloseClipboard"
+    "EmptyClipboard"
+    "IsClipboardFormatAvailable"
+    "OleGetClipboard"
+    "GetClipboardSequenceNumber"
     "popen\\("
     "system\\("
     "execl"
     "execv"
     "posix_spawn")
+
+set(clock_forbidden
+    "QueryPerformanceCounter"
+    "QueryPerformanceFrequency"
+    "Sleep\\(")
 
 # mac tests drive the hidden EditView through the mac_edit_debug_* seams:
 # no shared application, no window ordering, no desktop focus, no system
@@ -59,27 +71,46 @@ set(swift_forbidden
     "activateIgnoringOtherApps"
     "setAccessibilityFocus")
 
-set(offenders "")
 # Generated corpus text (test_edit_replay_data.c) quotes real history as
 # inert string literals: the tokens it carries are data, not API calls.
 set(data_only "test_edit_replay_data.c")
+
+# QPC declarations/uses inside vendored harness headers and the sanctioned
+# timing seam; benchmark/probe tools are not ctest entries.
+set(clock_owner_paths "utest.h" "ubench.h" "test_timing.h")
+
+set(offenders "")
 foreach(f ${TEST_FILES})
-  get_filename_component(f_name "${f}" NAME)
-  if (f_name IN_LIST data_only)
+  file(RELATIVE_PATH rel "${tests_dir}" "${f}")
+  get_filename_component(f_name "${rel}" NAME)
+  if (f_name STREQUAL data_only)
     continue()
   endif()
   file(READ "${f}" content)
   foreach(pat ${forbidden})
     if (content MATCHES "${pat}")
-      list(APPEND offenders "  ${f}: ${pat}")
+      list(APPEND offenders "  ${rel}: ${pat}")
+    endif()
+  endforeach()
+
+  if (rel IN_LIST clock_owner_paths)
+    continue()
+  endif()
+  if (f_name MATCHES "^(bench_|probe_)")
+    continue()
+  endif()
+  foreach(pat ${clock_forbidden})
+    if (content MATCHES "${pat}")
+      list(APPEND offenders "  ${rel}: ${pat}")
     endif()
   endforeach()
 endforeach()
 foreach(f ${TEST_SWIFT})
+  file(RELATIVE_PATH rel "${tests_dir}" "${f}")
   file(READ "${f}" content)
   foreach(pat ${swift_forbidden})
     if (content MATCHES "${pat}")
-      list(APPEND offenders "  ${f}: ${pat}")
+      list(APPEND offenders "  ${rel}: ${pat}")
     endif()
   endforeach()
 endforeach()

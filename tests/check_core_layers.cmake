@@ -70,6 +70,8 @@ foreach (src IN LISTS core_files)
           "${src_rel}: include '${inc}' is ambiguous inside src/core; "
           "spell it relative to src/core")
       else ()
+        string(APPEND violations
+          "  ${src_rel}: include '${inc}' does not resolve inside src/core\n")
         continue()
       endif ()
     endif ()

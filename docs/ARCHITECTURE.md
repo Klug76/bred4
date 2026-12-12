@@ -719,21 +719,21 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   ENVIRONMENT); TSan — `./build.sh TSan` + `ctest --test-dir
   build/TSan -LE perf` (`BRED4_TSAN`, 09.12); утечки Swift↔C —
   `leaks --atExit -- ./build/test_*_mac`.
-- ctest (2026-12-11, после этапа 6): mac Debug — 77 записей, 75 блокирующих
-  (`-LE perf`): 72 `fast` + 3 `slow` (`test_brd_doc_stress`,
-  `test_brd_soak`, `generated_lex_vm`); метки `core` 64, `policy` 10
+- ctest (2026-12-13, после этапа 5): mac Debug — 78 записей, 76 блокирующих
+  (`-LE perf`): 73 `fast` + 3 `slow` (`test_brd_doc_stress`,
+  `test_brd_soak`, `generated_lex_vm`); метки `core` 64, `policy` 11
   (`core_pure`, `core_layers`, `fs_policy`, `print_gdi_policy`,
-  `fs_policy_mac`, `fs_policy_tty`, `test_hermetic`, `generated_tables`,
-  `generated_lex_vm`, `grammars_manifest`), `tty` 11, `win32` 1.
-  Asan/UBSan/TSan деревья — 64 блокирующих (65 с perf; Swift-таргетов там нет).
-  Win32-линия
+  `fs_policy_mac`, `fs_policy_tty`, `test_hermetic`, `policy_selftest`,
+  `generated_tables`, `generated_lex_vm`, `grammars_manifest`), `tty` 11,
+  `win32` 1. Asan/UBSan/TSan деревья — 65 блокирующих (66 с perf;
+  Swift-таргетов там нет). Win32-линия
   добавляет 24 записи (21 blocking + 3 perf), policy `print_winrt_imports`
   и `test_render_glyphs` (метка `win32` на всех платформах — итого 22);
-  её число проверяется `gate.bat` на Windows — 73 блокирующих + 4 perf;
-  Linux/WSL — 63 блокирующих (64 записи с perf). Perf-записи
+  её число проверяется `gate.bat` на Windows — 74 блокирующих + 4 perf;
+  Linux/WSL — 64 блокирующих (65 записей с perf). Perf-записи
   (`test_render_win32_perf*`, `test_edit_win32_perf`,
   `test_perf_mac_strict`, `test_brd_doc_perf`) в блокирующий гейт не входят.
-- Метки: `fast` (72), `slow` (`test_brd_doc_stress`: мега-строки и paste
+- Метки: `fast` (73), `slow` (`test_brd_doc_stress`: мега-строки и paste
   storm, ~13.5 с Debug / ~23 с ASan; `test_brd_soak`: детерминированный
   edit/reload, <1 с; `generated_lex_vm`: ~45 с), `core`, `win32`, `policy`,
   `perf`.
@@ -742,16 +742,23 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   (`Release`, `Asan`). `build.bat` собирает всё,
   но запускает только тривиальный `test_core`; `gate.bat` прогоняет блокирующий
   набор (`ctest -LE perf`) в Debug, затем non-blocking perf-прогон. Оба
-  блокирующих прогона идут с `--no-tests=error`; Release дополнительно
-  пишет JUnit и падает на любом skipped (`tests/check_ctest_skips.cmake`):
-  release обязан прогнать полный стек. Release в
+  блокирующих прогона идут с `--no-tests=error`; Debug и Release
+  пишут JUnit и падают на любом skipped (`tests/check_ctest_skips.cmake`);
+  `test.bat full` делает то же для всех конфигураций. Skippable-тесты
+  (`test_print_win32`, `test_print_gdi_win32`, `test_file_io_win32`) на машине
+  без D2D/D3D11 или без ADS/hard links валят блокирующий гейт по дизайну;
+  `test.bat fast` остаётся мягким циклом. Release в
   обычный гейт не входит: только по явному указанию пользователя (`gate.bat
   release`).
-- Герметичность: `test_hermetic` запрещает в `tests/*.c` прямые `SetFocus`/
+- Герметичность: `test_hermetic` запрещает в `tests/**` прямые `SetFocus`/
   `GetFocus`/`GetKeyState`/`GetMessageTime`/`GetDoubleClickTime`/
   `SystemParametersInfo`/`SetKeyboardState`/`GetSystemMetrics`/`MessageBox`/
-  `TaskDialog`. Фокус и модификаторы задаются швами `win_edit_debug_focus/
-  modifiers`, виджет поиска — `win_find_set_headless`; в headless-режиме клики
+  `TaskDialog`, Win32-clipboard (`OpenClipboard`/`EmptyClipboard`/…),
+  `QueryPerformanceCounter/Frequency` и `Sleep(` (единственный разрешённый
+  шов часов — `test_now_ms()` в `tests/test_timing.h`; vendored `utest.h`/
+  `ubench.h` и `bench_*`/`probe_*` исключены). Фокус и модификаторы задаются
+  швами `win_edit_debug_focus/modifiers`, виджет поиска —
+  `win_find_set_headless`; в headless-режиме клики
   не меняют фокус, колесо берёт фиксированные 3 строки, двойной клик — фиксированное
   время, автоскролл идёт по виртуальным часам (`win_edit_debug_advance_ms`),
   без `Sleep`.

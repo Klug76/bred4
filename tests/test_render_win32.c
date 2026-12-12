@@ -1704,8 +1704,6 @@ UTEST(render, sample_minified_h_scroll_frames)
     g_vt->debug_slice_overflows_reset(g_ren);
     ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
 
-    LARGE_INTEGER qpf;
-    QueryPerformanceFrequency(&qpf);
     float cw = cell_w();
     uint32_t sweep[] = {
         123457u,
@@ -1717,12 +1715,9 @@ UTEST(render, sample_minified_h_scroll_frames)
     double worst_ms = 0.0;
     for (size_t i = 0; i < sizeof(sweep) / sizeof(sweep[0]); i++) {
         view.h_scroll = (int32_t)sweep[i];
-        LARGE_INTEGER t0, t1;
-        QueryPerformanceCounter(&t0);
+        double t0 = test_now_ms();
         g_vt->draw(g_ren, g_wnd, &view);
-        QueryPerformanceCounter(&t1);
-        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                  / (double)qpf.QuadPart;
+        double ms = test_now_ms() - t0;
         printf("sample_minified h_scroll %u: %.2f ms\n", sweep[i], ms);
         frame_ms[i] = ms;
         if (ms > worst_ms) worst_ms = ms;
@@ -1780,23 +1775,17 @@ UTEST(render, sample_minified_two_pane_keystroke_frames)
     g_vt->draw(g_ren, g_wnd, &view);                      /* warm-up    */
     g_vt->draw(ren2, g_wnd, &view2);
 
-    LARGE_INTEGER qpf;
-    QueryPerformanceFrequency(&qpf);
     double worst_ms = 0.0;
     BrdEditInfo ei;
     int nr, nc;
     for (int k = 0; k < 6; k++) {
         brd_doc_insert_cp(doc, 0, 100000 + k * 7, 'Q', &ei, &nr, &nc);
-        LARGE_INTEGER t0, t1, t2;
-        QueryPerformanceCounter(&t0);
+        double t0 = test_now_ms();
         g_vt->draw(g_ren, g_wnd, &view);                  /* editor pane */
-        QueryPerformanceCounter(&t1);
+        double t1 = test_now_ms();
         g_vt->draw(ren2, g_wnd, &view2);                  /* sibling pane */
-        QueryPerformanceCounter(&t2);
-        double ms_a = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                    / (double)qpf.QuadPart;
-        double ms_b = (double)(t2.QuadPart - t1.QuadPart) * 1000.0
-                    / (double)qpf.QuadPart;
+        double ms_a = t1 - t0;
+        double ms_b = test_now_ms() - t1;
         printf("sample_minified two-pane keystroke %d: editor %.2f, sibling %.2f\n",
                k, ms_a, ms_b);
         if (ms_a + ms_b > worst_ms) worst_ms = ms_a + ms_b;
@@ -2821,20 +2810,17 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
      * for the single huge row. A COLD jump far past the landmarks
      * rescans its whole prefix once (M2 acceptance budget); a thumb
      * DRAG (monotonic positions) is bounded by the landmark spacing. */
-    LARGE_INTEGER qpf;
-    QueryPerformanceFrequency(&qpf);
     double ms = 0.0;
     BrdGlyphPos glyphs[512];
+    double t0 = 0.0, t1 = 0.0;
 
     /* cold jump 0 -> 1M cells: the one full-prefix rescan */
     g_vt->debug_slice_overflows_reset(g_ren);
     view.h_scroll = (int32_t)1000000u;
-    LARGE_INTEGER t0, t1;
-    QueryPerformanceCounter(&t0);
+    t0 = test_now_ms();
     g_vt->record_row_glyphs(g_ren, &view, 0, glyphs, 512);
-    QueryPerformanceCounter(&t1);
-    ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-       / (double)qpf.QuadPart;
+    t1 = test_now_ms();
+    ms = t1 - t0;
     printf("sample_minified thumb COLD jump 1M: %.2f ms\n", ms);
     ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
     TIMING_ASSERT(ms < 250.0);
@@ -2845,11 +2831,10 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
         if (pos >= cells - 300u) break;
         view.h_scroll = (int32_t)pos;
         g_vt->debug_slice_overflows_reset(g_ren);
-        QueryPerformanceCounter(&t0);
+        t0 = test_now_ms();
         g_vt->record_row_glyphs(g_ren, &view, 0, glyphs, 512);
-        QueryPerformanceCounter(&t1);
-        ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-           / (double)qpf.QuadPart;
+        t1 = test_now_ms();
+        ms = t1 - t0;
         printf("sample_minified thumb-drag %u: %.2f ms\n", pos, ms);
         if (ms > drag_worst) drag_worst = ms;
         ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
@@ -2859,11 +2844,10 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
 
     /* big jump BACK is landmark-served */
     view.h_scroll = (int32_t)200000u;
-    QueryPerformanceCounter(&t0);
+    t0 = test_now_ms();
     g_vt->record_row_glyphs(g_ren, &view, 0, glyphs, 512);
-    QueryPerformanceCounter(&t1);
-    ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-       / (double)qpf.QuadPart;
+    t1 = test_now_ms();
+    ms = t1 - t0;
     printf("sample_minified thumb back-jump 200k: %.2f ms\n", ms);
     TIMING_ASSERT(ms < 50.0);
 
@@ -2898,8 +2882,6 @@ UTEST(render, big_file_vscroll_frames)
 
     BrdView view = { .doc = doc, .show_invisibles = false };
 
-    LARGE_INTEGER qpf;
-    QueryPerformanceFrequency(&qpf);
     const uint32_t sweep[] = {
         0u, 50000u, 150000u, 300000u, 450000u, 600000u,
         750000u, 899000u, 880000u, 100000u
@@ -2908,16 +2890,13 @@ UTEST(render, big_file_vscroll_frames)
     for (size_t i = 0; i < sizeof(sweep) / sizeof(sweep[0]); i++) {
         view.v_scroll = (int32_t)sweep[i];
         g_vt->debug_slice_overflows_reset(g_ren);
-        LARGE_INTEGER t0, t1;
-        QueryPerformanceCounter(&t0);
+        double t0 = test_now_ms();
         BrdGlyphPos glyphs[512];
         int last = (int)(sweep[i] + 19);
         if (last >= doc->line_count) last = doc->line_count - 1;
         for (int row = (int)sweep[i]; row <= last; row++)
             g_vt->record_row_glyphs(g_ren, &view, row, glyphs, 512);
-        QueryPerformanceCounter(&t1);
-        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                  / (double)qpf.QuadPart;
+        double ms = test_now_ms() - t0;
         if (ms > worst_ms) worst_ms = ms;
         ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
     }
@@ -3363,15 +3342,13 @@ UTEST(render, sample_minified_wrap_frames)
     win_log_set_level(WIN_LOG_DEBUG);
     g_vt->debug_slice_overflows_reset(g_ren);
 
-    LARGE_INTEGER qpf, t0, t1;
-    QueryPerformanceFrequency(&qpf);
+    double t0 = 0.0, t1 = 0.0;
 
     /* cold: the visible rows measure the line once */
-    QueryPerformanceCounter(&t0);
+    t0 = test_now_ms();
     g_vt->draw(g_ren, g_wnd, &view);
-    QueryPerformanceCounter(&t1);
-    double cold = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                / (double)qpf.QuadPart;
+    t1 = test_now_ms();
+    double cold = t1 - t0;
     printf("sample_minified wrap cold frame: %.2f ms\n", cold);
     TIMING_ASSERT(cold < 1000.0);
     ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
@@ -3384,11 +3361,10 @@ UTEST(render, sample_minified_wrap_frames)
     double worst = 0.0;
     for (size_t i = 0; i < sizeof(jumps) / sizeof(jumps[0]); i++) {
         view.v_scroll = (int32_t)jumps[i];
-        QueryPerformanceCounter(&t0);
+        t0 = test_now_ms();
         g_vt->draw(g_ren, g_wnd, &view);
-        QueryPerformanceCounter(&t1);
-        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                  / (double)qpf.QuadPart;
+        t1 = test_now_ms();
+        double ms = t1 - t0;
         printf("sample_minified wrap v_scroll %lld: %.2f ms\n",
                (long long)jumps[i], ms);
         jump_ms[i] = ms;
@@ -3412,11 +3388,10 @@ UTEST(render, sample_minified_wrap_frames)
     cview.caret_affinity = BRD_WRAP_AFFINITY_END;
     double worst_caret = 0.0;
     for (int i = 0; i < 6; i++) {
-        QueryPerformanceCounter(&t0);
+        t0 = test_now_ms();
         g_vt->draw(g_ren, g_wnd, &cview);
-        QueryPerformanceCounter(&t1);
-        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                  / (double)qpf.QuadPart;
+        t1 = test_now_ms();
+        double ms = t1 - t0;
         printf("sample_minified wrap row-end caret frame %d: %.2f ms\n", i, ms);
         if (ms > worst_caret) worst_caret = ms;
         ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
@@ -3440,11 +3415,10 @@ UTEST(render, sample_minified_wrap_frames)
     eview.v_scroll = (int32_t)(total2 > 30 ? total2 - 30 : 0);
     double edit_ms[6];
     for (int i = 0; i < 6; i++) {
-        QueryPerformanceCounter(&t0);
+        t0 = test_now_ms();
         g_vt->draw(g_ren, g_wnd, &eview);
-        QueryPerformanceCounter(&t1);
-        edit_ms[i] = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-                   / (double)qpf.QuadPart;
+        t1 = test_now_ms();
+        edit_ms[i] = t1 - t0;
         printf("sample_minified wrap range-edit frame %d: %.2f ms\n", i, edit_ms[i]);
         ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
     }
@@ -3562,13 +3536,11 @@ UTEST(render, mega_wrap_glyph_pipeline_cost)
 
     BrdGlyphPos *pos = (BrdGlyphPos *)malloc(4096 * sizeof *pos);
     ASSERT_TRUE(pos != NULL);
-    LARGE_INTEGER qpf, t0, t1;
-    QueryPerformanceFrequency(&qpf);
     double sum = 0.0;
     const int N = 20;
     for (int it = 0; it < N; it++) {
         view.caret_col = 500001 + it;            /* an arrow press */
-        QueryPerformanceCounter(&t0);
+        double t0 = test_now_ms();
         for (int r = 0; r < 20; r++) {
             BrdWrapRow wr;
             if (!brd_wrap_visual_to_row(w, doc, r, &wr)) break;
@@ -3577,9 +3549,7 @@ UTEST(render, mega_wrap_glyph_pipeline_cost)
                                        wr.end_cell - wr.start_cell, 0,
                                        pos, 4096);
         }
-        QueryPerformanceCounter(&t1);
-        sum += (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-             / (double)qpf.QuadPart;
+        sum += test_now_ms() - t0;
     }
     double per_pass = sum / N;
     printf("mega wrap glyph pipeline: %.2f ms / 20 rows\n", per_pass);

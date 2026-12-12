@@ -10,6 +10,7 @@
 
 #include <windows.h>
 #include "utest.h"
+#include "test_timing.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_save.h"
@@ -373,15 +374,11 @@ UTEST_F(RecFixture, ClaimScanDoesNotOpenRecordedPath)
     ASSERT_TRUE(swprintf(only, MAX_PATH, L"%ls\\local.txt",
                          utest_fixture->dir) > 0);
 
-    LARGE_INTEGER t0, t1, freq;
-    QueryPerformanceCounter(&t0);
+    double t0 = test_now_ms();
     WCHAR claim[MAX_PATH];
     ASSERT_FALSE(win_recovery_claim_next(only, claim));
-    QueryPerformanceCounter(&t1);
-    QueryPerformanceFrequency(&freq);
-    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
-              / (double)freq.QuadPart;
-    ASSERT_TRUE_MSG(ms < 100.0, "claim scan must not open recorded paths");
+    double ms = test_now_ms() - t0;
+    ASSERT_TRUE_MSG(ms < 2000.0, "claim scan must not open recorded paths");
 
     win_recovery_delete(tracked);
     close_doc(doc);

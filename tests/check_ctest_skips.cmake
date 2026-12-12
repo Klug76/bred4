@@ -1,7 +1,7 @@
-# Release gate: a skipped test is a failure.
+# Blocking ctest gate: a skipped test is a failure.
 #
 # ctest marks a test with SKIP_RETURN_CODE as "Skipped" and still exits 0.
-# A release build must exercise the full stack, so the gate runs ctest with
+# A blocking run must exercise the full stack, so the gate runs ctest with
 # --output-junit and this script rejects a non-zero testsuite skipped count.
 #
 # Usage: cmake -DBRED4_CTEST_JUNIT=<file> -P check_ctest_skips.cmake
@@ -32,7 +32,7 @@ if(NOT skipped_count EQUAL 0)
     string(APPEND names "\n  ${name}")
   endforeach()
   message(FATAL_ERROR
-          "release gate: ${skipped_count} skipped test(s):${names}")
+          "ctest gate: ${skipped_count} skipped test(s):${names}")
 endif()
 
 message(STATUS "release gate: no skipped tests")
