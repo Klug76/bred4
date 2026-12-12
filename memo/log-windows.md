@@ -135,3 +135,44 @@ FOR %x в cont-заголовке; pending cont на EOF.
 
 **Дальше по плану:** этап 2 — сходимость лексера (clamp `a_old_valid_to`, граница commit_above,
 jump на pad[old-1]); этап 3 — checkpoint-гигиена; этап 4 — платформенные P2; этап 5 — policy-харденинг.
+## 2026-12-12 — Этап 4 win32 и GUI-приёмка в Hyper-V VM
+
+**Ритм.** После pull mac-этапов 2–4 снята база: Debug 73/73, fast 70/70. План
+`docs/notes/plan_stage4_win32_2026-12-12.md`, независимый аудит плана
+`docs/notes/audit_plan_stage4_win32_2026-12-12.md` (approve-with-changes: диалог Replace All
+app-modal, escape через owned-popup; seam `win_find_debug_enabled` смотрит кнопку, а не виджет;
+ширина блока считается int32 — float теряет только старт; fill-тест вакуумный на NULL-буфере; меню
+требует DestroyMenu при отказе append и сброса глобалов; VM — L0 через probe, preflight принтера,
+порог утечки). Поправки внесены до реализации.
+
+**Пакеты (коммиты).** `1331c4f` prefs: `PREF_PRINT` в маске `win_prefs_flush`; тест ломает
+tmp-путь каталогом, flush досохраняет print-биты. `8b07796` find: `F.confirming` +
+`EnableWindow(F.self)` вокруг диалога, guard в replace_all/one, seam `win_find_debug_widget_enabled`;
+тест с вложенным Replace All из колбэка (pre-fix два диалога). `b399041` D2D: `xa`/`ax` в double +
+кламп к клиенту; тесты на клетках 2²⁴+3 (pre-fix x=pl+6cw), за границами вьюпорта и частичном
+пересечении. `4c6ef45` D2D: проверка `fill_draw_cl` на record-пути + diagnostics-шов fail_from;
+тест на многосегментной строке (pre-fix записывает все сегменты). `37e6cc1` печать:
+`win_print_gdi_session_res_release` (CloseHandle+DeleteDC, идемпотентно), вызывается из
+worker_finish и session_free; тест на событии/DC (wiring — VM). `2ab7e79` меню: `menu_add_popup` с
+DestroyMenu при отказе append, глобалы после успешной вставки, SetMenuItemInfoW только при успехе,
+SetMenu-failure чистит bar и все глобалы; pre-fix append(NULL) добавлял пункт (проверено).
+
+**Гейты.** После каждого пакета Debug + fast 70/70. Конец: `gate.bat` 73/73 + perf 4/4, DebugAsan
+73/73 без санитайзера. `DebugStatic` собран для чистой VM.
+
+**VM-приёмка (первый прогон).** `tools/accept_vm/` (host + guest driver + capture, README). Клон
+`bred4win32-20261212-194929-01` живёт headless (без VMConnect): окна/фокуса на хосте нет. L0 на той
+же VM: пробы Workflow B PASS×2. Smoke: старт с doc.txt, 6 меню (60 пунктов, NULL-попапов нет),
+открытие каждого меню скриншотом, WAD-attach по `appTopLevelWindow` (/source 21.7 КБ), WM_CLOSE
+exit=0, `flo exit: 0`, LEAK нет. Артефакты:
+`C:\HyperV\WinRT\projects\bred4win32\results\<vm>\<tag>\`. VM оставлена на день; `-CleanupVm` в конце.
+
+**Эксплуатация.** `admin` добавлен в Hyper-V Administrators (UAC один раз; после перелогина
+Hyper-V/PS Direct без UAC — скрипты скилла потеряли `#Requires -RunAsAdministrator`, добавлен
+runtime-чек). Hyper-V без WSB-лимита «одна песочница»: параллельные проекты — разные клоны,
+ограничение RAM/диск. Скилл дополнен operational rules. Грабли: `FindWindowW` с `$null`-заголовком =
+пустая строка (перебор по PID); живой процесс держит лог (закрывать в finally, результат забирать
+раньше). Первый smoke упал из-за FindWindowW и оставил процесс — харнесс исправлен.
+
+**Дальше.** Второй прогон VM: S2 Replace All, S3 печать/отмена, S4 настройки. Затем core-P2
+(`BrdEditInfo.series` и др.) и этап 5 policy.

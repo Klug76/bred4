@@ -120,11 +120,33 @@ begin_cache), diag-бэкенды (apache `<Directory />`; css `/`; make-про�
 этапа: `gate.bat`, затем `build.bat DebugAsan` + `test.bat full Asan` (флейк
 `sample_minified_h_scroll_frames` известен, не блокер). Release — только по явному указанию.
 
+## Обновление 2026-12-12 (Windows): win32-пакет этапа 4 закрыт, VM-приёмка зелёная
+
+Закрыты все 6 win32 P2 из аудита: `win_prefs_flush` с `PREF_PRINT` (`1331c4f`), reentry-guard
+Replace All + disable виджета на время диалога (`8b07796`), геометрия блока/оси каретки в double с
+клампом к вьюпорту (`b399041`), проверка `fill_draw_cl` на record-пути (`4c6ef45`), освобождение
+HANDLE/HDC осиротевшего воркера печати (`37e6cc1`), NULL-попапы/SetMenu/владение в меню (`2ab7e79`).
+План и аудит — `plan_stage4_win32_2026-12-12.md`, `audit_plan_stage4_win32_2026-12-12.md`.
+Гейты: Debug 73/73 + perf 4/4, DebugAsan 73/73, `fast` 70/70 после каждого пакета.
+
+**GUI-приёмка в Hyper-V VM (первый прогон).** `tools/accept_vm/`: host-оркестратор + guest-драйвер,
+постоянная headless-VM на день (`-CleanupVm` в конце дня), L0-пробы на той же VM PASS×2, затем smoke:
+старт → все 6 меню (структура 60 пунктов, NULL-попапов нет) → открытие каждого меню скриншотом →
+WAD-attach к нативному окну (`appTopLevelWindow`, `/source` 21.7 КБ) → WM_CLOSE → `flo exit: 0`,
+`LEAK` нет. Артефакты: `C:\HyperV\WinRT\projects\bred4win32\results\<vm>\<tag>\`.
+
+**Эксплуатация.** `admin` добавлен в Hyper-V Administrators (после перелогина UAC не нужен; скрипты
+скилла больше не требуют `#Requires -RunAsAdministrator`). Hyper-V не имеет WSB-лимита «одна
+песочница»; ограничение — RAM/диск. Клон без VMConnect не отбирает фокус/мышь. Грабли: `FindWindowW`
+с `$null`-заголовком в PowerShell = пустая строка (искать через `EnumWindows` по PID); живой процесс
+держит `bred4_dbg.log` (закрывать в `finally`, результат забирать раньше лога).
+
 ## Обновление 2026-12-12 (mac): этап 4, mac-пакеты закрыты
 
 Закрыты tty (висячие symlink, growable очередь декодера, SIGTSTP/suspend, `seq_len`, PDF OOM,
 клик минибуфера), diag (apache, markup, make, css, `prop_bit`, JSON long capture), mac (Int
 overflow, `firstRect`, recovery retire), генераторы (валидация эскейпов, CSS BOM, begin_cache).
 Коммиты `ccd167f`…`8b5ffba`; полный Debug 75/75, DebugAsan 64/64, `gen_lex_vm --all --check` 31/31.
-Пакет win32 не тронут — остаётся этой машине. Живые приёмки (suspend/`fg`, recovery prompt,
-IME-окно) — pending до разрешения пользователя. Core-P2 вне этапа 4 остаются долгом.
+Пакет win32 на момент записи не был тронут — закрыт Windows-машиной 12.12 (раздел выше). Живые
+приёмки (suspend/`fg`, recovery prompt, IME-окно) — pending до разрешения пользователя. Core-P2 вне
+этапа 4 остаются долгом.

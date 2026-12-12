@@ -57,12 +57,8 @@
 
 ## Дальше (в порядке)
 
-1. **Win32-пакет этапа 4** (Windows-машине; здесь не собирается): `win_prefs_flush` без
-   `PREF_PRINT` в маске (`win_prefs.c:1039-1075`); NULL-попапы/утечка `SetMenu`
-   (`win_main_menu.c:243-267,341-349`); float-геометрия выделения (`win_edit_renderer_d2d.c:
-   1610-1611,1707-1709` — перевести в double); `fill_draw_cl` без проверки на write-пути
-   (`:2010`); reentrant Replace All (`win_find.c:634-648`); утечка HANDLE/HDC orphan-воркера
-   (`win_print_gdi_window.c:325-356`). Regression-тест на каждый, гейт — как в том handoff'е.
+1. **Win32-пакет этапа 4** — **закрыт 12.12 Windows-машиной** (6 P2, гейты Debug 73/73,
+   DebugAsan 73/73, VM-smoke зелёный; см. раздел в `handoff_audit_fixes_2026-12-12.md`).
 2. **Core-P2, не входившие в этап 4 handoff'а (долг):** `BrdEditInfo.series` — сырой указатель в
    перемещаемый пул (`brd_edit_block.c:1395-1481`, `brd_edit_clip.c:345-406`, mac
    `EditState+History.noteEdit`); Backspace внутри TAB (`brd_edit_core.c:1386-1408`); битый UTF-8 →
