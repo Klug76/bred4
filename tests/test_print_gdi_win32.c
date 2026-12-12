@@ -1760,6 +1760,28 @@ UTEST(Dispatch, the_choice_is_made_once)
     win_print_debug_reset_backend();
 }
 
+/* The orphan path frees the session on the worker: the thread handle and
+ * the printer DC must go with it, exactly once. */
+UTEST(Res, orphan_release_closes_thread_and_dc)
+{
+    HANDLE thread = CreateEventW(NULL, FALSE, FALSE, NULL);
+    HDC dc = CreateCompatibleDC(NULL);
+    ASSERT_TRUE(thread != NULL && thread != INVALID_HANDLE_VALUE);
+    ASSERT_TRUE(dc != NULL);
+
+    HANDLE closed_thread = thread;
+    HDC closed_dc = dc;
+    win_print_gdi_session_res_release(&thread, &dc);
+    ASSERT_TRUE(thread == NULL);
+    ASSERT_TRUE(dc == NULL);
+    ASSERT_EQ((DWORD)WAIT_FAILED, WaitForSingleObject(closed_thread, 0));
+    ASSERT_EQ((DWORD)ERROR_INVALID_HANDLE, GetLastError());
+    ASSERT_FALSE(DeleteDC(closed_dc));   /* the helper already deleted it */
+
+    win_print_gdi_session_res_release(&thread, &dc);
+    win_print_gdi_session_res_release(NULL, NULL);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

@@ -95,9 +95,20 @@ static void dc_abort_doc(void *ud)
                 (unsigned long)GetLastError());
 }
 
-void win_print_gdi_dc_ops(WinPrintJobOps *ops)
+void win_print_gdi_session_res_release(HANDLE *thread, HDC *dc)
 {
-    if (!ops) return;
+    if (thread && *thread) {
+        CloseHandle(*thread);
+        *thread = NULL;
+    }
+    if (dc && *dc) {
+        DeleteDC(*dc);
+        *dc = NULL;
+    }
+}
+
+void win_print_gdi_dc_ops(WinPrintJobOps *ops)
+{    if (!ops) return;
     ops->start_doc = dc_start_doc;
     ops->start_page = dc_start_page;
     ops->end_page = dc_end_page;

@@ -81,6 +81,11 @@ void win_print_gdi_dc_ops(WinPrintJobOps *ops);
 bool win_print_gdi_dc_start_doc(HDC hdc, const WCHAR *doc_name,
                                 const WCHAR *output);
 
+/* Releases the worker resources of a print session and clears the
+ * fields; idempotent, NULL fields are ignored. The last holder of a
+ * session may be the worker itself. */
+void win_print_gdi_session_res_release(HANDLE *thread, HDC *dc);
+
 /* The DC of an installed printer with its default DEVMODE; NULL when
  * the printer cannot be opened or has no driver. */
 HDC win_print_gdi_printer_dc(const WCHAR *printer);

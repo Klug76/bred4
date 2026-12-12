@@ -329,20 +329,18 @@ static bool worker_finish(PrintSession *s, DWORD ms)
                     (unsigned long)GetLastError());
         if (w != WAIT_OBJECT_0)
             return false;
-        CloseHandle(s->job_thread);
-        s->job_thread = NULL;
     }
     InterlockedExchange(&s->job_active, 0);
-    if (s->job_hdc) {
-        DeleteDC(s->job_hdc);
-        s->job_hdc = NULL;
-    }
+    win_print_gdi_session_res_release(&s->job_thread, &s->job_hdc);
     return true;
 }
 
 static void session_free(PrintSession *s)
 {
     if (!s) return;
+    /* On the orphan path the worker is the last holder and frees the DC
+     * it finished with; a joined worker left both fields NULL. */
+    win_print_gdi_session_res_release(&s->job_thread, &s->job_hdc);
     if (s->layout) brd_print_layout_destroy(s->layout);
     if (s->frozen) brd_print_snapshot_release(s->frozen);
     win_gdi_page_painter_destroy(s->painter);
