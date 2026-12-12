@@ -249,3 +249,15 @@ S2 — реальные клики Replace All/диалога, 20 замен, un
 `flo exit: 0`, LEAK нет.
 
 **Вывод.** Job-путь печати в VM теперь покрыт (без skip), счётчики стабильны. VM оставлена Running.
+
+## 2026-12-13 — Приёмка core-P2 на Windows: гейт с Release и устаревший win32-тест
+
+**Приём pull.** `73313505` (core-P2 с mac) чистым fast-forward, 19 файлов. Первый `gate.bat release` упал на Debug-этапе: `Edit.E4DeleteRemovesClusterUnderCaret` (`tests/test_edit_win32.c:9539`), гейт до Release не дошёл. Старый Release-бинарник от 10.12 тест проходил — регрессия от CP2, а не от сборки.
+
+**Диагноз.** `test_edit_win32.c` мак не трогал (Windows-only файл), поэтому смена семантики Backspace внутри кластера из CP2 до него не доехала. Диагностика в тесте: после undo каретка на границе таба (`caret_cell=-1`), `CHAR_RIGHT` → `col=1 cell=2` (строго внутри таба), `DELETE_BACK` удаляет весь таб → `ab`. Старый тест ждал `\tb` (удаление `a` слева от offset) — поведение до CP2; новое закреплено `EditState.BackspaceInsideTabDeletesTab` в `test_edit_state.c`.
+
+**Фикс теста** (`1d67873a`). Сценарий разделён: после undo сразу `DELETE_BACK` на левом краю таба → `\tb`, `caret_col=0` (исходная проверка «cluster left of the edge»); затем undo, `CHAR_RIGHT` внутрь таба (`caret_cell=2`), `DELETE_BACK` → `ab`, `caret_col=1`, `caret_cell<0` (новая кластерная семантика). `test_edit_win32` 348/348.
+
+**Гейт.** Повторный `gate.bat release` зелёный: Debug 73/73 + perf 4/4 (non-blocking), Release 73/73 с `check_ctest_skips` + perf 4/4. Asan в этот прогон не входит.
+
+**Урок.** win32-тесты mac не гоняет, поэтому после core-правок Windows-машина обязана прогнать хотя бы `test.bat fast` до закрытия этапа (так и записано в handoff).
