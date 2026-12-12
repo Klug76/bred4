@@ -181,3 +181,38 @@ runtime-чек). Hyper-V без WSB-лимита «одна песочница»
 **Проверка.** После sign-out/sign-in токен `admin` содержит Hyper-V Administrators: `whoami.exe /groups` — группа есть, `Get-VM` без elevation. Полный прогон `run-acceptance.ps1 -Mode all` — без UAC: создан клон `bred4win32-20261212-204230-01` (New-VHD/New-VM/Start-VM не-elevated), L0-пробы PASS×2, smoke PASS (9 шагов: старт, 6 меню/60 пунктов, NULL-попапов нет, WAD-attach, WM_CLOSE exit=0, `flo exit: 0`, LEAK нет). Артефакты — `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261212-204230-01\20261212-204318\`; state `temp/accept_vm/vm-bred4win32.json`; lock снят. VM оставлена Running.
 
 **Вывод.** UAC больше не нужен ни для приёмки, ни для `/pausevm`/`/stopvm`; клон без VMConnect фокус не забирает. Скрипты скилла без `#Requires -RunAsAdministrator` работают как Hyper-V Administrator, PowerShell Direct — тоже.
+
+## 2026-12-12 — VM S2–S4, утечка GetDefaultPrinterW, харнесс
+
+**Второй VM-прогон.** `run-acceptance.ps1 -Mode smoke -Scenarios S1,S2,S3,S4,S5` на
+`bred4win32-20261212-204230-01`: 27/27 PASS, артефакты
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261212-204230-01\20261212-214034\`.
+S2: виджет поиска открыт WM_COMMAND 405, паттерн/замена через WM_SETTEXT + CBN_EDITCHANGE
+(кросс-процессный `GetWindowText` пуст — читать только `WM_GETTEXT`), Replace All и кнопки
+диалога — реальными кликами мыши; reentry во время app-modal TaskDialog — posted FC_REPLACE_ALL
+при disabled виджете, второго диалога нет; Cancel не меняет файл, Replace даёт ровно 20 замен,
+Ctrl+Z возвращает исходник (сверка байтами после Save). S3: GDI-бэкенд, прогрев + 5 циклов окна
+печати, превью и счётчик страниц, флажок Syntax colors реальным кликом; HANDLE 351→351 (d=0),
+GDI 95→93 (d=-2). S4: View→Line Numbers, `settings.ini` с `show_line_numbers=0` и print-ключами,
+после рестарта галочка на месте. S5: WM_CLOSE exit=0, `flo exit: 0`, LEAK нет.
+
+**Утечка печати.** Первый S3 дал +3 kernel-HANDLE (Event) за цикл открытия/закрытия окна печати
+(GDI стабилен). Диагностика: типы хендлов через `NtQuerySystemInformation`/`NtQueryObject`, затем
+WPR-профиль Handle + `xperf -a dumper` по ETL (стек winspool.drv→netprofm→sechost→combase).
+Источник — `GetDefaultPrinterW`, которую `measure_default` звал каждую сессию (плюс заведомо
+провальный `PrintDlgExW(PD_RETURNDEFAULT)` без принтера); в окружении без принтера spooler-путь
+оставляет 3 Event на вызов. Фикс: `default_printer_name()` — однократный кеш имени на процесс,
+`PrintDlgEx` только при наличии дефолтного принтера, иначе сразу номинальная A4. После фикса
+dHandle=0. Проверено также, что COM-апартамент, тема диалога, фокус edit и GDI-шрифт к утечке
+отношения не имеют (диагностические сборки).
+
+**Харнесс.** `guest/driver.ps1` получил сценарии S2–S4 (реальные клики, fallback на WM_COMMAND,
+`WM_GETTEXT`, сверка файла после Save), прогрев и per-cycle счётчики; `Save-Result` теперь ставит
+FAIL по упавшим шагам (раньше писал PASS при exit 1); `run-acceptance.ps1` — параметр
+`-Scenarios`, фикстура doc.txt с 20 вхождениями `alpha`. README обновлён.
+
+**Гейты.** fast 70/70, `gate.bat` 73/73 + perf 4/4, DebugAsan 73/73, DebugStatic для VM.
+
+**Не проверено.** Job-путь печати и стресс orphan-воркера: принтера в golden нет (фича
+Print to PDF Enabled, но пакета prnms009 в DriverStore нет, `Add-PrinterDriver` его не находит);
+golden не трогали. Для полного S3 нужно восстановить драйвер в образе или ставить принтер в клоне.
