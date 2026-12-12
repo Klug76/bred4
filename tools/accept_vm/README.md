@@ -28,13 +28,17 @@
 - **Golden** общий: харнесс требует `golden.vhdx` с `IsReadOnly=$true` и golden-VM в состоянии Off;
   иначе падает до создания клона.
 
-## Остановка VM
+## Пауза / удаление VM
 
-- В ZCode: `/stopvm` — находит state текущего workspace, штатно гасит гостя, диск сохраняет (следующий
-  прогон поднимет VM сам). Команда появится в `/` после перезапуска клиента.
-- Напрямую: `powershell -File C:\Users\admin\.zcode\skills\vm-ui-test\scripts\vm_ctl.ps1 -Action stop`
-  (ещё `-Action status` / `-Action cleanup`; cleanup удаляет VM и диск).
-- Остановка берёт тот же per-project lock и отказывается работать во время прогона.
+- В ZCode: `/pausevm` — пауза (штатное выключение, VM и диск сохраняются, следующий прогон поднимет
+  ту же VM); `/stopvm` — удаление (stop + снятие регистрации + differencing-диск + state; артефакты
+  на хосте остаются, следующий прогон создаст свежий клон). Обе появляются в `/` после перезапуска
+  клиента.
+- **Per-project:** обе ищут state текущего workspace (`temp\accept_vm\vm-<slug>.json` вверх от cwd),
+  проверяют имя VM и берут lock `<slug>`; чужие VM не трогаются, при нескольких state нужен `-Project`.
+- Напрямую: `powershell -File C:\Users\admin\.zcode\skills\vm-ui-test\scripts\vm_ctl.ps1
+  -Action pause|remove|status` (алиасы `stop`/`cleanup`; `status` — только чтение).
+- Пауза/удаление берут тот же per-project lock и отказываются работать во время прогона.
 
 ## Требования
 
