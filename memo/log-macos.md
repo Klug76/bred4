@@ -72,3 +72,6 @@
 ## 2026-12-11 — Restart на mac: контейнер пережил reboot
 
 **Проверка.** Persistent-стенд `~/bred4-end-restart-2026-12-11`, PID 1382, `MARKER-RESTART-1`, Apple menu → Restart: без диалога, лог `workspace: power off` → `quit reason: none session-ending=true (workspace power off)` → `flo exit: 0`. После reboot контейнер `rec-1382-…brd` (252 Б) на месте, `MARKER-RESTART-1` внутри, `live.txt` не изменён. Relaunch (PID 1375) → Restore → Save: маркер в файле, контейнер удалён, лог `recovery: restored …`. Стенд убран.
+## 2026-12-12 — Terminal.app: визуальная приёмка br4
+
+**Проверка.** `br4` в Terminal.app (125×32, `/tmp/br4_terminal/sample.json`): JSON-раскраска видна; строки CJK/emoji не разъезжаются, каретка/клик попадают; мышь (клик/колесо), Settings Alt+Enter, split (View → Split/`Ctrl+_`), `Ctrl+W` focus, `Ctrl+F` find, dirty-промпт — норма. F6/F8/F9/F10 на этой mac-клавиатуре/профиле не доставляются (fallback `Alt+F`/`Ctrl+W`, F3-алиасы `Ctrl+N`/`Ctrl+P`) — известное ограничение, код не меняется. Скриншот с цветами/ширинами — в чате; процесс закрыт.

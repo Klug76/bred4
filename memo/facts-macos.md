@@ -506,6 +506,15 @@ ctest --test-dir build -LE perf --output-on-failure
   path); Terminal.app — кадр `Overwrite .../exists.txt? (y/n/Esc)`,
   после `n` файл цел, `flo exit: 0`.
 
+**Terminal.app live acceptance (12.12).** `br4` в Terminal.app (125×32):
+JSON-раскраска, ширины CJK/emoji без разъезда, мышь (клик/колесо),
+Settings Alt+Enter, split через View → Split/`Ctrl+_`, `Ctrl+W` focus,
+`Ctrl+F` find, dirty-промпт — норма. F6/F8/F9/F10 на этой mac-клавиатуре/
+профиле не доставляются (известное ограничение; fallback `Alt+F`, `Ctrl+W`;
+F3-алиасы `Ctrl+N`/`Ctrl+P`). pty-приёмка 11.12 дополнительно закрыла
+меню/F-клавиши/диагностику/completion/Print to PDF и выявила дедлок
+`pbcopy` (исправлен).
+
 **Тестовая инфраструктура (10.12).** Swift-тесты mac линкуют
 `bred4_glyphs_test` (`FLO_DEBUG_MODE=2`, verify-цепочка), кроме
 `test_perf_mac` — он на production `bred4_glyphs` ради perf-бюджетов;
