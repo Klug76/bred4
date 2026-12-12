@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "core/brd_doc.h"
+#include "core/brd_sesc.h"
 #include "core/brd_width.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
@@ -5452,6 +5453,53 @@ UTEST(TtyApp, BinaryOpenShowsToast)
                                       u16, sizeof u16 - 1));
     ASSERT_TRUE(tty_app_load(&a, p));
     ASSERT_TRUE(a.sess.file->is_binary);
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OpenDetectsEncodingsWithoutBom)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+
+    /* cp1251 Russian text: the .txt hint is only a tie-breaker, the
+     * byte scoring must pick 1251; nothing decodes to escapes */
+    const char *ru = "Съешь ещё этих мягких французских булок\n";
+    size_t cn = 0;
+    uint8_t *cp = brd_sesc_encode(BRD_ENC_CP1251, (const uint8_t *)ru,
+                                  strlen(ru), &cn);
+    ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "ru.txt", p, sizeof p),
+                                      cp, cn));
+    free(cp);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, p));
+    ASSERT_TRUE(a.sess.file != NULL);
+    ASSERT_EQ((int)BRD_ENC_CP1251, (int)a.sess.file->encoding);
+    ASSERT_EQ(0u, a.sess.file->escape_count);
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    /* UTF-16 LE without a BOM: ASCII text with a zero high half */
+    const char *ascii = "Log: startup complete; 12 items OK\n";
+    size_t an = strlen(ascii);
+    uint8_t wbuf[256];
+    for (size_t i = 0; i < an; i++) {
+        wbuf[2 * i] = (uint8_t)ascii[i];
+        wbuf[2 * i + 1] = 0x00;
+    }
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "log.txt", p, sizeof p),
+                                      wbuf, 2 * an));
+    ASSERT_TRUE(tty_app_load(&a, p));
+    ASSERT_TRUE(a.sess.file != NULL);
+    ASSERT_EQ((int)BRD_ENC_UTF16_LE, (int)a.sess.file->encoding);
     ASSERT_TRUE(a.msg[0] == 0);
 
     tty_app_close(&a);

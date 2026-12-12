@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/brd_detect.h"
+#include "core/brd_file_types.h"
 #include "core/brd_find_prefs.h"
 #include "core/brd_ini.h"
 #include "core/brd_width.h"
@@ -199,8 +201,13 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
         session_set_error(a, "Cannot open file", path, err, false);
         return false;
     }
-    /* from_mem owns raw (and frees it on every failure path). */
-    BrdFile *file = brd_file_from_mem(raw, raw_len);
+    /* from_mem owns raw (and frees it on every failure path). No-BOM
+     * detection matches the print CLI (tty_cli.c) and win/mac; the
+     * ext hint is only a tie-breaker, the byte scoring decides. */
+    size_t slice = raw_len < BRD_DETECT_SLICE ? raw_len : BRD_DETECT_SLICE;
+    BrdEncoding pick = brd_detect_no_bom(raw, slice,
+                                         brd_file_hint_for_path(path));
+    BrdFile *file = brd_file_from_mem_enc(raw, raw_len, pick);
     if (!file) {
         session_message(a, "open: decode failed");
         return false;
