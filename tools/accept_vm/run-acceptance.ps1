@@ -16,6 +16,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Import-Module Hyper-V
+. (Join-Path $PSScriptRoot 'vm-lock.ps1')
 
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $scripts = Join-Path $SkillDir 'scripts'
@@ -41,8 +42,21 @@ foreach ($g in $goldens) {
         throw "Golden VM '$($g.Name)' is $($g.State); stop it before cloning."
     }
 }
+$goldenDisks = @(Get-ChildItem -Path (Join-Path $StoreDir 'base') `
+    -Filter golden.vhdx -Recurse -ErrorAction SilentlyContinue)
+foreach ($d in $goldenDisks) {
+    if (-not $d.IsReadOnly) {
+        throw ("Golden disk is writable: {0}. Set IsReadOnly = `$true " +
+               "before cloning (parallel clones share it)." -f $d.FullName)
+    }
+}
 Get-VM | Select-Object Name, State | Format-Table -AutoSize |
     Out-String | Write-Host
+
+function Get-FreeRamGB {
+    [math]::Round(
+        (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
+}
 
 function Save-State([string]$vm) {
     New-Item -ItemType Directory -Path (Split-Path $StateFile -Parent) -Force |
@@ -55,6 +69,10 @@ function Read-State {
     Get-Content $StateFile -Raw | ConvertFrom-Json
 }
 
+$lockPath = Join-Path $StoreDir "projects\$Project\accept.lock"
+$lock = Lock-VmAcceptance -Path $lockPath `
+    -Owner ("{0}/{1}" -f $env:USERNAME, $PID)
+try {
 if ($CleanupVm) {
     $st = Read-State
     if (-not $st) { throw "No state file: $StateFile" }
@@ -144,7 +162,14 @@ if ($VmName -eq '') {
     Save-State $VmName
 } else {
     $vm = Get-VM -Name $VmName
-    if ($vm.State -ne 'Running') { Start-VM -Name $VmName }
+    if ($vm.State -ne 'Running') {
+        $free = Get-FreeRamGB
+        if ($free -lt ($MemoryGB + 2)) {
+            throw ("Only {0} GB free RAM; need at least {1} GB to start " +
+                   "the clone." -f $free, ($MemoryGB + 2))
+        }
+        Start-VM -Name $VmName
+    }
     Write-Host "Reusing VM '$VmName' (state $($vm.State))."
 }
 Wait-PsDirect -vm $VmName -seconds 240
@@ -288,3 +313,6 @@ try {
     Stop-Transcript | Out-Null
 }
 Write-Host "Artifacts: $artRoot"
+} finally {
+    Unlock-VmAcceptance $lock
+}

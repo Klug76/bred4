@@ -137,9 +137,11 @@ WAD-attach к нативному окну (`appTopLevelWindow`, `/source` 21.7 �
 
 **Эксплуатация.** `admin` добавлен в Hyper-V Administrators (после перелогина UAC не нужен; скрипты
 скилла больше не требуют `#Requires -RunAsAdministrator`). Hyper-V не имеет WSB-лимита «одна
-песочница»; ограничение — RAM/диск. Клон без VMConnect не отбирает фокус/мышь. Грабли: `FindWindowW`
-с `$null`-заголовком в PowerShell = пустая строка (искать через `EnumWindows` по PID); живой процесс
-держит `bred4_dbg.log` (закрывать в `finally`, результат забирать раньше лога).
+песочница»; ограничение — RAM/диск. Клон без VMConnect не отбирает фокус/мышь. Параллельные прогоны:
+golden readonly + golden-VM Off (жёсткая проверка), свободной RAM ≥ `MemoryGB+2`, machine-wide lock
+`projects\<slug>\accept.lock` (PID/TTL, `-CleanupVm` под тем же lock); разные slug независимы.
+Грабли: `FindWindowW` с `$null`-заголовком в PowerShell = пустая строка (искать через `EnumWindows`
+по PID); живой процесс держит `bred4_dbg.log` (закрывать в `finally`, результат забирать раньше лога).
 
 ## Обновление 2026-12-12 (mac): этап 4, mac-пакеты закрыты
 
