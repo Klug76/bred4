@@ -104,6 +104,86 @@ static void fsync_parent_dir(const char *path)
     free(copy);
 }
 
+/* Follow symlinks to the path an atomic replace must rename onto. The
+ * final target may not exist yet: a dangling link is resolved rather than
+ * replaced. Cycles and permission failures refuse the write. */
+static char *resolve_write_target(const char *path)
+{
+    enum { MAX_LINKS = 40 };
+    char *cur = strdup(path);
+    if (!cur) return NULL;
+
+    for (int depth = 0; depth < MAX_LINKS; depth++) {
+        struct stat st;
+        if (lstat(cur, &st) == 0) {
+            if (!S_ISLNK(st.st_mode)) return cur;
+        } else if (errno == ENOENT) {
+            return cur;             /* a new file or a dangling target */
+        } else {
+            int e = errno;
+            free(cur);
+            errno = e;
+            return NULL;
+        }
+
+        size_t cap = (size_t)st.st_size + 1;
+        if (cap < 256) cap = 256;
+        char *link = NULL;
+        for (;;) {
+            char *buf = (char *)malloc(cap);
+            if (!buf) {
+                free(cur);
+                errno = ENOMEM;
+                return NULL;
+            }
+            ssize_t n = readlink(cur, buf, cap);
+            if (n < 0) {
+                int e = errno;
+                free(buf);
+                free(cur);
+                errno = e;
+                return NULL;
+            }
+            if ((size_t)n < cap) {
+                buf[n] = 0;
+                link = buf;
+                break;
+            }
+            free(buf);
+            if (cap > (size_t)1 << 20) {
+                free(cur);
+                errno = ENAMETOOLONG;
+                return NULL;
+            }
+            cap *= 2;
+        }
+
+        char *next;
+        if (link[0] == '/') {
+            next = link;
+        } else {
+            const char *slash = strrchr(cur, '/');
+            size_t dlen = slash ? (size_t)(slash - cur) : 0;
+            size_t need = dlen + (slash ? 1 : 0) + strlen(link) + 1;
+            next = (char *)malloc(need);
+            if (!next) {
+                free(link);
+                free(cur);
+                errno = ENOMEM;
+                return NULL;
+            }
+            if (slash) snprintf(next, need, "%.*s/%s", (int)dlen, cur, link);
+            else       snprintf(next, need, "%s", link);
+            free(link);
+        }
+        free(cur);
+        cur = next;
+    }
+    free(cur);
+    errno = ELOOP;
+    return NULL;
+}
+
 bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
                            size_t len, uint32_t *out_errno)
 {
@@ -123,10 +203,9 @@ bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
     }
 
     /* a symlink keeps pointing at its target: write (and rename) there */
-    char *target = realpath(path, NULL);
-    if (!target) target = strdup(path);
+    char *target = resolve_write_target(path);
     if (!target) {
-        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        if (out_errno) *out_errno = (uint32_t)errno;
         return false;
     }
     size_t plen = strlen(target);

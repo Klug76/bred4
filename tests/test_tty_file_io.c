@@ -184,6 +184,95 @@ UTEST(TtyFileIo, WriteAtomicKeepsSymlink)
     free(bytes);
 }
 
+UTEST(TtyFileIo, WriteAtomicResolvesDanglingSymlink)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char real[300], link[300];
+    td_path(&td, "new-target.txt", real, sizeof real);
+    td_path(&td, "dangling.txt", link, sizeof link);
+    ASSERT_EQ(0, symlink(real, link));          /* absolute, target absent */
+
+    ASSERT_TRUE(tty_file_write_atomic(link, (const uint8_t *)"new", 3, NULL));
+
+    struct stat st;
+    ASSERT_EQ(0, lstat(link, &st));
+    ASSERT_TRUE(S_ISLNK(st.st_mode));
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(real, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(0, memcmp(bytes, "new", 3));
+    free(bytes);
+}
+
+UTEST(TtyFileIo, WriteAtomicRelativeDanglingSymlink)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char sub[300], link[300], real[300];
+    td_path(&td, "sub", sub, sizeof sub);
+    ASSERT_EQ(0, mkdir(sub, 0755));
+    snprintf(link, sizeof link, "%s/link.txt", sub);
+    snprintf(real, sizeof real, "%s/target.txt", sub);
+    ASSERT_EQ(0, symlink("target.txt", link));
+
+    ASSERT_TRUE(tty_file_write_atomic(link, (const uint8_t *)"rel", 3, NULL));
+
+    struct stat st;
+    ASSERT_EQ(0, lstat(link, &st));
+    ASSERT_TRUE(S_ISLNK(st.st_mode));
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(real, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(0, memcmp(bytes, "rel", 3));
+    free(bytes);
+}
+
+UTEST(TtyFileIo, WriteAtomicDanglingMissingDirKeepsLink)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char link[300];
+    td_path(&td, "keep-link.txt", link, sizeof link);
+    ASSERT_EQ(0, symlink("missing-dir/target.txt", link));
+
+    uint32_t err = 0;
+    ASSERT_FALSE(tty_file_write_atomic(link, (const uint8_t *)"x", 1, &err));
+    ASSERT_EQ((uint32_t)ENOENT, err);
+    struct stat st;
+    ASSERT_EQ(0, lstat(link, &st));
+    ASSERT_TRUE(S_ISLNK(st.st_mode));
+}
+
+UTEST(TtyFileIo, WriteAtomicFollowsSymlinkChain)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char first[300], second[300], real[300];
+    td_path(&td, "first.txt", first, sizeof first);
+    td_path(&td, "second.txt", second, sizeof second);
+    td_path(&td, "final.txt", real, sizeof real);
+    ASSERT_EQ(0, symlink("second.txt", first));
+    ASSERT_EQ(0, symlink("final.txt", second));
+
+    ASSERT_TRUE(tty_file_write_atomic(first, (const uint8_t *)"chain", 5,
+                                      NULL));
+
+    struct stat st;
+    ASSERT_EQ(0, lstat(first, &st));
+    ASSERT_TRUE(S_ISLNK(st.st_mode));
+    ASSERT_EQ(0, lstat(second, &st));
+    ASSERT_TRUE(S_ISLNK(st.st_mode));
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(real, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(5u, len);
+    ASSERT_EQ(0, memcmp(bytes, "chain", 5));
+    free(bytes);
+}
+
 UTEST(TtyFileIo, WriteDirectTruncates)
 {
     TempDir td;
