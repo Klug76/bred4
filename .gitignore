@@ -52,5 +52,3 @@ local-assets/
 __pycache__/
 *.pyc
 
-# Temporary timestamped handoff snapshots (read-only context, not records)
-handoff/
