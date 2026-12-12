@@ -1615,16 +1615,19 @@ static bool es_acc_step_note(const BrdEditInfo *ei, int *row, int *col,
 typedef struct {
     BrdEditInfo  inline_buf[8];
     BrdEditInfo *v;
+    uint8_t     *inline_owned[8];
+    uint8_t    **owned;
     int          n, cap;
     bool         oom;
 } EsNoteChain;
 
 static void es_note_chain_init(EsNoteChain *c)
 {
-    c->v   = c->inline_buf;
-    c->n   = 0;
-    c->cap = (int)(sizeof c->inline_buf / sizeof c->inline_buf[0]);
-    c->oom = false;
+    c->v     = c->inline_buf;
+    c->owned = c->inline_owned;
+    c->n     = 0;
+    c->cap   = (int)(sizeof c->inline_buf / sizeof c->inline_buf[0]);
+    c->oom   = false;
 }
 
 static void es_note_chain_push(EsNoteChain *c, const BrdEditInfo *ei)
@@ -1633,23 +1636,39 @@ static void es_note_chain_push(EsNoteChain *c, const BrdEditInfo *ei)
     if (c->n == c->cap) {
         int nc = c->cap * 2;
         BrdEditInfo *nv = (BrdEditInfo *)malloc((size_t)nc * sizeof *nv);
-        if (!nv) {
+        uint8_t **no = (uint8_t **)malloc((size_t)nc * sizeof *no);
+        if (!nv || !no) {
+            free(nv);
+            free(no);
             c->oom = true;
             return;
         }
         memcpy(nv, c->v, (size_t)c->n * sizeof *nv);
+        memcpy(no, c->owned, (size_t)c->n * sizeof *no);
         if (c->v != c->inline_buf) free(c->v);
-        c->v   = nv;
-        c->cap = nc;
+        if (c->owned != c->inline_owned) free(c->owned);
+        c->v     = nv;
+        c->owned = no;
+        c->cap   = nc;
     }
-    c->v[c->n] = *ei;
-    c->v[c->n].next = NULL;
+    BrdEditInfo copy = *ei;
+    copy.next = NULL;
+    uint8_t *owned = NULL;
+    if (!brd_ei_pin(&copy, &owned)) {
+        c->oom = true;
+        return;
+    }
+    c->v[c->n] = copy;
+    c->owned[c->n] = owned;
     c->n++;
 }
 
 static void es_note_chain_free(EsNoteChain *c)
 {
+    for (int i = 0; i < c->n; i++)
+        brd_ei_unpin(c->owned[i]);
     if (c->v != c->inline_buf) free(c->v);
+    if (c->owned != c->inline_owned) free(c->owned);
 }
 
 static bool es_undo_redo(BrdEditState *st, bool redo, uint64_t now_us,

@@ -1,6 +1,9 @@
 #include "brd_view.h"
+#include "brd_alloc.h"
 #include "brd_grid.h"
+#include "brd_oom.h"
 #include <stdlib.h>
+#include <string.h>
 
 BrdEditInfo brd_ei_single(int row, int col, int delta_rows, int delta_cols,
                           int split_col)
@@ -86,6 +89,108 @@ BrdEditInfo brd_ei_block(int row, int col, int delta_rows, int count,
         .kind = BRD_EI_BLOCK,
     };
     return ei;
+}
+
+/* Bytes of the pool-backed parts of `ei`; SIZE_MAX when the description is
+ * inconsistent (the debug contract check rejects those separately). */
+static size_t ei_pin_bytes(const BrdEditInfo *ei)
+{
+    uint64_t n = 0;
+    if (ei->is_series) {
+        if (ei->series_count < 0) return SIZE_MAX;
+        if (ei->series_count > 0) {
+            if (!ei->series) return SIZE_MAX;
+            n += (uint64_t)ei->series_count * SERIES_QUAD_BYTES;
+        }
+    }
+    if (ei->is_block) {
+        if (ei->block_run_count < 0) return SIZE_MAX;
+        if (ei->block_run_count > 0) {
+            if (!ei->block_runs) return SIZE_MAX;
+            n += (uint64_t)ei->block_run_count * BLOCK_RUN_BYTES;
+        }
+    }
+    if (ei->is_line_prefix && ei->line_deltas) {
+        if (ei->delta_rows < 0) return SIZE_MAX;
+        n += (uint64_t)ei->delta_rows + 1;
+    }
+    return n > SIZE_MAX ? SIZE_MAX : (size_t)n;
+}
+
+static void ei_pin_copy(BrdEditInfo *ei, uint8_t *dst)
+{
+    if (ei->is_series && ei->series_count > 0) {
+        size_t bytes = (size_t)ei->series_count * SERIES_QUAD_BYTES;
+        memcpy(dst, ei->series, bytes);
+        ei->series = dst;
+        dst += bytes;
+    }
+    if (ei->is_block && ei->block_run_count > 0) {
+        size_t bytes = (size_t)ei->block_run_count * BLOCK_RUN_BYTES;
+        memcpy(dst, ei->block_runs, bytes);
+        ei->block_runs = dst;
+        dst += bytes;
+    }
+    if (ei->is_line_prefix && ei->line_deltas) {
+        size_t bytes = (size_t)ei->delta_rows + 1;
+        memcpy(dst, ei->line_deltas, bytes);
+        ei->line_deltas = (const int8_t *)dst;
+    }
+}
+
+bool brd_ei_arena_init(BrdEiArena *a, size_t bytes)
+{
+    if (!a) return false;
+    memset(a, 0, sizeof *a);
+    if (bytes == 0) return true;
+    a->buf = (uint8_t *)brd_malloc(bytes);
+    if (!a->buf) {
+        brd_oom_report("malloc", "brd_view.ei_arena", bytes, NULL);
+        return false;
+    }
+    a->cap = bytes;
+    return true;
+}
+
+bool brd_ei_arena_pin(BrdEiArena *a, BrdEditInfo *ei)
+{
+    if (!a || !ei) return false;
+    size_t bytes = ei_pin_bytes(ei);
+    if (bytes == SIZE_MAX) return false;
+    if (bytes == 0) return true;
+    if (bytes > a->cap - a->used) return false;
+    ei_pin_copy(ei, a->buf + a->used);
+    a->used += bytes;
+    return true;
+}
+
+void brd_ei_arena_free(BrdEiArena *a)
+{
+    if (!a) return;
+    free(a->buf);
+    memset(a, 0, sizeof *a);
+}
+
+bool brd_ei_pin(BrdEditInfo *ei, uint8_t **owned)
+{
+    if (!ei || !owned) return false;
+    *owned = NULL;
+    size_t bytes = ei_pin_bytes(ei);
+    if (bytes == SIZE_MAX) return false;
+    if (bytes == 0) return true;
+    uint8_t *p = (uint8_t *)brd_malloc(bytes);
+    if (!p) {
+        brd_oom_report("malloc", "brd_view.ei_pin", bytes, NULL);
+        return false;
+    }
+    ei_pin_copy(ei, p);
+    *owned = p;
+    return true;
+}
+
+void brd_ei_unpin(uint8_t *owned)
+{
+    free(owned);
 }
 
 static int ei_family(const BrdEditInfo *ei)

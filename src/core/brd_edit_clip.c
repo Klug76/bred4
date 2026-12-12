@@ -305,6 +305,17 @@ static bool es_paste_column(BrdEditState *st, const uint8_t *bytes,
                       now_us, vp);
         return false;
     }
+    uint64_t arena_need = (uint64_t)nseg * SERIES_QUAD_BYTES;
+    BrdEiArena arena;
+    if (arena_need > SIZE_MAX
+        || !brd_ei_arena_init(&arena, (size_t)arena_need)) {
+        free(steps);
+        es_txn_end(&tx);
+        es_txn_note_delete(&tx);
+        es_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false,
+                      now_us, vp);
+        return false;
+    }
     int nsteps = 0;
     bool failed = false;
 
@@ -342,7 +353,14 @@ static bool es_paste_column(BrdEditState *st, const uint8_t *bytes,
             failed = true;
             break;
         }
-        if (sp) steps[nsteps++] = sp_ei;
+        if (sp) {
+            steps[nsteps] = sp_ei;
+            if (!brd_ei_arena_pin(&arena, &steps[nsteps])) {
+                failed = true;
+                break;
+            }
+            nsteps++;
+        }
         uint32_t ins_pos = brd_grid_col_of_cell(doc, r, (int32_t)c0);
 
         if (v->overwrite && !tx.had_sel) {
@@ -404,6 +422,7 @@ static bool es_paste_column(BrdEditState *st, const uint8_t *bytes,
     const BrdEditInfo *chain = nsteps ? &steps[0] : NULL;
     es_txn_note_delete(&tx);
     es_txn_finish(&tx, chain, fin_row, fin_col, false, now_us, vp);
+    brd_ei_arena_free(&arena);
     free(steps);
     return !failed;
 }

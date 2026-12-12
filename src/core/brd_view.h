@@ -125,3 +125,20 @@ static inline uint32_t brd_edit_block_u32(const BrdEditInfo *ei, int run,
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+
+/* The payload pointers above live in the document pool, which moves on a
+ * later doc call. A chain that defers its notification pins every step:
+ * the arena copies all pool-backed parts into one owned buffer. */
+typedef struct {
+    uint8_t *buf;
+    size_t   cap;
+    size_t   used;
+} BrdEiArena;
+
+bool brd_ei_arena_init(BrdEiArena *a, size_t bytes);
+bool brd_ei_arena_pin(BrdEiArena *a, BrdEditInfo *ei);
+void brd_ei_arena_free(BrdEiArena *a);
+
+/* Single-step form for chains of unknown length (undo/redo). */
+bool brd_ei_pin(BrdEditInfo *ei, uint8_t **owned);
+void brd_ei_unpin(uint8_t *owned);

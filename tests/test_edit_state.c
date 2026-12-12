@@ -50,6 +50,7 @@ static int es_fail;
 #define ES_EXPECT(cond) do { if (!(cond)) es_fail++; } while (0)
 
 static const BrdEditViewport *vp_std(void);
+static void es_install_block(EsEnv *e, int ar, int acell, int cr, int ccell);
 
 static void es_on_caret(void *ud)
 {
@@ -1406,6 +1407,32 @@ UTEST(EditState, SiblingApplyRemaps)
     ES_EXPECT(sib.view.caret_row == 3 && sib.view.caret_col == 1);
     ES_EXPECT(sib.anchor_row == 3 && sib.anchor_col == 0);
     ES_EXPECT(sib.goal_cell == 1);
+    brd_edit_state_close(&sib);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* Block Tab at cell 0 goes through the line-prefix indent, whose deltas
+ * must stay alive until the sibling pane has read the note. */
+UTEST(EditState, BlockIndentSiblingReadsLineDeltas)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\tp\r\n\tq"));
+    BrdEditState sib;
+    BrdEditEnv senv = { 0 };
+    brd_edit_state_init(&sib, e.doc, &senv);
+    e.foreign = &sib;
+    sib.anchor_row = 1;
+    sib.anchor_col = 1;
+    brd_edit_set_caret(&sib, 1, 1, true);
+
+    es_install_block(&e, 0, 0, 1, 0);
+    ASSERT_TRUE(brd_edit_tab(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "\t\tp\r\n\t\tq");
+    ES_EXPECT(sib.view.caret_row == 1);
+    ES_EXPECT(sib.view.caret_col == 2);
+    ES_EXPECT(sib.anchor_row == 1 && sib.anchor_col == 2);
     brd_edit_state_close(&sib);
     ASSERT_EQ(0, es_fail);
     es_close(&e);

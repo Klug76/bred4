@@ -746,6 +746,14 @@ bool es_block_axis_delete(BrdEditState *st, uint64_t now_us,
         brd_doc_end_group(doc);
         return false;
     }
+    uint64_t arena_need = (uint64_t)n * SERIES_QUAD_BYTES;
+    BrdEiArena arena;
+    if (arena_need > SIZE_MAX
+        || !brd_ei_arena_init(&arena, (size_t)arena_need)) {
+        free(steps);
+        brd_doc_end_group(doc);
+        return false;
+    }
     int count = 0;
     bool failed = false;
     for (int r = r1; r >= r0 && !failed; r--) {
@@ -758,20 +766,35 @@ bool es_block_axis_delete(BrdEditState *st, uint64_t now_us,
                 failed = true;
                 break;
             }
-            if (changed) steps[count++] = ei;
+            if (changed) {
+                steps[count] = ei;
+                if (!brd_ei_arena_pin(&arena, &steps[count])) {
+                    failed = true;
+                    break;
+                }
+                count++;
+            }
         } else {
             BrdEditInfo ei;
             if (brd_doc_delete_fwd(doc, r,
-                                   (int)brd_doc_line_len(doc, r), 1, &ei))
-                steps[count++] = ei;
+                                   (int)brd_doc_line_len(doc, r), 1, &ei)) {
+                steps[count] = ei;
+                if (!brd_ei_arena_pin(&arena, &steps[count])) {
+                    failed = true;
+                    break;
+                }
+                count++;
+            }
         }
     }
     brd_doc_end_group(doc);
     if (failed && !count) {
+        brd_ei_arena_free(&arena);
         free(steps);
         return false;
     }
     if (!count) {
+        brd_ei_arena_free(&arena);
         free(steps);
         return true;
     }
@@ -779,6 +802,7 @@ bool es_block_axis_delete(BrdEditState *st, uint64_t now_us,
         steps[i].next = &steps[i + 1];
     es_axis_map_point(st, &steps[0], &mrow, &mcol);
     es_axis_collapse(st, &steps[0], mrow, mcol, now_us, vp);
+    brd_ei_arena_free(&arena);
     free(steps);
     return true;
 }
@@ -853,6 +877,14 @@ bool es_block_axis_enter(BrdEditState *st, uint64_t now_us,
         brd_doc_end_group(doc);
         return false;
     }
+    uint64_t arena_need = (uint64_t)(r1 - r0 + 1) * SERIES_QUAD_BYTES;
+    BrdEiArena arena;
+    if (arena_need > SIZE_MAX
+        || !brd_ei_arena_init(&arena, (size_t)arena_need)) {
+        free(steps);
+        brd_doc_end_group(doc);
+        return false;
+    }
     int count = 0;
     bool failed = false;
     for (int r = r1; r >= r0 && !failed; r--) {
@@ -863,17 +895,30 @@ bool es_block_axis_enter(BrdEditState *st, uint64_t now_us,
             failed = true;
             break;
         }
-        if (split) steps[count++] = split_ei;
+        if (split) {
+            steps[count] = split_ei;
+            if (!brd_ei_arena_pin(&arena, &steps[count])) {
+                failed = true;
+                break;
+            }
+            count++;
+        }
         BrdEditInfo ei;
         int nr = r, nc = (int)col;
         if (!brd_doc_enter(doc, r, (int)col, &ei, &nr, &nc)) {
             failed = true;
             break;
         }
-        steps[count++] = ei;
+        steps[count] = ei;
+        if (!brd_ei_arena_pin(&arena, &steps[count])) {
+            failed = true;
+            break;
+        }
+        count++;
     }
     brd_doc_end_group(doc);
     if (failed && !count) {
+        brd_ei_arena_free(&arena);
         free(steps);
         return false;
     }
@@ -881,6 +926,7 @@ bool es_block_axis_enter(BrdEditState *st, uint64_t now_us,
         steps[i].next = &steps[i + 1];
     es_axis_map_point(st, &steps[0], &mrow, &mcol);
     es_axis_collapse(st, &steps[0], mrow, mcol, now_us, vp);
+    brd_ei_arena_free(&arena);
     free(steps);
     return true;
 }
@@ -1072,8 +1118,6 @@ static bool es_block_indent_zone(BrdEditState *st, bool outdent,
         if (es_row_cells(doc, active_row, &cells_after))
             cell_delta = (int32_t)cells_after - (int32_t)cells_before;
     }
-    free(deltas);
-
     int32_t c0 = v->blk_c0 + cell_delta;
     int32_t c1 = v->blk_c1 + cell_delta;
     int32_t anchor = st->banchor_cell + cell_delta;
@@ -1096,6 +1140,7 @@ static bool es_block_indent_zone(BrdEditState *st, bool outdent,
     }
     es_notify_doc_changed(st, &ei);
     brd_edit_finish_caret(st, vp, now_us);
+    free(deltas);
     return true;
 }
 
@@ -1392,19 +1437,34 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
 
     EsBlockEdit be;
     memset(&be, 0, sizeof be);
-    if (!zero
-        && !es_block_apply(st, r0, r1, c0, c1, false, NULL, 0,
-                           NULL, NULL, NULL, &be)) {
-        brd_doc_end_group(doc);
-        return false;
-    }
-
     BrdEditInfo *ins = (BrdEditInfo *)calloc((size_t)2 * m, sizeof *ins);
     if (!ins) {
         brd_oom_report("malloc", "brd_block.paste.ins",
                        (size_t)2 * m * sizeof *ins, NULL);
         brd_doc_end_group(doc);
+        return false;
+    }
+    uint64_t arena_need = (uint64_t)2 * (uint64_t)m * SERIES_QUAD_BYTES;
+    BrdEiArena arena;
+    if (arena_need > SIZE_MAX
+        || !brd_ei_arena_init(&arena, (size_t)arena_need)) {
+        free(ins);
+        brd_doc_end_group(doc);
+        return false;
+    }
+    if (!zero
+        && !es_block_apply(st, r0, r1, c0, c1, false, NULL, 0,
+                           NULL, NULL, NULL, &be)) {
+        brd_ei_arena_free(&arena);
+        free(ins);
+        brd_doc_end_group(doc);
+        return false;
+    }
+    if (be.changed && !brd_ei_arena_pin(&arena, &be.ei)) {
         es_block_paste_partial_note(st, &be, NULL, 0);
+        brd_doc_end_group(doc);
+        brd_ei_arena_free(&arena);
+        free(ins);
         return false;
     }
 
@@ -1423,10 +1483,21 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
                                       &ins_col)) {
                 brd_doc_end_group(doc);
                 es_block_paste_partial_note(st, &be, ins, ins_count);
+                brd_ei_arena_free(&arena);
                 free(ins);
                 return false;
             }
-            if (split) ins[ins_count++] = split_ei;
+            if (split) {
+                ins[ins_count] = split_ei;
+                if (!brd_ei_arena_pin(&arena, &ins[ins_count])) {
+                    es_block_paste_partial_note(st, &be, ins, ins_count);
+                    brd_doc_end_group(doc);
+                    brd_ei_arena_free(&arena);
+                    free(ins);
+                    return false;
+                }
+                ins_count++;
+            }
         } else {
             ins_col = brd_grid_col_of_cell(doc, r, (int32_t)c0);
         }
@@ -1436,6 +1507,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
         if (!blob) {
             brd_doc_end_group(doc);
             es_block_paste_partial_note(st, &be, ins, ins_count);
+            brd_ei_arena_free(&arena);
             free(ins);
             return false;
         }
@@ -1447,6 +1519,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
         if (!ok) {
             brd_doc_end_group(doc);
             es_block_paste_partial_note(st, &be, ins, ins_count);
+            brd_ei_arena_free(&arena);
             free(ins);
             return false;
         }
@@ -1479,6 +1552,7 @@ bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
         brd_doc_group_post_sel(doc, &post);
     }
     if (chain) es_notify_doc_changed(st, chain);
+    brd_ei_arena_free(&arena);
     free(ins);
     return true;
 }

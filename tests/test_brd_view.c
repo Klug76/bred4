@@ -3,6 +3,7 @@
  */
 
 #include "utest.h"
+#include "core/brd_alloc.h"
 #include "core/brd_view.h"
 #include "core/flo_pool.h"
 #include "core/brd_grid.h"
@@ -678,6 +679,69 @@ UTEST(BrdView, EditInfoKinds)
                            .split_col = 1 };
     ASSERT_TRUE(legacy.kind == BRD_EI_LEGACY);
     ASSERT_TRUE(brd_edit_info_valid(&legacy));
+}
+
+UTEST(BrdView, EiArenaPinsPoolBackedParts)
+{
+    uint32_t s[2 * SERIES_QUAD_U32] = {
+        2, 0, 3, 1, 4,
+        7, 10, 2, 5, 15,
+    };
+    uint32_t r[2 * (BLOCK_RUN_BYTES / BLOCK_FIELD_BYTES)] = {
+        7, 1, 2, 0,
+        9, 2, 1, 3,
+    };
+    int8_t d[3] = { -1, 2, 0 };
+
+    BrdEditInfo se = brd_ei_series(0, 0, 2, (const uint8_t *)s, false);
+    BrdEditInfo be = brd_ei_block(7, 0, 0, 2, (const uint8_t *)r, false);
+    BrdEditInfo pe = brd_ei_prefix(3, 2, 0, d);
+
+    BrdEiArena a;
+    ASSERT_TRUE(brd_ei_arena_init(&a, 2 * SERIES_QUAD_BYTES
+                                     + 2 * BLOCK_RUN_BYTES + 3));
+    ASSERT_TRUE(brd_ei_arena_pin(&a, &se));
+    ASSERT_TRUE(brd_ei_arena_pin(&a, &be));
+    ASSERT_TRUE(brd_ei_arena_pin(&a, &pe));
+    memset(s, 0xFF, sizeof s);
+    memset(r, 0xFF, sizeof r);
+    memset(d, 0x7F, sizeof d);
+
+    ASSERT_EQ(7u, brd_edit_series_u32(&se, 1, SERIES_I_ROW));
+    ASSERT_EQ(5u, brd_edit_series_u32(&se, 1, SERIES_I_NEW_LEN));
+    ASSERT_EQ(9u, brd_edit_block_u32(&be, 1, BLOCK_I_ROW));
+    ASSERT_EQ(1u, brd_edit_block_u32(&be, 1, BLOCK_I_NEW_COUNT));
+    ASSERT_EQ(-1, (int)pe.line_deltas[0]);
+    ASSERT_EQ(2, (int)pe.line_deltas[1]);
+    ASSERT_EQ(0, (int)pe.line_deltas[2]);
+    brd_ei_arena_free(&a);
+
+    BrdEiArena small;
+    ASSERT_TRUE(brd_ei_arena_init(&small, 1));
+    BrdEditInfo copy = se;
+    ASSERT_FALSE(brd_ei_arena_pin(&small, &copy));
+    brd_ei_arena_free(&small);
+}
+
+UTEST(BrdView, EiPinOwnsCopyAndReportsOom)
+{
+    uint32_t s[SERIES_QUAD_U32] = { 1, 2, 3, 4 };
+    BrdEditInfo ei = brd_ei_series(1, 2, 1, (const uint8_t *)s, false);
+    uint8_t *owned = NULL;
+    ASSERT_TRUE(brd_ei_pin(&ei, &owned));
+    ASSERT_TRUE(owned != NULL);
+    memset(s, 0, sizeof s);
+    ASSERT_EQ(3u, brd_edit_series_u32(&ei, 0, SERIES_I_OLD_LEN));
+    ASSERT_EQ(4u, brd_edit_series_u32(&ei, 0, SERIES_I_NEW_LEN));
+    brd_ei_unpin(owned);
+
+    uint32_t s2[SERIES_QUAD_U32] = { 1, 2, 3, 4 };
+    BrdEditInfo ei2 = brd_ei_series(1, 2, 1, (const uint8_t *)s2, false);
+    owned = NULL;
+    brd_alloc_fail_at(1);
+    ASSERT_FALSE(brd_ei_pin(&ei2, &owned));
+    brd_alloc_fail_at(0);
+    ASSERT_TRUE(owned == NULL);
 }
 
 UTEST_MAIN()
