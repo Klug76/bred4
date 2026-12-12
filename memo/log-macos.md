@@ -143,3 +143,22 @@
 **Гейты.** Debug: `ctest --test-dir build -LE perf` 75/75, `-L fast` 72/72. DebugAsan: `ctest --test-dir build/DebugAsan -LE perf` 64/64, санитайзер молчит; отдельно ASan-репро UAF (см. CP1). Новые тесты — в `test_brd_view`, `test_edit_state`, `test_brd_wrap`.
 
 **Дальше.** Windows-машина: `test.bat fast`, на конце этапа — `gate.bat` (core-правки затрагивают обе линии); затем этап 5 (policy-харденинг) по handoff.
+## 2026-12-13 — Этап 5: policy-харденинг (mac-часть)
+
+**Ритм.** План `docs/notes/plan_stage5_policy_2026-12-13.md`, независимый аудит `docs/notes/audit_plan_stage5_policy_2026-12-13.md` (approve-with-changes: резолв quoted-include через `core/`-префикс, containment через REAL_PATH, `test_now_ms` только `static inline` без `windows.h`, четыре 100 мс-проверки нельзя ослаблять до `TIMING_ASSERT`, отдельный canonical-список). Коммиты: `b7a3f53` план+аудит, `66a8fa2` реализация.
+
+**S5A/S5B.** `core_pure` — deny-by-default: allowlist 14 системных заголовков, `<pthread.h>` разрешён только в `lex/brd_lex_vm_blob.c`, quoted-include резолвится (каталог файла → `core/`-префикс → уникальный basename) и проверяется `REAL_PATH`-containment в `src/core`; `../`, абсолютные и диск-пути отвергаются. `core_layers`: неразрешённый include теперь `FATAL_ERROR`, а не `continue()`.
+
+**S5C.** `tests/test_timing.h` получил `static inline double test_now_ms()` (QPC-декларации из `utest.h`, POSIX `clock_gettime`); 50 прямых QPC в пяти win32-тестах переведены на него. Четыре жёстких 100 мс-проверки (`test_mru`, `test_recovery`) не переведены в `TIMING_ASSERT` — у этих тестов нет strict-входа; бюджет поднят до 2000 мс, чтобы сигнал «сеть/claim не трогали» остался жёстким. `test_hermetic`: запрещены QPC/Sleep/Win32-clipboard (включая `EmptyClipboard`), обход рекурсивный, исключения по путям (`utest.h`, `ubench.h`, `test_timing.h`, `bench_*`/`probe_*`, `test_edit_replay_data.c`).
+
+**S5D.** Все три fs-policy переведены на owner-пути (перенос владельца в подкаталог больше не расширяет исключение); win-токены расширены (Copy/Move/_wfopen/_wstat/GetTempPath и др.), `win_path_canonical` — отдельный список из четырёх файлов; mac добавлены `Darwin.open(`, `Darwin.unlink(`, `realpath(`; tty — `readlink(`, `access(`, `fstatat(`, `realpath(`; пустые glob'ы стали fatal. `print_gdi_policy` — `GLOB_RECURSE`.
+
+**S5E.** `gate.bat` пишет JUnit и проверяет отсутствие skipped уже в Debug; `test.bat full` — во всех конфигурациях; сообщение `check_ctest_skips.cmake` — «ctest gate». Мягкая петля `test.bat fast` не менялась.
+
+**Selftest.** `policy_selftest` (21 ctest-кейс в одном): позитивные/негативные fake-деревья для core_pure (windows.h, чужой pthread, `../`, `core/`-префикс), core_layers, hermetic (QPC/Sleep/EmptyClipboard, bench-исключение), fs win (subdir, moved owner, canonical), fs mac (owner/moved), fs tty, плюс JUnit-парсер (0/1/нет атрибута).
+
+**Документация.** `docs/ARCHITECTURE.md` — policy 11, счётчики (mac 78/76, Asan 65/66, win 74), JUnit в обоих гейтах, новая редакция герметичности.
+
+**Гейты.** Debug: `ctest -LE perf` 76/76, fast 73/73; DebugAsan: 65/65; policy 11/11. Санитайзер молчит.
+
+**Не проверено (Windows).** Компиляция пяти QPC-файлов под `/W4 /WX` (главный риск — `test_brd_doc` с `test_timing.h` без `windows.h`), `test.bat win32/fast/full`, `gate.bat`, `policy_selftest` на Windows (RELATIVE_PATH/CRLF). Debug-гейт на машине без D2D/ADS теперь красный по дизайну.
