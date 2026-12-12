@@ -1,24 +1,30 @@
-# bred4 GUI smoke driver (runs in the guest's interactive session).
+# bred4 GUI acceptance driver (runs in the guest's interactive session).
+# Scenarios: S1 menus, S2 Replace All, S3 print window, S4 settings, S5 exit.
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
-    [string]$AppDir = 'C:\testshare\apps'
+    [string]$AppDir = 'C:\testshare\apps',
+    [string]$Scenarios = 'S1,S5'
 )
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
 . (Join-Path $PSScriptRoot 'capture.ps1')
+
+$want = @($Scenarios.Split(',') | ForEach-Object { $_.Trim().ToUpper() })
+function Want([string]$name) { return ($want -contains $name) }
 
 if (-not ('Bred4Win' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
+public struct Bred4Rect { public int Left, Top, Right, Bottom; }
 public static class Bred4Win {
     public delegate bool EnumWindowsProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr FindWindowW(string cls, IntPtr title);
     [DllImport("user32.dll")]
     public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lp);
+    [DllImport("user32.dll")]
+    public static extern bool EnumChildWindows(IntPtr h, EnumWindowsProc cb, IntPtr lp);
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -26,6 +32,8 @@ public static class Bred4Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetWindowTextW(IntPtr h, StringBuilder sb, int n);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
     [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
     [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr m, int pos);
@@ -33,9 +41,24 @@ public static class Bred4Win {
     public static extern int GetMenuStringW(IntPtr m, uint item,
         StringBuilder sb, int max, uint flags);
     [DllImport("user32.dll")]
+    public static extern uint GetMenuState(IntPtr m, uint id, uint flags);
+    [DllImport("user32.dll")]
     public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr wp, string lp);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr wp,
+        StringBuilder lp);
+    [DllImport("user32.dll")]
+    public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr wp, IntPtr lp);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr h, out Bred4Rect r);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr p, uint flags);
     [DllImport("kernel32.dll")]
     public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -47,8 +70,11 @@ public static class Bred4Win {
 $Exe = Join-Path $AppDir 'bred4.exe'
 $Doc = Join-Path $AppDir 'doc.txt'
 $Log = Join-Path $AppDir 'bred4_dbg.log'
+$Ini = Join-Path $env:LOCALAPPDATA 'Bred4\settings.ini'
 $script:steps = @()
 $script:shots = @()
+$script:methods = @()
+$script:extra = @{}
 
 function Step([string]$name, [bool]$ok, [string]$detail) {
     $script:steps += [pscustomobject]@{ name = $name; ok = $ok; detail = $detail }
@@ -85,26 +111,117 @@ function Get-MenuTree([IntPtr]$menu, [int]$depth) {
     }
     return $items
 }
-function Get-AppWindows([int]$procId) {
+function Get-CtlText([IntPtr]$h) {
+    if ($h -eq [IntPtr]::Zero) { return '' }
+    $sb = New-Object System.Text.StringBuilder 1024
+    [void][Bred4Win]::SendMessageW($h, 0x000D, [IntPtr]1024, $sb)
+    return $sb.ToString()
+}
+function Get-ChildById([IntPtr]$parent, [int]$id) {
+    return [Bred4Win]::GetDlgItem($parent, $id)
+}
+function Get-Descendants([IntPtr]$root) {
+    $script:desc = @()
+    $cb = [Bred4Win+EnumWindowsProc]{
+        param($h, $l)
+        $cls = New-Object System.Text.StringBuilder 128
+        [void][Bred4Win]::GetClassNameW($h, $cls, 128)
+        $txt = New-Object System.Text.StringBuilder 256
+        [void][Bred4Win]::GetWindowTextW($h, $txt, 256)
+        $script:desc += [pscustomobject]@{
+            hwnd = $h; cls = $cls.ToString(); text = $txt.ToString()
+            id = [Bred4Win]::GetDlgCtrlID($h)
+            visible = [Bred4Win]::IsWindowVisible($h)
+            enabled = [Bred4Win]::IsWindowEnabled($h)
+        }
+        return $true
+    }
+    [void][Bred4Win]::EnumChildWindows($root, $cb, [IntPtr]::Zero)
+    return $script:desc
+}
+function Get-AppWindows([int]$procId, [string]$cls = '') {
     $script:appWindows = @()
     $cb = [Bred4Win+EnumWindowsProc]{
         param($h, $l)
         $wpid = [uint32]0
         [void][Bred4Win]::GetWindowThreadProcessId($h, [ref]$wpid)
         if ($wpid -eq $procId) {
-            $cls = New-Object System.Text.StringBuilder 128
-            [void][Bred4Win]::GetClassNameW($h, $cls, 128)
+            $c = New-Object System.Text.StringBuilder 128
+            [void][Bred4Win]::GetClassNameW($h, $c, 128)
             $txt = New-Object System.Text.StringBuilder 256
             [void][Bred4Win]::GetWindowTextW($h, $txt, 256)
             $script:appWindows += [pscustomobject]@{
-                hwnd = $h; cls = $cls.ToString(); title = $txt.ToString()
+                hwnd = $h; cls = $c.ToString(); title = $txt.ToString()
                 visible = [Bred4Win]::IsWindowVisible($h)
+                enabled = [Bred4Win]::IsWindowEnabled($h)
             }
         }
         return $true
     }
     [void][Bred4Win]::EnumWindows($cb, [IntPtr]::Zero)
+    if ($cls -ne '') {
+        return @($script:appWindows | Where-Object { $_.cls -eq $cls })
+    }
     return $script:appWindows
+}
+function Wait-AppWindow([int]$procId, [string]$cls, [string]$title,
+                        [int]$timeoutMs, [bool]$visible = $true) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        foreach ($w in @(Get-AppWindows $procId $cls)) {
+            if ($visible -and -not $w.visible) { continue }
+            if ($title -ne '' -and $w.title -notmatch $title) { continue }
+            return $w.hwnd
+        }
+        Start-Sleep -Milliseconds 200
+    } while ((Get-Date) -lt $deadline)
+    return [IntPtr]::Zero
+}
+function Wait-Gone([int]$procId, [IntPtr]$hwnd, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        if (-not [Bred4Win]::IsWindow($hwnd)) { return $true }
+        if (-not [Bred4Win]::IsWindowVisible($hwnd)) { return $true }
+        $found = $false
+        foreach ($w in @(Get-AppWindows $procId)) {
+            if ($w.hwnd -eq $hwnd) { $found = $true; break }
+        }
+        if (-not $found) { return $true }
+        Start-Sleep -Milliseconds 150
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
+function Click-Window([IntPtr]$hwnd) {
+    if ($hwnd -eq [IntPtr]::Zero) { return $false }
+    $r = New-Object Bred4Rect
+    if (-not [Bred4Win]::GetWindowRect($hwnd, [ref]$r)) { return $false }
+    $x = [int](($r.Left + $r.Right) / 2)
+    $y = [int](($r.Top + $r.Bottom) / 2)
+    [void][Bred4Win]::SetCursorPos($x, $y)
+    Start-Sleep -Milliseconds 120
+    [Bred4Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [Bred4Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+    return $true
+}
+function Post-Cmd([IntPtr]$hwnd, [int]$id) {
+    return [Bred4Win]::PostMessageW($hwnd, 0x0111, [IntPtr]$id, [IntPtr]::Zero)
+}
+function Post-CtlCmd([IntPtr]$hwnd, [int]$id, [int]$code) {
+    $wp = [IntPtr](($code -shl 16) -bor $id)
+    return [Bred4Win]::PostMessageW($hwnd, 0x0111, $wp, [IntPtr]::Zero)
+}
+function Set-CtlText([IntPtr]$hwnd, [string]$text) {
+    [void][Bred4Win]::SendMessageW($hwnd, 0x000C, [IntPtr]::Zero, $text)
+    Start-Sleep -Milliseconds 120
+    return ((Get-CtlText $hwnd) -eq $text)
+}
+function Get-MenuChecked([IntPtr]$main, [int]$id) {
+    $menu = [Bred4Win]::GetMenu($main)
+    if ($menu -eq [IntPtr]::Zero) { return $false }
+    $state = [Bred4Win]::GetMenuState($menu, [uint32]$id, 0)
+    if ($state -eq 0xFFFFFFFF) { return $false }
+    return (($state -band 0x8) -ne 0)
 }
 function Get-GuiCounts([int]$procId) {
     $h = [Bred4Win]::OpenProcess(0x0400, $false, [uint32]$procId)
@@ -118,14 +235,42 @@ function Get-GuiCounts([int]$procId) {
         [void][Bred4Win]::CloseHandle($h)
     }
 }
+function Read-DocCounts {
+    if (-not (Test-Path $Doc)) { return @{ alpha = -1; beta = -1 } }
+    $text = [IO.File]::ReadAllText($Doc)
+    return @{
+        alpha = ([regex]::Matches($text, 'alpha')).Count
+        beta = ([regex]::Matches($text, 'beta')).Count
+    }
+}
+function Start-App {
+    $p = Start-Process -FilePath $Exe -ArgumentList $Doc -PassThru
+    for ($i = 0; $i -lt 120; $i++) {
+        Start-Sleep -Milliseconds 500
+        $main = @(Get-AppWindows $p.Id 'Bred4MainWnd') | Select-Object -First 1
+        if ($main) { return @{ proc = $p; hwnd = $main.hwnd } }
+        if ($p.HasExited) { break }
+    }
+    return @{ proc = $p; hwnd = [IntPtr]::Zero }
+}
+function Close-App($app) {
+    if (-not $app -or -not $app.proc -or $app.proc.HasExited) { return -1 }
+    if ($app.hwnd -ne [IntPtr]::Zero) {
+        [void][Bred4Win]::PostMessageW($app.hwnd, 0x0010, [IntPtr]::Zero,
+                                       [IntPtr]::Zero)
+    }
+    if ($app.proc.WaitForExit(20000)) { return $app.proc.ExitCode }
+    return $null
+}
 function Save-Result {
-    param($status, $extra)
     $fail = @($script:steps | Where-Object { -not $_.ok }).Count
+    $status = if ($fail -eq 0) { 'PASS' } else { 'FAIL' }
     $result = [ordered]@{
         status = $status
         steps = $script:steps
         screenshots = $script:shots
-        extra = $extra
+        methods = $script:methods
+        extra = $script:extra
         time = (Get-Date).ToString('o')
     }
     $json = $result | ConvertTo-Json -Depth 8
@@ -135,143 +280,387 @@ function Save-Result {
     exit 0
 }
 
-$extra = @{}
-$proc = $null
-$hwnd = [IntPtr]::Zero
-$wins = @()
-try {
-    Remove-Item $Log -Force -ErrorAction SilentlyContinue
-    Step 'exe' (Test-Path $Exe) $Exe
-    if (-not (Test-Path $Exe)) { Save-Result 'FAIL' $extra }
-
-    $proc = Start-Process -FilePath $Exe -ArgumentList $Doc -PassThru
-    for ($i = 0; $i -lt 120; $i++) {
-        Start-Sleep -Milliseconds 500
-        $wins = Get-AppWindows $proc.Id
-        $main = $wins | Where-Object { $_.cls -eq 'Bred4MainWnd' } |
-                Select-Object -First 1
-        if ($main) { $hwnd = $main.hwnd; break }
-        if ($proc.HasExited) { break }
-    }
-    if ($hwnd -eq [IntPtr]::Zero) {
-        $extra.windows = @($wins | ForEach-Object {
-            @{ cls = $_.cls; title = $_.title; visible = $_.visible } })
-        Step 'start' $false 'main window not found'
-        Shot 'start-fail'
-        Save-Result 'FAIL' $extra
-    }
-    $extra.pid = $proc.Id
-    $extra.hwnd = ('0x{0:X}' -f $hwnd.ToInt64())
-    Step 'start' $true ("pid={0} hwnd={1}" -f $proc.Id, $extra.hwnd)
-    Shot 'start'
-
+# ---------------------------------------------------------------- S1
+function Invoke-S1($app) {
+    $hwnd = $app.hwnd
     [void][Bred4Win]::SetForegroundWindow($hwnd)
     $menu = [Bred4Win]::GetMenu($hwnd)
     if ($menu -eq [IntPtr]::Zero) {
         Step 'menu' $false 'GetMenu returned NULL'
+        return
+    }
+    $tree = Get-MenuTree $menu 0
+    $top = @($tree | Where-Object { $_.depth -eq 0 -and $_.label -ne '' })
+    $names = @($top | ForEach-Object { $_.label })
+    $script:extra.menus = @($tree | ForEach-Object {
+        @{ label = $_.label; depth = $_.depth; submenu = $_.submenu } })
+    $wantTop = @('File', 'Edit', 'Search', 'View', 'Tools', 'Help')
+    $missingTop = @($wantTop | Where-Object { $names -notcontains $_ })
+    $nullPopups = @($top | Where-Object { -not $_.submenu })
+    Step 'menu-top' ($missingTop.Count -eq 0 -and $nullPopups.Count -eq 0) `
+        ("top={0} missing={1} null={2}" -f ($names -join ','),
+         ($missingTop -join ','), $nullPopups.Count)
+
+    $labels = @($tree | Where-Object { $_.label -ne '' } |
+                ForEach-Object { $_.label })
+    $required = @('Print...', 'Replace...', 'Show Line Numbers',
+                  'About Bred4', 'Reload As', 'Syntax', 'Open Recent')
+    $missing = @($required | Where-Object { $labels -notcontains $_ })
+    Step 'menu-items' ($missing.Count -eq 0) `
+        ("missing=" + ($missing -join ',') + " items=" + $labels.Count)
+
+    $mnemonics = @(
+        @{ name = 'File'; key = 'F' }, @{ name = 'Edit'; key = 'E' },
+        @{ name = 'Search'; key = 'S' }, @{ name = 'View'; key = 'V' },
+        @{ name = 'Tools'; key = 'T' }, @{ name = 'Help'; key = 'H' })
+    $opened = @()
+    foreach ($m in $mnemonics) {
+        $lp = [IntPtr]([int][char]$m.key)
+        [void][Bred4Win]::PostMessageW($hwnd, 0x0112, [IntPtr]0xF100, $lp)
+        Start-Sleep -Milliseconds 700
+        Shot ("menu-" + $m.name)
+        [void][Bred4Win]::PostMessageW($hwnd, 0x001F, [IntPtr]::Zero,
+                                       [IntPtr]::Zero)
+        Start-Sleep -Milliseconds 250
+        $app.proc.Refresh()
+        $opened += (-not $app.proc.HasExited)
+    }
+    $script:extra.menu_opened = $opened
+    Step 'menu-open' ($opened -notcontains $false) `
+        ("alive=" + (($opened | ForEach-Object { [int]$_ }) -join ','))
+}
+
+# ---------------------------------------------------------------- S2
+function Invoke-S2($app) {
+    $hwnd = $app.hwnd
+    $procId = $app.proc.Id
+    Post-Cmd $hwnd 405 | Out-Null               # IDM_SEARCH_REPLACE
+    $script:methods += 's2: open replace via WM_COMMAND 405'
+    $popup = Wait-AppWindow $procId 'Bred4FindWnd' '' 6000
+    Step 's2-open' ($popup -ne [IntPtr]::Zero) `
+        ("popup=0x{0:X}" -f $popup.ToInt64())
+    if ($popup -eq [IntPtr]::Zero) { return }
+
+    $comboFind = Get-ChildById $popup 100
+    $comboRep = Get-ChildById $popup 101
+    $btnAll = Get-ChildById $popup 111
+    $okCtl = ($comboFind -ne [IntPtr]::Zero) -and
+             ($comboRep -ne [IntPtr]::Zero) -and
+             ($btnAll -ne [IntPtr]::Zero)
+    Step 's2-controls' $okCtl `
+        ("find=0x{0:X} rep=0x{1:X} all=0x{2:X}" -f
+         $comboFind.ToInt64(), $comboRep.ToInt64(), $btnAll.ToInt64())
+    if (-not $okCtl) { return }
+
+    $typed = (Set-CtlText $comboFind 'alpha') -and
+             (Set-CtlText $comboRep 'beta')
+    [void][Bred4Win]::SendMessageW($popup, 0x0111,
+        [IntPtr]((5 -shl 16) -bor 100), $comboFind)
+    Start-Sleep -Milliseconds 200
+    $script:methods += 's2: pattern text via WM_SETTEXT + CBN_EDITCHANGE'
+    $allEnabled = [Bred4Win]::IsWindowEnabled($btnAll)
+    Step 's2-text' ($typed -and $allEnabled) `
+        ("find='{0}' rep='{1}' allEnabled={2}" -f (Get-CtlText $comboFind),
+         (Get-CtlText $comboRep), $allEnabled)
+    if (-not $typed) { return }
+
+    [void][Bred4Win]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 200
+    [void](Click-Window $btnAll)
+    $script:methods += 's2: Replace All via real mouse click'
+    $dlg = Wait-AppWindow $procId '#32770' '^Bred4$' 5000
+    if ($dlg -eq [IntPtr]::Zero) {
+        [void](Click-Window $btnAll)
+        $dlg = Wait-AppWindow $procId '#32770' '^Bred4$' 5000
+    }
+    $confirmMethod = 'mouse'
+    if ($dlg -eq [IntPtr]::Zero) {
+        Post-CtlCmd $popup 111 0 | Out-Null
+        $script:methods += 's2: Replace All fallback via WM_COMMAND'
+        $confirmMethod = 'post'
+        $dlg = Wait-AppWindow $procId '#32770' '^Bred4$' 5000
+    }
+    Step 's2-confirm' ($dlg -ne [IntPtr]::Zero) `
+        ("dialog=0x{0:X} method={1}" -f $dlg.ToInt64(), $confirmMethod)
+    if ($dlg -eq [IntPtr]::Zero) { return }
+    Shot 's2-confirm'
+
+    $widgetOff = -not [Bred4Win]::IsWindowEnabled($popup)
+    Step 's2-confirm-disable' $widgetOff `
+        ("widgetEnabled={0}" -f [Bred4Win]::IsWindowEnabled($popup))
+
+    Post-CtlCmd $popup 111 0 | Out-Null
+    $script:methods += 's2: reentry while modal via WM_COMMAND (widget disabled)'
+    Start-Sleep -Milliseconds 700
+    $dialogs = @(Get-AppWindows $procId '#32770' |
+                 Where-Object { $_.title -eq 'Bred4' })
+    Step 's2-reentry' ($dialogs.Count -eq 1) `
+        ("dialogs={0}" -f $dialogs.Count)
+
+    $cancelBtn = Get-ChildById $dlg 2
+    if ($cancelBtn -eq [IntPtr]::Zero) {
+        $cancelBtn = @(Get-Descendants $dlg |
+                       Where-Object { $_.text -eq 'Cancel' } |
+                       Select-Object -First 1)
+        if ($cancelBtn) { $cancelBtn = $cancelBtn.hwnd }
+        else { $cancelBtn = [IntPtr]::Zero }
+    }
+    if ($cancelBtn -ne [IntPtr]::Zero) {
+        [void](Click-Window $cancelBtn)
+        $script:methods += 's2: dialog Cancel via real mouse click'
     } else {
-        $tree = Get-MenuTree $menu 0
-        $top = @($tree | Where-Object { $_.depth -eq 0 -and $_.label -ne '' })
-        $names = @($top | ForEach-Object { $_.label })
-        $extra.menus = @($tree | ForEach-Object {
-            @{ label = $_.label; depth = $_.depth; submenu = $_.submenu } })
-        $wantTop = @('File', 'Edit', 'Search', 'View', 'Tools', 'Help')
-        $missingTop = @($wantTop | Where-Object { $names -notcontains $_ })
-        $nullPopups = @($top | Where-Object { -not $_.submenu })
-        Step 'menu-top' ($missingTop.Count -eq 0 -and $nullPopups.Count -eq 0) `
-            ("top={0} missing={1} null={2}" -f ($names -join ','),
-             ($missingTop -join ','), $nullPopups.Count)
-
-        $labels = @($tree | Where-Object { $_.label -ne '' } |
-                    ForEach-Object { $_.label })
-        $required = @('Print...', 'Replace...', 'Show Line Numbers',
-                      'About Bred4', 'Reload As', 'Syntax', 'Open Recent')
-        $missing = @($required | Where-Object { $labels -notcontains $_ })
-        Step 'menu-items' ($missing.Count -eq 0) `
-            ("missing=" + ($missing -join ',') +
-             " items=" + $labels.Count)
-
-        $mnemonics = @(
-            @{ name = 'File'; key = 'F' }, @{ name = 'Edit'; key = 'E' },
-            @{ name = 'Search'; key = 'S' }, @{ name = 'View'; key = 'V' },
-            @{ name = 'Tools'; key = 'T' }, @{ name = 'Help'; key = 'H' })
-        $opened = @()
-        foreach ($m in $mnemonics) {
-            $lp = [IntPtr]([int][char]$m.key)
-            [void][Bred4Win]::PostMessageW($hwnd, 0x0112, [IntPtr]0xF100, $lp)
-            Start-Sleep -Milliseconds 700
-            Shot ("menu-" + $m.name)
-            [void][Bred4Win]::PostMessageW($hwnd, 0x001F, [IntPtr]::Zero,
-                                           [IntPtr]::Zero)
-            Start-Sleep -Milliseconds 250
-            $proc.Refresh()
-            $opened += (-not $proc.HasExited)
-        }
-        $extra.menu_opened = $opened
-        Step 'menu-open' ($opened -notcontains $false) `
-            ("alive=" + (($opened | ForEach-Object { [int]$_ }) -join ','))
+        Post-Cmd $dlg 2 | Out-Null
+        $script:methods += 's2: dialog Cancel fallback via WM_COMMAND 2'
     }
+    $gone = Wait-Gone $procId $dlg 5000
+    Start-Sleep -Milliseconds 300
+    $widgetOn = [Bred4Win]::IsWindowEnabled($popup)
+    Step 's2-cancel' ($gone -and $widgetOn) `
+        ("gone={0} widgetEnabled={1}" -f $gone, $widgetOn)
 
-    $handlesBefore = (Get-Process -Id $proc.Id).HandleCount
-    $guiBefore = Get-GuiCounts $proc.Id
+    Post-Cmd $hwnd 202 | Out-Null
+    Start-Sleep -Milliseconds 700
+    $c = Read-DocCounts
+    Step 's2-cancel-content' ($c.alpha -eq 20 -and $c.beta -eq 0) `
+        ("alpha={0} beta={1}" -f $c.alpha, $c.beta)
 
-    $wad = @{ attached = $false }
-    try {
-        $lib = Join-Path $AppDir 'wad-lib.ps1'
-        if (Test-Path $lib) {
-            . $lib
-            $null = Start-Wad
-            $hex = '0x{0:X}' -f $hwnd.ToInt64()
-            $r = Invoke-WadRest -Method Post -Path '/session' -Body @{
-                desiredCapabilities = @{ appTopLevelWindow = $hex } }
-            $sid = $r.sessionId
-            if (-not $sid) { $sid = $r.value.sessionId }
-            $src = Invoke-WadRest -Method Get -Path "/session/$sid/source"
-            $wad = @{ attached = $true
-                      source_len = ($src.value | Out-String).Length }
-            Close-WadSession -Sid $sid
-        }
-    } catch {
-        $wad = @{ attached = $false; error = $_.Exception.Message }
+    [void][Bred4Win]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 200
+    [void](Click-Window $btnAll)
+    $dlg = Wait-AppWindow $procId '#32770' '^Bred4$' 5000
+    if ($dlg -eq [IntPtr]::Zero) {
+        [void](Click-Window $btnAll)
+        $dlg = Wait-AppWindow $procId '#32770' '^Bred4$' 5000
     }
-    $extra.wad = $wad
-    Step 'wad-info' $true ("attached={0} {1}" -f $wad.attached,
-                           $wad.error)
-
-    [void][Bred4Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero,
-                                   [IntPtr]::Zero)
-    $closed = $proc.WaitForExit(15000)
-    if (-not $closed) {
-        Step 'close' $false 'WM_CLOSE timeout'
-        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+    if ($dlg -eq [IntPtr]::Zero) {
+        Post-CtlCmd $popup 111 0 | Out-Null
+        $dlg = Wait-AppWindow $procId '#32770' '^Bred4$' 5000
+    }
+    if ($dlg -eq [IntPtr]::Zero) {
+        Step 's2-replace' $false 'confirm dialog missing'
+        return
+    }
+    $replaceBtn = Get-ChildById $dlg 1
+    if ($replaceBtn -eq [IntPtr]::Zero) {
+        $replaceBtn = @(Get-Descendants $dlg |
+                        Where-Object { $_.text -eq 'Replace' } |
+                        Select-Object -First 1)
+        if ($replaceBtn) { $replaceBtn = $replaceBtn.hwnd }
+        else { $replaceBtn = [IntPtr]::Zero }
+    }
+    if ($replaceBtn -ne [IntPtr]::Zero) {
+        [void](Click-Window $replaceBtn)
+        $script:methods += 's2: dialog Replace via real mouse click'
     } else {
-        Step 'close' ($proc.ExitCode -eq 0) ("exit={0}" -f $proc.ExitCode)
+        Post-Cmd $dlg 1 | Out-Null
+        $script:methods += 's2: dialog Replace fallback via WM_COMMAND 1'
     }
-    Start-Sleep -Seconds 1
+    [void](Wait-Gone $procId $dlg 5000)
+    Start-Sleep -Milliseconds 600
+    Shot 's2-replaced'
+    Post-Cmd $hwnd 202 | Out-Null
+    Start-Sleep -Milliseconds 800
+    $c = Read-DocCounts
+    Step 's2-replace' ($c.alpha -eq 0 -and $c.beta -eq 20) `
+        ("alpha={0} beta={1}" -f $c.alpha, $c.beta)
 
-    $handlesAfter = -1
-    $extra.handles = @{ before = $handlesBefore; after = $handlesAfter
-                        gdi_before = $guiBefore.gdi
-                        user_before = $guiBefore.user }
+    Post-Cmd $hwnd 600 | Out-Null
+    $script:methods += 's2: undo via WM_COMMAND 600'
+    Start-Sleep -Milliseconds 400
+    Post-Cmd $hwnd 202 | Out-Null
+    Start-Sleep -Milliseconds 800
+    $c = Read-DocCounts
+    Step 's2-undo' ($c.alpha -eq 20 -and $c.beta -eq 0) `
+        ("alpha={0} beta={1}" -f $c.alpha, $c.beta)
+
+    Post-CtlCmd $popup 113 0 | Out-Null
+    $closed = Wait-Gone $procId $popup 4000
+    Step 's2-close' $closed ("closed={0}" -f $closed)
+}
+
+function Close-FindWidget([int]$procId) {
+    $p = @(Get-AppWindows $procId 'Bred4FindWnd' |
+           Where-Object { $_.visible } | Select-Object -First 1)
+    if ($p) {
+        Post-CtlCmd $p.hwnd 113 0 | Out-Null
+        [void](Wait-Gone $procId $p.hwnd 2000)
+        $script:methods += 's2: find widget closed after the scenario'
+    }
+}
+
+# ---------------------------------------------------------------- S3
+function Invoke-S3($app) {
+    $hwnd = $app.hwnd
+    $procId = $app.proc.Id
+    $printers = @(Get-Printer -ErrorAction SilentlyContinue)
+    $script:extra.printers = @($printers | ForEach-Object { $_.Name })
+    Step 's3-preflight' $true `
+        ("printers={0} backend=gdi" -f $printers.Count)
+
+    # One unmeasured cycle warms up the preview caches and the nominal
+    # A4 measurement; only the steady state is counted.
+    Post-Cmd $hwnd 204 | Out-Null
+    $dlg = Wait-AppWindow $procId '#32770' '^Print$' 10000
+    if ($dlg -eq [IntPtr]::Zero) {
+        Step 's3-window' $false 'print window did not open'
+        return
+    }
+    $preview = Get-ChildById $dlg 2181
+    $total = Get-CtlText (Get-ChildById $dlg 2184)
+    $previewOk = ($preview -ne [IntPtr]::Zero) -and ($total -ne '')
+    $script:extra.print_total = $total
+    Shot 's3-window'
+    if ($printers.Count -eq 0) {
+        $syntax = Get-ChildById $dlg 2186
+        [void](Click-Window $syntax)
+        $script:methods += 's3: Syntax colors checkbox via real click'
+        Start-Sleep -Milliseconds 300
+    }
+    [void](Click-Window (Get-ChildById $dlg 2))
+    if (-not (Wait-Gone $procId $dlg 6000)) {
+        Step 's3-close' $false 'warm-up close timeout'
+        return
+    }
+    Start-Sleep -Milliseconds 300
+
+    $before = Get-GuiCounts $procId
+    $handlesBefore = (Get-Process -Id $procId).HandleCount
+    $opened = 0
+    $cycleCounts = @()
+    for ($i = 1; $i -le 5; $i++) {
+        Post-Cmd $hwnd 204 | Out-Null
+        $dlg = Wait-AppWindow $procId '#32770' '^Print$' 10000
+        if ($dlg -eq [IntPtr]::Zero) { break }
+        $opened++
+        [void](Click-Window (Get-ChildById $dlg 2))
+        if (-not (Wait-Gone $procId $dlg 6000)) {
+            Step 's3-close' $false ("cycle={0} close timeout" -f $i)
+            return
+        }
+        Start-Sleep -Milliseconds 250
+        $c = Get-GuiCounts $procId
+        $cycleCounts += @{ cycle = $i
+                           handles = (Get-Process -Id $procId).HandleCount
+                           gdi = $c.gdi }
+    }
+    Step 's3-window' ($opened -eq 5 -and $previewOk) `
+        ("cycles={0} preview={1} total='{2}'" -f $opened, $previewOk,
+         $script:extra.print_total)
+
+    $handlesAfter = (Get-Process -Id $procId).HandleCount
+    $after = Get-GuiCounts $procId
+    $dH = $handlesAfter - $handlesBefore
+    $dG = $after.gdi - $before.gdi
+    $script:extra.print_counts = @{ handles_before = $handlesBefore
+                                    handles_after = $handlesAfter
+                                    gdi_before = $before.gdi
+                                    gdi_after = $after.gdi
+                                    cycles = $cycleCounts }
+    Step 's3-leak' ($dH -le 4 -and $dG -le 4) `
+        ("dHandle={0} dGdi={1}" -f $dH, $dG)
+
+    if ($printers.Count -eq 0) {
+        Step 's3-job' $true 'skipped: no printer in the golden image'
+        $script:extra.s3_job = 'skipped: no printer'
+    } else {
+        Step 's3-job' $false 'printer present but job automation is absent'
+        $script:extra.s3_job = 'printer present; not automated'
+    }
+}
+
+# ---------------------------------------------------------------- S4
+function Invoke-S4($app) {
+    $hwnd = $app.hwnd
+    $before = Get-MenuChecked $hwnd 503
+    Post-Cmd $hwnd 503 | Out-Null
+    $script:methods += 's4: View/Line Numbers via WM_COMMAND 503'
+    Start-Sleep -Milliseconds 1000
+    $after = Get-MenuChecked $hwnd 503
+    $toggled = ($after -ne $before)
+    $iniText = if (Test-Path $Ini) { [IO.File]::ReadAllText($Ini) } else { '' }
+    $hasKeys = ($iniText -match 'print_syntax_colors') -and
+               ($iniText -match 'print_page_numbers')
+    $linesKey = $iniText -match 'show_line_numbers\s*=\s*(\d)'
+    $savedValue = if ($linesKey) { $matches[1] } else { '?' }
+    $wantValue = if ($after) { '1' } else { '0' }
+    Step 's4-settings' ($toggled -and $hasKeys -and ($savedValue -eq $wantValue)) `
+        ("checked={0}->{1} iniLines={2} printKeys={3}" -f
+         $before, $after, $savedValue, $hasKeys)
+
+    $code = Close-App $app
+    Step 's4-close1' ($code -eq 0) ("exit={0}" -f $code)
+
+    $app2 = Start-App
+    Step 's4-restart' ($app2.hwnd -ne [IntPtr]::Zero) `
+        ("hwnd=0x{0:X}" -f $app2.hwnd.ToInt64())
+    if ($app2.hwnd -eq [IntPtr]::Zero) { return $app2 }
+    $persisted = (Get-MenuChecked $app2.hwnd 503) -eq $after
+    Step 's4-persist' $persisted `
+        ("checked={0} expected={1}" -f
+         (Get-MenuChecked $app2.hwnd 503), $after)
+    Shot 's4-restart'
+    return $app2
+}
+
+# ---------------------------------------------------------------- main
+$app = $null
+try {
+    Step 'exe' (Test-Path $Exe) $Exe
+    if (-not (Test-Path $Exe)) { Save-Result }
+
+    if (Want 'S3') {
+        $env:BRED4_PRINT_BACKEND = 'gdi'
+        $script:methods += 's3: BRED4_PRINT_BACKEND=gdi for the process'
+    }
+    Remove-Item $Log -Force -ErrorAction SilentlyContinue
+    $app = Start-App
+    if ($app.hwnd -eq [IntPtr]::Zero) {
+        $wins = @(Get-AppWindows $app.proc.Id)
+        $script:extra.windows = @($wins | ForEach-Object {
+            @{ cls = $_.cls; title = $_.title; visible = $_.visible } })
+        Step 'start' $false 'main window not found'
+        Shot 'start-fail'
+        Save-Result
+    }
+    $script:extra.pid = $app.proc.Id
+    $script:extra.hwnd = ('0x{0:X}' -f $app.hwnd.ToInt64())
+    Step 'start' $true ("pid={0} hwnd={1}" -f $app.proc.Id, $script:extra.hwnd)
+    Shot 'start'
+
+    if (Want 'S1') { Invoke-S1 $app }
+    if (Want 'S2') {
+        Invoke-S2 $app
+        Close-FindWidget $app.proc.Id
+    }
+    if (Want 'S3') { Invoke-S3 $app }
+
+    if (Want 'S4') {
+        $app = Invoke-S4 $app
+    }
+
+    $code = Close-App $app
+    Step 'close' ($code -eq 0) ("exit={0}" -f $code)
+    Start-Sleep -Milliseconds 800
+
     $logText = if (Test-Path $Log) { Get-Content $Log -Raw } else { '' }
     $flo = $logText -match 'flo exit: 0'
     $leak = $logText -match 'LEAK'
-    $extra.log = @{ path = $Log; flo_exit = $flo; leak = $leak }
+    $script:extra.log = @{ path = $Log; flo_exit = $flo; leak = $leak }
     Step 'log-flo' $flo 'flo exit: 0'
     Step 'log-leak' (-not $leak) 'no LEAK'
-    Save-Result 'PASS' $extra
+    Save-Result
 } catch {
     Step 'driver' $false $_.Exception.Message
-    Save-Result 'FAIL' $extra
+    Save-Result
 } finally {
-    if ($proc -and -not $proc.HasExited) {
-        if ($hwnd -ne [IntPtr]::Zero) {
-            [void][Bred4Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero,
+    if ($app -and $app.proc -and -not $app.proc.HasExited) {
+        if ($app.hwnd -ne [IntPtr]::Zero) {
+            [void][Bred4Win]::PostMessageW($app.hwnd, 0x0010, [IntPtr]::Zero,
                                            [IntPtr]::Zero)
-            [void]$proc.WaitForExit(5000)
+            [void]$app.proc.WaitForExit(5000)
         }
-        if (-not $proc.HasExited) {
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        if (-not $app.proc.HasExited) {
+            Stop-Process -Id $app.proc.Id -Force -ErrorAction SilentlyContinue
         }
     }
 }

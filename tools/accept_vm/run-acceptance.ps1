@@ -6,6 +6,7 @@ param(
     [string]$Project = 'bred4win32',
     [string]$VmName = '',
     [ValidateSet('all', 'l0', 'smoke')][string]$Mode = 'all',
+    [string]$Scenarios = 'S1,S5',
     [string]$Config = 'DebugStatic',
     [string]$SkillDir = 'C:\Users\admin\.zcode\skills\vm-ui-test',
     [string]$StoreDir = 'C:\HyperV\WinRT',
@@ -207,7 +208,10 @@ try {
         $docHost = Join-Path $root 'temp\accept_vm\doc.txt'
         New-Item -ItemType Directory -Path (Split-Path $docHost -Parent) `
             -Force | Out-Null
-        $lines = for ($i = 1; $i -le 200; $i++) { "line $i of the smoke document" }
+        $lines = for ($i = 1; $i -le 200; $i++) {
+            if ($i % 10 -eq 1) { "alpha line $i of the smoke document" }
+            else { "line $i of the smoke document" }
+        }
         Set-Content -Path $docHost -Value $lines -Encoding ASCII
 
         Send-FileToGuest -vm $VmName -hostPath $exe `
@@ -226,7 +230,8 @@ try {
 
         $taskArg = ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass ' +
                     '-Command "& ''C:\testshare\apps\driver.ps1'' -OutDir ' +
-                    '''{0}'' *> ''{0}\driver.log''"') -f $outDir
+                    '''{0}'' -Scenarios ''{1}'' *> ''{0}\driver.log''"') -f
+                   $outDir, $Scenarios
         $null = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
             param($arg)
             Unregister-ScheduledTask -TaskName 'Bred4Accept' -Confirm:$false `
