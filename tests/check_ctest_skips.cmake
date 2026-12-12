@@ -35,4 +35,4 @@ if(NOT skipped_count EQUAL 0)
           "ctest gate: ${skipped_count} skipped test(s):${names}")
 endif()
 
-message(STATUS "release gate: no skipped tests")
+message(STATUS "ctest gate: no skipped tests")

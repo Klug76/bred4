@@ -1548,8 +1548,8 @@ live-обновлением превью, A4 доезжает до PDF, прав
   smoke-набор, а проверка, что бинарники собрались.
 - **Быстрый цикл** (2026-11-05): `test.bat fast` — метка `fast`, все лёгкие кейсы
   (~20 с Debug). Модульный быстрый срез — `test.bat core` / `test.bat win32`.
-- **Полный `ctest`** (2026-12-11: mac Debug — 77 записей, 75 блокирующих;
-  Windows — 73 блокирующих + 4 perf; Linux/WSL — 63 блокирующих, 64 записи
+- **Полный `ctest`** (2026-12-13, после этапа 5: mac Debug — 78 записей, 76 блокирующих;
+  Windows — 74 блокирующих + 4 perf; Linux/WSL — 64 блокирующих, 65 записей
   с perf): core +
   render numeric + edit/matrix/monkey +
   recovery/MRU/prefs/find_store + policy-проверки (`core_pure`/`fs_policy`/

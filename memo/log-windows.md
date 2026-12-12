@@ -7,3 +7,8 @@
 **Состояние и ограничения.** Windows-валидация этапа 5 закрыта. Release/DebugAsan по этому этапу не гонялись — по правилу только по указанию автора. Живые GUI-приёмки этапа 4 (окно кандидатов IME, NSAlert recovery «Not now», suspend/`fg`) требуют рабочего стола и разрешения. Остаточные дыры deny-list из плана (ANSI-варианты Win32, `_wstat64`-родня, tty `fchmod`, mac `Darwin.*` вне добавленных токенов) — документированный долг, не блокеры. Лог Windows перерос 40 КБ и ротирован в `archive/memo-log-windows-2026-12-13.md`.
 
 **Дальше.** Этап 5 — последний из аудита 2026-12-11; следующий шаг — новый этап по `docs/PLAN.md`/backlog (тема — за автором) либо закрытие остаточных дыр deny-list при следующем касании политик.
+## 2026-12-13 — Этап 5 на Windows: Asan-прогон и хвост S5E
+
+**Asan.** `build.bat DebugAsan` (363 шага) + `test.bat full Asan`: 74/74 блокирующих, skipped нет, санитайзер молчит; slow в Asan — `test_brd_doc_stress` 22,5 с, `generated_lex_vm` 76,4 с, `test_brd_soak` 0,15 с. Известный флейк `sample_minified_h_scroll_frames` не проявился.
+
+**Хвост S5E.** По плану сообщение `check_ctest_skips.cmake` должно было стать «ctest gate», но строка успешного прогона осталась «release gate» (`tests/check_ctest_skips.cmake:38`) — исправлена; `policy_selftest` после правки зелёный. Release по этапу 5 не собирался — только по указанию автора.
