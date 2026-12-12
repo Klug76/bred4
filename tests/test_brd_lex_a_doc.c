@@ -809,8 +809,11 @@ UTEST_F(DocFixture, convergence_small_edit)
     int nr = 0, nc = 0;
     ASSERT_TRUE(brd_doc_insert_cp(doc, 50, 0, 'x', &ei, &nr, &nc));
     ASSERT_TRUE(brd_lex_valid_to(doc) <= 50u);
-    ASSERT_TRUE(brd_lex_scan_step(doc, 1u << 20));
+    /* The jump stops on the last written pad, so the final row still
+     * needs its own step before the watermark covers the document. */
+    ASSERT_FALSE(brd_lex_scan_step(doc, 1u << 20));
     ASSERT_EQ(old, brd_lex_valid_to(doc));
+    ASSERT_TRUE(brd_lex_scan_step(doc, 1u << 20));
     check_against_fresh(utest_result, doc, BRD_LANG_INI);
 }
 
@@ -831,6 +834,117 @@ UTEST_F(DocFixture, comment_blocks_convergence)
     ASSERT_TRUE(brd_lex_valid_to(doc) <= 50u);
     ASSERT_FALSE(brd_lex_scan_step(doc, 1));
     check_against_fresh(utest_result, doc, BRD_LANG_JSON);
+}
+
+/* Alternating keywords and types make a one-row shift visible in the spans. */
+static char *make_shift_source(int lines, int close_row, bool cr)
+{
+    size_t cap = (size_t)lines * 16 + 16;
+    char *text = (char *)malloc(cap);
+    if (!text) return NULL;
+    size_t off = 0;
+    for (int i = 0; i < lines; i++) {
+        const char *s = i == close_row ? "*/"
+                       : ((i & 1) ? "int x;" : "return x;");
+        off += (size_t)snprintf(text + off, cap - off, "%s%s", s,
+                                cr ? "\r" : "\n");
+    }
+    return text;
+}
+
+/* Enter below the scan head shifts the span store while a replay is armed:
+ * the jump must not resurrect the shifted rows nor reuse their old pads. */
+UTEST_F(DocFixture, convergence_second_edit_below_head)
+{
+    char *text = make_shift_source(200, 70, false);
+    ASSERT_TRUE(text != NULL);
+    bool opened = open_text(utest_fixture, text, BRD_LANG_CPP);
+    free(text);
+    ASSERT_TRUE(opened);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 50, 0, (const uint8_t *)"/*", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 52, 1u << 20));
+    ASSERT_TRUE(brd_lex_scan_next_row(doc) == 53);
+
+    ASSERT_TRUE(brd_doc_enter(doc, 60, 0, &ei, &nr, &nc));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+}
+
+/* The jump target must be a pad written by the interrupted pass: resuming
+ * at lex_valid_to reads a slot the pass never filled. */
+UTEST_F(DocFixture, convergence_jump_written_pad)
+{
+    char *text = make_shift_source(200, 40, false);
+    ASSERT_TRUE(text != NULL);
+    bool opened = open_text(utest_fixture, text, BRD_LANG_CPP);
+    free(text);
+    ASSERT_TRUE(opened);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 10, 0, (const uint8_t *)"/*", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 20, 1u << 20));
+    ASSERT_EQ(22u, brd_lex_valid_to(doc));
+
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 12, 0, 'x', &ei, &nr, &nc));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+}
+
+UTEST_F(DocFixture, convergence_jump_cr_only)
+{
+    char *text = make_shift_source(200, 40, true);
+    ASSERT_TRUE(text != NULL);
+    bool opened = open_text(utest_fixture, text, BRD_LANG_CPP);
+    free(text);
+    ASSERT_TRUE(opened);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 10, 0, (const uint8_t *)"/*", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 20, 1u << 20));
+
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 12, 0, 'x', &ei, &nr, &nc));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+}
+
+UTEST_F(DocFixture, convergence_jump_undo)
+{
+    char *text = make_shift_source(200, 40, false);
+    ASSERT_TRUE(text != NULL);
+    bool opened = open_text(utest_fixture, text, BRD_LANG_CPP);
+    free(text);
+    ASSERT_TRUE(opened);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 10, 0, (const uint8_t *)"/*", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 20, 1u << 20));
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 12, 0, 'x', &ei, &nr, &nc));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
 }
 
 UTEST_F(DocFixture, language_switch_resets)

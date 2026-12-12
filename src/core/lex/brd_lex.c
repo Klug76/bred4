@@ -69,6 +69,11 @@ void brd_lex_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
         l->a_converge = !l->a_oom && old > 0
                      && doc->line_count == (int)l->a_pad_rows;
         doc->lex_valid_to = (uint32_t)min_row;
+    } else if (l && l->a_converge
+               && (uint32_t)min_row < l->a_old_valid_to) {
+        /* An edit below the scan head is not covered by the armed replay:
+         * the saved watermark predates it, so its rows must be rescanned. */
+        l->a_old_valid_to = (uint32_t)min_row;
     }
     if ((uint32_t)min_row < doc->lex_valid_to)
         doc->lex_valid_to = (uint32_t)min_row;

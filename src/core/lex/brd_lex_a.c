@@ -286,7 +286,8 @@ void lexa_spans_cache_note_edit(BrdLex *l, uint32_t version, int line_count,
 
 /* The scan reached the row where its state matches the pre-edit state:
  * every row at or below that point is unchanged, so spans published
- * before the edit apply again. */
+ * before the edit apply again; rows past the watermark were never scanned
+ * by this replay. */
 static void a_spans_cache_commit_above(BrdLex *l, uint32_t version,
                                        int from_row)
 {
@@ -295,7 +296,7 @@ static void a_spans_cache_commit_above(BrdLex *l, uint32_t version,
         BrdLexRowSpans *e = &l->a_rows[i];
         if (e->valid && (e->version == LEX_ROW_SPAN_STALE
                          || e->version == LEX_ROW_SPAN_OLD)
-            && (int)e->row >= from_row)
+            && (int)e->row >= from_row && e->row < l->a_old_valid_to)
             e->version = version;
     }
 }
@@ -447,20 +448,17 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
             && old_next != 0xFFFF && old_next == (uint16_t)end) {
             uint32_t old = l->a_old_valid_to;
             l->a_converge = false;
-            if (old <= (uint32_t)line_count) {
+            if (old > 0 && old <= (uint32_t)line_count) {
                 a_spans_cache_commit_above(l, doc->content_version,
                                            row + 1);
                 l->a_edit_min = INT_MAX;
                 l->a_edit_max = -1;
-                if (old == (uint32_t)line_count) {
-                    doc->lex_valid_to = old;
-                    l->a_next_row = line_count;
-                    break;
-                }
-                uint32_t at_old = brd_doc_line(doc, (int)old)->pad;
+                /* The pass writes pad[r + 1] only up to the row it
+                 * reached, so lex_valid_to itself has no pad yet. */
+                uint32_t at_old = brd_doc_line(doc, (int)(old - 1))->pad;
                 if (at_old != 0xFFFF) {
                     doc->lex_valid_to = old;
-                    l->a_next_row = (int)old;
+                    l->a_next_row = (int)(old - 1);
                     l->a_scan_stack = at_old;
                     break;
                 }
