@@ -51,6 +51,8 @@ HINSTANCE g_inst;
 UINT g_dpi;
 static int g_dlg_answer = 1;
 static unsigned g_dlg_calls;
+static bool g_dlg_reenter;
+static bool g_dlg_widget_enabled_seen = true;
 
 static BrdFindPrefs g_find_saved;
 static bool g_find_saved_valid;
@@ -81,6 +83,12 @@ int dlg_buttons(PCWSTR icon, const WCHAR *instruction, const WCHAR *content,
     (void)default_id;
     (void)cancel_id;
     g_dlg_calls++;
+    if (g_dlg_reenter) {
+        /* A click on the widget while the modal dialog is up. */
+        g_dlg_reenter = false;
+        g_dlg_widget_enabled_seen = win_find_debug_widget_enabled();
+        win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    }
     /* The real dialog takes focus; the widget must take it back. */
     win_find_debug_clear_focus();
     return g_dlg_answer;
@@ -465,6 +473,43 @@ UTEST_F(FindFixture, ReplaceAllHonorsConfirmationAndUndo)
     win_edit_exec_command(g_edit, BRED4CMD_UNDO, false);
     ASSERT_TRUE(line_is(0, src));
     win_edit_exec_command(g_edit, BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, want));
+}
+
+/* The confirmation dialog is modal to the frame, but the widget popup is
+ * only owned by it: a second Replace All from the popup before the first
+ * dialog closes must be refused. */
+UTEST_F(FindFixture, ReplaceAllConfirmIgnoresReentry)
+{
+    (void)utest_fixture;
+    char src[128] = { 0 };
+    char want[192] = { 0 };
+    size_t so = 0, wo = 0;
+    for (int i = 0; i < 20; i++) {
+        so += (size_t)snprintf(src + so, sizeof src - so, "%s",
+                               i ? " a" : "a");
+        wo += (size_t)snprintf(want + wo, sizeof want - wo, "%s",
+                               i ? " bb" : "bb");
+    }
+    open_text(src);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"a", L"bb");
+
+    g_dlg_calls = 0;
+    g_dlg_answer = 2;   /* Cancel */
+    g_dlg_reenter = true;
+    g_dlg_widget_enabled_seen = true;
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    ASSERT_EQ(1u, g_dlg_calls);
+    ASSERT_FALSE(g_dlg_widget_enabled_seen);
+    ASSERT_TRUE(line_is(0, src));
+    ASSERT_TRUE(win_find_debug_widget_enabled());
+    ASSERT_TRUE(win_find_debug_focus_find_field());
+
+    g_dlg_reenter = false;
+    g_dlg_answer = 1;   /* Replace */
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    ASSERT_EQ(2u, g_dlg_calls);
     ASSERT_TRUE(line_is(0, want));
 }
 

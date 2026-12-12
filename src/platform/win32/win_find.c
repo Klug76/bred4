@@ -110,6 +110,7 @@ static struct {
     bool in_sel;                /* Find in Selection toggle is on */
     BrdFindRange sel_range;     /* snapshot captured when it turned on */
     int replacing;              /* a replace call is editing the doc */
+    bool confirming;            /* the Replace All dialog is up        */
     bool typed;                 /* the find text changed while live was on */
     WCHAR pattern[FIND_TEXT_MAX];
     WCHAR replace[FIND_TEXT_MAX];
@@ -559,6 +560,7 @@ static void do_search(bool backward, bool restart)
 
 static void do_replace_one(void)
 {
+    if (F.replacing || F.confirming) return;
     cancel_live_timer();
     cancel_count_timer();
     if (!F.pane) return;
@@ -601,6 +603,7 @@ static void do_replace_one(void)
 
 static void do_replace_all(void)
 {
+    if (F.replacing || F.confirming) return;
     cancel_live_timer();
     cancel_count_timer();
     if (!F.pane) return;
@@ -638,7 +641,13 @@ static void do_replace_all(void)
             { 1, L"Replace" },
             { 2, L"Cancel" },
         };
+        /* The dialog is modal to the frame, but the popup is owned by it:
+         * disable the widget and keep the reentry guard until it closes. */
+        F.confirming = true;
+        EnableWindow(F.self, FALSE);
         int rc = svc_dialog(NULL, L"Replace All", content, btns, 2, 1, 2);
+        EnableWindow(F.self, TRUE);
+        F.confirming = false;
         /* The dialog owns focus while it is open: return it to the widget
          * on both confirm and cancel. */
         find_set_focus(F.combo_find);
@@ -1552,6 +1561,11 @@ bool win_find_debug_enabled(int button)
     default: return false;
     }
     return hwnd && IsWindowEnabled(hwnd);
+}
+
+bool win_find_debug_widget_enabled(void)
+{
+    return F.inited && F.self && IsWindowEnabled(F.self);
 }
 
 static void toggle_button(HWND btn)

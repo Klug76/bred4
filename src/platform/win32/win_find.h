@@ -120,6 +120,9 @@ bool win_find_debug_live(void);
 bool win_find_debug_in_selection(bool on);
 bool win_find_debug_selection_range(BrdFindRange *out);
 bool win_find_debug_enabled(int button);
+/* The popup itself: a disabled owner does not disable an owned popup, so
+ * the widget guards its own commands while a confirmation dialog is up. */
+bool win_find_debug_widget_enabled(void);
 void win_find_debug_exec(int cmd);
 int  win_find_debug_counter(WCHAR *out, int cap);
 int  win_find_debug_text(WCHAR *find_out, int cap, WCHAR *rep_out, int rep_cap);
