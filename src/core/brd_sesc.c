@@ -168,7 +168,7 @@ done:
 /* One step of external-text scanning: bytes consumed and whether the
  * sequence is a copyable scalar. Surrogate/escape sequences are consumed
  * whole but invalid; malformed bytes fall back to one byte per U+FFFD. */
-static uint32_t external_next(const uint8_t *p, size_t avail, bool *valid)
+uint32_t brd_sesc_utf8_next(const uint8_t *p, size_t avail, bool *valid)
 {
     uint8_t b = p[0];
     *valid = false;
@@ -212,7 +212,7 @@ uint8_t *brd_sesc_sanitize_external(const uint8_t *src, size_t len,
     size_t need = 0, pos = 0;
     while (pos < len) {
         bool valid;
-        uint32_t n = external_next(src + pos, len - pos, &valid);
+        uint32_t n = brd_sesc_utf8_next(src + pos, len - pos, &valid);
         need += valid ? n : 3;
         pos += n;
     }
@@ -228,7 +228,7 @@ uint8_t *brd_sesc_sanitize_external(const uint8_t *src, size_t len,
     pos = 0;
     while (pos < len) {
         bool valid;
-        uint32_t n = external_next(src + pos, len - pos, &valid);
+        uint32_t n = brd_sesc_utf8_next(src + pos, len - pos, &valid);
         if (valid) {
             memcpy(dst + o, src + pos, n);
             o += n;

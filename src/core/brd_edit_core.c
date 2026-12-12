@@ -483,7 +483,7 @@ bool es_caret_cluster_strict(BrdEditState *st, int row,
  * ONE undo step; the caret lands right after the payload. Typing, Tab and
  * overwrite inside a tab all use it (Delphi splits the tab to keep the
  * alignment). */
-static void es_replace_tab_edit(BrdEditState *st, int row,
+static bool es_replace_tab_edit(BrdEditState *st, int row,
                                 const BrdGridCluster *cl,
                                 uint32_t prefix, const uint8_t *payload,
                                 uint32_t payload_len, uint32_t suffix,
@@ -491,12 +491,12 @@ static void es_replace_tab_edit(BrdEditState *st, int row,
 {
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
-    if ((uint64_t)payload_len + prefix + suffix > UINT32_MAX) return;
+    if ((uint64_t)payload_len + prefix + suffix > UINT32_MAX) return false;
     size_t total = (size_t)prefix + payload_len + suffix;
     uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
     if (!buf) {
         brd_oom_report("malloc", "brd_edit.tab.split", total, NULL);
-        return;
+        return false;
     }
     memset(buf, ' ', (size_t)prefix);
     if (payload_len) memcpy(buf + prefix, payload, payload_len);
@@ -520,12 +520,13 @@ static void es_replace_tab_edit(BrdEditState *st, int row,
             es_notify_doc_changed(st, &del);
             es_after_edit(st, row, (int)cl->byte_off, now_us, vp);
         }
-        return;
+        return false;
     }
     del.next = &ins;
     nc -= (int)suffix;
     if (nc < (int)cl->byte_off) nc = (int)cl->byte_off;
     es_txn_finish(&tx, &del, nr, nc, false, now_us, vp);
+    return true;
 }
 
 static bool es_type_cp(BrdEditState *st, uint32_t cp, uint64_t now_us,
@@ -596,10 +597,9 @@ static bool es_type_cp(BrdEditState *st, uint32_t cp, uint64_t now_us,
                 ? (int32_t)cl.cells - off - 1
                 : (int32_t)cl.cells - off;
             if (suffix < 0) suffix = 0;
-            es_replace_tab_edit(st, row, &cl, (uint32_t)off, cp_bytes,
-                                (uint32_t)cp_len, (uint32_t)suffix,
-                                now_us, vp);
-            return true;
+            return es_replace_tab_edit(st, row, &cl, (uint32_t)off, cp_bytes,
+                                       (uint32_t)cp_len, (uint32_t)suffix,
+                                       now_us, vp);
         }
         if (v->overwrite) {
             EsTxn vtx;
@@ -1394,6 +1394,20 @@ static bool es_backspace(BrdEditState *st, uint64_t now_us,
         brd_edit_finish_caret(st, vp, now_us);
         return true;
     }
+
+    /* E4: inside a multi-cell cluster Backspace removes the cluster, as
+     * Delete does; a tab at the line start must not merge the lines. */
+    BrdGridCluster cl;
+    if (es_caret_cluster_strict(st, row, &cl)) {
+        BrdEditInfo del;
+        if (!brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
+                                (int)cl.byte_len, &del))
+            return false;
+        es_wrap_note_edit(st, &del);
+        es_after_edit(st, row, (int)cl.byte_off, now_us, vp);
+        es_notify_doc_changed(st, &del);
+        return true;
+    }
     if (row == 0 && col == 0) return true;
 
     int count;
@@ -1483,6 +1497,18 @@ static bool es_delete_word(BrdEditState *st, bool fwd, uint64_t now_us,
     if (v->has_selection) {
         if (!es_delete_selection(st, vp, now_us)) return false;
         es_after_edit(st, v->caret_row, v->caret_col, now_us, vp);
+        return true;
+    }
+
+    BrdGridCluster cl;
+    if (!fwd && es_caret_cluster_strict(st, v->caret_row, &cl)) {
+        BrdEditInfo del;
+        if (!brd_doc_delete_fwd(doc, v->caret_row, (int)cl.byte_off,
+                                (int)cl.byte_len, &del))
+            return false;
+        es_wrap_note_edit(st, &del);
+        es_after_edit(st, v->caret_row, (int)cl.byte_off, now_us, vp);
+        es_notify_doc_changed(st, &del);
         return true;
     }
 
@@ -1933,10 +1959,10 @@ bool brd_edit_text(BrdEditState *st, const uint8_t *utf8, uint32_t len,
         } else if (b < 0x20 || b == 0x7F) {
             /* control characters and DEL are dropped */
         } else {
-            uint32_t cp = brd_sesc_cp_at(utf8 + i, len - i);
-            uint32_t sl = brd_sesc_seq_len(utf8 + i, len - i);
-            if (sl > 4) sl = 1;
-            if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFDu;
+            bool valid = false;
+            uint32_t sl = brd_sesc_utf8_next(utf8 + i, len - i, &valid);
+            uint32_t cp = valid
+                ? brd_sesc_cp_at(utf8 + i, len - i) : 0xFFFDu;
             ok = es_type_cp(st, cp, now_us, vp);
             i += sl;
             if (!ok) return false;

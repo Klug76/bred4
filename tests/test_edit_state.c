@@ -1140,6 +1140,52 @@ UTEST(EditState, TypeInsideTabSplits)
     es_close(&e);
 }
 
+UTEST(EditState, TabSplitInsertFailureReportsFalse)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a\tb"));
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_caret_cell(&e.st, 0, 2, -1, true));
+    int notes = e.notes;
+    brd_doc_debug_set_budget(e.doc, brd_doc_text_bytes(e.doc), UINT64_MAX);
+
+    bool ok = brd_edit_text(&e.st, (const uint8_t *)"X", 1, e.now, vp_std());
+    ASSERT_FALSE(ok);
+    es_expect_doc(&e, "ab");
+    ASSERT_TRUE(e.notes > notes);
+    ASSERT_TRUE(brd_doc_can_undo(e.doc));
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "a\tb");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, TypeInvalidUtf8ReplacesWithFffd)
+{
+    es_fail = 0;
+    static const struct {
+        const char *bytes;
+        uint32_t    len;
+        const char *doc;
+    } k[] = {
+        { "\xE4" "a",       2, "\xEF\xBF\xBD" "a" },
+        { "\xC0\x80",       2, "\xEF\xBF\xBD\xEF\xBF\xBD" },
+        { "\xE2\x82",       2, "\xEF\xBF\xBD\xEF\xBF\xBD" },
+        { "\xED\xA0\x80",   3, "\xEF\xBF\xBD" },
+    };
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        EsEnv e;
+        ASSERT_TRUE(es_open(&e, ""));
+        es_install(&e, 0, 0, 0, 0);
+        ASSERT_TRUE(brd_edit_text(&e.st, (const uint8_t *)k[i].bytes,
+                                  k[i].len, e.now, vp_std()));
+        es_expect_doc(&e, k[i].doc);
+        es_close(&e);
+    }
+    ASSERT_EQ(0, es_fail);
+}
+
 UTEST(EditState, EnterSplitsMidLine)
 {
     es_fail = 0;
@@ -1252,6 +1298,78 @@ UTEST(EditState, BackspaceVirtualCaretOnly)
     es_expect_caret(&e, 0, 3);
     ES_EXPECT(e.st.view.caret_cell == 4);
     ES_EXPECT(!brd_doc_can_undo(e.doc));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BackspaceInsideTabDeletesTab)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\n\td"));
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_caret_cell(&e.st, 1, 1, -1, true));
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_BACK);
+    es_expect_doc(&e, "abc\r\nd");
+    es_expect_caret(&e, 1, 0);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abc\r\n\td");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BackspaceInsideTabAtRowZero)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\tabc"));
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_caret_cell(&e.st, 0, 1, -1, true));
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_BACK);
+    es_expect_doc(&e, "abc");
+    es_expect_caret(&e, 0, 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BackspaceInsideWideGlyphDeletesCluster)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a\xE4\xBD\xA0" "b"));
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_caret_cell(&e.st, 0, 2, -1, true));
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_BACK);
+    es_expect_doc(&e, "ab");
+    es_expect_caret(&e, 0, 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BackspaceAtTabLeftEdgeStillMerges)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\n\td"));
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_caret_cell(&e.st, 1, 0, 0, true));
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_BACK);
+    es_expect_doc(&e, "abc\td");
+    es_expect_caret(&e, 0, 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CtrlBackspaceInsideTabDeletesTab)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\n\td"));
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_caret_cell(&e.st, 1, 1, -1, true));
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_WORD_BACK);
+    es_expect_doc(&e, "abc\r\nd");
+    es_expect_caret(&e, 1, 0);
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }

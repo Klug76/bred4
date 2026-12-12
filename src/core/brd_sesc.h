@@ -100,6 +100,12 @@ uint8_t *brd_sesc_unescape_ui(const uint8_t *src, size_t len,
  * UTF-8 walkers; escape sequences are 3-byte sequences whose codepoint
  * value falls in the escape range. */
 
+/* One step of external UTF-8: consumed bytes (1..4) and whether the
+ * sequence is a valid copyable scalar. Surrogate/escape sequences are
+ * consumed whole but invalid; malformed bytes fall back to one byte per
+ * U+FFFD. */
+uint32_t brd_sesc_utf8_next(const uint8_t *p, size_t avail, bool *valid);
+
 /* Length of the sequence starting at p (1..4). avail = bytes readable at
  * p. A lead byte with no room / invalid continuations yields 1 (caller
  * treats that byte as standalone). */
