@@ -481,7 +481,9 @@ UTEST(TtyApp, WideAndEscapeClusters)
     fake_init(&f);
     TempDir td;
     ASSERT_TRUE(td_make(&td));
-    td_write(&td, "cjk.txt", "\xe4\xbd\xa0\xe5\xa5\xbd\xff\n");
+    /* The UTF-8 BOM pins the encoding: without it no-BOM detection
+     * reads the broken byte as a single-byte character. */
+    td_write(&td, "cjk.txt", "\xef\xbb\xbf\xe4\xbd\xa0\xe5\xa5\xbd\xff\n");
 
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
@@ -1375,7 +1377,8 @@ UTEST(TtyApp, MenuUndecodableNavWorks)
     fake_init(&f);
     TempDir td;
     ASSERT_TRUE(td_make(&td));
-    td_write(&td, "bin.txt", "ab\xff" "cd\n");
+    /* A BOM keeps the broken byte an undecodable escape, not 1251 text. */
+    td_write(&td, "bin.txt", "\xef\xbb\xbf" "ab\xff" "cd\n");
 
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
@@ -5415,7 +5418,11 @@ UTEST(TtyApp, ControlUnitsNeverReachTheTerminal)
 
 UTEST(TtyApp, BinaryOpenShowsToast)
 {
-    static const uint8_t bin[] = "MZ\x00\x90\x00\n";
+    /* A DOS header: zeros on both parities, so no-BOM detection cannot
+     * mistake it for a UTF-16 text stream. */
+    static const uint8_t bin[] =
+        "MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00\xff\xff"
+        "\x00\x00";
     FakeOps f;
     fake_init(&f);
     TempDir td;
