@@ -126,3 +126,20 @@
 **Синхронизация.** На mac `~/.zcode/skills` отсутствовал: создан `~/.zcode/skills/handoff/`, `SKILL.md` скопирован из `tools/skills/handoff/SKILL.md`, `cmp` — identical. Причина: user-level `~/.zcode/skills` в порядке обнаружения выше workspace-каталогов, проектный скилл с тем же именем был бы затенён. После каждого pull с правками скилла — повторять `cp`.
 
 **Следующий шаг по handoff.** Этап 4 win32 закрыт (VM-приёмка 27/27, job-путь печати с PDF-принтером); дальше core-P2 из `docs/notes/handoff_audit_fixes_2026-12-12.md`, затем этап 5.
+## 2026-12-13 — Core-P2 из аудита 2026-12-11 (этап закрыт)
+
+**Ритм.** План `docs/notes/plan_core_p2_2026-12-13.md`, независимый аудит плана `docs/notes/audit_plan_core_p2_2026-12-13.md` (approve-with-changes: ложное место CP6, вакуумные тесты CP6/CP8, пропущенный UAF `line_deltas`, неопределённая политика OOM pin) — поправки внесены до реализации. Коммиты: `153f2e3` план+аудит, `335efdb` CP1, `3fea9ad` CP2–CP4, `f710faa` CP5–CP6, `d148d7b` CP7–CP9, `dd38478` ARCHITECTURE.
+
+**CP1 — series lifetime.** `BrdEiArena`/`brd_ei_pin` (`brd_view.{h,c}`) копирует pool-backed `series`/`block_runs`/`line_deltas`; арены в `es_paste_column`, `es_block_axis_delete/enter`, `es_block_paste_rows` (dup), per-step pin в `EsNoteChain` undo/redo. Найден и закрыт UAF `line_deltas` в `es_block_indent_zone`: `free(deltas)` перенесён после notify; тест `BlockIndentSiblingReadsLineDeltas` под ASan падал `heap-use-after-free` в `brd_view.c:426` до фикса и чист после. Mac `noteEdit` — код не менялся, инвариант проверен (только heap-структуры, документ не мутируется).
+
+**CP2–CP4.** Backspace внутри TAB/широкого глифа удаляет кластер (проверка до раннего `row == 0 && col == 0`), Ctrl+Backspace туда же; тесты на строку 0, левый край, широкий глиф. `brd_edit_text` использует общий строгий `brd_sesc_utf8_next` (вынесен из `external_next`): `E4 'a'` → FFFD+'a', `C0 80` и truncated `E2 82` → два FFFD, суррогат → один FFFD; NUL/Latin-1 больше не появляются. `es_replace_tab_edit` → bool: при отказе вставки после delete сообщает delete и возвращает false; тест детерминирован через `brd_doc_debug_set_budget(..., pool_floor=UINT64_MAX)`.
+
+**CP5–CP6.** Пустой plain-клип по оси — no-op, по прямоугольнику — очистка без dup/padding (`force_full = plain && n > 0`); непустой plain-dup сохранён. `es_paste_column` проверяет `col_of_cell == UINT32_MAX` (раньше вставлял в 0); шов `brd_grid_debug_fail_col_of_cell_once`, тест с включённым швом падал до фикса.
+
+**CP7–CP9.** `brd_edit_wrap_sync` считывает `CARET_VISIBLE` до tab/shape-reset (guard `wrap_doc_id` + line_count); тест с кареткой cell 25 и прямым edit'ом content_version падал до фикса. `wrap_match_old` больше не делает memchr суффикса на каждую точку: ленивый `TabProbe`-курсор, O(n) на walk; `tab_probe_bytes` в stats, split-тест 20k+TAB падал до фикса. `scan_row` — нижняя граница оценок: invalidate/insert/remove двигают её, wrap-around убран; `scan_probes` в stats; idle-тест 100 шагов давал 61 200 probes до фикса, после — 0.
+
+**CSV.** Аудит 2026-12-11 пометил CSV-состояние лексера как P2, но многострочные quoted-поля — осознанное ограничение (`handoff_lex_csv_brackets_2026-11-12.md`), не дефект; зафиксировано в `docs/ARCHITECTURE.md` §CSV.
+
+**Гейты.** Debug: `ctest --test-dir build -LE perf` 75/75, `-L fast` 72/72. DebugAsan: `ctest --test-dir build/DebugAsan -LE perf` 64/64, санитайзер молчит; отдельно ASan-репро UAF (см. CP1). Новые тесты — в `test_brd_view`, `test_edit_state`, `test_brd_wrap`.
+
+**Дальше.** Windows-машина: `test.bat fast`, на конце этапа — `gate.bat` (core-правки затрагивают обе линии); затем этап 5 (policy-харденинг) по handoff.
