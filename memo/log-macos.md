@@ -119,3 +119,10 @@
 **Сценарии (все зелёные).** *suspend/resume:* старт даёт `?1049h/?2004h`, ECHO off; SIGTSTP → `?1049l/?2004l`, процесс в состоянии `T`, ECHO on; SIGCONT → `?1049h/?2004h`, состояние `S`, ECHO off; Ctrl+Q → exit 0. *Плотный ввод:* 1024 `\r` одним write + `X` + Ctrl+S — файл ровно `\r\n`×1024 + `X` (growable-очередь декодера не потеряла ни одного события). *Висячий symlink:* открыт через `link.txt -> real.txt`, target удалён, Ctrl+S → overwrite-confirm `y` — ссылка осталась симлинком, target пересоздан с `Xold`. *Print to PDF:* F9 → 7×Down → Enter → Enter (дефолтный путь) — PDF 1.4, `%%EOF`, все xref-смещения указывают на `<n> 0 obj`. `bred4_mac_smoke` — `smoke ok`.
 
 **Не покрыто живьём.** GUI-приёмки (окно кандидатов IME, NSAlert recovery «Not now») требуют рабочего стола/ручного взаимодействия; покрыты юнит-тестами (`viewRect`, `RecoveryStore.retire`), wiring `AppController` — только ревью.
+## 2026-12-13 — Приём handoff по новому правилу и синхронизация скилла на mac
+
+**Приёмка pull.** `git pull` принёс `29ed700`: снимки `handoff/handoff-2026-12-12-205935.md` и `handoff/handoff-2026-12-12-234106.md` (по новому правилу `handoff/` не игнорируется и передаётся через git), канонический `tools/skills/handoff/SKILL.md` и правило в `AGENTS.md` о синхронизации скилла в user-level каталог.
+
+**Синхронизация.** На mac `~/.zcode/skills` отсутствовал: создан `~/.zcode/skills/handoff/`, `SKILL.md` скопирован из `tools/skills/handoff/SKILL.md`, `cmp` — identical. Причина: user-level `~/.zcode/skills` в порядке обнаружения выше workspace-каталогов, проектный скилл с тем же именем был бы затенён. После каждого pull с правками скилла — повторять `cp`.
+
+**Следующий шаг по handoff.** Этап 4 win32 закрыт (VM-приёмка 27/27, job-путь печати с PDF-принтером); дальше core-P2 из `docs/notes/handoff_audit_fixes_2026-12-12.md`, затем этап 5.
