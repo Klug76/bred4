@@ -558,10 +558,11 @@ static void enter_entity(BrdDiag *d, MarkupState *s, int row, uint32_t pos,
 }
 
 static void invalid_entity(BrdDiag *d, MarkupState *s, int row, uint32_t pos,
-                           bool emit)
+                           uint32_t row_len, bool emit)
 {
     uint32_t end = s->entity_row == (uint32_t)row ? pos + 1
                                                   : s->entity_off + 1;
+    if (end > row_len) end = row_len;
     if (end <= s->entity_off) end = s->entity_off + 1;
     add_span(d, (int)s->entity_row, s->entity_off, end,
              BRD_DIAG_XML_INVALID_ENTITY, emit);
@@ -1247,7 +1248,7 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 s->phase = MP_ENTITY_NAME;
                 i++;
             } else {
-                invalid_entity(d, s, row, pos, emit);
+                invalid_entity(d, s, row, pos, len, emit);
             }
             break;
 
@@ -1259,7 +1260,7 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 s->phase = s->entity_back;
                 i++;
             } else {
-                invalid_entity(d, s, row, pos, emit);
+                invalid_entity(d, s, row, pos, len, emit);
             }
             break;
 
@@ -1275,7 +1276,7 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 s->phase = s->entity_back;
                 i++;
             } else {
-                invalid_entity(d, s, row, pos, emit);
+                invalid_entity(d, s, row, pos, len, emit);
             }
             break;
 
@@ -1289,7 +1290,7 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 s->phase = s->entity_back;
                 i++;
             } else {
-                invalid_entity(d, s, row, pos, emit);
+                invalid_entity(d, s, row, pos, len, emit);
             }
             break;
 
@@ -1355,7 +1356,7 @@ static void markup_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
     case MP_ENTITY_NAME:
     case MP_ENTITY_DEC:
     case MP_ENTITY_HEX:
-        invalid_entity(d, s, row, len, emit);
+        invalid_entity(d, s, row, len, len, emit);
         break;
     default:
         break;

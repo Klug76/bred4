@@ -112,6 +112,7 @@ static void apache_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
     }
     uint32_t name_end = name_start;
     while (name_end < close && !is_space(p[name_end])) name_end++;
+    if (name_end > name_start && p[name_end - 1] == '/') name_end--;
     uint32_t hash = name_hash(p, name_start, name_end);
     if (closing) {
         if (s->depth == 0) {
@@ -128,8 +129,6 @@ static void apache_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
         return;
     }
 
-    bool self_close = close > name_start && p[close - 1] == '/';
-    if (self_close) return;
     if (close == name_start) return;
     apache_push(d, row, i, hash, emit);
 }

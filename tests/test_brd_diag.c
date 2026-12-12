@@ -1336,6 +1336,24 @@ UTEST_F(DiagFixture, xml_attrs_entities_comments)
                             BRD_DIAG_XML_INVALID_COMMENT));
 }
 
+/* An entity opened at EOL must not publish a span past the row. */
+UTEST_F(DiagFixture, xml_entity_eol_span_clamped)
+{
+    ASSERT_TRUE(open_text_lang(utest_fixture, "<a>&\n</a>\n",
+                               BRD_DIAG_XML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    uint32_t n = 0;
+    BrdDiagSpan *s = collect_spans(utest_fixture->doc, &n);
+    ASSERT_TRUE(s != NULL);
+    ASSERT_EQ(1u, n);
+    ASSERT_EQ((uint32_t)BRD_DIAG_XML_INVALID_ENTITY, (uint32_t)s->code);
+    ASSERT_EQ(0u, s->row);
+    ASSERT_EQ(3u, s->start);
+    ASSERT_EQ(4u, s->end);          /* "<a>&" is four bytes */
+    free(s);
+}
+
 UTEST_F(DiagFixture, xml_names_and_roots)
 {
     ASSERT_TRUE(open_text_lang(utest_fixture, "<a:b:c/>\n", BRD_DIAG_XML, 0));
@@ -1424,6 +1442,37 @@ UTEST_F(DiagFixture, css_valid)
     ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
     ASSERT_EQ((uint32_t)utest_fixture->doc->line_count,
               brd_diag_valid_to(utest_fixture->doc));
+}
+
+/* Only "/" + "*" opens a CSS comment; a lone slash is a delimiter. */
+UTEST_F(DiagFixture, css_slash_is_not_comment)
+{
+    const char *calc = "a { width: calc(100% / 2); }\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, calc, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, calc, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+                               "a { background: url(//example.com/x.png); }\n",
+                               BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    /* the pair split across lines: the newline breaks the slash pair */
+    ASSERT_TRUE(open_text_lang(utest_fixture, "a { width: calc(100% /\n2); }\n",
+                               BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    /* the byte after a lone slash must be reprocessed as code */
+    ASSERT_TRUE(open_text_lang(utest_fixture, "a{color:red/}\n",
+                               BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
 }
 
 UTEST_F(DiagFixture, css_errors)
@@ -2681,6 +2730,21 @@ UTEST_F(DiagFixture, apache_valid_and_errors)
                             BRD_DIAG_APACHE_UNCLOSED_TAG));
 }
 
+/* httpd has no self-closing sections: a trailing slash is the argument. */
+UTEST_F(DiagFixture, apache_directory_slash)
+{
+    const char *text =
+        "<Directory />\n"
+        "    Require all denied\n"
+        "</Directory>\n"
+        "<Directory/>\n"
+        "    Require all denied\n"
+        "</Directory>\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_APACHE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
 UTEST_F(DiagFixture, ssh_valid_and_errors)
 {
     const char *valid =
@@ -2866,6 +2930,28 @@ UTEST_F(DiagFixture, make_valid_and_errors)
                             BRD_DIAG_MAKE_UNEXPECTED_ENDIF));
     ASSERT_EQ(1, count_code(utest_fixture->doc,
                             BRD_DIAG_MAKE_UNCLOSED_DEFINE));
+}
+
+/* Continuation rows belong to the logical line: variables opened and
+ * closed there must be scanned, comment continuations must not be. */
+UTEST_F(DiagFixture, make_continuation_variables)
+{
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+                               "SRC = $(wildcard \\\n\tsrc/*.c)\n",
+                               BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "A = 1 # c \\\n$(unclosed\n",
+                               BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "X = a \\\n\t$(b\n",
+                               BRD_DIAG_MAKE, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MAKE_UNCLOSED_VARIABLE));
 }
 
 UTEST_F(DiagFixture, make_unclosed_variable)

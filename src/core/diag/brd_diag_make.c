@@ -85,14 +85,18 @@ static bool line_cont(const uint8_t *p, uint32_t len)
     return e > 0 && p[e - 1] == '\\';
 }
 
-static void make_var_scan(BrdDiag *d, int row, const uint8_t *p,
+static bool make_var_scan(BrdDiag *d, int row, const uint8_t *p,
                           uint32_t len, bool emit)
 {
     (void)emit;
     MakeState *s = make_state(d);
+    bool comment = false;
     for (uint32_t i = 0; i < len; i++) {
         uint8_t c = p[i];
-        if (c == '#') break;
+        if (c == '#') {
+            comment = true;
+            break;
+        }
         if (c == ')' || c == '}') {
             if (s->var_depth > 0
                 && s->vars[s->var_depth - 1].close == c)
@@ -117,6 +121,7 @@ static void make_var_scan(BrdDiag *d, int row, const uint8_t *p,
         }
         i++;
     }
+    return comment;
 }
 
 static void make_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
@@ -128,6 +133,8 @@ static void make_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
     uint32_t n = lb.len;
 
     if (s->cont) {
+        if (s->cont == 1 && make_var_scan(d, row, p, n, emit))
+            s->cont = 2;
         if (line_cont(p, n)) return;
         s->cont = 0;
         return;
@@ -136,7 +143,10 @@ static void make_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
 
     uint32_t i = 0;
     while (i < n && is_space(p[i])) i++;
-    if (i >= n || p[i] == '#') return;
+    if (i >= n || p[i] == '#') {
+        if (line_cont(p, n)) s->cont = 2;
+        return;
+    }
 
     uint32_t e = i;
     while (e < n && !is_space(p[e])) e++;
@@ -151,8 +161,8 @@ static void make_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
             s->stack[s->depth].kind = MAKE_DEFINE;
             s->depth++;
         }
-        make_var_scan(d, row, p, n, emit);
-        if (line_cont(p, n)) s->cont = 1;
+        bool comment = make_var_scan(d, row, p, n, emit);
+        if (line_cont(p, n)) s->cont = comment ? 2 : 1;
         return;
     }
     if (word_is(p, i, e, "endef")) {
@@ -196,8 +206,8 @@ static void make_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
         }
     }
 
-    make_var_scan(d, row, p, n, emit);
-    if (line_cont(p, n)) s->cont = 1;
+    bool comment = make_var_scan(d, row, p, n, emit);
+    if (line_cont(p, n)) s->cont = comment ? 2 : 1;
 }
 
 static void make_eof(BrdDiag *d, int row, uint32_t col, bool emit)
@@ -278,6 +288,7 @@ static void make_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     make_init(d);
     if (!blob || len < 4) return;
     s->cont = blob[0];
+    if (s->cont > 2) s->cont = 0;
     s->depth = blob[1];
     s->var_depth = blob[2];
     if (s->depth > MAKE_DEPTH_MAX) s->depth = MAKE_DEPTH_MAX;

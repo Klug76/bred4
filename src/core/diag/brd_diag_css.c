@@ -16,6 +16,7 @@ typedef enum {
     PH_BLOCK_COMMENT,  /* inside /'* ... *  (star seen) */
     PH_STRING,         /* inside '...' or "..." */
     PH_STRING_ESC,     /* right after a backslash inside a string */
+    PH_SLASH,          /* a lone '/' at the end of the scanned chunk */
 } CssPhase;
 
 typedef struct {
@@ -58,6 +59,13 @@ static void css_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
     CssState *s = css_state(d);
     for (uint32_t i = 0; i < len; i++) {
         uint8_t c = p[i];
+        if (s->phase == PH_SLASH) {
+            if (c == '*') {          /* the pair split across chunks */
+                s->phase = PH_COMMENT;
+                continue;
+            }
+            s->phase = PH_NORMAL;
+        }
         switch (s->phase) {
         case PH_COMMENT:
             if (c == '*') s->phase = PH_BLOCK_COMMENT;
@@ -84,9 +92,16 @@ static void css_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             break;
         default:
             if (c == '/') {
-                s->phase = PH_COMMENT;
-                s->comment_row = (uint32_t)row;
-                s->comment_off = off + i;
+                if (i + 1 < len && p[i + 1] == '*') {
+                    s->phase = PH_COMMENT;
+                    s->comment_row = (uint32_t)row;
+                    s->comment_off = off + i;
+                    i++;             /* the star belongs to the opener */
+                } else if (i + 1 >= len) {
+                    s->phase = PH_SLASH;
+                    s->comment_row = (uint32_t)row;
+                    s->comment_off = off + i;
+                }
             } else if (c == '\'' || c == '"') {
                 s->phase = PH_STRING;
                 s->quote = c;
@@ -125,6 +140,7 @@ static void css_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
                          BRD_DIAG_CSS_INVALID_STRING);
         s->phase = PH_NORMAL;
     }
+    if (s->phase == PH_SLASH) s->phase = PH_NORMAL;
 }
 
 static void css_eof(BrdDiag *d, int row, uint32_t col, bool emit)
@@ -188,7 +204,7 @@ static void css_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     CssState *s = css_state(d);
     css_init(d);
     if (!blob || len < CSS_CKPT_HDR + 8) return;
-    s->phase = blob[0] <= PH_STRING_ESC ? blob[0] : PH_NORMAL;
+    s->phase = blob[0] <= PH_SLASH ? blob[0] : PH_NORMAL;
     s->quote = blob[1];
     s->depth = (int)((uint16_t)blob[2] | ((uint16_t)blob[3] << 8));
     s->comment_row = rd32(blob + 5);
