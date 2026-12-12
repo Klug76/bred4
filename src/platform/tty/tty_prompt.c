@@ -1157,15 +1157,28 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 
 /* ── render ─────────────────────────────────────────────────────────── */
 
+static uint32_t mb_field_shift(BrdTtyApp *a, int32_t cols);
+
 void tty_minibuf_click(BrdTtyApp *a, int32_t row, int32_t col)
 {
     if (row != a->cur.rows - 1) return;
     int32_t cell = col - (int32_t)strlen(kind_label(a));
-    if (cell < 0) cell = 0;
     char *buf;
     uint32_t *plen, *pcur;
     mb_active(a, &buf, &plen, &pcur);
-    *pcur = tty_render_utf8_byte_at_cell(buf, *plen, cell);
+    if (cell < 0) {
+        *pcur = 0;              /* the label maps to the field start */
+    } else {
+        /* the field is drawn as a suffix: map the screen cell to the
+         * buffer cell through the same left truncation */
+        int32_t total = tty_render_utf8_cells(buf, *plen);
+        uint32_t shift = mb_field_shift(a, a->cur.cols);
+        uint32_t from = tty_render_utf8_suffix(buf, *plen,
+                                               total - (int32_t)shift);
+        int32_t start_cell = total
+            - tty_render_utf8_cells(buf + from, *plen - from);
+        *pcur = tty_render_utf8_byte_at_cell(buf, *plen, cell + start_cell);
+    }
     a->needs_paint = true;
 }
 

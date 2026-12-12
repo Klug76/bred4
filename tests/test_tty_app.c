@@ -475,6 +475,74 @@ UTEST(TtyApp, BracketedPasteIsOneUndoStep)
     tty_app_close(&a);
 }
 
+/* A combining chain longer than 255 bytes must be emitted verbatim: the
+ * cluster length used to truncate to uint8. */
+UTEST(TtyApp, LongCombiningClusterVerbatim)
+{
+    static const char k_mark[2] = { (char)0xCC, (char)0x81 };  /* U+0301 */
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+
+    char text[260];
+    size_t n = 0;
+    text[n++] = 'a';
+    for (int i = 0; i < 128; i++) {
+        text[n++] = k_mark[0];
+        text[n++] = k_mark[1];
+    }
+    text[n++] = '\n';
+    text[n] = 0;
+    td_write(&td, "cluster.txt", text);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "cluster.txt",
+                                          (char[300]){0}, 300)));
+    app_step(&a);
+
+    const BrdTtyCell *c = tty_screen_at(&a.cur, 1, 0);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ(257u, c->seq_len);
+    char needle[258];
+    memcpy(needle, text, 257);
+    needle[257] = 0;
+    ASSERT_TRUE(out_has(&a, needle));
+    tty_app_close(&a);
+
+    /* a three-byte base: the truncated length would cut mid-sequence */
+    n = 0;
+    text[n++] = (char)0xE2;
+    text[n++] = (char)0x82;
+    text[n++] = (char)0xAC;                    /* U+20AC */
+    for (int i = 0; i < 127; i++) {
+        text[n++] = k_mark[0];
+        text[n++] = k_mark[1];
+    }
+    text[n++] = '\n';
+    text[n] = 0;
+    td_write(&td, "wide-cluster.txt", text);
+
+    FakeOps g;
+    fake_init(&g);
+    BrdTtyOps ops2 = fake_ops(&g);
+    ASSERT_TRUE(tty_app_init(&a, &ops2));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "wide-cluster.txt",
+                                          (char[300]){0}, 300)));
+    app_step(&a);
+    c = tty_screen_at(&a.cur, 1, 0);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ(257u, c->seq_len);
+    memcpy(needle, text, 257);
+    needle[257] = 0;
+    ASSERT_TRUE(out_has(&a, needle));
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, WideAndEscapeClusters)
 {
     FakeOps f;
@@ -3696,6 +3764,43 @@ UTEST(TtyApp, MinibufferScrollsLongInput)
     ASSERT_TRUE(cell_is(&a, row, TTY_COLS - 2, 'j'));
     /* "Open: " occupies 6 cells; the field is shifted by 27 cells */
     ASSERT_TRUE(cell_is(&a, row, 6, 'h'));
+
+    tty_app_close(&a);
+}
+
+/* A click inside a scrolled minibuffer maps through the left truncation:
+ * screen cell 6 shows buffer byte 27, the label stays byte 0. */
+UTEST(TtyApp, MinibufferClickAccountsForScroll)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x0f");       /* Ctrl+O */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    char longin[128];
+    for (int i = 0; i < 10; i++)
+        memcpy(longin + i * 10, "abcdefghij", 10);
+    longin[100] = 0;
+    app_feed(&a, longin);
+    app_step(&a);
+
+    int32_t row = a.cur.rows - 1;
+    tty_minibuf_click(&a, row, 6);
+    ASSERT_EQ(27u, a.mb.cur);
+    /* the click moved the caret; put it back at the end and repaint so the
+     * next click sees the same scrolled field */
+    a.mb.cur = 100;
+    a.needs_paint = true;
+    app_step(&a);
+    tty_minibuf_click(&a, row, TTY_COLS - 1);
+    ASSERT_EQ(100u, a.mb.cur);
+    tty_minibuf_click(&a, row, 0);
+    ASSERT_EQ(0u, a.mb.cur);
 
     tty_app_close(&a);
 }

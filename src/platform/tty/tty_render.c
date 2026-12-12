@@ -55,7 +55,7 @@ static void cell_put(BrdTtyApp *a, int32_t row, int32_t col, uint32_t cp,
     c->flags    = flags;
     c->width    = width;
     c->seq      = seq;
-    c->seq_len  = (uint8_t)seq_len;
+    c->seq_len  = seq_len;
     c->seq_hash = seq_len ? seq_hash_of(seq, seq_len) : 0;
 }
 

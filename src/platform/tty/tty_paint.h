@@ -33,7 +33,7 @@ typedef struct {
     uint8_t  flags;     /* BRD_TTY_CF_* */
     uint8_t  width;     /* 1, 2 or 0 (continuation half) */
     const uint8_t *seq; /* cluster bytes to emit verbatim; NULL = utf8(cp) */
-    uint8_t  seq_len;
+    uint32_t seq_len;
     uint64_t seq_hash;  /* FNV-1a 64 of the seq bytes; the diff identity */
 } BrdTtyCell;
 
