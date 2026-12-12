@@ -90,3 +90,16 @@
 **EOL-инцидент повторился.** Serena перезаписала правленые LF-файлы (`brd_lex.c`, `brd_lex_a.c`, `test_tty_app.c`) в CRLF, а в CRLF-доке `lex_a_scheduler.md` дала `\r\r\n`; поймано `git diff --stat` (полные файлы в дифе) и вычищено `perl -pi -e 's/\r$//'` / `s/\r+\n/\r\n/`. Правило facts-common п.48 подтверждено: после каждой Serena-правки сверять numstat и `file`.
 
 **Дальше.** Этап 3 из handoff — checkpoint-гигиена производных кэшей (`insert_range_prepare/commit`, junction-вставка, смена tab).
+## 2026-12-12 — Этап 3: checkpoint-гигиена производных кэшей
+
+**Ритм.** План (`docs/notes/plan_stage3_checkpoint_2026-12-12.md`) → аудит плана независимым проходом (`docs/notes/audit_plan_stage3_2026-12-12.md`) → реализация. Аудит подтвердил все три находки и поправил план: (1) пример с 1-байтной вставкой был неверен — 1 клетка на 1 байт сохраняет пару (byte, cell); рабочий контрпример — TAB-сдвиг; (2) `rebuild_map` сеется из checkpoint напрямую, минуя guard; (3) `d->tab_size` описывает построенную карту, а не записанные landmarks — проверок tab_size недостаточно, нужна немедленная очистка marks (дыра «8→4→8»); тест tab был бы вакуумным без `set_tab_size(8)`; (4) ZWJ после `a` не сливается, ожидание 20000 неверно.
+
+**Правки** (`b411133`). (1) `insert_range_prepare` забывает checkpoint при `ck_byte >= col` — покрывает insert_block и undo/redo range-операций, sibling-конвенция split/delete. (2) `brd_deriv_boundary_at(lb, byte)` — граница кластера: не continuation, не Extend/ZWJ/RI; проверяется в `brd_deriv_known_cell`, в ck-seed `rebuild_map` и у обоих потребителей landmarks (`brd_deriv_seed` по byte, `mark_seed` по cell) с откатом к предыдущей метке. (3) `brd_deriv_forget_marks` + вызов в `brd_doc_set_tab_size`; `brd_deriv_seed`/`rebuild_map` дополнительно сверяют tab_size. Обновлены контракты `brd_deriv.h`/`brd_doc.h` и комментарий `brd_grid.c`.
+
+**Находка при реализации.** Emoji-ZWJ тест вскрыл, что границу теряют и landmarks: `cell_of_col` до вставки записал mark `(2,4)`, `note_edit` сохранил его (`b <= edit_byte`), после вставки ZWJ+emoji seed шёл от mark'а и давал 2 вместо 0. Поэтому предикат вынесен в общий API и проверяется у всех потребителей, а не только у checkpoint.
+
+**Тесты** (`tests/test_brd_grid.c`, +9). `CheckpointInsertBlockForgetsShiftedTail` (TAB-контрпример, undo/redo с повторной нотификацией), `...KeepsPrefix`, `...JoiningMarkInvalidates` (U+0301, VS16), `...EmojiZwjInvalidates`, `...RegionalIndicatorInvalidates`, `...RebuildSeedValidated` (ensure_map → cell_of_col), `...LineBounds` (ck на конце строки, ck в 0), `TabChangeDropsLandmarks` (8→4: 78000 вместо 143544; запись byte 35000 → cell 70000; content_version не менялся), `TabRevertDropsMarks` (8→4→8). Все падают на коде до правки ровно предсказанными значениями (30001, 25999, 143544, known_cell=true).
+
+**Гейты.** Debug — 75/75 (`test_brd_grid` 56/56), DebugAsan — 64/64, санитайзер молчит. Коммиты `5b34ffc` (план+аудит), `b411133`; запушены.
+
+**Дальше.** Этап 4 из handoff — платформенные P2 пачками по подсистемам (win32/tty/mac/генераторы/diag).
