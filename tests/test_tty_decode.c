@@ -637,4 +637,56 @@ UTEST(TtyDecode, MouseX10PayloadIsNotTyped)
     rec_expect_text(&s, 0, 0, "x");
 }
 
+/* Dense C0/ENTER input emits one event per byte; a single 4 KiB feed used
+ * to overflow the fixed 512-slot queue and drop the rest. */
+UTEST(TtyDecode, DenseEnterFeedKeepsEveryEvent)
+{
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    uint8_t in[4096];
+    memset(in, '\r', sizeof in);
+    tty_decode_feed(&d, in, sizeof in);
+
+    int events = 0;
+    BrdTtyEvent ev;
+    while (tty_decode_pop(&d, &ev)) {
+        ASSERT_EQ((int)BRD_TTY_EV_KEY, (int)ev.kind);
+        ASSERT_EQ((int)BRD_TTY_KEY_ENTER, (int)ev.key);
+        events++;
+    }
+    ASSERT_EQ(4096, events);
+    tty_decode_close(&d);
+}
+
+/* The queue must also carry the paste delimiters and payload through a
+ * dense prefix: a dropped BEGIN/END left the paste state desynchronized. */
+UTEST(TtyDecode, DensePrefixKeepsPasteSequence)
+{
+    static const uint8_t paste[] = ESC "[200~hello" ESC "[201~";
+    uint8_t in[512 + sizeof paste];
+    memset(in, '\r', 512);
+    memcpy(in + 512, paste, sizeof paste);
+
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    d.paste_bracketed = true;
+    tty_decode_feed(&d, in, sizeof in);
+
+    int enters = 0, begin = 0, end = 0;
+    bool payload = false;
+    BrdTtyEvent ev;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind == BRD_TTY_EV_KEY && ev.key == BRD_TTY_KEY_ENTER) enters++;
+        else if (ev.kind == BRD_TTY_EV_PASTE_BEGIN) begin++;
+        else if (ev.kind == BRD_TTY_EV_PASTE) {
+            if (ev.len == 5 && memcmp(ev.bytes, "hello", 5) == 0) payload = true;
+        } else if (ev.kind == BRD_TTY_EV_PASTE_END) end++;
+    }
+    ASSERT_EQ(512, enters);
+    ASSERT_EQ(1, begin);
+    ASSERT_EQ(1, end);
+    ASSERT_TRUE(payload);
+    tty_decode_close(&d);
+}
+
 UTEST_MAIN()

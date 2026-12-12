@@ -70,9 +70,12 @@ typedef struct {
     uint8_t        mouse_btn, mouse_act;        /* buttons 0-2; BrdTtyMouse */
 } BrdTtyEvent;
 
-/* Covers the densest input: a full 4 KiB read is at most ~372 SGR mouse
- * reports, and a dropped RELEASE would leave a drag stuck. */
-#define BRD_TTY_DEC_EVENT_CAP 512
+/* Event queue growth: dense C0/ENTER input emits one event per byte, so a
+ * fixed 512-slot queue lost input. The queue starts small and doubles;
+ * the cap only guards an external caller feeding a huge dense buffer
+ * without draining (the app feeds at most one 4 KiB read). */
+#define BRD_TTY_DEC_EVENT_INIT 512
+#define BRD_TTY_DEC_EVENT_MAX  (1u << 20)
 
 typedef struct {
     bool         paste_bracketed;   /* the app wrote CSI ?2004h */
@@ -98,8 +101,8 @@ typedef struct {
     uint8_t      utf8_hold[4];
     uint32_t     utf8_hold_len;
     /* event queue */
-    BrdTtyEvent  ev[BRD_TTY_DEC_EVENT_CAP];
-    uint32_t     ev_head, ev_count;
+    BrdTtyEvent *ev;
+    uint32_t     ev_cap, ev_head, ev_count;
 } BrdTtyDecode;
 
 void tty_decode_init(BrdTtyDecode *dec);

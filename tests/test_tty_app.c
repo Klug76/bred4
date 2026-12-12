@@ -1616,6 +1616,26 @@ UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
     tty_app_close(&a);
 }
 
+/* One dense read of ENTER bytes must survive the decoder queue: 1024
+ * events exceed the old 512-slot cap and the tail was dropped. */
+UTEST(TtyApp, DenseEnterChunkKeepsInput)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    char in[1025];
+    memset(in, '\r', 1024);
+    in[1024] = 0;
+    app_feed(&a, in);
+    app_step(&a);
+    ASSERT_EQ(1025, a.sess.doc->line_count);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ByteFeedingEqualsWholeChunks)
 {
     /* the loop-level twin of the decoder invariant for non-ESC input:

@@ -34,19 +34,44 @@ void tty_decode_init(BrdTtyDecode *d)
 
 void tty_decode_close(BrdTtyDecode *d)
 {
+    for (uint32_t i = 0; i < d->ev_count; i++) {
+        BrdTtyEvent *ev = &d->ev[(d->ev_head + i) % d->ev_cap];
+        if (ev->owned) free((void *)ev->bytes);
+    }
+    free(d->ev);
+    d->ev = NULL;
+    d->ev_cap = 0;
+    d->ev_head = 0;
+    d->ev_count = 0;
     free(d->osc_buf);
     d->osc_buf = NULL;
 }
 
 /* ── event queue ────────────────────────────────────────────────────── */
 
+static bool ev_grow(BrdTtyDecode *d)
+{
+    uint32_t cap = d->ev_cap ? d->ev_cap * 2 : BRD_TTY_DEC_EVENT_INIT;
+    if (cap > BRD_TTY_DEC_EVENT_MAX) cap = BRD_TTY_DEC_EVENT_MAX;
+    if (d->ev_cap >= cap) return false;
+    BrdTtyEvent *ev = (BrdTtyEvent *)malloc((size_t)cap * sizeof *ev);
+    if (!ev) return false;
+    for (uint32_t i = 0; i < d->ev_count; i++)
+        ev[i] = d->ev[(d->ev_head + i) % d->ev_cap];
+    free(d->ev);
+    d->ev = ev;
+    d->ev_cap = cap;
+    d->ev_head = 0;
+    return true;
+}
+
 static void ev_push(BrdTtyDecode *d, const BrdTtyEvent *ev)
 {
-    if (d->ev_count >= BRD_TTY_DEC_EVENT_CAP) {
+    if (d->ev_count >= d->ev_cap && !ev_grow(d)) {
         if (ev->owned) free((void *)ev->bytes);   /* nobody would free it */
         return;   /* caller drains */
     }
-    d->ev[(d->ev_head + d->ev_count) % BRD_TTY_DEC_EVENT_CAP] = *ev;
+    d->ev[(d->ev_head + d->ev_count) % d->ev_cap] = *ev;
     d->ev_count++;
 }
 
@@ -662,7 +687,7 @@ bool tty_decode_pop(BrdTtyDecode *d, BrdTtyEvent *out)
 {
     if (d->ev_count == 0) return false;
     *out = d->ev[d->ev_head];
-    d->ev_head = (d->ev_head + 1) % BRD_TTY_DEC_EVENT_CAP;
+    d->ev_head = (d->ev_head + 1) % d->ev_cap;
     d->ev_count--;
     return true;
 }
