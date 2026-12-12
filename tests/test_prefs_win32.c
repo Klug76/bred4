@@ -59,8 +59,10 @@ static void remove_tree(const WCHAR *dir)
                     continue;
                 WCHAR path[MAX_PATH];
                 if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir,
-                             fd.cFileName) > 0)
-                    DeleteFileW(path);
+                             fd.cFileName) > 0) {
+                    if (!DeleteFileW(path))
+                        RemoveDirectoryW(path);
+                }
             } while (FindNextFileW(h, &fd));
             FindClose(h);
         }
@@ -724,6 +726,35 @@ UTEST_F(PrefsFixture, PrintStyleRoundTrip)
         "version=1\n[print]\nprint_syntax_colors=7\nprint_page_numbers=0\n"));
     ASSERT_TRUE(win_prefs_load());
     ASSERT_FALSE(win_prefs_get()->print_syntax_colors);
+    ASSERT_FALSE(win_prefs_get()->print_page_numbers);
+}
+
+UTEST_F(PrefsFixture, PrintChangeSurvivesFailedSaveFlush)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+
+    /* A directory on the atomic temp path fails the save; the flush must
+     * retry the print bits instead of leaving them in memory. */
+    WCHAR tmp[MAX_PATH];
+    ASSERT_TRUE(swprintf(tmp, MAX_PATH, L"%ls\\settings.ini.%lu.tmp",
+                         utest_fixture->dir,
+                         (unsigned long)GetCurrentProcessId()) > 0);
+    ASSERT_TRUE(CreateDirectoryW(tmp, NULL));
+
+    WinSettings v = *win_prefs_get();
+    v.print_syntax_colors = true;
+    v.print_page_numbers = false;
+    ASSERT_FALSE(win_prefs_set(&v));
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
+
+    ASSERT_TRUE(RemoveDirectoryW(tmp));
+    ASSERT_TRUE(win_prefs_flush());
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_TRUE(win_prefs_get()->print_syntax_colors);
     ASSERT_FALSE(win_prefs_get()->print_page_numbers);
 }
 

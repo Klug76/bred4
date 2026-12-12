@@ -1071,5 +1071,8 @@ bool win_prefs_flush(void)
         mask |= PREF_FILE_DIALOGS;
     if (g_current.font_pt != g_loaded_values.font_pt)
         mask |= PREF_FONT;
+    if (g_current.print_syntax_colors != g_loaded_values.print_syntax_colors
+        || g_current.print_page_numbers != g_loaded_values.print_page_numbers)
+        mask |= PREF_PRINT;
     return mask ? save_mask(mask) : true;
 }
