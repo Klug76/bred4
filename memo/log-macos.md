@@ -75,3 +75,18 @@
 ## 2026-12-12 — Terminal.app: визуальная приёмка br4
 
 **Проверка.** `br4` в Terminal.app (125×32, `/tmp/br4_terminal/sample.json`): JSON-раскраска видна; строки CJK/emoji не разъезжаются, каретка/клик попадают; мышь (клик/колесо), Settings Alt+Enter, split (View → Split/`Ctrl+_`), `Ctrl+W` focus, `Ctrl+F` find, dirty-промпт — норма. F6/F8/F9/F10 на этой mac-клавиатуре/профиле не доставляются (fallback `Alt+F`/`Ctrl+W`, F3-алиасы `Ctrl+N`/`Ctrl+P`) — известное ограничение, код не меняется. Скриншот с цветами/ширинами — в чате; процесс закрыт.
+## 2026-12-12 — Этап 2: сходимость лексера
+
+**Подтверждение дефектов.** Оба дефекта из handoff воспроизведены тестами до правки. (1) Правка ниже головы скана при активном replay: `min_row >= lex_valid_to` не перевзводит replay, `a_old_valid_to` остаётся старым, сходимость воскрешает STALE-строки по сдвинутым индексам спанов и прыгает за правленый участок — тест падал на строке 72 (`0-6:3` против `0-3:6`). (2) Jump читал `pad[lex_valid_to]`, который прерванный проход не писал: после перевзвода посреди частичного скана `pad[old]` хранит до-правочный стек — тест падал на строке 21 (3 спана кода вместо одного комментария).
+
+**Правки.** `brd_lex_note_content_change_range`: правка ниже головы при активном `a_converge` клампит `a_old_valid_to = min_row`; `a_spans_cache_commit_above` возвращает STALE/OLD только при `e->row < a_old_valid_to`; jump резюмится с `old - 1` по `pad[old - 1]` — обе ветки, включая старую `old == line_count`, которая объявляла документ просканированным, не пересканировав последнюю строку. Обновлён `docs/notes/lex_a_scheduler.md` (§3.1).
+
+**Тесты.** `convergence_second_edit_below_head` (Enter ниже головы), `convergence_jump_written_pad` (перевзвод после прерванного прохода), `convergence_jump_cr_only`, `convergence_jump_undo` (undo/redo двух правок); `convergence_small_edit` поправлен: после jump последняя строка сканируется отдельным шагом, поэтому первый `scan_step` возвращает false. `test_brd_lex_a_doc` — 80/80.
+
+**Побочный кросс-платформенный фикс.** Pull принёс P1 tty-детект (`2d96f38`): два mac-only теста (`WideAndEscapeClusters`, `MenuUndecodableNavWorks`) ждали escape-байт из жёсткого UTF-8, теперь `\xff` детектится как 1251-текст — файлам добавлен UTF-8 BOM; `BinaryOpenShowsToast` использовал 6-байтный `MZ`-заголовок, который parity-эвристика принимала за UTF-16 BE — образец заменён на DOS-header с нулями в обеих паритетах. Детект не менялся. `test_tty_app` — 171/171.
+
+**Гейты.** `./build.sh Debug` чисто; `ctest --test-dir build -LE perf` — 75/75; DebugAsan — 64/64, санитайзер молчит. Коммиты `4644b37`, `0a1d1b7`, запушены.
+
+**EOL-инцидент повторился.** Serena перезаписала правленые LF-файлы (`brd_lex.c`, `brd_lex_a.c`, `test_tty_app.c`) в CRLF, а в CRLF-доке `lex_a_scheduler.md` дала `\r\r\n`; поймано `git diff --stat` (полные файлы в дифе) и вычищено `perl -pi -e 's/\r$//'` / `s/\r+\n/\r\n/`. Правило facts-common п.48 подтверждено: после каждой Serena-правки сверять numstat и `file`.
+
+**Дальше.** Этап 3 из handoff — checkpoint-гигиена производных кэшей (`insert_range_prepare/commit`, junction-вставка, смена tab).
