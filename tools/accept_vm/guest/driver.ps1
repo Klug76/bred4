@@ -563,8 +563,18 @@ function Invoke-S3($app) {
         Step 's3-job' $true 'skipped: no printer in the golden image'
         $script:extra.s3_job = 'skipped: no printer'
     } else {
-        Step 's3-job' $false 'printer present but job automation is absent'
-        $script:extra.s3_job = 'printer present; not automated'
+        $name = $printers[0].Name
+        $pdf = Join-Path $OutDir 's3-job.pdf'
+        Remove-Item $pdf -Force -ErrorAction SilentlyContinue
+        $output = & $Exe --print $Doc --printer $name --out $pdf 2>&1 |
+                  Out-String
+        $code = $LASTEXITCODE
+        $size = if (Test-Path $pdf) { (Get-Item $pdf).Length } else { 0 }
+        Step 's3-job' ($code -eq 0 -and $size -gt 0) `
+            ("printer='{0}' exit={1} pdf={2}" -f $name, $code, $size)
+        $script:extra.s3_job = @{ printer = $name; exit = $code
+                                  pdf_bytes = $size
+                                  output = $output.Trim() }
     }
 }
 
