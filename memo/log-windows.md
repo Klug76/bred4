@@ -216,3 +216,21 @@ FAIL по упавшим шагам (раньше писал PASS при exit 1)
 **Не проверено.** Job-путь печати и стресс orphan-воркера: принтера в golden нет (фича
 Print to PDF Enabled, но пакета prnms009 в DriverStore нет, `Add-PrinterDriver` его не находит);
 golden не трогали. Для полного S3 нужно восстановить драйвер в образе или ставить принтер в клоне.
+
+## 2026-12-12 — Проверка PDF-принтера для VM
+
+**Как есть.** В клоне `Add-PrinterDriver -Name 'Microsoft Print To PDF'` и `Add-Printer -DriverName
+'Microsoft Print To PDF' -PortName 'PORTPROMPT:'` падают: пакета `prnms009` нет ни в DriverStore, ни
+в `C:\Windows\INF` (в store есть 002–005, 007, 008, 010–015), хотя фича
+`Printing-PrintToPDFServices-Features` числится Enabled.
+
+**Восстановление.** Скопирован пакет с хоста (Win11 24H2, `DriverVer 10.0.26100.4484`) в клон и
+выполнен `pnputil /add-driver C:\testshare\prnms009\prnms009.Inf /install` (Published Name oem0.inf).
+После этого `Add-PrinterDriver -Name 'Microsoft Print To PDF'` — OK, `Add-Printer ... -PortName
+PORTPROMPT:` — OK. CLI `bred4.exe --print doc.txt --printer "Microsoft Print to PDF" --out pdf` —
+exit 0, PDF 51 580 B (GDI direct). Полный S1–S5 с принтером: 27/27 PASS, S3 window 5 циклов (4
+страницы), dHandle=0, dGdi=2, s3-job — PDF 51 580 B. Golden не трогали, принтер стоит только в клоне.
+
+**Харнесс.** S3 при наличии принтера запускает CLI print и проверяет непустой PDF, иначе skip;
+README обновлён. Для golden: восстановить пакет prnms009 (или переустановить фичу с источником),
+затем Add-PrinterDriver/Add-Printer — клоны унаследуют очередь.
