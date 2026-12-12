@@ -26,6 +26,11 @@
 
 Проект ведётся на двух машинах, снимки `handoff/` передаются через git: папка **не** игнорируется. `/handoff` создаёт новый `handoff/handoff-YYYY-MM-DD-HHmmss.md`, коммитит и пушит его как обычный файл проекта; на другой машине — `git pull` и читать последний снимок по имени. Старые снимки read-only, не редактировать; удаление — только по указанию.
 
+Канонический текст скилла `handoff` — `tools/skills/handoff/SKILL.md` (правки только там). Проектный скилл с тем же именем не подхватывается: user-level `~/.zcode/skills` имеет приоритет, поэтому после `git pull` синхронизировать файл в user-level каталог:
+
+- Windows: `Copy-Item tools\skills\handoff\SKILL.md "$env:USERPROFILE\.zcode\skills\handoff\SKILL.md" -Force`
+- macOS: `mkdir -p ~/.zcode/skills/handoff && cp tools/skills/handoff/SKILL.md ~/.zcode/skills/handoff/SKILL.md`
+
 ## Сборка
 
 CMake не в PATH. Использовать входящий в Visual Studio:
