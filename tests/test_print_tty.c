@@ -241,6 +241,98 @@ UTEST(Pdf, ColorRuns)
     free(out);
 }
 
+/* Every in-use xref entry must point at its "<n> 0 obj" header. */
+static bool pdf_xref_entries_ok(const uint8_t *buf, uint32_t len)
+{
+    uint32_t at = find(buf, len, "startxref\n");
+    if (at == UINT32_MAX) return false;
+    uint32_t xref = 0, p = at + 10;
+    if (p >= len || buf[p] < '0' || buf[p] > '9') return false;
+    while (p < len && buf[p] >= '0' && buf[p] <= '9')
+        xref = xref * 10 + (uint32_t)(buf[p++] - '0');
+    if (xref >= len || len - xref < 4 || memcmp(buf + xref, "xref", 4))
+        return false;
+    p = xref + 4;
+    if (p >= len || buf[p] != '\n') return false;
+    p++;
+    if (p >= len || buf[p] != '0') return false;
+    p++;
+    if (p >= len || buf[p] != ' ') return false;
+    p++;
+    uint32_t count = 0;
+    if (p >= len || buf[p] < '0' || buf[p] > '9') return false;
+    while (p < len && buf[p] >= '0' && buf[p] <= '9')
+        count = count * 10 + (uint32_t)(buf[p++] - '0');
+    if (p >= len || buf[p] != '\n') return false;
+    p++;
+    if (count == 0 || (uint64_t)p + (uint64_t)count * 20 > len) return false;
+    for (uint32_t k = 1; k < count; k++) {
+        const uint8_t *e = buf + p + (size_t)k * 20;
+        uint32_t off = 0;
+        for (int d = 0; d < 10; d++) {
+            if (e[d] < '0' || e[d] > '9') return false;
+            off = off * 10 + (uint32_t)(e[d] - '0');
+        }
+        if (off == 0 || off >= len) return false;
+        char want[24];
+        int n = snprintf(want, sizeof want, "%u 0 obj", k);
+        if (n <= 0 || (uint32_t)n > len - off) return false;
+        if (memcmp(buf + off, want, (size_t)n) != 0) return false;
+    }
+    return true;
+}
+
+/* A failed ToUnicode build must fail the document, not leave an xref
+ * entry at offset zero. Sweep every internal buffer growth. */
+UTEST(Pdf, OomNeverEmitsInvalidXref)
+{
+    TtyPrintFont f;
+    ASSERT_TRUE(tty_print_font_init(&f, test_font_fmt4, test_font_fmt4_len));
+
+    TtyPrintPdf *p = tty_print_pdf_create(&f, "TestMono", 595.28, 841.89,
+                                          10.0);
+    ASSERT_TRUE(p != NULL);
+    ASSERT_TRUE(tty_print_pdf_glyph(p, 56.69, 800.0, 2, 'A'));
+    ASSERT_TRUE(tty_print_pdf_glyph(p, 56.69, 788.36, 8, 0x0410));
+    tty_print_pdf_page_end(p);
+    tty_print_pdf_debug_fail_alloc_at(0);
+    uint32_t len = 0;
+    uint8_t *out = tty_print_pdf_finish(p, &len);
+    ASSERT_TRUE(out != NULL);
+    ASSERT_TRUE(pdf_xref_entries_ok(out, len));
+    free(out);
+    tty_print_pdf_destroy(p);
+    uint32_t total = tty_print_pdf_debug_alloc_count();
+    ASSERT_TRUE(total > 0);
+
+    bool all_valid = true, saw_null = false;
+    for (uint32_t k = 1; k <= total && all_valid; k++) {
+        p = tty_print_pdf_create(&f, "TestMono", 595.28, 841.89, 10.0);
+        if (!p) {
+            all_valid = false;
+            break;
+        }
+        if (!tty_print_pdf_glyph(p, 56.69, 800.0, 2, 'A')
+            || !tty_print_pdf_glyph(p, 56.69, 788.36, 8, 0x0410)) {
+            all_valid = false;
+        }
+        tty_print_pdf_page_end(p);
+        tty_print_pdf_debug_fail_alloc_at(k);
+        out = tty_print_pdf_finish(p, &len);
+        tty_print_pdf_debug_fail_alloc_at(0);
+        if (out) {
+            if (!pdf_xref_entries_ok(out, len)) all_valid = false;
+            free(out);
+        } else {
+            saw_null = true;
+        }
+        tty_print_pdf_destroy(p);
+    }
+    tty_print_pdf_debug_fail_alloc_at(0);
+    ASSERT_TRUE(all_valid);
+    ASSERT_TRUE(saw_null);
+}
+
 UTEST(Pdf, ImplicitPageBegin)
 {
     TtyPrintFont f;

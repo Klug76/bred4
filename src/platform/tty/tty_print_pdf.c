@@ -37,6 +37,22 @@ struct TtyPrintPdf {
     uint32_t nused, cap_used;
 };
 
+/* Test seam: count buffer growth and fail a chosen ordinal. The writer
+ * runs on one thread and only tests arm the hook. */
+static uint32_t g_alloc_fail_at;
+static uint32_t g_alloc_count;
+
+void tty_print_pdf_debug_fail_alloc_at(uint32_t n)
+{
+    g_alloc_fail_at = n;
+    g_alloc_count = 0;
+}
+
+uint32_t tty_print_pdf_debug_alloc_count(void)
+{
+    return g_alloc_count;
+}
+
 static void buf_bytes(TtyBuf *b, const void *src, uint32_t n)
 {
     if (b->err)
@@ -47,6 +63,11 @@ static void buf_bytes(TtyBuf *b, const void *src, uint32_t n)
     }
     uint32_t need = b->len + n;
     if (need > b->cap) {
+        g_alloc_count++;
+        if (g_alloc_fail_at && g_alloc_count == g_alloc_fail_at) {
+            b->err = true;
+            return;
+        }
         uint32_t cap = b->cap ? b->cap : 4096;
         while (cap < need) {
             if (cap > UINT32_MAX / 2) {
@@ -531,7 +552,9 @@ uint8_t *tty_print_pdf_finish(TtyPrintPdf *p, uint32_t *out_len)
 
     TtyBuf tounicode = {0};
     write_tounicode(p, &tounicode);
-    if (!tounicode.err)
+    if (tounicode.err)
+        out.err = true;   /* the xref would keep a zero ToUnicode offset */
+    else
         obj_stream(&out, offs, id_tounicode, tounicode.data, tounicode.len,
                    false, 0);
     buf_free(&tounicode);

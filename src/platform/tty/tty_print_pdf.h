@@ -44,3 +44,9 @@ bool tty_print_pdf_set_color(TtyPrintPdf *p, uint8_t r, uint8_t g, uint8_t b);
  * *out_len receives the length. NULL when no page was written or after
  * any allocation failure. The writer is unusable afterwards. */
 uint8_t *tty_print_pdf_finish(TtyPrintPdf *p, uint32_t *out_len);
+
+/* Test seam: fail the n-th internal buffer growth (0 disarms) and report
+ * how many growths happened since the last arm. Tests only; the writer is
+ * single-threaded, so no other thread may arm it concurrently. */
+void tty_print_pdf_debug_fail_alloc_at(uint32_t n);
+uint32_t tty_print_pdf_debug_alloc_count(void);
