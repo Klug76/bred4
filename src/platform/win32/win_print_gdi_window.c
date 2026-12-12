@@ -835,63 +835,80 @@ static bool setup_from(PrintSession *s, HDC dc, uint32_t tab, const char *how)
     return measure_setup(s, dc, tab, how, &s->setup);
 }
 
+/* The name is stable for the process, and each lookup goes through the
+ * spooler's network-profile path, so one lookup serves every print
+ * window. */
+static const WCHAR *default_printer_name(void)
+{
+    static WCHAR name[256];
+    static int known;   /* 0 = not looked up, 1 = present, -1 = absent */
+    if (!known) {
+        DWORD size = (DWORD)ARRAYSIZE(name);
+        if (GetDefaultPrinterW(name, &size)) {
+            win_log(WIN_LOG_INFO, "print: gdi: default printer %ls", name);
+            known = 1;
+        } else {
+            win_log(WIN_LOG_WARN,
+                    "print: gdi: no default printer name (err %lu)",
+                    (unsigned long)GetLastError());
+            known = -1;
+        }
+    }
+    return known > 0 ? name : NULL;
+}
+
 /* The default printer's page as the print dialog would leave it; the
  * nominal A4 page with a memory-DC cell when no printer answers. */
 static bool measure_default(HWND owner, PrintSession *s, uint32_t tab)
 {
-    PRINTDLGEXW *pd = (PRINTDLGEXW *)calloc(1, sizeof *pd);
-    if (!pd) return false;
-    pd->lStructSize = sizeof *pd;
-    pd->hwndOwner = owner;
-    pd->Flags = PD_RETURNDEFAULT;
-    pd->nStartPage = START_PAGE_GENERAL;
-    const HRESULT hr = PrintDlgExW(pd);
+    const WCHAR *def = default_printer_name();
     bool measured = false;
-    if (SUCCEEDED(hr) && pd->hDevMode && pd->hDevNames) {
-        const DEVNAMES *dn = (const DEVNAMES *)GlobalLock(pd->hDevNames);
-        const DEVMODEW *dm = (const DEVMODEW *)GlobalLock(pd->hDevMode);
-        HDC dc = dn && dm
-            ? CreateDCW((LPCWSTR)dn + dn->wDriverOffset,
-                        (LPCWSTR)dn + dn->wDeviceOffset, NULL, dm)
-            : NULL;
-        if (dn) GlobalUnlock(pd->hDevNames);
-        if (dm) GlobalUnlock(pd->hDevMode);
-        if (dc) {
-            measured = setup_from(s, dc, tab, "default printer (DEVMODE)");
-            DeleteDC(dc);
+    if (def) {
+        PRINTDLGEXW *pd = (PRINTDLGEXW *)calloc(1, sizeof *pd);
+        if (!pd) return false;
+        pd->lStructSize = sizeof *pd;
+        pd->hwndOwner = owner;
+        pd->Flags = PD_RETURNDEFAULT;
+        pd->nStartPage = START_PAGE_GENERAL;
+        const HRESULT hr = PrintDlgExW(pd);
+        if (SUCCEEDED(hr) && pd->hDevMode && pd->hDevNames) {
+            const DEVNAMES *dn = (const DEVNAMES *)GlobalLock(pd->hDevNames);
+            const DEVMODEW *dm = (const DEVMODEW *)GlobalLock(pd->hDevMode);
+            HDC dc = dn && dm
+                ? CreateDCW((LPCWSTR)dn + dn->wDriverOffset,
+                            (LPCWSTR)dn + dn->wDeviceOffset, NULL, dm)
+                : NULL;
+            if (dn) GlobalUnlock(pd->hDevNames);
+            if (dm) GlobalUnlock(pd->hDevMode);
+            if (dc) {
+                measured = setup_from(s, dc, tab,
+                                      "default printer (DEVMODE)");
+                DeleteDC(dc);
+            } else {
+                win_log(WIN_LOG_WARN,
+                        "print: gdi: CreateDC for the default printer failed "
+                        "(err %lu)",
+                        (unsigned long)GetLastError());
+            }
         } else {
             win_log(WIN_LOG_WARN,
-                    "print: gdi: CreateDC for the default printer failed "
-                    "(err %lu)",
-                    (unsigned long)GetLastError());
+                    "print: gdi: PD_RETURNDEFAULT hr=0x%08lX devmode=%d "
+                    "devnames=%d",
+                    (unsigned long)hr, pd->hDevMode ? 1 : 0,
+                    pd->hDevNames ? 1 : 0);
         }
-    } else {
-        win_log(WIN_LOG_WARN,
-                "print: gdi: PD_RETURNDEFAULT hr=0x%08lX devmode=%d "
-                "devnames=%d",
-                (unsigned long)hr, pd->hDevMode ? 1 : 0,
-                pd->hDevNames ? 1 : 0);
-    }
-    if (pd->hDevMode) GlobalFree(pd->hDevMode);
-    if (pd->hDevNames) GlobalFree(pd->hDevNames);
-    free(pd);
-    if (measured) return true;
+        if (pd->hDevMode) GlobalFree(pd->hDevMode);
+        if (pd->hDevNames) GlobalFree(pd->hDevNames);
+        free(pd);
+        if (measured) return true;
 
-    /* the default printer by name: the chain of the direct path */
-    WCHAR name[256];
-    DWORD size = (DWORD)ARRAYSIZE(name);
-    if (GetDefaultPrinterW(name, &size)) {
-        HDC dc = win_print_gdi_printer_dc(name);
+        /* the same printer by name: the chain of the direct path */
+        HDC dc = win_print_gdi_printer_dc(def);
         if (dc) {
-            win_log(WIN_LOG_INFO, "print: gdi: default printer %ls", name);
             const bool ok = setup_from(s, dc, tab, "default printer (name)");
             DeleteDC(dc);
             if (ok) return true;
         }
-    } else {
-        win_log(WIN_LOG_WARN,
-                "print: gdi: no default printer name (err %lu)",
-                (unsigned long)GetLastError());
     }
 
     win_log(WIN_LOG_WARN, "print: gdi: the nominal page is shown");
