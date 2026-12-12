@@ -176,3 +176,8 @@ runtime-чек). Hyper-V без WSB-лимита «одна песочница»
 
 **Дальше.** Второй прогон VM: S2 Replace All, S3 печать/отмена, S4 настройки. Затем core-P2
 (`BrdEditInfo.series` и др.) и этап 5 policy.
+## 2026-12-12 — VM-приёмка без UAC после перелогина
+
+**Проверка.** После sign-out/sign-in токен `admin` содержит Hyper-V Administrators: `whoami.exe /groups` — группа есть, `Get-VM` без elevation. Полный прогон `run-acceptance.ps1 -Mode all` — без UAC: создан клон `bred4win32-20261212-204230-01` (New-VHD/New-VM/Start-VM не-elevated), L0-пробы PASS×2, smoke PASS (9 шагов: старт, 6 меню/60 пунктов, NULL-попапов нет, WAD-attach, WM_CLOSE exit=0, `flo exit: 0`, LEAK нет). Артефакты — `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261212-204230-01\20261212-204318\`; state `temp/accept_vm/vm-bred4win32.json`; lock снят. VM оставлена Running.
+
+**Вывод.** UAC больше не нужен ни для приёмки, ни для `/pausevm`/`/stopvm`; клон без VMConnect фокус не забирает. Скрипты скилла без `#Requires -RunAsAdministrator` работают как Hyper-V Administrator, PowerShell Direct — тоже.
