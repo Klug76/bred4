@@ -171,6 +171,10 @@ struct EditRenderer {
     BrdGlyphCluster  *draw_cl;
     uint32_t          draw_cl_cap;
     uint32_t          slice_overflows;
+#ifdef BRED4_RENDER_DIAGNOSTICS
+    int32_t           fill_calls;
+    int32_t           fill_fail_from;   /* < 0: every call succeeds */
+#endif
     int32_t   caretclip_row, caretclip_col, caretclip_scroll;
 };
 
@@ -991,6 +995,11 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 
 static bool fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
 {
+#ifdef BRED4_RENDER_DIAGNOSTICS
+    const int32_t call = r->fill_calls++;
+    if (r->fill_fail_from >= 0 && call >= r->fill_fail_from)
+        return false;
+#endif
     if (!grow((void **)&r->draw_cl, &r->draw_cl_cap, s->cl_count,
               sizeof(BrdGlyphCluster)))
         return false;
@@ -2015,7 +2024,7 @@ static UINT32 d2d_record_row_glyphs_at(EditRenderer *r, const BrdView *view,
     for (uint32_t s = 0; s < c->seg_count && n < max; s++) {
         RowSegment *seg = &c->segs[s];
         if (seg->cl_count == 0) continue;
-        fill_draw_cl(r, c, seg);
+        if (!fill_draw_cl(r, c, seg)) continue;
         BrdTextLayout *layout = seg_layout(r, c, seg);
         if (!layout) {
             win_log(WIN_LOG_DEBUG, "record row %d: seg %u no layout", row, s);
@@ -2263,6 +2272,13 @@ static void d2d_debug_slice_overflows_reset(EditRenderer *r)
 {
     if (r) r->slice_overflows = 0;
 }
+
+static void d2d_debug_fail_fill_draw(EditRenderer *r, int from)
+{
+    if (!r) return;
+    r->fill_fail_from = from;
+    r->fill_calls = 0;
+}
 #endif
 
 /* ── vtable plumbing ───────────────────────────────────────────────── */
@@ -2305,6 +2321,9 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     r->scan_mark = -1.0f;
     r->lru_head = r->lru_tail = CACHE_NONE;
     win_theme_init(&r->theme, WIN_THEME_LIGHT);
+#ifdef BRED4_RENDER_DIAGNOSTICS
+    r->fill_fail_from = -1;
+#endif
 
     if (FAILED(brd_d2d_factory_create(&r->d2d))
         || FAILED(brd_dw_factory_create(&r->dw)))
@@ -2448,6 +2467,7 @@ static const EditRendererVtbl k_vtbl = {
     .render_png                  = d2d_render_png,
     .debug_slice_overflows       = d2d_debug_slice_overflows,
     .debug_slice_overflows_reset = d2d_debug_slice_overflows_reset,
+    .debug_fail_fill_draw        = d2d_debug_fail_fill_draw,
     .record_frame_fills          = d2d_record_frame_fills,
     .debug_cache_stats           = d2d_cache_stats,
     .debug_cache_stats_reset     = d2d_cache_stats_reset,

@@ -115,6 +115,9 @@ typedef struct {
      * counter); reset before a measured run. */
     uint32_t      (*debug_slice_overflows)(EditRenderer *r);
     void          (*debug_slice_overflows_reset)(EditRenderer *r);
+    /* Simulates a failed cluster-buffer grow: calls with index >= from
+     * report failure; a negative value restores the normal path. */
+    void          (*debug_fail_fill_draw)(EditRenderer *r, int from);
 
     /* Visible diagnostic runs of `row`, the same geometry the squiggle
      * painter uses. Caps at `max` and returns the count written. */

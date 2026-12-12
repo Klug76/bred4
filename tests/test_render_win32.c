@@ -2034,6 +2034,36 @@ UTEST(render, selection_block_clips_to_viewport)
     close_mem_doc(file, doc, pool);
 }
 
+/* A failed cluster-buffer grow must skip its segment: recording with a
+ * stale short buffer reads past it. */
+UTEST(render, record_glyphs_skips_failed_fill)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("WWW \xF0\x9F\x8E\x89 WWW\xE2\x9C\x85", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
+
+    BrdGlyphPos pos[32];
+    g_vt->debug_fail_fill_draw(g_ren, -1);
+    const uint32_t full = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 32);
+    ASSERT_TRUE(full > 1);
+
+    g_vt->debug_fail_fill_draw(g_ren, 1);
+    const uint32_t first = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 32);
+    ASSERT_TRUE(first > 0);
+    ASSERT_TRUE(first < full);
+
+    g_vt->debug_fail_fill_draw(g_ren, 0);
+    ASSERT_EQ(0u, g_vt->record_row_glyphs(g_ren, &view, 0, pos, 32));
+
+    g_vt->debug_fail_fill_draw(g_ren, -1);
+    ASSERT_EQ(full, g_vt->record_row_glyphs(g_ren, &view, 0, pos, 32));
+
+    close_mem_doc(file, doc, pool);
+}
+
 /* bug.txt regression: two WWW words on one row must share the Consolas
  * baseline. The ✅ (U+2705 < 0x2E80) used to fall through the symbol-slot
  * gate into the base segment, its fallback run lifted the segment's
