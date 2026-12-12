@@ -6,6 +6,8 @@
 
 static HMENU g_syntax_menu;
 
+static bool menu_add_popup(HMENU parent, HMENU sub, const WCHAR *label);
+
 static int syntax_current_id(void)
 {
     const char *lang = g_session.meta.lang;
@@ -135,13 +137,16 @@ static HMENU build_edit_popup(void)
     } else {
         AppendMenuW(conv, MF_STRING, IDM_EDIT_CONVERT_SPACES, L"To &Spaces");
         AppendMenuW(conv, MF_STRING, IDM_EDIT_CONVERT_TABS, L"To &Tabs");
-        AppendMenuW(m, MF_POPUP, (UINT_PTR)conv, L"Convert &Indentation");
-        MENUITEMINFO mii;
-        memset(&mii, 0, sizeof mii);
-        mii.cbSize = (UINT)sizeof mii;
-        mii.fMask  = MIIM_ID;
-        mii.wID    = IDM_EDIT_CONVERT_MENU;
-        SetMenuItemInfoW(m, (UINT)GetMenuItemCount(m) - 1, TRUE, &mii);
+        if (menu_add_popup(m, conv, L"Convert &Indentation")) {
+            MENUITEMINFO mii;
+            memset(&mii, 0, sizeof mii);
+            mii.cbSize = (UINT)sizeof mii;
+            mii.fMask  = MIIM_ID;
+            mii.wID    = IDM_EDIT_CONVERT_MENU;
+            SetMenuItemInfoW(m, (UINT)GetMenuItemCount(m) - 1, TRUE, &mii);
+        } else {
+            win_log(WIN_LOG_ERROR, "menu: convert append failed");
+        }
     }
     AppendMenuW(m, MF_STRING, IDM_EDIT_TRIM_TRAILING,
                 L"Trim Trailing &Whitespace");
@@ -222,8 +227,21 @@ void win_edit_context_menu_show(HWND pane, POINT pt)
     if (cmd) SendMessageW(g_main, WM_COMMAND, cmd, 0);
 }
 
+/* Appends a popup and transfers its ownership; a failed append destroys
+ * the submenu that was never handed over. */
+static bool menu_add_popup(HMENU parent, HMENU sub, const WCHAR *label)
+{
+    if (!parent || !sub) return false;
+    if (AppendMenuW(parent, MF_POPUP, (UINT_PTR)sub, label)) return true;
+    DestroyMenu(sub);
+    return false;
+}
+
 void build_menus(HINSTANCE inst)
 {
+    g_file_menu = g_recent_menu = g_edit_menu = NULL;
+    g_search_menu = g_view_menu = g_syntax_menu = NULL;
+
     HMENU bar = CreateMenu();
     if (!bar) {
         win_log(WIN_LOG_ERROR, "menu: CreateMenu failed");
@@ -237,34 +255,43 @@ void build_menus(HINSTANCE inst)
         DestroyMenu(bar);
         return;
     }
-    g_file_menu = file;
     AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
     AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
-    g_recent_menu = CreatePopupMenu();
-    if (!g_recent_menu)
+    HMENU recent = CreatePopupMenu();
+    if (!recent) {
         win_log(WIN_LOG_ERROR, "menu: recent popup failed");
-    AppendMenuW(file, MF_POPUP, (UINT_PTR)g_recent_menu, L"Open &Recent");
+    } else if (menu_add_popup(file, recent, L"Open &Recent")) {
+        g_recent_menu = recent;
+    } else {
+        win_log(WIN_LOG_ERROR, "menu: recent append failed");
+    }
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     HMENU sub = CreatePopupMenu();
-    if (!sub)
+    if (!sub) {
         win_log(WIN_LOG_ERROR, "menu: reload popup failed");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_AUTO, L"Auto-detect");
-    AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
-    const BrdEncoding *encs = NULL;
-    size_t enc_n = 0;
-    brd_enc_list(&encs, &enc_n);
-    for (size_t i = 0; i < enc_n && i <= 31; i++) {
-        WCHAR nm[64];
-        win_enc_name_w(encs[i], nm, ARRAYSIZE(nm));
-        AppendMenuW(sub, MF_STRING, IDM_RELOAD_ENC_FIRST + (UINT)i, nm);
+    } else {
+        AppendMenuW(sub, MF_STRING, IDM_RELOAD_AUTO, L"Auto-detect");
+        AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
+        const BrdEncoding *encs = NULL;
+        size_t enc_n = 0;
+        brd_enc_list(&encs, &enc_n);
+        for (size_t i = 0; i < enc_n && i <= 31; i++) {
+            WCHAR nm[64];
+            win_enc_name_w(encs[i], nm, ARRAYSIZE(nm));
+            AppendMenuW(sub, MF_STRING, IDM_RELOAD_ENC_FIRST + (UINT)i, nm);
+        }
+        if (menu_add_popup(file, sub, L"Reload As")) {
+            MENUITEMINFO mii;
+            memset(&mii, 0, sizeof mii);
+            mii.cbSize = (UINT)sizeof mii;
+            mii.fMask  = MIIM_ID;
+            mii.wID    = IDM_RELOAD_MENU;
+            SetMenuItemInfoW(file, (UINT)GetMenuItemCount(file) - 1, TRUE,
+                             &mii);
+        } else {
+            win_log(WIN_LOG_ERROR, "menu: reload append failed");
+        }
     }
-    AppendMenuW(file, MF_POPUP, (UINT_PTR)sub, L"Reload As");
-    MENUITEMINFO mii;
-    memset(&mii, 0, sizeof mii);
-    mii.cbSize = (UINT)sizeof mii;
-    mii.fMask  = MIIM_ID;
-    mii.wID    = IDM_RELOAD_MENU;
-    SetMenuItemInfoW(file, (UINT)GetMenuItemCount(file) - 1, TRUE, &mii);
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE_AS,
@@ -275,78 +302,108 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(file, MF_STRING, IDM_FILE_COPY_PATH, L"Copy Full &Path");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)file, L"&File");
+    if (!menu_add_popup(bar, file, L"&File")) {
+        win_log(WIN_LOG_ERROR, "menu: file append failed");
+        g_recent_menu = NULL;
+        DestroyMenu(bar);
+        return;
+    }
+    g_file_menu = file;
 
     /* Edit: the same popup builder serves the pane context menu */
-    g_edit_menu = build_edit_popup();
-    if (g_edit_menu)
-        AppendMenuW(bar, MF_POPUP, (UINT_PTR)g_edit_menu, L"&Edit");
+    HMENU edit = build_edit_popup();
+    if (edit && menu_add_popup(bar, edit, L"&Edit"))
+        g_edit_menu = edit;
 
     /* Search: find/replace first, the two diagnostics entries last */
     HMENU search = CreatePopupMenu();
-    if (!search)
+    if (!search) {
         win_log(WIN_LOG_ERROR, "menu: search popup failed");
-    g_search_menu = search;
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND, L"&Find...\tCtrl+F");
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_REPLACE,
-                L"&Replace...\tCtrl+H");
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_NEXT,
-                L"Find &Next\tF3");
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_PREV,
-                L"Find &Previous\tShift+F3");
-    AppendMenuW(search, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_GOTO,
-                L"&Go to Line...\tCtrl+G");
-    AppendMenuW(search, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_UNDECODABLE,
-                L"&Next Undecodable Byte");
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
-                L"&Previous Undecodable Byte");
-    AppendMenuW(search, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_ERROR,
-                L"Next &Error\tF8");
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_ERROR,
-                L"Previous E&rror\tShift+F8");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)search, L"&Search");
+    } else {
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND, L"&Find...\tCtrl+F");
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_REPLACE,
+                    L"&Replace...\tCtrl+H");
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_NEXT,
+                    L"Find &Next\tF3");
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_PREV,
+                    L"Find &Previous\tShift+F3");
+        AppendMenuW(search, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_GOTO,
+                    L"&Go to Line...\tCtrl+G");
+        AppendMenuW(search, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_UNDECODABLE,
+                    L"&Next Undecodable Byte");
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
+                    L"&Previous Undecodable Byte");
+        AppendMenuW(search, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_ERROR,
+                    L"Next &Error\tF8");
+        AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_ERROR,
+                    L"Previous E&rror\tShift+F8");
+        if (menu_add_popup(bar, search, L"&Search"))
+            g_search_menu = search;
+        else
+            win_log(WIN_LOG_ERROR, "menu: search append failed");
+    }
 
     /* View: window-wide display options */
     HMENU view = CreatePopupMenu();
-    if (!view)
+    if (!view) {
         win_log(WIN_LOG_ERROR, "menu: view popup failed");
-    g_view_menu = view;
-    AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
-                L"Show &Invisibles\tCtrl+8");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_LINE_NUMBERS,
-                L"Show &Line Numbers");
-    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
-    HMENU syntax = CreatePopupMenu();
-    if (syntax) {
-        syntax_menu_fill(syntax);
-        g_syntax_menu = syntax;
-        AppendMenuW(view, MF_POPUP, (UINT_PTR)syntax, L"S&yntax");
+    } else {
+        AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
+        AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
+                    L"Show &Invisibles\tCtrl+8");
+        AppendMenuW(view, MF_STRING, IDM_VIEW_LINE_NUMBERS,
+                    L"Show &Line Numbers");
+        AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+        HMENU syntax = CreatePopupMenu();
+        if (!syntax) {
+            win_log(WIN_LOG_ERROR, "menu: syntax popup failed");
+        } else {
+            syntax_menu_fill(syntax);
+            if (menu_add_popup(view, syntax, L"S&yntax"))
+                g_syntax_menu = syntax;
+            else
+                win_log(WIN_LOG_ERROR, "menu: syntax append failed");
+        }
+        AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
+                    L"&Split View\tCtrl+/");
+        if (menu_add_popup(bar, view, L"&View")) {
+            g_view_menu = view;
+        } else {
+            g_syntax_menu = NULL;   /* destroyed with its parent */
+            win_log(WIN_LOG_ERROR, "menu: view append failed");
+        }
     }
-    AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
-                L"&Split View\tCtrl+/");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
 
     /* Tools: the settings UI is a stub for now */
     HMENU tools = CreatePopupMenu();
-    if (!tools)
+    if (!tools) {
         win_log(WIN_LOG_ERROR, "menu: tools popup failed");
-    AppendMenuW(tools, MF_STRING, IDM_TOOLS_SETTINGS,
-                L"&Settings...\tAlt+Enter");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)tools, L"&Tools");
+    } else {
+        AppendMenuW(tools, MF_STRING, IDM_TOOLS_SETTINGS,
+                    L"&Settings...\tAlt+Enter");
+        if (!menu_add_popup(bar, tools, L"&Tools"))
+            win_log(WIN_LOG_ERROR, "menu: tools append failed");
+    }
 
     HMENU help = CreatePopupMenu();
-    if (!help)
+    if (!help) {
         win_log(WIN_LOG_ERROR, "menu: help popup failed");
-    AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Bred4");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
+    } else {
+        AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Bred4");
+        if (!menu_add_popup(bar, help, L"&Help"))
+            win_log(WIN_LOG_ERROR, "menu: help append failed");
+    }
 
-    if (!SetMenu(g_main, bar))
+    if (!SetMenu(g_main, bar)) {
         win_log(WIN_LOG_ERROR, "menu: SetMenu failed (err %lu)",
                 GetLastError());
+        g_file_menu = g_recent_menu = g_edit_menu = NULL;
+        g_search_menu = g_view_menu = g_syntax_menu = NULL;
+        DestroyMenu(bar);
+    }
 
     ACCEL acc[] = {
         { FVIRTKEY | FCONTROL,          'N', IDM_FILE_NEW },
