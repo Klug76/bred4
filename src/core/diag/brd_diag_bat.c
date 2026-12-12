@@ -187,25 +187,36 @@ static void bat_pop(BatState *s)
     if (s->depth > 0) s->depth--;
 }
 
+/* Logical-line spans are emitted at the last physical row; offsets past
+ * that row's length collapse to its end (the docker_add pattern). */
+static void bat_add(BrdDiag *d, int row, uint32_t row_len, uint32_t start,
+                    uint32_t end, uint16_t code)
+{
+    if (start > row_len) start = row_len;
+    if (end > row_len) end = row_len;
+    if (end < start) end = start;
+    brd_diag_add(d, (uint32_t)row, start, end, code);
+}
+
 /* IF condition parser. Returns the index of the token after the condition;
  * sets *expect_block when that token is the block-opening '('. */
-static int bat_parse_if(BatState *s, BrdDiag *d, int row, const uint8_t *p,
-                        const BatTok *t, int n, int start, bool emit,
-                        bool *expect_block)
+static int bat_parse_if(BatState *s, BrdDiag *d, int row, uint32_t row_len,
+                        const uint8_t *p, const BatTok *t, int n, int start,
+                        bool emit, bool *expect_block)
 {
     int j = start + 1;
     if (j >= n) {
         if (emit)
-            brd_diag_add(d, (uint32_t)row, t[start].start, t[start].end,
-                         BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
+            bat_add(d, row, row_len, t[start].start, t[start].end,
+                    BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
         return n;
     }
     if (tok_word_eq(p, &t[j], "/i")) j++;
     if (j < n && tok_word_eq(p, &t[j], "not")) j++;
     if (j >= n) {
         if (emit)
-            brd_diag_add(d, (uint32_t)row, t[start].start, t[start].end,
-                         BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
+            bat_add(d, row, row_len, t[start].start, t[start].end,
+                    BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
         return n;
     }
 
@@ -214,8 +225,8 @@ static int bat_parse_if(BatState *s, BrdDiag *d, int row, const uint8_t *p,
         || tok_word_eq(p, &t[j], "cmdextversion")) {
         if (j + 1 >= n) {
             if (emit)
-                brd_diag_add(d, (uint32_t)row, t[start].start, t[start].end,
-                             BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
+                bat_add(d, row, row_len, t[start].start, t[start].end,
+                        BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
             return n;
         }
         j += 2;
@@ -236,8 +247,8 @@ static int bat_parse_if(BatState *s, BrdDiag *d, int row, const uint8_t *p,
 
     if (j >= n) {
         if (emit)
-            brd_diag_add(d, (uint32_t)row, t[start].start, t[start].end,
-                         BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
+            bat_add(d, row, row_len, t[start].start, t[start].end,
+                    BRD_DIAG_BAT_IF_WITHOUT_COMMAND);
         return n;
     }
     *expect_block = t[j].kind == BAT_TOK_LP;
@@ -247,9 +258,9 @@ static int bat_parse_if(BatState *s, BrdDiag *d, int row, const uint8_t *p,
 
 /* FOR header parser: variable check, IN set, DO. Returns the token after
  * DO; sets *expect_block for a following '('. */
-static int bat_parse_for(BatState *s, BrdDiag *d, int row, const uint8_t *p,
-                         const BatTok *t, int n, int start, bool emit,
-                         bool *expect_block)
+static int bat_parse_for(BatState *s, BrdDiag *d, int row, uint32_t row_len,
+                         const uint8_t *p, const BatTok *t, int n, int start,
+                         bool emit, bool *expect_block)
 {
     (void)s;
     int in = -1;
@@ -268,8 +279,8 @@ static int bat_parse_for(BatState *s, BrdDiag *d, int row, const uint8_t *p,
             && p[v->start] == '%') {
             bool doubled = v->end - v->start >= 2 && p[v->start + 1] == '%';
             if (!doubled && emit)
-                brd_diag_add(d, (uint32_t)row, v->start, v->end,
-                             BRD_DIAG_BAT_FOR_SINGLE_PERCENT);
+                bat_add(d, row, row_len, v->start, v->end,
+                        BRD_DIAG_BAT_FOR_SINGLE_PERCENT);
         }
     }
 
@@ -292,8 +303,8 @@ static int bat_parse_for(BatState *s, BrdDiag *d, int row, const uint8_t *p,
     }
     if (do_idx < 0) {
         if (emit)
-            brd_diag_add(d, (uint32_t)row, t[start].start, t[start].end,
-                         BRD_DIAG_BAT_FOR_WITHOUT_DO);
+            bat_add(d, row, row_len, t[start].start, t[start].end,
+                    BRD_DIAG_BAT_FOR_WITHOUT_DO);
         return n;
     }
     int next = do_idx + 1;
@@ -301,8 +312,8 @@ static int bat_parse_for(BatState *s, BrdDiag *d, int row, const uint8_t *p,
     return next;
 }
 
-static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
-                           uint32_t len, bool emit)
+static void bat_parse_line(BatState *s, BrdDiag *d, int row, uint32_t row_len,
+                           const uint8_t *p, uint32_t len, bool emit)
 {
     uint32_t i = 0;
     while (i < len && is_space(p[i])) i++;
@@ -342,7 +353,10 @@ static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
         if (tok->kind == BAT_TOK_LP) {
             bool block = expect_block || (cmd_start && pdep == 0);
             if (pdep < BAT_TOK_MAX) par[pdep++] = block ? 1 : 0;
-            if (block) bat_push(s, d, row, tok->start, emit);
+            if (block) {
+                uint32_t off = tok->start < row_len ? tok->start : row_len;
+                bat_push(s, d, row, off, emit);
+            }
             expect_block = false;
             cmd_start = true;
             prev_close = false;
@@ -364,8 +378,8 @@ static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
                     prev_close = true;
                 } else {
                     if (emit)
-                        brd_diag_add(d, (uint32_t)row, tok->start, tok->end,
-                                     BRD_DIAG_BAT_STRAY_CLOSE);
+                        bat_add(d, row, row_len, tok->start, tok->end,
+                                BRD_DIAG_BAT_STRAY_CLOSE);
                     prev_close = false;
                 }
                 cmd_start = true;
@@ -386,8 +400,8 @@ static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
         expect_block = false;
         if (tok_word_eq(p, tok, "else")) {
             if (!prev_close && emit)
-                brd_diag_add(d, (uint32_t)row, tok->start, tok->end,
-                             BRD_DIAG_BAT_ELSE_WITHOUT_IF);
+                bat_add(d, row, row_len, tok->start, tok->end,
+                        BRD_DIAG_BAT_ELSE_WITHOUT_IF);
             cmd_start = true;
             prev_close = false;
             expect_block = true;
@@ -396,7 +410,7 @@ static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
         }
         if (tok_word_eq(p, tok, "if")) {
             bool eb = false;
-            k = bat_parse_if(s, d, row, p, t, n, k, emit, &eb);
+            k = bat_parse_if(s, d, row, row_len, p, t, n, k, emit, &eb);
             expect_block = eb;
             cmd_start = true;
             prev_close = false;
@@ -404,7 +418,7 @@ static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
         }
         if (tok_word_eq(p, tok, "for")) {
             bool eb = false;
-            k = bat_parse_for(s, d, row, p, t, n, k, emit, &eb);
+            k = bat_parse_for(s, d, row, row_len, p, t, n, k, emit, &eb);
             expect_block = eb;
             cmd_start = true;
             prev_close = false;
@@ -416,7 +430,8 @@ static void bat_parse_line(BatState *s, BrdDiag *d, int row, const uint8_t *p,
     }
 }
 
-static bool bat_line_caret_cont(const uint8_t *p, uint32_t len)
+static bool bat_line_caret_cont(const uint8_t *p, uint32_t len,
+                                uint32_t *caret_off)
 {
     bool quote = false;
     uint32_t last = 0;
@@ -445,7 +460,11 @@ static bool bat_line_caret_cont(const uint8_t *p, uint32_t len)
             any = true;
         }
     }
-    return any && !quote && p[last] == '^';
+    if (any && !quote && p[last] == '^') {
+        if (caret_off) *caret_off = last;
+        return true;
+    }
+    return false;
 }
 
 static void bat_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
@@ -457,9 +476,16 @@ static void bat_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
         return;
     }
     if (s->len == 0) return;
-    uint32_t n = s->len < len ? s->len : len;
-    if (!bat_line_caret_cont(s->buf, n))
-        bat_parse_line(s, d, row, s->buf, n, emit);
+    /* a caret line continues onto the next physical row: cmd escapes the
+     * line break itself, so the trailing caret is dropped before the
+     * next row's bytes are appended and the whole logical line is parsed
+     * when it finally ends */
+    uint32_t caret = 0;
+    if (bat_line_caret_cont(s->buf, s->len, &caret)) {
+        s->len = caret;
+        return;
+    }
+    bat_parse_line(s, d, row, len, s->buf, s->len, emit);
     s->len = 0;
 }
 
@@ -528,9 +554,17 @@ static void bat_add_label_ref(BrdDiag *d, char labels[][BAT_LABEL_NAME_MAX],
 
 static void bat_eof(BrdDiag *d, int row, uint32_t col, bool emit)
 {
-    (void)row;
-    (void)col;
     BatState *s = bat_state(d);
+    /* a logical line still pending at EOF is parsed here; `col` is the
+     * last physical row's length for the span clamp */
+    if (s->overflow) {
+        s->overflow = 0;
+        s->len = 0;
+    }
+    if (s->len != 0) {
+        bat_parse_line(s, d, row, col, s->buf, s->len, emit);
+        s->len = 0;
+    }
     for (int i = 0; i < s->depth; i++) {
         const BatFrame *f = &s->stack[i];
         if (emit)
@@ -606,13 +640,13 @@ static void bat_eof(BrdDiag *d, int row, uint32_t col, bool emit)
             }
             if (tok_word_eq(p, tok, "if")) {
                 bool eb = false;
-                k = bat_parse_if(s, d, r, p, t, n, k, false, &eb);
+                k = bat_parse_if(s, d, r, len, p, t, n, k, false, &eb);
                 cmd_start = true;
                 continue;
             }
             if (tok_word_eq(p, tok, "for")) {
                 bool eb = false;
-                k = bat_parse_for(s, d, r, p, t, n, k, false, &eb);
+                k = bat_parse_for(s, d, r, len, p, t, n, k, false, &eb);
                 cmd_start = true;
                 continue;
             }

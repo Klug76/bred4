@@ -2343,6 +2343,61 @@ UTEST_F(DiagFixture, bat_else_and_for)
                             BRD_DIAG_BAT_FOR_WITHOUT_DO));
 }
 
+UTEST_F(DiagFixture, bat_caret_continuation_joins_block_syntax)
+{
+    /* cmd escapes the line break, so "^" + ") else (" closes the if
+     * block and opens the else branch; the whole thing used to be
+     * skipped and then mis-parsed row by row */
+    const char *text =
+        "if 1==1 (\n"
+        "  echo a ^\n"
+        ") else (\n"
+        "  echo b\n"
+        ")\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, bat_caret_continuation_reports_unclosed_block)
+{
+    const char *text =
+        "for %%a in (x) do (\n"
+        "  echo a ^\n"
+        "  echo b\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_UNCLOSED_BLOCK));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 0,
+                           BRD_DIAG_BAT_UNCLOSED_BLOCK));
+}
+
+UTEST_F(DiagFixture, bat_caret_continuation_in_for_header)
+{
+    /* a FOR header split by a caret is now parsed as one line; spans of
+     * a joined line land on its last physical row */
+    const char *text =
+        "for %i ^\n"
+        "in (a b) do echo ok\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_BAT_FOR_SINGLE_PERCENT));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_BAT_FOR_SINGLE_PERCENT));
+}
+
+UTEST_F(DiagFixture, bat_caret_continuation_pending_at_eof)
+{
+    const char *text =
+        "echo a ^\n"
+        "echo b ^\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_BAT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
 UTEST_F(DiagFixture, bat_if_without_command)
 {
     const char *text =
