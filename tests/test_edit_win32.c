@@ -9534,9 +9534,19 @@ UTEST(Edit, E4DeleteRemovesClusterUnderCaret)
     exec(BRED4CMD_UNDO, false);
     ASSERT_TRUE(line_is(0, "a\tb"));
 
-    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 */
     exec(BRED4CMD_DELETE_BACK, false);        /* cluster left of the edge */
     ASSERT_TRUE(line_is(0, "\tb"));
+    ASSERT_EQ(0, cur_view().caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* inside the tab */
+    ASSERT_EQ(2, cur_view().caret_cell);
+    exec(BRED4CMD_DELETE_BACK, false);        /* the whole tab, as Delete */
+    ASSERT_TRUE(line_is(0, "ab"));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
 
     open_text("\xE4\xBD\xA0x");
     vspace_on();
