@@ -1199,4 +1199,91 @@ UTEST_F(WrapFixture, tab_size_key_resets_and_repacks)
     brd_wrap_destroy(w);
 }
 
+UTEST_F(WrapFixture, SplitResyncProbesTabsOnce)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    enum { N = 20000 };
+    static char text[N + 2];
+    memset(text, 'a', N);
+    text[N] = '\t';
+    text[N + 1] = 0;
+    put_text(doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(doc, 30);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 30, &ei, &nr, &nc));
+    BrdWrapWalkStats before, after;
+    brd_wrap_debug_walk_stats(&before);
+    ASSERT_TRUE(brd_wrap_line_split(w, doc, 0, 30));
+    brd_wrap_debug_walk_stats(&after);
+    /* the split is a multiple of the width and not of the tab size, so
+     * every tail point realigns with an old break and the guard looks for
+     * the trailing tab; one probe per walk is enough */
+    ASSERT_TRUE(after.tab_probe_bytes - before.tab_probe_bytes < 4u * N);
+    assert_layout_matches_fresh(utest_result, w, doc, 30);
+    brd_wrap_destroy(w);
+}
+
+static void fill_scan_lines(BrdDoc *doc, int lines)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    for (int i = 0; i < lines; i++) {
+        put_text(doc, i, 0, "abcde");
+        if (i + 1 < lines) brd_doc_enter(doc, i, 5, &ei, &nr, &nc);
+    }
+}
+
+static bool drain_scan(BrdWrap *w, BrdDoc *doc)
+{
+    bool done = false;
+    for (int i = 0; i < 100 && !done; i++)
+        if (!brd_wrap_scan_step(w, doc, 256, 0, &done)) return false;
+    return done;
+}
+
+UTEST_F(WrapFixture, IdleScanStepProbesNothing)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_scan_lines(doc, 600);
+    BrdWrap *w = wrap_for(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(drain_scan(w, doc));
+
+    BrdWrapWalkStats before, after;
+    brd_wrap_debug_walk_stats(&before);
+    bool done = false;
+    for (int i = 0; i < 100; i++) {
+        done = false;
+        ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 0, &done));
+        ASSERT_TRUE(done);
+    }
+    brd_wrap_debug_walk_stats(&after);
+    ASSERT_EQ(before.scan_probes, after.scan_probes);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, InvalidateBehindCursorProbesLocally)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_scan_lines(doc, 600);
+    BrdWrap *w = wrap_for(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(drain_scan(w, doc));
+
+    brd_wrap_line_invalidate(w, 500);
+    BrdWrapWalkStats before, after;
+    brd_wrap_debug_walk_stats(&before);
+    bool done = false;
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 1, 0, &done));
+    brd_wrap_debug_walk_stats(&after);
+    ASSERT_TRUE(brd_wrap_line_exact(w, 500));
+    ASSERT_TRUE(after.scan_probes - before.scan_probes <= 2u);
+    brd_wrap_destroy(w);
+}
+
 UTEST_MAIN();

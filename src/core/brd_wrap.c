@@ -28,6 +28,8 @@ typedef struct {
     _Atomic uint64_t walks;
     _Atomic uint64_t walk_clusters;
     _Atomic uint64_t ensure_line_measures;
+    _Atomic uint64_t tab_probe_bytes;
+    _Atomic uint64_t scan_probes;
 } AtomicWrapWalkStats;
 
 static AtomicWrapWalkStats g_walk;
@@ -42,6 +44,10 @@ void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out)
         atomic_load_explicit(&g_walk.walk_clusters, memory_order_relaxed);
     out->ensure_line_measures = atomic_load_explicit(
         &g_walk.ensure_line_measures, memory_order_relaxed);
+    out->tab_probe_bytes = atomic_load_explicit(
+        &g_walk.tab_probe_bytes, memory_order_relaxed);
+    out->scan_probes = atomic_load_explicit(
+        &g_walk.scan_probes, memory_order_relaxed);
 }
 
 typedef struct {
@@ -334,6 +340,11 @@ typedef struct {
     uint32_t         old_count;
 } WrapWalk;
 
+typedef struct {
+    uint32_t next;    /* first tab at/after the last probed byte */
+    bool     known;
+} TabProbe;
+
 static bool scratch_push(BrdWrap *w, uint32_t *n, WrapPoint p)
 {
     if (*n == w->scratch_cap) {
@@ -359,8 +370,32 @@ static bool scratch_push(BrdWrap *w, uint32_t *n, WrapPoint p)
  * when the suffix wraps identically: the text is identical by the
  * stable_byte rule, but tab widths depend on the absolute cell, so an
  * arbitrary cell shift is safe only with a tab-free suffix. */
+/* Counted tab lookup for the resync guard. */
+static const uint8_t *tab_probe(const uint8_t *from, uint32_t len)
+{
+    const uint8_t *t = memchr(from, 0x09, len);
+    uint64_t scanned = t ? (uint64_t)(t - from) + 1 : len;
+    atomic_fetch_add_explicit(&g_walk.tab_probe_bytes, scanned,
+                              memory_order_relaxed);
+    return t;
+}
+
+/* Walk points arrive in increasing byte order, so one forward cursor answers
+ * "is there a tab at or after p.byte": it only re-scans when the previous
+ * hit falls behind. */
+static bool wrap_has_tab(const WrapWalk *walk, uint32_t from, TabProbe *tp)
+{
+    if (!tp->known || from > tp->next) {
+        const uint8_t *t = tab_probe(walk->text + from,
+                                     walk->len - from);
+        tp->next = t ? (uint32_t)(t - walk->text) : UINT32_MAX;
+        tp->known = true;
+    }
+    return tp->next != UINT32_MAX;
+}
+
 static uint32_t wrap_match_old(const WrapWalk *walk, WrapPoint p,
-                               int64_t *out_dc)
+                               TabProbe *tp, int64_t *out_dc)
 {
     if (!walk->old || walk->old_count == 0) return UINT32_MAX;
     if (p.byte < walk->stable_byte) return UINT32_MAX;
@@ -378,8 +413,7 @@ static uint32_t wrap_match_old(const WrapWalk *walk, WrapPoint p,
         return UINT32_MAX;
 
     int64_t dc = (int64_t)p.cell - (int64_t)walk->old[lo].cell;
-    if (dc % walk->tab_size != 0
-        && memchr(walk->text + p.byte, 0x09, walk->len - p.byte))
+    if (dc % walk->tab_size != 0 && wrap_has_tab(walk, p.byte, tp))
         return UINT32_MAX;
 
     *out_dc = dc;
@@ -440,6 +474,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
     bool     have_opp = false;
     uint32_t rejoin   = UINT32_MAX;
     int64_t  dc       = 0;
+    TabProbe tab      = { 0, false };
 
     while (off < walk->len) {
         BrdCluster c;
@@ -459,7 +494,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
             off      = p.byte;
             cell     = p.cell;
 
-            uint32_t hit = wrap_match_old(walk, p, &dc);
+            uint32_t hit = wrap_match_old(walk, p, &tab, &dc);
             if (hit != UINT32_MAX) {
                 rejoin = hit;
                 break;
@@ -489,7 +524,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
             /* a walk without content cannot realign: the old tail no
              * longer exists, and copying it would repeat the start point */
             if (!same) {
-                uint32_t hit = wrap_match_old(walk, endp, &dc);
+                uint32_t hit = wrap_match_old(walk, endp, &tab, &dc);
                 if (hit != UINT32_MAX) rejoin = hit;
             }
         }
@@ -825,6 +860,7 @@ bool brd_wrap_ensure_line(BrdWrap *w, BrdDoc *doc, int line)
 void brd_wrap_line_invalidate(BrdWrap *w, int line)
 {
     if (!w || line < 0 || line >= w->line_count) return;
+    if (line < w->scan_row) w->scan_row = line;
     uint32_t off;
     uint32_t b = block_of_line(w, line, &off);
     uint32_t v = w->blocks[b].rows[off];
@@ -1002,7 +1038,7 @@ static bool wrap_insert_line(BrdWrap *w, int at)
     blk->count++;
     block_apply(w, b, 1, 1);
     w->line_count++;
-    if (w->scan_row > at) w->scan_row++;
+    if (at < w->scan_row) w->scan_row = at;
     return true;
 }
 
@@ -1022,6 +1058,7 @@ bool brd_wrap_lines_removed(BrdWrap *w, int at, int count)
     if (!w || count <= 0) return true;
     scan_cancel(w);
     if (at < 0) at = 0;
+    int removed = 0;
     for (int i = 0; i < count; i++) {
         if (at >= w->line_count) break;
         uint32_t off;
@@ -1044,7 +1081,7 @@ bool brd_wrap_lines_removed(BrdWrap *w, int at, int count)
         blk->count--;
         block_apply(w, b, -(int64_t)rows, -1);
         w->line_count--;
-        if (w->scan_row > at) w->scan_row--;
+        removed++;
 
         if (blk->count == 0 && w->nblocks > 1) {
             free(blk->rows);
@@ -1055,6 +1092,8 @@ bool brd_wrap_lines_removed(BrdWrap *w, int at, int count)
             fw_rebuild(w);
         }
     }
+    if (w->scan_row >= at + removed) w->scan_row -= removed;
+    else if (w->scan_row > at)       w->scan_row = at;
     if (w->scan_row > w->line_count) w->scan_row = w->line_count;
     return true;
 }
@@ -1597,16 +1636,14 @@ bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
             scan_cancel(w);       /* the layout moved on: restart later */
         if (!w->scan_active) {
             int r = w->scan_row;
-            while (r < w->line_count && !line_is_estimate(w, r)) r++;
+            while (r < w->line_count) {
+                atomic_fetch_add_explicit(&g_walk.scan_probes, 1,
+                                          memory_order_relaxed);
+                if (line_is_estimate(w, r)) break;
+                r++;
+            }
             if (r >= w->line_count) {
-                /* Estimates created before scan_row (an invalidated line
-                 * above the cursor) are still there: make one pass from
-                 * the start before declaring the layout idle. */
-                if (w->scan_row != 0) {
-                    w->scan_row = 0;
-                    continue;
-                }
-                w->scan_row = 0;
+                w->scan_row = w->line_count;
                 if (done) *done = true;
                 return true;
             }

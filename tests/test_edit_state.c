@@ -2530,6 +2530,33 @@ UTEST(EditState, WrapSyncCaretVisibleFlag)
     es_close(&e);
 }
 
+UTEST(EditState, WrapSyncCaretVisibleBeforeLayoutReset)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_wide()));
+    es_scan_idle(&e, vp_wide());
+    ES_EXPECT(e.st.wrap_scan_idle);
+
+    /* caret at cell 25 on line 5: visual row 11, inside [10, 13) */
+    brd_edit_set_caret(&e.st, 5, 25, true);
+    e.st.view.v_scroll = 10;
+
+    /* a direct edit bumps content_version, so the sync resets the layout
+     * before it computes the flags */
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(e.doc, 0, 0, (const uint8_t *)"Z", 1,
+                                     &ei, &nr, &nc));
+    uint32_t flags = brd_edit_wrap_sync(&e.st, vp_std());
+    ES_EXPECT(flags & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED);
+    ES_EXPECT(flags & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, WrapScanAnchorKeepsContent)
 {
     es_fail = 0;

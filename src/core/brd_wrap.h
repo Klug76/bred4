@@ -180,6 +180,8 @@ typedef struct {
     uint64_t walks;
     uint64_t walk_clusters;
     uint64_t ensure_line_measures;
+    uint64_t tab_probe_bytes;
+    uint64_t scan_probes;
 } BrdWrapWalkStats;
 
 void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out);

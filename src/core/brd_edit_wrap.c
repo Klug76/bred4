@@ -289,6 +289,18 @@ uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp)
         || (!tab_changed
             && brd_wrap_content_version(w) != v->doc->content_version);
 
+    /* "Was the caret visible" describes the layout the user saw, so it
+     * must be read before a tab/shape reset turns every line into an
+     * estimate. A layout from another document (or a shifted line
+     * count) cannot answer it. */
+    bool caret_visible = false;
+    if (st->focused && st->wrap_doc_id == v->doc->doc_id
+        && brd_wrap_line_count(w) == v->doc->line_count) {
+        int64_t vr = (int64_t)es_wrap_caret_visual(st);
+        caret_visible = vr >= v->v_scroll
+                     && vr < (int64_t)v->v_scroll + vp->rows;
+    }
+
     BrdWrapRow top = { 0 };
     bool have_top = false;
     if (!shape_before && v->v_scroll > 0
@@ -323,12 +335,7 @@ uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp)
     if (brd_wrap_width(w) == width && !tab_changed) return 0;
 
     uint32_t flags = 0;
-    if (st->focused) {
-        int64_t vr = (int64_t)es_wrap_caret_visual(st);
-        if (vr >= v->v_scroll
-            && vr < (int64_t)v->v_scroll + vp->rows)
-            flags |= BRD_EDIT_WRAP_SYNC_CARET_VISIBLE;
-    }
+    if (caret_visible) flags |= BRD_EDIT_WRAP_SYNC_CARET_VISIBLE;
 
     if (!brd_wrap_set_width(w, v->doc->line_count, width))
         return 0;
