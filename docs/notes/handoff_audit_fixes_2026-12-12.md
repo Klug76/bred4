@@ -119,3 +119,12 @@ begin_cache), diag-бэкенды (apache `<Directory />`; css `/`; make-про�
 После каждого коммита: `build.bat Debug` + `test.bat fast` из корня (`MSYS_NO_PATHCONV=1`). Конец
 этапа: `gate.bat`, затем `build.bat DebugAsan` + `test.bat full Asan` (флейк
 `sample_minified_h_scroll_frames` известен, не блокер). Release — только по явному указанию.
+
+## Обновление 2026-12-12 (mac): этап 4, mac-пакеты закрыты
+
+Закрыты tty (висячие symlink, growable очередь декодера, SIGTSTP/suspend, `seq_len`, PDF OOM,
+клик минибуфера), diag (apache, markup, make, css, `prop_bit`, JSON long capture), mac (Int
+overflow, `firstRect`, recovery retire), генераторы (валидация эскейпов, CSS BOM, begin_cache).
+Коммиты `ccd167f`…`8b5ffba`; полный Debug 75/75, DebugAsan 64/64, `gen_lex_vm --all --check` 31/31.
+Пакет win32 не тронут — остаётся этой машине. Живые приёмки (suspend/`fg`, recovery prompt,
+IME-окно) — pending до разрешения пользователя. Core-P2 вне этапа 4 остаются долгом.
