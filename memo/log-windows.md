@@ -234,3 +234,18 @@ exit 0, PDF 51 580 B (GDI direct). Полный S1–S5 с принтером: 2
 **Харнесс.** S3 при наличии принтера запускает CLI print и проверяет непустой PDF, иначе skip;
 README обновлён. Для golden: восстановить пакет prnms009 (или переустановить фичу с источником),
 затем Add-PrinterDriver/Add-Printer — клоны унаследуют очередь.
+
+## 2026-12-12 — VM-прогон с принтером в golden
+
+**Golden.** Пользователь восстановил пакет prnms009 и очередь Microsoft Print to PDF и зафиксировал
+образ (golden Off, `golden.vhdx` read-only, mtime 22:17). `/stopvm` удалил старый клон, следующий
+прогон создал свежий.
+
+**Прогон.** Клон `bred4win32-20261212-222611-01`, S1–S5: 27/27 PASS, артефакты
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261212-222611-01\20261212-222657\`.
+S3: printers=1, окно печати 5 циклов (4 страницы), dHandle=0, dGdi=-6; s3-job — CLI
+`--print doc.txt --printer "Microsoft Print to PDF" --out` через GDI direct: exit 0, PDF 51 580 B.
+S2 — реальные клики Replace All/диалога, 20 замен, undo; S4 — prefs + рестарт; S5 — exit 0,
+`flo exit: 0`, LEAK нет.
+
+**Вывод.** Job-путь печати в VM теперь покрыт (без skip), счётчики стабильны. VM оставлена Running.
