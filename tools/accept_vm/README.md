@@ -28,6 +28,14 @@
 - **Golden** общий: харнесс требует `golden.vhdx` с `IsReadOnly=$true` и golden-VM в состоянии Off;
   иначе падает до создания клона.
 
+## Остановка VM
+
+- В ZCode: `/stopvm` — находит state текущего workspace, штатно гасит гостя, диск сохраняет (следующий
+  прогон поднимет VM сам). Команда появится в `/` после перезапуска клиента.
+- Напрямую: `powershell -File C:\Users\admin\.zcode\skills\vm-ui-test\scripts\vm_ctl.ps1 -Action stop`
+  (ещё `-Action status` / `-Action cleanup`; cleanup удаляет VM и диск).
+- Остановка берёт тот же per-project lock и отказывается работать во время прогона.
+
 ## Требования
 
 - Windows 11 Pro/Enterprise, Hyper-V, golden `C:\HyperV\WinRT\base\win11-24h2\golden.vhdx`
