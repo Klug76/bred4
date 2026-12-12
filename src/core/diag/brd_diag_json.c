@@ -190,10 +190,11 @@ static void schema_scalar_check(BrdDiag *d, bool emit)
     } else if (r >= 0) {
         if (!brd_schema_type_ok(s->sch_reg, r, kind)) {
             add_span(d, row, st, st + 1, BRD_DIAG_JSON_SCHEMA_TYPE, emit);
-        } else if (!brd_schema_enum_ok(s->sch_reg, r, kind, s->last,
-                                       s->last_len)) {
+        } else if (!s->last_over
+                   && !brd_schema_enum_ok(s->sch_reg, r, kind, s->last,
+                                          s->last_len)) {
             add_span(d, row, st, st + 1, BRD_DIAG_JSON_SCHEMA_ENUM, emit);
-        } else {
+        } else if (!s->last_over) {
             double num = kind == BRD_SCH_NUM
                        ? brd_json_num_text(s->last, s->last_len)
                        : (double)s->last_len;
@@ -228,17 +229,24 @@ static void close_string(BrdDiag *d, bool emit)
             && (f->state == DC_OBJ_KEY_FIRST || f->state == DC_OBJ_KEY)) {
             f->state = DC_OBJ_COLON;
             if (f->has_sch) {
-                if (!brd_schema_prop_known(s->sch_reg, f->sch, s->last,
-                                           s->last_len))
-                    add_span(d, (int)s->tok_row, s->tok_start,
-                             s->tok_start + 1,
-                             BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP, emit);
-                uint8_t bit = brd_schema_prop_bit(s->sch_reg, f->sch,
-                                                  s->last, s->last_len);
-                if (bit < 64) f->seen |= (uint64_t)1 << bit;
-                s->pend_sch = brd_schema_child(s->sch_reg, f->sch, s->last,
-                                               s->last_len);
-                s->pend_active = 1;
+                if (s->last_over) {
+                    /* the capture is a prefix: no name-based checks */
+                    f->pad = 1;
+                    s->pend_sch = BRD_SCHEMA_NONE;
+                    s->pend_active = 0;
+                } else {
+                    if (!brd_schema_prop_known(s->sch_reg, f->sch, s->last,
+                                               s->last_len))
+                        add_span(d, (int)s->tok_row, s->tok_start,
+                                 s->tok_start + 1,
+                                 BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP, emit);
+                    uint8_t bit = brd_schema_prop_bit(s->sch_reg, f->sch,
+                                                      s->last, s->last_len);
+                    if (bit < 64) f->seen |= (uint64_t)1 << bit;
+                    s->pend_sch = brd_schema_child(s->sch_reg, f->sch,
+                                                   s->last, s->last_len);
+                    s->pend_active = 1;
+                }
             }
         }
     } else {
@@ -371,7 +379,8 @@ static void close_container(BrdDiag *d, int row, uint32_t off, uint8_t ch,
     if (f && f->kind == want) {
         if (f->has_sch) {
             int kind = f->kind ? BRD_SCH_ARR : BRD_SCH_OBJ;
-            if (!brd_schema_required_ok(s->sch_reg, f->sch, f->seen))
+            if (!brd_schema_required_ok(s->sch_reg, f->sch, f->seen,
+                                        f->pad ? (uint32_t)sizeof(s->last) : 0))
                 add_span(d, (int)f->open_row, f->open_off, f->open_off + 1,
                          BRD_DIAG_JSON_SCHEMA_REQUIRED, emit);
             else if (!brd_schema_range_ok(s->sch_reg, f->sch, kind,
@@ -954,7 +963,7 @@ static uint16_t json_state_save(const BrdDiag *d, uint8_t *out)
         for (int i = 0; i < s->depth; i++) {
             const DiagFrame *f = &s->stack[i];
             if (n + 1 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
-            out[n++] = f->has_sch ? 1 : 0;
+            out[n++] = (uint8_t)((f->has_sch ? 1 : 0) | (f->pad ? 2 : 0));
             if (!f->has_sch) continue;
             if (n + 16 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
             wr32(out + n, (uint32_t)f->sch);
@@ -965,7 +974,7 @@ static uint16_t json_state_save(const BrdDiag *d, uint8_t *out)
         }
         if (n + 2 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
         out[n++] = s->pend_active ? 1 : 0;
-        out[n++] = (uint8_t)s->last_len;
+        out[n++] = (uint8_t)(s->last_len | (s->last_over ? 0x80 : 0));
         if (n + 5 + s->last_len > BRD_DIAG_CKPT_BLOB_MAX) return 0;
         wr32(out + n, (uint32_t)s->pend_sch);
         out[n + 4] = s->last_kind;
@@ -1031,6 +1040,7 @@ static void json_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
             if (p + 16 > len) break;
             DiagFrame *f = &s->stack[i];
             f->has_sch = 1;
+            f->pad = (flags & 2u) ? 1 : 0;
             f->sch = (int32_t)rd32(blob + p);
             f->seen = (uint64_t)rd32(blob + p + 4)
                     | ((uint64_t)rd32(blob + p + 8) << 32);
@@ -1039,15 +1049,16 @@ static void json_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
         }
         if (p + 2 <= len) {
             s->pend_active = blob[p] ? 1 : 0;
-            uint8_t ll = blob[p + 1] <= sizeof(s->last) ? blob[p + 1]
-                                                       : (uint8_t)sizeof(s->last);
+            uint8_t raw = blob[p + 1];
+            uint8_t ll = raw & 0x7Fu;
+            if (ll > sizeof(s->last)) ll = (uint8_t)sizeof(s->last);
+            s->last_over = (raw & 0x80u) ? 1 : 0;
             p += 2;
             if (p + 5 + ll <= len) {
                 s->pend_sch = (int32_t)rd32(blob + p);
                 s->last_kind = blob[p + 4];
                 memcpy(s->last, blob + p + 5, ll);
                 s->last_len = ll;
-                s->last_over = 0;
                 p += 5 + ll;
             }
         }

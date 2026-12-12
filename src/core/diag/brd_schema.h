@@ -60,8 +60,9 @@ int32_t brd_schema_child(const BrdSchema *sch, int32_t node,
  * additionalProperties is not `false`. */
 bool    brd_schema_prop_known(const BrdSchema *sch, int32_t node,
                               const char *key, uint32_t key_len);
-/* Bit index (0..63) of the property for the seen-set; 64 when it is not
- * among the first 64 declared properties. */
+/* Bit index (0..63) of the property for the seen-set: the ordinal of the
+ * first exact match among the effective members' properties, in
+ * eff_collect order; 64 once the ordinal reaches 64. */
 uint8_t brd_schema_prop_bit(const BrdSchema *sch, int32_t node,
                             const char *key, uint32_t key_len);
 /* Schema for an array element: items schema, or tuple[index] when items
@@ -83,7 +84,9 @@ bool brd_schema_enum_ok(const BrdSchema *sch, int32_t node, int kind,
  * (kind = number). */
 bool brd_schema_range_ok(const BrdSchema *sch, int32_t node, int kind,
                          double num);
-/* required: every required name among the first 64 declared properties
- * must have its bit set in `seen`. */
+/* required: every required name among the first 64 canonically numbered
+ * properties must have its bit set in `seen`. A non-zero key_cap means the
+ * caller saw an overlong key it could not identify: required names longer
+ * than that cap are skipped (their presence cannot be proven). */
 bool brd_schema_required_ok(const BrdSchema *sch, int32_t node,
-                            uint64_t seen);
+                            uint64_t seen, uint32_t key_cap);

@@ -253,17 +253,18 @@ uint8_t brd_schema_prop_bit(const BrdSchema *sch, int32_t node,
     if (!sch_ready(sch) || node < 0) return 64;
     int32_t eff[SCH_EFF_MAX];
     int n = eff_collect(sch, node, eff, SCH_EFF_MAX, 0);
+    uint32_t ordinal = 0;
     for (int i = 0; i < n; i++) {
         int32_t props = sch_properties_of(sch, eff[i]);
         if (props < 0) continue;
         int members = brd_json_members(sch->dom, props);
-        if (members > 64) members = 64;
         for (int m = 0; m < members; m++) {
             const char *name = brd_json_member_name(sch->dom, props, m);
             if (!name) continue;
             if (strlen(name) == key_len
                 && memcmp(name, key, key_len) == 0)
-                return (uint8_t)m;
+                return ordinal < 64 ? (uint8_t)ordinal : 64;
+            ordinal++;
         }
     }
     return 64;
@@ -431,7 +432,8 @@ bool brd_schema_range_ok(const BrdSchema *sch, int32_t node, int kind,
     return true;
 }
 
-bool brd_schema_required_ok(const BrdSchema *sch, int32_t node, uint64_t seen)
+bool brd_schema_required_ok(const BrdSchema *sch, int32_t node, uint64_t seen,
+                            uint32_t key_cap)
 {
     if (!sch_ready(sch) || node < 0) return true;
     int32_t eff[SCH_EFF_MAX];
@@ -446,6 +448,7 @@ bool brd_schema_required_ok(const BrdSchema *sch, int32_t node, uint64_t seen)
             if (brd_json_type(sch->dom, e) != BRD_JSON_STRING) continue;
             uint32_t l = 0;
             const char *name = brd_json_str(sch->dom, e, &l);
+            if (key_cap && l > key_cap) continue;   /* unidentifiable key */
             uint8_t bit = brd_schema_prop_bit(sch, node, name, l);
             if (bit < 64 && !(seen & ((uint64_t)1 << bit))) return false;
         }

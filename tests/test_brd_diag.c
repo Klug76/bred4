@@ -1832,6 +1832,130 @@ UTEST_F(DiagFixture, schema_oneof_and_ref)
     ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
 }
 
+/* Property bits must be injective across allOf members: the ordinal is
+ * global to the effective union, not local to the declaring member. */
+UTEST_F(DiagFixture, schema_allof_required_bits)
+{
+    const char *sch =
+        "{\"allOf\":["
+        "{\"type\":\"object\",\"properties\":{\"a\":{}},"
+        "\"required\":[\"a\"]},"
+        "{\"type\":\"object\",\"properties\":{\"b\":{}},"
+        "\"required\":[\"b\"]}]}";
+    ASSERT_TRUE(brd_schema_register("test:allof", sch, strlen(sch)));
+
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"a\":1}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:allof"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_REQUIRED));
+
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"b\":1}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:allof"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_REQUIRED));
+
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"a\":1,\"b\":2}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:allof"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+/* A capture longer than 64 bytes is a prefix: content checks must be
+ * skipped instead of reporting on the truncated text. */
+UTEST_F(DiagFixture, schema_overlong_capture)
+{
+    char val[71], key[71], sch[512], doc[512];
+    memset(val, 'e', 70);
+    val[70] = 0;
+    memset(key, 'k', 70);
+    key[70] = 0;
+
+    snprintf(sch, sizeof sch,
+             "{\"type\":\"object\",\"properties\":{\"val\":{\"enum\":[\"%s\"]}},"
+             "\"additionalProperties\":false}", val);
+    ASSERT_TRUE(brd_schema_register("test:long-enum", sch, strlen(sch)));
+    snprintf(doc, sizeof doc, "{\"val\":\"%s\"}\n", val);
+    ASSERT_TRUE(open_text_schema(utest_fixture, doc, BRD_DIAG_JSON_STRICT,
+                                 "test:long-enum"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    snprintf(sch, sizeof sch,
+             "{\"type\":\"object\",\"properties\":{\"len\":{\"type\":\"string\","
+             "\"minLength\":80}},\"additionalProperties\":false}");
+    ASSERT_TRUE(brd_schema_register("test:long-len", sch, strlen(sch)));
+    snprintf(doc, sizeof doc, "{\"len\":\"%s\"}\n", val);
+    ASSERT_TRUE(open_text_schema(utest_fixture, doc, BRD_DIAG_JSON_STRICT,
+                                 "test:long-len"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    snprintf(sch, sizeof sch,
+             "{\"type\":\"object\",\"properties\":{\"%s\":{\"type\":\"string\"}},"
+             "\"required\":[\"%s\"],\"additionalProperties\":false}", key, key);
+    ASSERT_TRUE(brd_schema_register("test:long-key", sch, strlen(sch)));
+    snprintf(doc, sizeof doc, "{\"%s\":\"x\"}\n", key);
+    ASSERT_TRUE(open_text_schema(utest_fixture, doc, BRD_DIAG_JSON_STRICT,
+                                 "test:long-key"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    /* an overlong key suppresses only the names it could hide */
+    snprintf(sch, sizeof sch,
+             "{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},"
+             "\"required\":[\"name\"],\"additionalProperties\":false}");
+    ASSERT_TRUE(brd_schema_register("test:short-req", sch, strlen(sch)));
+    snprintf(doc, sizeof doc, "{\"%s\":1}\n", key);
+    ASSERT_TRUE(open_text_schema(utest_fixture, doc, BRD_DIAG_JSON_STRICT,
+                                 "test:short-req"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_REQUIRED));
+    ASSERT_EQ(0, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP));
+}
+
+/* An intra-row checkpoint inside an overlong capture must restore the
+ * "prefix, not the value" flag. */
+UTEST_F(DiagFixture, schema_overlong_checkpoint)
+{
+    const char *sch =
+        "{\"type\":\"object\",\"properties\":{\"val\":{\"type\":\"string\","
+        "\"minLength\":65}},\"required\":[\"val\"]}";
+    ASSERT_TRUE(brd_schema_register("test:ckpt", sch, strlen(sch)));
+
+    enum { VAL = 70000 };
+    char *text = (char *)malloc(VAL + 16);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    memcpy(text + off, "{\"val\":\"", 8);
+    off += 8;
+    memset(text + off, 'a', VAL);
+    off += VAL;
+    text[off++] = '"';
+    text[off++] = '}';
+    text[off++] = '\n';
+    text[off] = 0;
+    ASSERT_TRUE(open_text_schema(utest_fixture, text, BRD_DIAG_JSON_STRICT,
+                                 "test:ckpt"));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_EQ(0u, brd_diag_count(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 66000, (const uint8_t *)"b", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_diag_pending(doc));
+    brd_diag_scan_step(doc, 1);
+    ASSERT_TRUE(doc->diag->scan_off > 1);
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_EQ(0u, brd_diag_count(doc));
+}
+
 UTEST_F(DiagFixture, schema_incremental_matches_fresh)
 {
     ASSERT_TRUE(brd_schema_register("test:s", k_test_schema,
