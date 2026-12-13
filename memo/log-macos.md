@@ -23,3 +23,22 @@
 **Гейты.** `./build.sh Debug` зелёный; блокирующий ctest **76/76** (fast 73, policy 11, tty 11, slow 3); strict-perf 2/2 (`--repeat until-pass:3`; `print_page` 16.32 мс, `lex_scan` 210 мс). Лог mac ротирован в `archive/memo-log-macos-2026-12-14.md`.
 
 **Дальше.** Хвосты H1–H8 из handoff 2026-12-14: E7-6/E7-7 (pin-слоты, `a_oom`), A1-2/A1-7/A1-9, полнота policy-списков, CI slow/perf/sanitizer, рост replay-корпуса, E15-2/3/5 (win32-рендер), E7-4 (golden-полы), E24-1 per-cluster. Release/Asan на mac — по указанию.
+## 2026-12-14 — T1: core-хвосты P3 (pin LRU, a_oom, слоты пула, policy)
+
+**Ритм.** План `docs/notes/plan_t1_core_tails_2026-12-14.md`, независимый аудит `docs/notes/audit_plan_t1_core_tails_2026-12-14.md` (approve-with-changes: E7-7 не собирался в Release из-за debug-only `brd_lex_vm_debug_cap_oom`, ретрай cap/stack дал бы полный перескан на правку, тесты A1-2 не ловили повторную выдачу слота, policy-кейсы неполны). Коммиты: `6573181` (план+аудит), `0dd974f` (E7-6/E7-7), `35d8dc7` (A1-2/A1-7), `e60a9b9` (policy + notice), `acf2c69` (sentinel вне size-override).
+
+**E7-6.** `BrdLexPin.seq` + `BrdLex.a_pin_seq`; `a_pin_slot` при отсутствии free/owner-слота вытесняет LRU, а не `a_pins[0]`; `lexa_pin_rows_for` штампует seq. Тест `pin_fifth_owner_evicts_oldest`: 3000 строк, пины 0..4, повторный пин 0 — вытесняется owner1 (строки 300-309), owner4 (1200-1209) жив; на старом коде `FAIL` (owner1 жив, owner4 вытеснен).
+
+**E7-7.** `a_oom_retry` ставится только на отказ `a_buf_ensure` (scan/publish); `n < 0` и `st == 0xFFFF` остаются latch (cap/stack), VM-классификация не используется. `brd_lex_note_content_change_range` снимает пару на правке; `lexa_release` сбрасывает. Шов `brd_lex_debug_fail_a_buf(bool)` под `FLO_DEBUG_MODE` (production Release — no-op, test-objs всегда 2), сброс в `DocFixture` setup/teardown. Тест `a_oom_retry_after_edit`: `scan_failed` → правка → `!scan_failed` + `pending` → доскан, `row_spans_ready(0)`, `valid_to >= line_count`; на старом коде `FAIL`.
+
+**A1-2.** `FLO_SLOT_RESERVED` (`(void*)1`) в `flo_alloc_static`; `flo_live_state_kind` пропускает sentinel; `flo_free_handle` освобождает неиспользованный reserved-слот. Тесты: reserved non-NULL + live_state 0/1, `StaticSlotIsNotReused` (≥4096 резервов — заворот `current_pp`; старый NULL-слот `FAIL`), `StaticSlotCanBeReleased`. API сохранён (H1 §18). Sentinel вынесен из `#ifndef FLO_MAX_STATIC_CAP` — иначе `test_flo_pool_silent` (`-DFLO_MAX_STATIC_CAP=4`) не собирался.
+
+**A1-7.** Четыре сайта `brd_alloc_fail_at(k) → ASSERT → 0` переупорядочены в «результат → disarm → ASSERT» (`test_brd_doc.c:3635/3661`, `test_brd_history.c:80`, `test_brd_view.c:741`); контракт шва (process-global, one-shot, разоружать до assert'ов) записан в `brd_alloc.h`.
+
+**Policy-полнота.** Win: `SHCreateItemFromParsingName(` + owner `win_dlg_system.cpp` (system-диалоги — панель, как `win_dlg_open/save.c`), `GetFileInformationByHandle(`. Mac: `resourceValues(` в read_calls (RecoveryStore — state owner). TTY: `fsync(`, `flock(`. `fcntl`/`fdatasync`/`attributesOfItem` не добавлялись (не используются/overbroad). `policy_selftest` — 10 pass/fail-кейсов; снятие токена роняет соответствующий кейс (проверено win/mac/tty).
+
+**Контракты.** `brd_lex.h`: LRU-пины и `scan_failed` (allocation-отказ ретраится правкой, cap/stack — latch); таблица `lex_a_scheduler.md`; `win_lex_notice` сбрасывает `fail_doc`, когда скан не failed (после восстановления реальный предел снова даёт тост); новый Windows-кейс `scan_limit_notice_reappears_after_recovery` — на Windows-гейте.
+
+**Гейты.** `./build.sh Debug` зелёный; блокирующий ctest **76/76** (policy 11/11, tty 11/11); strict-perf 2/2 (`--repeat until-pass:3`); `./build.sh Release` — 540 шагов, зелёный (Release-only блокер снят). ctest-счётчик не изменился (новые UTEST внутри существующих бинарников).
+
+**Дальше.** Windows-гейт после pull (policy-кейсы system-диалогов, `test_lex_notice_win32`, общий прогон). Остатки: A1-9 ownership (print-воркер), E15-2/3/5 (win32-рендер), CI slow/perf/sanitizer, E7-4 golden-полы, рост replay-корпуса, E24-1 per-cluster.

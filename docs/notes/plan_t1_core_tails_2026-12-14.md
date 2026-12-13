@@ -38,11 +38,12 @@ assert'а между arm/disarm), полнота policy-списков (fs win/m
   - `test_brd_lex_a_doc`: `pin_fifth_owner_evicts_oldest` — 3000 строк,
     пины owner0..4 (10-19/300-309/600-609/900-909/1200-1209), затем
     повторный пин owner0, **до проверок** `!scan_failed` и
-    `valid_to == line_count`; строки 300-309 вытеснены, 10-19/600-609/
+    `valid_to >= line_count`; строки 300-309 вытеснены, 10-19/600-609/
     900-909/1200-1209 живы (полосы включительные). `a_oom_retry_after_edit`
     — arm шва, скан → `scan_failed` (disarm до assert'ов), правка
     `brd_doc_insert_cp` → `!scan_failed`, `scan_pending`, доскан →
-    `row_spans_ready(0)`, `valid_to == line_count`; шов сбрасывается в
+    `row_spans_ready(0)`, `valid_to >= line_count` (watermark может быть
+    `line_count + 1` из-за `pad` следующей строки); шов сбрасывается в
     `UTEST_F_SETUP/TEARDOWN(DocFixture)` рядом с `set_doc_max`.
   - `test_flo_pool`: `StaticDynamic`/`AllocDynamicFailureLeavesSlotEmpty`
     (reserved non-NULL, live_state 0/1), `StaticSlotIsNotReused` (≥4096
@@ -110,3 +111,19 @@ teardown; A1-2 получил тест реальной повторной вы�
 ужесточён (scan_failed/valid_to, проверка строк 300-309); контракты
 `brd_lex.h`/scheduler и сброс `fail_doc` в `win_lex_notice` добавлены
 с отложенной Windows-проверкой.
+
+## Результат реализации (2026-12-14)
+
+- Коммиты: `6573181` (план+аудит), `0dd974f` (pin LRU + a_oom retry),
+  `35d8dc7` (reserved-слот + alloc-disarm), `e60a9b9` (policy + notice),
+  `acf2c69` (sentinel вне size-override для `test_flo_pool_silent`).
+- Дискриминация: старый `a_pins[0]` — `FAIL pin_fifth_owner_evicts_oldest`;
+  без снятия `a_oom_retry` — `FAIL a_oom_retry_after_edit`; NULL-слот —
+  `FAIL StaticSlotIsNotReused`; снятие токенов — `policy_selftest` падает
+  на `fs_mac_resource_bad`, `fs_win_shcreate_bad`, `fs_tty_fsync_bad`.
+- Гейт: `./build.sh Debug` зелёный; блокирующий ctest **76/76** (policy
+  11/11, tty 11/11); strict-perf 2/2 (`--repeat until-pass:3`);
+  `./build.sh Release` — 540 шагов, зелёный (Release-компиляция core).
+- Отложено на Windows: policy-кейсы `win_dlg_system.cpp`/
+  `GetFileInformationByHandle`, `test_lex_notice_win32` (новый кейс
+  `scan_limit_notice_reappears_after_recovery`), общий Windows-гейт.

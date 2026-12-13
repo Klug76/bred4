@@ -16,7 +16,9 @@ ctest --test-dir build -LE perf --output-on-failure
 - `VMEM_SRC` на не-Windows — `tests/posix_vmem.c` (mmap/mprotect/madvise).
 - Страница пула `FLO_PAGE_SIZE` привязана к ОС: 16 КиБ на Apple Silicon
   (`__APPLE__ && __aarch64__`), иначе 4 КиБ — guard-страницы и decommit-единицы
-  не должны делить страницу с живыми данными.
+  не должны делить страницу с живыми данными. `flo_alloc_static` держит слот
+  sentinel-маркером (`FLO_SLOT_RESERVED`), `flo_live_state` его пропускает,
+  `flo_free_handle` освобождает неиспользованный слот (14.12).
 - **C11 threads (B3, 07.12):** Apple clang определяет `__STDC_NO_THREADS__` и
   не имеет `<threads.h>`; `brd_lex_vm_blob.c` под этим guard'ом использует
   pthread (`pthread_once`/`pthread_mutex_t`), потокобезопасность кэша
@@ -254,7 +256,10 @@ ctest --test-dir build -LE perf --output-on-failure
   Bool. Зигзаги/гуттер/`N err`/tooltip — платформа; scan-таймер 15 мс
   (`brd_lex_pin_rows`, `brd_lex_scan_to`, `brd_lex_republish_rows`,
   `brd_diag_scan_step`), lex-chunk адаптивный 4..64 КиБ, repair вытесненных
-  tier-A строк (`lexVisibleMissing`).
+  tier-A строк (`lexVisibleMissing`). Пины — owner-слоты с LRU-вытеснением
+  (`seq`; >4 живых owner'ов теряет самый старый, 14.12); `a_oom` от отказа
+  `a_buf_ensure` ретраится на следующей правке (`a_oom_retry`), cap/stack —
+  latch; шов `brd_lex_debug_fail_a_buf` (debug-only, no-op в Release).
 
 - **Хром/статус:** гуттер с номерами (ширина = разряды `line_count` ×
   `digitW` + отступы + правило; по умолчанию ВКЛ), невидимые
@@ -318,7 +323,8 @@ ctest --test-dir build -LE perf --output-on-failure
   `fs_policy_mac`: чтение — `DocLoader.swift`, stat — `FileState.swift`
   (и `FileWriter.swift` для mode/realpath), запись — `MacSession.swift`
   (и `FileWriter.swift`), панели — `AppController.swift`, app state —
-  `MruStore.swift`/`SettingsStore.swift`.
+  `MruStore.swift`/`SettingsStore.swift`/`RecoveryStore.swift`;
+  read-токены включают `resourceValues(` (14.12).
   Файловые ошибки (27.11): `MacSession.openChecked`/`saveChecked` отдают
   `NSError` наверх (`open`/`save` — совместимые обёртки), `AppController`
   показывает причину через `FileErrors.reason`; маппер `FileErrors.swift` —
