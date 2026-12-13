@@ -56,12 +56,12 @@
  * which mass edits (replace-all) on large files could exhaust. */
 #ifndef FLO_MAX_STATIC_CAP
 #define FLO_MAX_STATIC_CAP    16384
+#endif
 
 /* A slot reserved by flo_alloc_static without a block yet. The value is
  * never dereferenced: slot consumers either overwrite it (flo_alloc_dynamic)
  * or skip it (live census); flo_free_handle releases it. */
 #define FLO_SLOT_RESERVED     ((void *)(uintptr_t)1)
-#endif
 
 #define FLO_MAGIC             0xbeafc0c0u
 
