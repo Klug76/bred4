@@ -210,3 +210,58 @@ zsh sourced без `-e`, EDITOR=br4, symlink/mode, `.bak` не перезапи�
 **Дальше.** H8 (пул и тест-инфраструктура: E10-1/E11-3 тайминговые assert'ы,
 реплей-корпус, monkey opt-in, вакуумные тесты). Mac-долги H5M/H6M/H1/H4 — на
 mac-машине; полнота policy-списков и CI-джобы slow/perf/sanitizer — в handoff.
+## 2026-12-13 — P3-H8 (пул и тестовая инфраструктура): page size, oom, gap, monkey, replay
+
+**Ритм.** План `docs/notes/plan_p3_h8_pool_tests_2026-12-13.md`, независимый
+аудит `docs/notes/audit_plan_p3_h8_pool_tests_2026-12-13.md`
+(approve-with-changes: один spill-слот не эквивалентен «earliest unrecovered»;
+`alen+blen` переполняется до проверки; жёсткий page_size фейков ломает guard;
+«column paste» не колоночный). При реализации механизм #3 уточнён ещё раз:
+per-kind `first_pending` ломает `KindsAndMarkIsolation` (второй отчёт того же
+вида после нового mark должен быть виден) — принят «кольцо 8 + carry 32
+вытесненных unrecovered (FIFO)», правка плана/аудита — `ae6beaa6`.
+
+**Пул и OOM (`e25d7838`).** `VMemOps.page_size` (win 4096, tty/mac sysconf,
+posix — тот же вычислитель, что у `align_range`, fault-фейк делегирует);
+`FLO_PAGE_SIZE` = 16K и для linux aarch64; `flo_pool_create` отказывает
+(`brd_oom_report("flo","page_size_unsupported")` + NULL) при странице ОС больше
+flo-страницы и при NULL vmem. Кэш page-size в tty/mac — `_Atomic long`,
+`sysconf <= 0` → платформенный fallback. `brd_oom`: вытесняемая unrecovered
+запись уходит в carry (32, FIFO), `recover_since` чистит и её, запрос видит оба
+списка — «единственный unrecovered» больше не теряется в окне до 40 отчётов.
+`brd_gap`: `alen+blen` проверяется до суммы, `len+BRD_GAP_INITIAL` — в
+create/create_parts (report + `slab_put`), grow-overflow пишется в журнал,
+`brd_gap_delete` клампит `count > len - pos`, `shrink` не переполняет.
+
+**Тесты (`4c24cf6b`).** Тайминговые `ASSERT_TRUE_MSG(ms<2000)` → `TIMING_ASSERT`,
+к ним строгие twins `test_mru_win32_perf`/`test_recovery_win32_perf`
+(`BRED4_STRICT_TIMING=1`, perf-проход 6 тестов, non-blocking). Monkey: валидация
+**по умолчанию включена** (`BRED4_MONKEY_VALIDATE=0` выключает), seed 0
+санитизируется и в env-переопределениях, в обе цепочки добавлены
+`PASTE_PLAIN`/`TOGGLE_WRAP` (block-цепочка wrap не имела). `test_brd_doc`:
+`max_before` считается `brd_cells_recompute_max` **до** пометки stale;
+`EnterSplitsMidLine` проверяет `es_fail`. `test_flo_pool`: guard-тест (фейк
+64K, reserve не вызван, отчёт), `g_fault_vmem.page_size` делегирует,
+`SqueezeStopsAndPoolStaysValid` переписан на дыры 8K (прежние 560 B не доходили
+до commit) и теперь `ASSERT_FALSE` на отказе, `TwoMillionLiveAllocations`
+проверяет возврат squeeze, новый `SqueezeCompactsLiveBlocks` двигает блоки.
+Replay: новые op'ы `REPLAY_PASTE_PLAIN`/`REPLAY_PASTE_CLIP`, файл
+`tests/test_edit_replay_spikes.c` с 4 рукописными кейсами (block-delete,
+column cut/paste round-trip, undo/redo, plain multi-line paste) — ожидания
+посчитаны вручную, движок гоняет оба массива; `test_edit_replay_spikes.c`
+в `data_only` hermetic-скана.
+
+**Ловушка.** `sed -i` в Git Bash перевёл три CRLF-файла в LF (огромный диф);
+восстановлено `unix2dos`, отдельный коммит `bfd73f65`; net-диф стал 5 строк.
+После восстановления fast 71/71.
+
+**Проверки.** `gate.bat`: 74/74 blocking + «no skipped tests» + perf 6/6.
+Asan `build.bat DebugAsan` + `test.bat core Asan` — 40/40. WSL Ubuntu-24.04:
+`/tmp/b4_h8`, `--clean-first` target `test_tty_app` — compile чисто, 1/1.
+Отдельно: replay 12 кейсов (8 git + 4 spike) ok, monkey (валидация вкл.) 3/3,
+`test_mru_win32` 17/17, `test_recovery_win32` 15/15, twins 2/2. Fast 71/71.
+
+**Этап.** Пакеты H1–H8 закрыты. Остаются mac-долги H5M/H6M и верификация
+H1/H4 на mac-машине; в handoff — хвосты E7-6/E7-7, A1-2/A1-7, A1-9 ownership
+(print-воркер в журнале команд), полнота policy-списков, CI-джобы
+slow/perf/sanitizer, рост git-корпуса реплея.
