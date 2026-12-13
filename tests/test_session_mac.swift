@@ -1065,6 +1065,38 @@ struct TestSessionMac {
         reloaded.update { $0.fontPt = 5 }
         MacTest.expectEq(reloaded.values.fontPt, Int32(6), "font size clamped low")
 
+        let weird = "/tmp/name.tx\nt"
+        let weirdKey = SettingsStore.extensionKey(forPath: weird)
+        MacTest.expectEq(weirdKey, "tx_t", "settings sanitizes extension keys")
+        store.setSyntax(Int32(BRD_LANG_JSON.rawValue), forPath: weird)
+        store.setDiag(2, forPath: weird)
+        store.setVspace(true, forPath: weird)
+        guard let weirdReloaded = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings weird reload")
+            return
+        }
+        MacTest.expectEq(weirdReloaded.syntaxValue(forExtension: weirdKey),
+                         Int32(BRD_LANG_JSON.rawValue),
+                         "settings weird syntax round-trip")
+        MacTest.expectEq(weirdReloaded.diagValue(forExtension: weirdKey), 2,
+                         "settings weird diag round-trip")
+        MacTest.expect(weirdReloaded.values.vspaceOverrides[weirdKey] == true,
+                       "settings weird vspace round-trip")
+
+        let emptyKeys = url(dir, "empty-keys.ini")
+        MacTest.expect(write(Array("version=1\nvspace.=1\nsyntax.=1\ndiag.=2\n".utf8),
+                             to: emptyKeys), "empty key fixture")
+        guard let emptyStore = SettingsStore(fileURL: emptyKeys) else {
+            MacTest.expect(false, "empty key store")
+            return
+        }
+        MacTest.expect(emptyStore.values.vspaceOverrides[""] == nil,
+                       "settings empty vspace dropped")
+        MacTest.expect(emptyStore.values.syntaxOverrides[""] == nil,
+                       "settings empty syntax dropped")
+        MacTest.expect(emptyStore.values.diagOverrides[""] == nil,
+                       "settings empty diag dropped")
+
         let broken = url(dir, "broken.ini")
         MacTest.expect(write(Array("not an ini".utf8), to: broken), "broken settings fixture")
         guard let defaults = SettingsStore(fileURL: broken) else {

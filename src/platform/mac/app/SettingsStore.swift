@@ -51,7 +51,35 @@ final class SettingsStore {
     private static func extKey(forPath path: String?) -> String {
         guard let path = path, !path.isEmpty else { return "untitled" }
         let ext = (path as NSString).pathExtension.lowercased()
-        return ext.isEmpty ? "untitled" : ext
+        return safeExtension(ext) ?? "untitled"
+    }
+
+    /* An extension becomes part of an INI key line: a control character or
+     * '=' would split the line or the key, so those fold to '_'. */
+    private static func safeExtension(_ ext: String) -> String? {
+        guard !ext.isEmpty else { return nil }
+        var out = String.UnicodeScalarView()
+        for scalar in ext.unicodeScalars {
+            if scalar.value == 0x3D || scalar.value < 0x20
+                || scalar.value == 0x7F {
+                out.append("_")
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out)
+    }
+
+    /* A key read back from the file is used as stored; malformed suffixes
+     * are dropped instead of being reinterpreted. */
+    private static func storedExtension(_ ext: String) -> String? {
+        guard !ext.isEmpty else { return nil }
+        for scalar in ext.unicodeScalars
+            where scalar.value == 0x3D || scalar.value < 0x20
+                || scalar.value == 0x7F {
+            return nil
+        }
+        return ext
     }
 
     /* Plain text (and an untitled buffer) keeps virtual space off; other
@@ -129,11 +157,16 @@ final class SettingsStore {
         values.fontPt = min(max(values.fontPt, 6), 72)
         values.theme = min(max(values.theme, 0), 2)
         let langMax = Int32(BRD_LANG_COUNT.rawValue)
+        values.vspaceOverrides = values.vspaceOverrides.filter {
+            Self.storedExtension($0.key) != nil
+        }
         values.syntaxOverrides = values.syntaxOverrides.filter {
-            $0.value >= 0 && $0.value < langMax
+            Self.storedExtension($0.key) != nil
+                && $0.value >= 0 && $0.value < langMax
         }
         values.diagOverrides = values.diagOverrides.filter {
-            $0.value >= 0 && $0.value <= 2
+            Self.storedExtension($0.key) != nil
+                && $0.value >= 0 && $0.value <= 2
         }
     }
 
@@ -154,15 +187,21 @@ final class SettingsStore {
                 continue
             }
             if name.hasPrefix("vspace.") {
-                values.vspaceOverrides[String(name.dropFirst(7))] = value != 0
+                if let ext = Self.storedExtension(String(name.dropFirst(7))) {
+                    values.vspaceOverrides[ext] = value != 0
+                }
                 continue
             }
             if name.hasPrefix("syntax.") {
-                values.syntaxOverrides[String(name.dropFirst(7))] = value
+                if let ext = Self.storedExtension(String(name.dropFirst(7))) {
+                    values.syntaxOverrides[ext] = value
+                }
                 continue
             }
             if name.hasPrefix("diag.") {
-                values.diagOverrides[String(name.dropFirst(5))] = value
+                if let ext = Self.storedExtension(String(name.dropFirst(5))) {
+                    values.diagOverrides[ext] = value
+                }
                 continue
             }
             switch name {
@@ -199,7 +238,8 @@ final class SettingsStore {
         brd_ini_w_key_i32(&writer, "theme", values.theme)
         if !values.vspaceOverrides.isEmpty {
             brd_ini_w_section(&writer, "indent")
-            for (ext, on) in values.vspaceOverrides.sorted(by: { $0.key < $1.key }) {
+            for (ext, on) in values.vspaceOverrides.sorted(by: { $0.key < $1.key })
+                where Self.storedExtension(ext) != nil {
                 ("vspace." + ext).withCString {
                     brd_ini_w_key_i32(&writer, $0, on ? 1 : 0)
                 }
@@ -210,12 +250,14 @@ final class SettingsStore {
         brd_ini_w_key_i32(&writer, "diagnostics",
                          values.diagnosticsEnabled ? 1 : 0)
         brd_ini_w_key_i32(&writer, "diag_tips", values.diagTips ? 1 : 0)
-        for (ext, lang) in values.syntaxOverrides.sorted(by: { $0.key < $1.key }) {
+        for (ext, lang) in values.syntaxOverrides.sorted(by: { $0.key < $1.key })
+            where Self.storedExtension(ext) != nil {
             ("syntax." + ext).withCString {
                 brd_ini_w_key_i32(&writer, $0, lang)
             }
         }
-        for (ext, mode) in values.diagOverrides.sorted(by: { $0.key < $1.key }) {
+        for (ext, mode) in values.diagOverrides.sorted(by: { $0.key < $1.key })
+            where Self.storedExtension(ext) != nil {
             ("diag." + ext).withCString {
                 brd_ini_w_key_i32(&writer, $0, mode)
             }
