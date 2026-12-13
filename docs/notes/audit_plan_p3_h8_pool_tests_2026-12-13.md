@@ -128,8 +128,12 @@ replay-кейс «column paste» не проверяет колоночную в
 ## Внесено в план
 
 Блокеры 1–3, major 4–10, minor 11–19 внесены в
-`plan_p3_h8_pool_tests_2026-12-13.md`: #3 заменён на earliest-pending по
-видам с новым тестом; #4 получил проверку `alen+blen` и guard `shrink`;
+`plan_p3_h8_pool_tests_2026-12-13.md`. Уточнение при реализации блокатора 1:
+per-kind `first_pending` отвергнут — он ломает существующий
+`KindsAndMarkIsolation` (второй отчёт того же вида после нового mark должен
+быть виден). Принят механизм «кольцо 8 + carry 32 вытесненных unrecovered
+(FIFO)»: точная семантика в окне до 40 отчётов на команду, граница
+задокументирована. #4 получил проверку `alen+blen` и guard `shrink`;
 #1 — делегирующий page_size у posix/fault, `vmem != NULL`, тест «reserve не
 вызван»; #5 — пометка «twins non-blocking»; #6 — оба op'а и seed-хелпер в
 трёх местах; #7 — recompute до пометки stale; #9 — A1-3..A1-5; #10 — новые

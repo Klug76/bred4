@@ -29,7 +29,7 @@ strict-twins неблокирующие). Ритм: план → аудит → 
 |---|---|---|---|---|
 | 1 | `src/core/flo_pool.c:28-40` (`FLO_PAGE_SIZE`), `:704-792` (`flo_pool_create`); `src/core/flo_pool.h:57-74` (`VMemOps`); `src/platform/{win32,tty,mac}/*_vmem.c`, `tests/posix_vmem.c:21-31`, `tests/test_flo_pool.c:373-391` | `FLO_PAGE_SIZE` = 16K только для Apple arm64, иначе 4K; vmem-слой округляет commit/decommit до страницы ОС (`tty_vmem.c:15-28`, `mac_vmem.c:21-33`). На 16K/64K-страничном Linux arm64 decommit одной 4K-страницы округляется до страницы ОС и гасит живые данные (`MADV_DONTNEED` + `PROT_NONE`) — A1-1; проверки размера нигде нет | Apple Silicon учтён (16K); остальные страничные ядра — нет. Латентно и для тестового `posix_vmem`, если его `page_size` разойдётся с `align_range` | compile-time: 16K и для linux aarch64 (`defined(__linux__) && (defined(__aarch64__) \|\| defined(__arm__))`); новый `VMemOps.page_size` (`size_t (*page_size)(void)`): win — 4096, tty/mac — общий `page_size()` (sysconf), **posix_vmem — тот же `page_size()`, которым выравнивает** `align_range`, фейк `g_fault_vmem` делегирует в `g_fault_base->page_size` (не константа). В `flo_pool_create` до `reserve`: `if (!vmem) return NULL;` и `if (vmem->page_size && vmem->page_size() > FLO_PAGE_SIZE) { brd_oom_report("flo", "page_size_unsupported", os_page, NULL); return NULL; }` — 64K-ядро получает чистый отказ вместо порчи. `static_assert`/комментарий: `FLO_PAGE_SIZE` — степень двойки, runtime-guard — страховка. Обновить все 5 инициализаторов |
 | 2 | `src/platform/tty/tty_vmem.c:8-13`, `src/platform/mac/mac_vmem.c:14-19` | `static long sz = 0; if (sz == 0) sz = sysconf(...)` — гонка (C11 UB), `sysconf == -1` не обработан | A1-8; гонка латентная (tty/mac print — main-thread, `tty_print.h:12-13`, `PrintJob.swift:11-13`; win print-воркер использует `win_vmem_ops` с константой), но кэш всё равно UB | `static _Atomic long` (как принятый стиль), relaxed load/store; `sysconf <= 0` → известный размер по платформе (`__APPLE__ && __aarch64__` → 16384, иначе 4096); `<stdatomic.h>` |
-| 3 | `src/core/brd_oom.c:6-10,55-98` | кольцо на 8 записей: при 9+ отчётах в одной команде ранний **unrecovered** вытесняется более новыми (в т.ч. recovered) → `brd_oom_unrecovered_since(mark)` возвращает `NONE`, UI молчит о реальном отказе | A1-9; семантика потребителей — «самый ранний unrecovered с seq > mark» (`win_edit_edit.c:23-41`, `tty_app.c:434-445`, `EditState.swift:65-72`). Один spill-слот НЕ эквивалентен (контрпример: F1 seq10 вытеснен, позже F2 seq20 вытеснен; для mark15 нужен F2) | заменить кольцо на **earliest-pending по видам**: `uint64_t first_pending[BRD_OOM_KIND_INTERNAL+1]` под тем же `g_lock`. `report(K,seq)`: `if (!first[K]) first[K] = seq`. `recover_since(m)`: для каждого K `if (first[K] > m) first[K] = 0` (все pending этого вида > first > m — восстановлены). `unrecovered_since(mark)`: минимум `first[K] > mark` по K ≠ NONE/INTERNAL. Семантика точна без кольца (earliest-pending — единственное, что спрашивают), O(1) памяти. Комментарий в шапке обновить; `brd_oom.h` не менять |
+| 3 | `src/core/brd_oom.c:6-10,55-98` | кольцо на 8 записей: при 9+ отчётах в одной команде ранний **unrecovered** вытесняется более новыми (в т.ч. recovered) → `brd_oom_unrecovered_since(mark)` возвращает `NONE`, UI молчит о реальном отказе | A1-9; семантика потребителей — «самый ранний unrecovered с seq > mark» (`win_edit_edit.c:23-41`, `tty_app.c:434-445`, `EditState.swift:65-72`). Per-kind `first_pending` не годится: второй отчёт того же вида после нового mark перестаёт быть виден (существующий `KindsAndMarkIsolation` это пинит) | кольцо остаётся, но вытесняемая **unrecovered** запись (не INTERNAL) не теряется: переносится в `g_carry` (32 записи, FIFO, всё под `g_lock`). `recover_since(m)` помечает кольцо и carry, восстановленные carry-записи компактно удаляются; `unrecovered_since(mark)` — минимум по кольцу и carry. Точная семантика в окне до 40 отчётов на команду; дальше теряется самый старый — граница задокументирована. `brd_oom.h` не менять |
 | 4 | `src/core/brd_gap.c:44-60` (`gap_grow`), `:133-147` (`brd_gap_create`), `:159-178` (`create_parts`), `:213-220` (`brd_gap_delete`), `:221-233` (`brd_gap_shrink`) | `capacity > UINT32_MAX - add` → `false` без записи в OOM-журнал; в create/create_parts не проверяются `len + BRD_GAP_INITIAL` и (в parts) сам `alen + blen`; `pos + count > len` переполняется при большом `count`; `shrink` считает `len + BRD_GAP_INITIAL + len/8` без проверки | A1-10 | grow-overflow: `brd_oom_report("flo", "brd_gap.grow.overflow", add, NULL)` + false. create: `if (len > UINT32_MAX - BRD_GAP_INITIAL) { report(...); slab_put; return NULL; }`. create_parts: **сначала** `if (alen > UINT32_MAX - blen) { report; slab_put; return NULL; }`, затем `len = alen+blen` и та же проверка на `+ BRD_GAP_INITIAL`. delete: `if (count > len - pos) count = len - pos;`. shrink: при переполнении `new_cap` — не шринкать (return, без порчи). Источник — `"flo"` (класс MEMORY, как size_overflow в flo_pool; контракт H1) |
 
 ## H8B. Тестовая инфраструктура
@@ -71,9 +71,9 @@ strict-twins неблокирующие). Ритм: план → аудит → 
     совпадает с тем, что использует `posix_vmem` для выравнивания.
   - `test_brd_oom`: `EarliestUnrecoveredSurvivesEviction` — свежий
     `mark = brd_oom_mark()` (seq прошлых тестов не мешают: они ≤ mark),
-    отчёт HISTORY (seq mark+1), 10 отчётов DOC_LIMIT, `recover_since(mark+1)`,
-    `unrecovered_since(mark)` == HISTORY (старый код: NONE); затем
-    `recover_since(mark)` → NONE.
+    отчёт HISTORY (seq mark+1), 10 отчётов DOC_LIMIT (выдавливают HISTORY из
+    кольца в carry), `recover_since(mark+1)`, `unrecovered_since(mark)` ==
+    HISTORY (старый код: NONE); затем `recover_since(mark)` → NONE.
   - `test_brd_gap`: `CreateRejectsHugeLen` (`len > UINT32_MAX-64` → NULL +
     отчёт + слот слаба возвращён), `CreatePartsRejectsWrappingLengths`
     (`alen=0xFFFFFFF0, blen=0x20` → NULL, без аллокации/переполнения),
@@ -100,9 +100,11 @@ strict-twins неблокирующие). Ритм: план → аудит → 
   (`win_main.c:1730-1731`) — это осознанно (лучше чистый выход, чем порча).
 - #2: relaxed-атомик достаточен (идемпотентная инициализация), fallback при
   `sysconf <= 0` — известный размер платформы, а не 4096 невпопад.
-- #3: earliest-pending по видам точен для единственного запроса потребителей
-  («самый ранний unrecovered после mark»); кольцо как хранилище истории
-  отчётов никому не нужно (hook получает отчёт напрямую).
+- #3: carry хранит вытесненные **unrecovered** записи в порядке вытеснения
+  (FIFO, 32 шт); при переполнении теряется самый старый. Для потребителей
+  («самый ранний unrecovered после mark») этого достаточно в окне до 40
+  отчётов; per-kind earliest сознательно отвергнут — он ломает семантику
+  «отчёт после нового mark».
 - #4: `alen + blen` проверяется до суммы; `slab_put` возвращает слот при
   любом отказе; `shrink` при переполнении просто не сжимает.
 - #5: twins неблокирующие — регрессия по времени печатается, но гейт не
