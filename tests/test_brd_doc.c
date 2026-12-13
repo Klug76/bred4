@@ -3633,8 +3633,9 @@ UTEST_F(DocFixture, OomUndoKeepsOpAndDocument)
     brd_doc_undo_seal(doc);
 
     brd_alloc_fail_at(1);                 /* payload_copy inside undo */
-    ASSERT_FALSE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    bool oom_undo = brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL);
     brd_alloc_fail_at(0);
+    ASSERT_FALSE(oom_undo);
     ASSERT_TRUE(line_eq(doc, 0, "adef"));   /* untouched, op kept */
 
     ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
@@ -3659,8 +3660,9 @@ UTEST_F(DocFixture, OomPrefixUndoKeepsOpAndDocument)
 
     int nr = 0, nc = 0;
     brd_alloc_fail_at(1);                 /* payload_copy inside undo */
-    ASSERT_FALSE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    bool oom_undo = brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL);
     brd_alloc_fail_at(0);
+    ASSERT_FALSE(oom_undo);
     ASSERT_TRUE(line_eq(doc, 0, "aa"));     /* untouched, op kept */
 
     ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));

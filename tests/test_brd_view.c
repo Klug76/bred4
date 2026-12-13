@@ -739,8 +739,9 @@ UTEST(BrdView, EiPinOwnsCopyAndReportsOom)
     BrdEditInfo ei2 = brd_ei_series(1, 2, 1, (const uint8_t *)s2, false);
     owned = NULL;
     brd_alloc_fail_at(1);
-    ASSERT_FALSE(brd_ei_pin(&ei2, &owned));
+    bool oom_pin = brd_ei_pin(&ei2, &owned);
     brd_alloc_fail_at(0);
+    ASSERT_FALSE(oom_pin);
     ASSERT_TRUE(owned == NULL);
 }
 

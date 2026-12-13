@@ -195,15 +195,53 @@ UTEST_F(PoolFixture, StaticDynamic)
 {
     void **slot = flo_alloc_static(utest_fixture->pool);
     ASSERT_NE(NULL, slot);
-    ASSERT_EQ(NULL, *slot);
+    ASSERT_TRUE(*slot != NULL);   /* reserved marker, not a block */
+    size_t blocks = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(0u, blocks);
+    ASSERT_EQ(0u, bytes);
 
     flo_alloc_dynamic(utest_fixture->pool, slot, 256, 0);
     ASSERT_NE(NULL, *slot);
     fill(*slot, 256, 0xDD);
 
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(1u, blocks);
     flo_self_test(utest_fixture->pool, false);
     ASSERT_TRUE(check_fill(*slot, 256, 0xDD));
     flo_free(utest_fixture->pool, *slot);
+    flo_self_test(utest_fixture->pool, false);
+}
+
+/* A reserved slot stays occupied through a full wrap of the static slot
+ * cursor; the old NULL marker handed the same slot out again. */
+UTEST_F(PoolFixture, StaticSlotIsNotReused)
+{
+    void **first = flo_alloc_static(utest_fixture->pool);
+    ASSERT_TRUE(first != NULL);
+    bool reused = false;
+    for (int i = 0; i < 4096; i++) {
+        void **slot = flo_alloc_static(utest_fixture->pool);
+        if (!slot) break;
+        if (slot == first) {
+            reused = true;
+            break;
+        }
+    }
+    ASSERT_FALSE(reused);
+    size_t blocks = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(0u, blocks);
+    ASSERT_EQ(0u, bytes);
+}
+
+UTEST_F(PoolFixture, StaticSlotCanBeReleased)
+{
+    void **slot = flo_alloc_static(utest_fixture->pool);
+    ASSERT_TRUE(slot != NULL);
+    ASSERT_TRUE(*slot != NULL);
+    flo_free_handle(utest_fixture->pool, slot);
+    ASSERT_TRUE(*slot == NULL);
     flo_self_test(utest_fixture->pool, false);
 }
 
@@ -563,11 +601,11 @@ UTEST(TryApi, AllocDynamicFailureLeavesSlotEmpty)
     ASSERT_TRUE(pool != NULL);
     void **slot = flo_alloc_static(pool);
     ASSERT_TRUE(slot != NULL);
-    ASSERT_TRUE(*slot == NULL);
+    ASSERT_TRUE(*slot != NULL);   /* reserved marker survives the failure */
 
     flo_debug_fail_at(pool, 1);
     ASSERT_FALSE(flo_try_alloc_dynamic(pool, slot, 256, 0));
-    ASSERT_TRUE(*slot == NULL);
+    ASSERT_TRUE(*slot != NULL);
     flo_self_test(pool, false);
 
     ASSERT_TRUE(flo_try_alloc_dynamic(pool, slot, 256, 0));

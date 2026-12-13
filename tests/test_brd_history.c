@@ -78,8 +78,9 @@ UTEST_F(HistFixture, ReserveRefusesGrowthAtCapacity)
     int pos = h->pos;
 
     brd_alloc_fail_at(1);
-    ASSERT_FALSE(brd_history_reserve(h, 1));
+    bool oom_reserve = brd_history_reserve(h, 1);
     brd_alloc_fail_at(0);
+    ASSERT_FALSE(oom_reserve);
     ASSERT_EQ(pos, h->pos);
     ASSERT_EQ(HIST_CHUNK_OPS, h->count);
     ASSERT_EQ(1, h->chunk_count);

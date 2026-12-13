@@ -18,5 +18,7 @@ void *brd_realloc(void *ptr, size_t size);
 
 /* Test hook: the allocation with number `ordinal` (1 = the next one)
  * returns NULL; all others succeed. 0 disarms. Exactly one failure lets a
- * test sweep the ordinals and see every allocation of a path in turn. */
+ * test sweep the ordinals and see every allocation of a path in turn.
+ * Process-global and one-shot: tests must disarm (0) before any assertion,
+ * otherwise a failing assert leaves the hook armed for the next test. */
 void brd_alloc_fail_at(unsigned ordinal);

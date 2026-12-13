@@ -140,8 +140,10 @@ void   **flo_alloc_kind    (FloPool *pool, size_t size, size_t reserved,
  * flo_try_alloc; these variants exercise the bare-slot and dynamic-block
  * paths in test_flo_pool. */
 
-/* Allocate only a slot in the static area (without a flo block).
- * Used for external persistent pointers. NULL on exhaustion. */
+/* Allocate only a slot in the static area (without a flo block) and mark
+ * it reserved, so no other allocation can hand it out. Fill it with
+ * flo_alloc_dynamic or release it with flo_free_handle. NULL on
+ * exhaustion. */
 void   **flo_alloc_static (FloPool *pool);
 
 /* Allocate a flo block for an existing back_ptr slot.
@@ -157,7 +159,8 @@ bool     flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
 void     flo_free  (FloPool *pool, void *ptr);
 
 /* Free by handle: `handle` is the void ** the pool handed out. Clears
- * *handle through the slot table (a second call hits the misuse guard). */
+ * *handle through the slot table (a second call hits the misuse guard).
+ * A slot reserved by flo_alloc_static and never filled is released too. */
 void     flo_free_handle(FloPool *pool, void **handle);
 
 /* ── Reallocation ─────────────────────────────────────────────────────── */

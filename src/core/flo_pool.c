@@ -56,6 +56,11 @@
  * which mass edits (replace-all) on large files could exhaust. */
 #ifndef FLO_MAX_STATIC_CAP
 #define FLO_MAX_STATIC_CAP    16384
+
+/* A slot reserved by flo_alloc_static without a block yet. The value is
+ * never dereferenced: slot consumers either overwrite it (flo_alloc_dynamic)
+ * or skip it (live census); flo_free_handle releases it. */
+#define FLO_SLOT_RESERVED     ((void *)(uintptr_t)1)
 #endif
 
 #define FLO_MAGIC             0xbeafc0c0u
@@ -880,7 +885,7 @@ void **flo_alloc(FloPool *pool, size_t size, size_t reserved)
 void **flo_alloc_static(FloPool *pool)
 {
     if (!pool_debug_alloc_point(pool)) return NULL;
-    return pool_alloc_slot(pool, NULL);
+    return pool_alloc_slot(pool, FLO_SLOT_RESERVED);
 }
 
 bool flo_try_alloc_dynamic(FloPool *pool, void **back_ptr,
@@ -920,6 +925,10 @@ void flo_alloc_dynamic(FloPool *pool, void **back_ptr,
 void flo_free_handle(FloPool *pool, void **handle)
 {
     FLO_CHECK(handle != NULL);
+    if (*handle == FLO_SLOT_RESERVED) {
+        pool_free_slot(pool, handle);
+        return;
+    }
     flo_free(pool, *handle);
 }
 
@@ -1076,7 +1085,8 @@ void flo_live_state_kind(const FloPool *pool,
     }
     if (!pool) return;
     for (int i = 0; i < pool->static_page_count * FLO_PP_PAGE_SIZE; ++i) {
-        if (!pool->pp_array[i]) continue;
+        if (!pool->pp_array[i] || pool->pp_array[i] == FLO_SLOT_RESERVED)
+            continue;
         FloHeader *hdr = (FloHeader *)pool->pp_array[i] - 1;
         int k = hdr->kind < FLO_KIND_COUNT ? hdr->kind : FLO_KIND_OTHER;
         if (blocks) blocks[k]++;
