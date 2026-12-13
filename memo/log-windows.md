@@ -47,3 +47,16 @@
 **Гейты.** Windows: `build.bat Debug`, `test.bat fast` 71/71 (33 с), `gate.bat` — Debug 74/74, «ctest gate: no skipped tests», perf 4/4; perf-фильтры отдельно 2/2. WSL Ubuntu 24.04: `test_tty_app` собран и прошёл (0,38 с) — chdir-правка. Asan/Release не гонялись (отказные пути + тестовая гигиена). Коммит — `df11c4c8`.
 
 **Дальше.** H3 — границы/усечение (`tty_render.c:317` underflow, 16-битные row/col diag, `swprintf` статусбара, float32 hit-test, int-сужения paste).
+## 2026-12-13 — P3-H3: границы и усечение
+
+**Ритм.** План `docs/notes/plan_p3_h3_bounds_2026-12-13.md`, независимый аудит `docs/notes/audit_plan_p3_h3_bounds_2026-12-13.md` (approve-with-changes: 2 блокера в тестах — `brd_doc_insert_bytes` не расщепляет строку и convergence маскирует truncation; положительный `count_row` не доказывает restore из checkpoint'а; плюс 4 major: OSC52-путь недостижим, 20 М клеток дорого, `cont_row` в unsigned ломает `/WX`, дельта walk-статистики ~254). Коммит плана+аудита — `794abc66`.
+
+**Правки.** `tty_render.c` `fill_row`: ранний `return` при `x0 >= cols` (gutter шире экрана) — больше нет underflow `cols - x0` и переполнения `win_last` в карте. diag-checkpoint'ы: docker/ini/md пишут row/off 32-битными LE (blob +8/+4/+4, проверки длины в restore), `cont_row` остался `int` с явным кастом; в `BrdDiag` добавлен test-seam `debug_resume_block` (заполняется в block-ветке `resume_pick`). `win_statusbar`: unchecked `swprintf` проверяется, при ошибке/усечении — NUL и выход. `cell_of_client_x` переведён на `double` (каст `int32_t` у двух callers) — hit-test не теряет чётность за 2²⁴ клеток. Paste: guard `wlen > UINT32_MAX/4` до malloc в `paste_source_bytes`; в `tty_keys_paste_via_exec` — guard `len > UINT32_MAX` с сообщением «paste: too large» (OSC52 ограничен 8 МиБ, там guard не нужен).
+
+**Тесты и дискриминация.** `TtyApp.NarrowTerminalWithGutterSkipsTextMap` (4 колонки, gutter 5, линия 7000 Б): без guard дельта `rebuild_clusters_from_zero` 7007, с guard 0 — проверено снятием правки в WSL. `test_brd_diag`: четыре кейса docker/ini/md row + ini col; doc 70000 строк, `brd_doc_enter` в строке 69000 (rows_changed, tail очищен), resume из блока 68992, `debug_resume_block == 68992`, диагностика в 65600 и не в 64; снятие 32-битного docker-кодирования роняет кейс. `Edit.HitTestKeepsCellPastFloatPrecision`: vspace, фабрикованный `max_cells=20000000`, `SB_RIGHT`, клик в пол-клетки, `caret_cell == h_scroll + k` (нечётное > 2²⁴); на старом float-пути падает.
+
+**Гейты.** Windows: `build.bat Debug`, `test.bat fast` 71/71, `gate.bat` — 74/74, «ctest gate: no skipped tests», perf 4/4. WSL Ubuntu 24.04: `test_tty_app` 177/177. Asan/Release не гонялись (границы/guard'ы + один тест на RTL-арифметику). Коммит — `aceef4d0`.
+
+**Ловушка WSL.** Инкрементальная сборка в `/tmp` на `/mnt/e` может не увидеть правок (расхождение mtime 9p): тест гонял старый бинарник и «падал» на уже исправленном коде; после правок нужен `cmake --build ... --clean-first`. Записано в `facts-windows.md`.
+
+**Дальше.** H4 — ошибка vs «молча ничего» (max_cells, soak collect, `ckpt_full`, FindController OOM).
