@@ -183,7 +183,7 @@ void update_scrollbar(EditState *st);
 void scroll_to_rows(EditState *st, int32_t v);
 void scroll_to_cells(EditState *st, int32_t h);
 int col_of_cell(EditState *st, int row, int32_t cell);
-float cell_of_client_x(EditState *st, float client_x);
+double cell_of_client_x(EditState *st, double client_x);
 void ensure_caret_visible(EditState *st);
 bool caret_in_viewport(EditState *st);
 bool caret_row_in_viewport(EditState *st);

@@ -404,6 +404,7 @@ static void resume_pick(BrdDiag *d)
 {
     int resume = d->resume_row;
     bool col_edit = d->resume_col > 0;
+    d->debug_resume_block = -1;
     if (resume <= 0 && !col_edit) {
         d->impl->init(d);
         d->scan_row = 0;
@@ -441,6 +442,7 @@ static void resume_pick(BrdDiag *d)
     } else {
         d->impl->state_restore(d, blob, len, block, 0);
         d->scan_row = block;
+        d->debug_resume_block = block;
     }
     d->scan_off = 0;
     d->emit = d->scan_row >= resume;
@@ -573,6 +575,7 @@ bool brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
     d->gen = 1;
     d->conv_row = -1;
     d->resume_col = -1;
+    d->debug_resume_block = -1;
     d->intra_row = (uint32_t)-1;
     d->scan_version = doc->content_version;
     d->pad_rows = doc->line_count;

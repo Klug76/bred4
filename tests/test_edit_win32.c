@@ -9750,6 +9750,31 @@ UTEST(Edit, E4BlockKeepsCellWhenVspaceOff)
     exec(BRED4CMD_CHAR_RIGHT, false);         /* drop the block */
 }
 
+UTEST(Edit, HitTestKeepsCellPastFloatPrecision)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aa\n");
+    vspace_on();
+    /* fabricated content width: the caret cell must survive float32 */
+    g_doc->max_cells = 20000000u;
+    SendMessageW(g_edit, WM_HSCROLL, MAKEWPARAM(SB_RIGHT, 0), 0);
+
+    BrdView v = cur_view();
+    ASSERT_GT(v.h_scroll, 16777216);
+    int32_t h0 = v.h_scroll;
+    int k = (h0 & 1) ? 0 : 1;   /* odd target: unrepresentable in float32 */
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int x = (int)(pl + (k + 0.5f) * cw);
+    int y = (int)(pt + 0.5f * lh);
+    win_edit_debug_click(g_edit, x, y, false, false);
+
+    v = cur_view();
+    ASSERT_EQ(h0, v.h_scroll);
+    ASSERT_EQ(h0 + k, v.caret_cell);
+}
+
 UTEST(Edit, E4CopyViewKeepsBlockCell)
 {
     ASSERT_TRUE(env_ensure2());

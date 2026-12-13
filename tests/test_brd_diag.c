@@ -3209,4 +3209,105 @@ UTEST_F(DiagFixture, latex_valid_and_errors)
                             BRD_DIAG_LATEX_UNCLOSED_BRACE));
 }
 
+/* A resume from a checkpoint above 65535 must keep the 32-bit row/offset
+ * of the EOF diagnostics. The row split clears the saved tail, so the
+ * diagnostic is re-emitted from the restored state (a silent fallback to
+ * block 0 would re-parse the marker and hide a 16-bit truncation). */
+static void resume_row_case(int *utest_result, struct DiagFixture *fx,
+                            BrdDiagLang lang, const char *marker,
+                            uint16_t code)
+{
+    enum { ROWS = 70000, MARKER_ROW = 65600, EDIT_ROW = 69000 };
+    size_t marker_len = strlen(marker);
+    char *text = (char *)malloc((size_t)ROWS + marker_len + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    for (int r = 0; r < ROWS; r++) {
+        if (r == MARKER_ROW) {
+            memcpy(text + n, marker, marker_len);
+            n += marker_len;
+        }
+        text[n++] = '\n';
+    }
+    text[n] = 0;
+    bool opened = open_text_lang(fx, text, lang, 0);
+    free(text);
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(fx->doc->line_count >= ROWS);
+    ASSERT_TRUE(scan_all(fx->doc));
+    ASSERT_EQ(1, count_code(fx->doc, code));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_enter(fx->doc, EDIT_ROW, 0, &ei, &nr, &nc));
+    ASSERT_TRUE(scan_all(fx->doc));
+
+    ASSERT_EQ(68992, fx->doc->diag->debug_resume_block);
+    ASSERT_EQ(0, count_row(fx->doc, 64, code));
+    ASSERT_GE(count_row(fx->doc, MARKER_ROW, code), 1);
+}
+
+/* The offset half: a continuation column above 65535 survives the resume. */
+static void resume_off_case(int *utest_result, struct DiagFixture *fx)
+{
+    enum { ROWS = 70000, MARKER_ROW = 65600, EDIT_ROW = 69000, PAD = 70000 };
+    char *text = (char *)malloc((size_t)ROWS + PAD + 8);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    for (int r = 0; r < ROWS; r++) {
+        if (r == MARKER_ROW) {
+            memcpy(text + n, "a = ", 4);
+            n += 4;
+            memset(text + n, 'x', PAD);
+            n += PAD;
+            text[n++] = '\\';
+        }
+        text[n++] = '\n';
+    }
+    text[n] = 0;
+    bool opened = open_text_lang(fx, text, BRD_DIAG_INI, 0);
+    free(text);
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(scan_all(fx->doc));
+
+    const BrdDiagSpan *s = NULL;
+    uint32_t cnt = 0;
+    ASSERT_EQ(1, brd_diag_line_view(fx->doc, MARKER_ROW, &s, &cnt));
+    ASSERT_EQ(BRD_DIAG_INI_CONTINUATION_EOF, s[0].code);
+    ASSERT_GE(s[0].start, (uint32_t)PAD);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_enter(fx->doc, EDIT_ROW, 0, &ei, &nr, &nc));
+    ASSERT_TRUE(scan_all(fx->doc));
+
+    ASSERT_EQ(68992, fx->doc->diag->debug_resume_block);
+    ASSERT_EQ(1, brd_diag_line_view(fx->doc, MARKER_ROW, &s, &cnt));
+    ASSERT_EQ(BRD_DIAG_INI_CONTINUATION_EOF, s[0].code);
+    ASSERT_GE(s[0].start, (uint32_t)PAD);
+}
+
+UTEST_F(DiagFixture, resume_keeps_docker_heredoc_row_past_16_bits)
+{
+    resume_row_case(utest_result, utest_fixture, BRD_DIAG_DOCKER, "RUN <<EOF",
+                    BRD_DIAG_DOCKER_UNCLOSED_HEREDOC);
+}
+
+UTEST_F(DiagFixture, resume_keeps_ini_continuation_row_past_16_bits)
+{
+    resume_row_case(utest_result, utest_fixture, BRD_DIAG_INI, "a = b\\",
+                    BRD_DIAG_INI_CONTINUATION_EOF);
+}
+
+UTEST_F(DiagFixture, resume_keeps_md_fence_row_past_16_bits)
+{
+    resume_row_case(utest_result, utest_fixture, BRD_DIAG_MD, "```",
+                    BRD_DIAG_MD_UNCLOSED_FENCE);
+}
+
+UTEST_F(DiagFixture, resume_keeps_ini_continuation_col_past_16_bits)
+{
+    resume_off_case(utest_result, utest_fixture);
+}
+
 UTEST_MAIN();

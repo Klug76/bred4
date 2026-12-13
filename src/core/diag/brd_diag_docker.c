@@ -299,14 +299,14 @@ static uint16_t docker_state_save(const BrdDiag *d, uint8_t *out)
     out[5] = s->delim_len;
     memcpy(out + 6, s->delim, s->delim_len);
     uint32_t n = 6u + s->delim_len;
-    out[n++] = (uint8_t)(s->heredoc_row & 0xFF);
-    out[n++] = (uint8_t)((s->heredoc_row >> 8) & 0xFF);
-    out[n++] = (uint8_t)(s->heredoc_off & 0xFF);
-    out[n++] = (uint8_t)((s->heredoc_off >> 8) & 0xFF);
-    out[n++] = (uint8_t)(s->first_row & 0xFF);
-    out[n++] = (uint8_t)((s->first_row >> 8) & 0xFF);
-    out[n++] = (uint8_t)(s->first_off & 0xFF);
-    out[n++] = (uint8_t)((s->first_off >> 8) & 0xFF);
+    brd_diag_put_u32(out + n, s->heredoc_row);
+    n += 4;
+    brd_diag_put_u32(out + n, s->heredoc_off);
+    n += 4;
+    brd_diag_put_u32(out + n, s->first_row);
+    n += 4;
+    brd_diag_put_u32(out + n, s->first_off);
+    n += 4;
     return (uint16_t)n;
 }
 
@@ -325,14 +325,14 @@ static void docker_state_restore(BrdDiag *d, const uint8_t *blob,
     s->seen_from = blob[4];
     s->delim_len = blob[5];
     if (s->delim_len >= DOCKER_DELIM_MAX) s->delim_len = 0;
-    if (6u + s->delim_len + 8u > len) return;
+    if (6u + s->delim_len + 16u > len) return;
     memcpy(s->delim, blob + 6, s->delim_len);
     s->delim[s->delim_len] = 0;
     uint16_t p = (uint16_t)(6u + s->delim_len);
-    s->heredoc_row = (uint32_t)blob[p] | ((uint32_t)blob[p + 1] << 8);
-    s->heredoc_off = (uint32_t)blob[p + 2] | ((uint32_t)blob[p + 3] << 8);
-    s->first_row = (uint32_t)blob[p + 4] | ((uint32_t)blob[p + 5] << 8);
-    s->first_off = (uint32_t)blob[p + 6] | ((uint32_t)blob[p + 7] << 8);
+    s->heredoc_row = brd_diag_get_u32(blob + p);
+    s->heredoc_off = brd_diag_get_u32(blob + p + 4);
+    s->first_row = brd_diag_get_u32(blob + p + 8);
+    s->first_off = brd_diag_get_u32(blob + p + 12);
 }
 
 static const BrdDiagImpl k_docker_impl = {

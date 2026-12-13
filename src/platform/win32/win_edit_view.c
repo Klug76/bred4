@@ -310,12 +310,13 @@ int col_of_cell(EditState *st, int row, int32_t cell)
     return col == UINT32_MAX ? -1 : (int)col;
 }
 
-float cell_of_client_x(EditState *st, float client_x)
+double cell_of_client_x(EditState *st, double client_x)
 {
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
-    client_x = text_area_x(st, client_x);
-    return (client_x - pl) / cw + (float)st->core.view.h_scroll;
+    float cx = (float)client_x;
+    cx = text_area_x(st, cx);
+    return (cx - (double)pl) / (double)cw + (double)st->core.view.h_scroll;
 }
 
 /* Whether the caret lies inside the viewport with the current metrics.

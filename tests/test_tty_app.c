@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "core/brd_doc.h"
+#include "core/brd_grid.h"
 #include "core/brd_sesc.h"
 #include "core/brd_width.h"
 #include "core/lex/brd_lex.h"
@@ -4702,6 +4703,57 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     ASSERT_EQ(22, a.vp[0].rows);
     ASSERT_EQ(4, a.edit[0].view.caret_col);
     ASSERT_EQ(1, a.caret_row);   /* the cursor stays in the text area */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, NarrowTerminalWithGutterSkipsTextMap)
+{
+    FakeOps f;
+    fake_init(&f);
+    f.cols = 4;
+    f.rows = 10;
+
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    enum { LONG_LEN = 7000, ROWS = 2000 };
+    char *text = (char *)malloc(2 + LONG_LEN + 1 + (ROWS - 2) * 2 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    text[n++] = 'x';
+    text[n++] = '\n';
+    memset(text + n, 'a', LONG_LEN);
+    n += LONG_LEN;
+    text[n++] = '\n';
+    for (int i = 2; i < ROWS; i++) {
+        text[n++] = 'x';
+        text[n++] = '\n';
+    }
+    text[n] = 0;
+    bool wrote = td_write(&td, "doc.txt", text);
+    free(text);
+    ASSERT_TRUE(wrote);
+
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(4, a.cur.cols);
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", path, sizeof path)));
+    a.gutter = true;   /* width 5 for 2000 lines: wider than the screen */
+
+    /* with the text area covered by the gutter the paint must not build
+     * the cluster map for the long row at all */
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    tty_render_paint(&a);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_LT(g1.rebuild_clusters_from_zero - g0.rebuild_clusters_from_zero,
+              100u);
 
     tty_app_close(&a);
 }

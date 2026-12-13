@@ -97,11 +97,9 @@ static uint16_t md_state_save(const BrdDiag *d, uint8_t *out)
     const MdState *s = (const MdState *)d->state;
     out[0] = s->fence;
     out[1] = s->fence_len;
-    out[2] = (uint8_t)(s->fence_row & 0xFF);
-    out[3] = (uint8_t)((s->fence_row >> 8) & 0xFF);
-    out[4] = (uint8_t)(s->fence_off & 0xFF);
-    out[5] = (uint8_t)((s->fence_off >> 8) & 0xFF);
-    return 6;
+    brd_diag_put_u32(out + 2, s->fence_row);
+    brd_diag_put_u32(out + 6, s->fence_off);
+    return 10;
 }
 
 static void md_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
@@ -111,11 +109,11 @@ static void md_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     (void)off;
     MdState *s = md_state(d);
     md_init(d);
-    if (!blob || len < 6) return;
+    if (!blob || len < 10) return;
     s->fence = blob[0];
     s->fence_len = blob[1];
-    s->fence_row = (uint32_t)blob[2] | ((uint32_t)blob[3] << 8);
-    s->fence_off = (uint32_t)blob[4] | ((uint32_t)blob[5] << 8);
+    s->fence_row = brd_diag_get_u32(blob + 2);
+    s->fence_off = brd_diag_get_u32(blob + 6);
 }
 
 static const BrdDiagImpl k_md_impl = {

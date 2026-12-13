@@ -494,6 +494,13 @@ static bool paste_source_bytes(EditState *st, uint8_t **out_bytes,
                 wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
     }
 
+    if (wlen > (size_t)UINT32_MAX / 4u) {
+        win_log(WIN_LOG_ERROR, "clipboard: paste too large (%Iu chars)",
+                wlen);
+        free(text);
+        return false;
+    }
+
     /* UTF-16 -> internal bytes; lone surrogates (incl. the escape range)
      * become U+FFFD */
     uint8_t *bytes = (uint8_t *)malloc(wlen * 4u + 4u);

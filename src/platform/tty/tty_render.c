@@ -292,6 +292,7 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
     int32_t cols = a->cur.cols;
     int32_t x0 = a->gutter ? tty_render_gutter_width(a) : 0;
     blank_row(a, sr);
+    if (x0 >= cols) return;   /* the gutter covers the screen: no text area */
     int line;
     uint32_t win_first, win_span;
     uint32_t seed_byte = 0;

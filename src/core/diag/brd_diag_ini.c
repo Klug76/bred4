@@ -172,11 +172,9 @@ static uint16_t ini_state_save(const BrdDiag *d, uint8_t *out)
     const IniState *s = (const IniState *)d->state;
     out[0] = s->cont;
     out[1] = 0;
-    out[2] = (uint8_t)(s->cont_row & 0xFF);
-    out[3] = (uint8_t)((s->cont_row >> 8) & 0xFF);
-    out[4] = (uint8_t)(s->cont_col & 0xFF);
-    out[5] = (uint8_t)((s->cont_col >> 8) & 0xFF);
-    return 6;
+    brd_diag_put_u32(out + 2, (uint32_t)s->cont_row);
+    brd_diag_put_u32(out + 6, s->cont_col);
+    return 10;
 }
 
 static void ini_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
@@ -186,10 +184,10 @@ static void ini_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     (void)off;
     IniState *s = ini_state(d);
     ini_init(d);
-    if (!blob || len < 6) return;
+    if (!blob || len < 10) return;
     s->cont = blob[0];
-    s->cont_row = (int)((uint16_t)blob[2] | ((uint16_t)blob[3] << 8));
-    s->cont_col = (uint32_t)blob[4] | ((uint32_t)blob[5] << 8);
+    s->cont_row = (int)brd_diag_get_u32(blob + 2);
+    s->cont_col = brd_diag_get_u32(blob + 6);
 }
 
 static const BrdDiagImpl k_ini_impl = {

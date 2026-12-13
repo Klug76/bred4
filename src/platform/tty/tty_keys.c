@@ -207,6 +207,12 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
         a->needs_paint = true;
         return;
     }
+    if (len > UINT32_MAX) {
+        snprintf(a->msg, sizeof a->msg, "paste: too large");
+        a->needs_paint = true;
+        free(bytes);
+        return;
+    }
     if (a->mode == TTY_MODE_PROMPT) {
         tty_minibuf_paste(a, bytes, (uint32_t)len);
     } else {

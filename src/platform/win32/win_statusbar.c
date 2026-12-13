@@ -75,8 +75,13 @@ void win_statusbar_set_caret(HWND bar, HWND pane)
                        + (ch[pos + 1] - 0xDC00u);
                     units = 2;
                 }
-                used += (size_t)swprintf(hex + used, 32 - used,
-                                         cp_n ? L"+U+%04X" : L"U+%04X", cp);
+                int w = swprintf(hex + used, 32 - used,
+                                 cp_n ? L"+U+%04X" : L"U+%04X", cp);
+                if (w < 0 || (size_t)w >= 32 - used) {
+                    hex[used] = 0;
+                    break;
+                }
+                used += (size_t)w;
                 pos += units;
             }
         }

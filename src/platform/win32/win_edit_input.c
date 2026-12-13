@@ -86,7 +86,7 @@ static BrdEditHit pixel_to_hit(EditState *st, int x, int y,
                                    text_area_x(st, (float)x), &ok);
     if (!ok)
         win_log(WIN_LOG_WARN, "hit-test failed: row %d", r);
-    hit.cell = (int32_t)cell_of_client_x(st, (float)x);
+    hit.cell = (int32_t)cell_of_client_x(st, (double)x);
     return hit;
 }
 
@@ -762,7 +762,7 @@ static bool point_in_selection(EditState *st, int row, int col, int x)
     const BrdView *v = &st->core.view;
     if (!v->has_selection) return false;
     if (v->sel_mode == BRD_SEL_BLOCK) {
-        int32_t cell = (int32_t)cell_of_client_x(st, (float)x);
+        int32_t cell = (int32_t)cell_of_client_x(st, (double)x);
         return row >= v->blk_r0 && row <= v->blk_r1
             && cell >= v->blk_c0 && cell <= v->blk_c1;
     }
