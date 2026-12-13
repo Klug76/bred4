@@ -1195,6 +1195,7 @@ UTEST(EditState, EnterSplitsMidLine)
     es_type(&e, "\r\n");
     es_expect_doc(&e, "abc\r\ndef");
     es_expect_caret(&e, 1, 0);
+    ASSERT_EQ(0, es_fail);
     es_close(&e);
 }
 

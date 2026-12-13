@@ -234,7 +234,7 @@ UTEST_F(MruFixture, NetworkPathRefusedQuickly)
     brd_mru_free(&m);
 
     double ms = test_now_ms() - t0;
-    ASSERT_TRUE_MSG(ms < 2000.0, "network path must not be touched");
+    TIMING_ASSERT(ms < 2000.0);
 }
 
 UTEST_F(MruFixture, MediaClasses)
@@ -506,7 +506,7 @@ UTEST_F(MruFixture, LoadKeepsRemoteEntriesQuickly)
     ASSERT_STREQ("C:\\bred4-missing\\gone.txt", m.items[0].path);
     ASSERT_STREQ("\\\\10.255.255.1\\share\\file.txt", m.items[1].path);
 
-    ASSERT_TRUE_MSG(ms < 2000.0, "load must not probe listed paths");
+    TIMING_ASSERT(ms < 2000.0);
     brd_mru_free(&m);
 }
 
@@ -551,7 +551,7 @@ UTEST_F(MruFixture, SaveDoesNotProbeListedPaths)
 
     ASSERT_TRUE(saved);
     ASSERT_EQ(2u, m.count);
-    ASSERT_TRUE_MSG(ms < 2000.0, "save must not probe listed paths");
+    TIMING_ASSERT(ms < 2000.0);
     brd_mru_free(&m);
 }
 

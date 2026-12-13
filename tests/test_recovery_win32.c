@@ -378,7 +378,7 @@ UTEST_F(RecFixture, ClaimScanDoesNotOpenRecordedPath)
     WCHAR claim[MAX_PATH];
     ASSERT_FALSE(win_recovery_claim_next(only, claim));
     double ms = test_now_ms() - t0;
-    ASSERT_TRUE_MSG(ms < 2000.0, "claim scan must not open recorded paths");
+    TIMING_ASSERT(ms < 2000.0);
 
     win_recovery_delete(tracked);
     close_doc(doc);

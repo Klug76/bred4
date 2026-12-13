@@ -195,6 +195,12 @@ static bool re_run_op(ReplayEnv *e, const EditReplayOp *op)
         return brd_edit_paste_bytes(&e->st, (const uint8_t *)op->text,
                                     (uint32_t)strlen(op->text), false, false,
                                     re_tick(e), re_vp());
+    case REPLAY_PASTE_PLAIN:
+        return brd_edit_paste_bytes(&e->st, (const uint8_t *)op->text,
+                                    (uint32_t)strlen(op->text), false, true,
+                                    re_tick(e), re_vp());
+    case REPLAY_PASTE_CLIP:
+        return brd_edit_paste(&e->st, false, re_tick(e), re_vp());
     case REPLAY_UNDO:
         return brd_edit_cmd(&e->st, BRD_EDIT_CMD_UNDO, re_tick(e), re_vp());
     case REPLAY_REDO:
@@ -228,6 +234,11 @@ static int re_run_case(const EditReplayCase *c)
         printf("FAIL %s: open\n", c->name);
         return 1;
     }
+    /* the clip is process-global here: a case must not inherit it */
+    free(re_clip_bytes);
+    re_clip_bytes = NULL;
+    re_clip_len = 0;
+    re_clip_column = false;
     int ok = re_check_content(&e, c->base, "base round-trip", c->name, -1);
     for (int s = 0; ok && s < c->n_steps; s++) {
         const EditReplayStep *step = &c->steps[s];
@@ -278,6 +289,8 @@ UTEST(EditReplay, Cases)
     int failed = 0;
     for (int i = 0; i < replay_case_count; i++)
         failed += re_run_case(&replay_cases[i]);
+    for (int i = 0; i < replay_spike_case_count; i++)
+        failed += re_run_case(&replay_spike_cases[i]);
     ASSERT_EQ(0, failed);
     free(re_clip_bytes);
     re_clip_bytes = NULL;

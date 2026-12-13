@@ -36,6 +36,8 @@ enum {
 
 /* registers nothing; the caller must have created both HWNDs already */
 void monkey_seed(MonkeyEnv *m, uint32_t seed);
+/* xorshift state 0 never advances: map 0 to a nonzero constant. */
+uint32_t monkey_sanitize_seed(uint32_t seed);
 
 bool monkey_open_file(MonkeyEnv *m, const char *path);
 void monkey_free_doc(MonkeyEnv *m);

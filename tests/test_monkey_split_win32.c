@@ -118,7 +118,7 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
     monkey_seed(m, SPLIT_DEFAULT_SEED);
     const char *seed_env = getenv("BRED4_MONKEY_SEED");
     if (seed_env && *seed_env)
-        m->rng = (uint32_t)strtoul(seed_env, NULL, 0);
+        m->rng = monkey_sanitize_seed((uint32_t)strtoul(seed_env, NULL, 0));
     printf("monkey split: seed 0x%08X\n", (unsigned)m->rng);
 
     ASSERT_TRUE(env_ensure(m));

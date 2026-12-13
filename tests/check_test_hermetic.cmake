@@ -79,9 +79,10 @@ set(swift_forbidden
     "activateIgnoringOtherApps"
     "setAccessibilityFocus")
 
-# Generated corpus text (test_edit_replay_data.c) quotes real history as
-# inert string literals: the tokens it carries are data, not API calls.
-set(data_only "test_edit_replay_data.c")
+# Generated corpus text and the hand-written replay cases quote real
+# history as inert string literals: the tokens they carry are data, not
+# API calls.
+set(data_only "test_edit_replay_data.c;test_edit_replay_spikes.c")
 
 # QPC declarations/uses inside vendored harness headers and the sanctioned
 # timing seam; benchmark/probe tools are not ctest entries.
@@ -91,7 +92,7 @@ set(offenders "")
 foreach(f ${TEST_FILES})
   file(RELATIVE_PATH rel "${tests_dir}" "${f}")
   get_filename_component(f_name "${rel}" NAME)
-  if (f_name STREQUAL data_only)
+  if (f_name IN_LIST data_only)
     continue()
   endif()
   file(READ "${f}" content)

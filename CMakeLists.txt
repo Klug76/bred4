@@ -986,7 +986,8 @@ bred4_add_test(test_brd_wrap)
 bred4_add_test(test_brd_view)
 bred4_add_test(test_edit_state)
 bred4_add_test(test_edit_replay)
-target_sources(test_edit_replay PRIVATE tests/test_edit_replay_data.c)
+target_sources(test_edit_replay PRIVATE tests/test_edit_replay_data.c
+                                           tests/test_edit_replay_spikes.c)
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
@@ -1261,6 +1262,10 @@ bred4_warnings_as_errors(test_recovery_win32)
 target_compile_definitions(test_recovery_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_recovery_win32 COMMAND test_recovery_win32)
 set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+# The wall-clock guards in the fast run only print; the perf pass asserts them.
+add_test(NAME test_recovery_win32_perf COMMAND test_recovery_win32)
+set_tests_properties(test_recovery_win32_perf PROPERTIES TIMEOUT 120
+  LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 
 # MRU store: settings-file round-trip, merge between instances, media
 # filtering without touching the network (own temp directory via env).
@@ -1276,6 +1281,9 @@ bred4_warnings_as_errors(test_mru_win32)
 target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
 set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+add_test(NAME test_mru_win32_perf COMMAND test_mru_win32)
+set_tests_properties(test_mru_win32_perf PROPERTIES TIMEOUT 120
+  LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 
 # Application preferences: settings.ini round-trip and field-level merge.
 add_executable(test_prefs_win32 tests/test_prefs_win32.c

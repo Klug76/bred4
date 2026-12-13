@@ -1949,10 +1949,16 @@ UTEST_F(DocFixture, DeleteRangeSameRowStaleMegaLineSkipsScan)
     ASSERT_TRUE(doc != NULL);
     ASSERT_EQ(2, doc->line_count);
 
+    /* compute the real max BEFORE the line goes stale: recomputing after
+     * the STALE/UNKNOWN writes would publish cells and take the test off
+     * the stale path it exists to cover */
+    brd_cells_recompute_max(doc);
+    uint32_t max_before = doc->max_cells;
+    ASSERT_TRUE(max_before > 0);
+
     BrdLine *line = brd_doc_line(doc, 0);
     line->flags |= BRD_LF_CELLS_STALE;
     line->cells = BRD_CELLS_UNKNOWN;
-    uint32_t max_before = doc->max_cells;
 
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);

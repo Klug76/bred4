@@ -13,6 +13,8 @@ typedef enum {
     REPLAY_DELETE_SEL,  /* DELETE_FWD over the active selection           */
     REPLAY_CUT,
     REPLAY_PASTE,       /* text: raw UTF-8, embedded EOLs preserved       */
+    REPLAY_PASTE_PLAIN, /* same, but no indentation conversion            */
+    REPLAY_PASTE_CLIP,  /* paste with the clip's column flag (CUT block)  */
     REPLAY_UNDO,
     REPLAY_REDO
 } EditReplayOpKind;
@@ -42,3 +44,9 @@ typedef struct {
 
 extern const EditReplayCase replay_cases[];
 extern const int replay_case_count;
+
+/* Hand-written cases (test_edit_replay_spikes.c) covering the ops the
+ * git-derived corpus never reaches: block selection, explicit UNDO/REDO,
+ * plain paste and column paste. */
+extern const EditReplayCase replay_spike_cases[];
+extern const int replay_spike_case_count;

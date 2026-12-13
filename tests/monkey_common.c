@@ -9,13 +9,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+uint32_t monkey_sanitize_seed(uint32_t seed)
+{
+    /* xorshift with state 0 stays 0 forever: never hand it a zero. */
+    return seed ? seed : 0x9E3779B9u;
+}
+
 void monkey_seed(MonkeyEnv *m, uint32_t seed)
 {
     memset(m, 0, sizeof(*m));
-    m->rng      = seed;
+    m->rng      = monkey_sanitize_seed(seed);
     m->zoom_dir = 1;
     m->trace    = getenv("BRED4_MONKEY_TRACE") != NULL;
-    m->validate = getenv("BRED4_MONKEY_VALIDATE") != NULL;
+    /* The text/caret audit runs by default: a green monkey run must mean
+     * "validated", not "the check was never enabled". */
+    const char *validate = getenv("BRED4_MONKEY_VALIDATE");
+    m->validate = !(validate && strcmp(validate, "0") == 0);
 }
 
 void monkey_free_doc(MonkeyEnv *m)
@@ -249,7 +258,8 @@ static void monkey_op_block(MonkeyEnv *m)
         exec(m, BRED4CMD_CUT, false);
     } else if (roll < 53) {
         if (rnd_below(m, 2)) monkey_clip_prime_indent(m);
-        exec(m, BRED4CMD_PASTE, false);
+        exec(m, rnd_below(m, 3) == 0 ? BRED4CMD_PASTE_PLAIN
+                                     : BRED4CMD_PASTE, false);
     } else if (roll < 59) {
         exec(m, rnd_below(m, 2) ? BRED4CMD_DELETE_BACK
                                 : BRED4CMD_DELETE_FWD, false);
@@ -270,7 +280,10 @@ static void monkey_op_block(MonkeyEnv *m)
                                            / sizeof(k_moves[0])))],
              rnd_below(m, 4) == 0);
     } else if (roll < 88) {
-        exec(m, BRED4CMD_TOGGLE_OVERWRITE, false);
+        if (rnd_below(m, 4) == 0)
+            exec(m, BRED4CMD_TOGGLE_WRAP, false);
+        else
+            exec(m, BRED4CMD_TOGGLE_OVERWRITE, false);
     } else if (roll < 90) {
         m->vspace = !m->vspace;
         win_edit_set_vspace(edit_of(m), m->vspace);
@@ -374,7 +387,8 @@ void monkey_op(MonkeyEnv *m)
     } else if (roll < 93) {
         resize_random(m);
     } else if (roll < 95 && m->clip_ok) {
-        exec(m, BRED4CMD_PASTE, false);
+        exec(m, rnd_below(m, 3) == 0 ? BRED4CMD_PASTE_PLAIN
+                                     : BRED4CMD_PASTE, false);
     } else if (roll < 99) {
         static const WinEditCmd k_view_keys[] = {
             BRED4CMD_SCROLL_LINE_UP,    BRED4CMD_SCROLL_LINE_DOWN,
