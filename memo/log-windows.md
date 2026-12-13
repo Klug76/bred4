@@ -90,3 +90,58 @@
 **Ловушка WSL.** Полный `--clean-first` build падает на pre-existing `-Werror=format-truncation` в `tests/test_tty_file_io.c` (этот GCC): собирать только нужные tty-таргеты. Записано в `facts-windows.md`.
 
 **Дальше.** H5M (mac): CRC контейнера, case-путь, BOM, INI, Recent, invisibles, recovery 64 МБ — на mac-машине, туда же верификация H1/H4. Затем H6 (производительность).
+## 2026-12-13 — P3-H6 (производительность): line_len, break-листы, lex_gen, scan_md, probe клипа
+
+**Ритм.** План `docs/notes/plan_p3_h6_perf_2026-12-13.md`, независимый аудит
+`docs/notes/audit_plan_p3_h6_perf_2026-12-13.md` (approve-with-changes: тест
+line_len не проходил бы без сброса scratch — вставка сама флаттит строку через
+`cells_before/after_edit`; тест probe не дискриминировал при PATH=только tmp и
+тёк без teardown; латч бюджета однострочными строками не взводится; MD-тест
+обязан идти через tier-B view; «тест #6 невозможен» — ложно). Коммит
+«план+аудит» — `8ea4cc1d`.
+
+**H6A (ядро/win32).** `brd_doc_line_len` читает метаданные: активная строка —
+`brd_gap_len(line->gap)`, чистая — `text_len`; `brd_doc_line_bytes` не тронут,
+больше не флаттит активную строку на каждом бюджете/lex-проверке (insert-путь
+по-прежнему копирует через `cells_before/after` — записано в риск).
+`breaks_compose` канонизирует 2-точечный список однострочной строки в NULL
+(`count <= 2`): edit/merge больше не ставят ~32 B на строку, бюджет 64 МиБ не
+выгорает. `g_font_families` переехал в `struct EditRenderer` — две панели с
+разными возможностями таргета больше не перетирают emoji-списки (код-онли).
+
+**H6C (лексер).** `scan_md` получил бюджет форвард-сканов
+`BRD_LEX_MD_SCAN_BUDGET` (64 KiB) на строку: `md_link_end` и emphasis-скан
+списывают пройденное, при исчерпании конструкт не распознаётся и остаток строки
+остаётся plain (строка 32 KB из `[x` — было ~2.6·10^8 байт-операций). Счётчик
+`brd_lex_debug_md_scan_bytes()`. `lexa_line_spans_impl` больше не инкрементит
+`doc->lex_gen` при продвижении головы watermark'а: свежесть доставляется
+построчным `a_span_gen`, глобальный bump зря инвалидировал tier-B и bracket
+кэши (путь `brd_lex_span_kind_at`); остальные прогресс-бампы сохранены,
+комментарий `brd_lex.h` уточнён.
+
+**H6B (tty).** `run_read` расщеплён на `run_read_until(argv,out,len,deadline,
+*timed_out)`; probe инструментов клипа идёт с 500 мс на инструмент и 1500 мс
+общим пределом, таймаут **не** кэшируется как «инструмента нет» (`s_probe_ready`
+остаётся false), определённый отказ кэшируется; шов
+`tty_clip_exec_debug_reset_probe`.
+
+**Тесты и дискриминация.** Новые: `DocFixture.LineLenDoesNotFlatten` (сброс
+scratch после вставки, как в `LineBytesSurvivesScratchFailure`),
+`WrapFixture.single_row_edits_allocate_no_breaks` (400 строк, ensure_line,
+`brd_wrap_bytes` не растёт, `byte_cell`/`cell_col` false),
+`LexFixture.md_inline_spans` и `md_bracket_line_scan_is_bounded` (через
+`lex_whole_view`, tier B), `DocFixture.span_kind_at_keeps_lex_gen` (после
+attach `valid_to=1`, `a_next_row=0`: gen не меняется, `valid_to` стал 2),
+`TtyClipProbe.ProbeHangingToolsIsBounded` (PATH с добавлением, шимы
+`/bin/sleep 3`, teardown восстанавливает PATH/backend/probe). Снятием фиксов по
+одному проверено: все пять падают на старом коде; WSL-тест на старом probe —
+true за ~6 с, на новом — false за 1.5 с.
+
+**Гейты.** Windows Debug 74/74 blocking + skip-check + perf 4/4
+(`gate.bat`). WSL Ubuntu-24.04: `/tmp/b4_h6`, `--clean-first` только
+`test_tty_clip` (полный build падает на pre-existing `format-truncation`),
+`ctest -R 'test_tty_clip$'` — passed за 1.5 с. Release/Asan не гонялись.
+
+**Дальше.** H6M (mac PrintPainter, E24-1) и H5M/H1/H4 — на mac-машину; затем
+H7 (CI/инструменты) и H8 (пул/тест-инфраструктура). Бесхозные E15-2/E15-3/E15-5
+(win32-рендер) — отдельный пакет, зафиксировать в handoff.
