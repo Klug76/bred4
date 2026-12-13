@@ -184,6 +184,38 @@ UTEST(TtyDecode, FunctionKeys)
     rec_expect_key(&s, 11, BRD_TTY_KEY_F12, 0);
 }
 
+UTEST(TtyDecode, CprIsNotF3)
+{
+    RecStream s;
+    rec_run(&s, ESC "[1;2R" ESC "[12;40R", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(0, s.n);
+}
+
+UTEST(TtyDecode, Ss3F3StillWorks)
+{
+    RecStream s;
+    rec_run(&s, ESC "OR", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_F3, 0);
+}
+
+UTEST(TtyDecode, InvalidCsiUCodepoints)
+{
+    RecStream s;
+    rec_run(&s, ESC "[0u" ESC "[55296u" ESC "[1114112u"
+                 ESC "[27;1;55296~",
+            false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(0, s.n);
+
+    rec_run(&s, ESC "[97u", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0, "a");
+}
+
 UTEST(TtyDecode, LinuxConsoleFunctionKeys)
 {
     RecStream s;

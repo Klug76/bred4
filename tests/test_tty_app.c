@@ -2268,7 +2268,8 @@ UTEST(TtyApp, MenuToggleKeysClose)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
-    static const char *keys[] = { "\x1b[20~", "\x1b[21~", ("\x1b" "f") };
+    static const char *keys[] = { "\x1b[20~", "\x1b[21~", ("\x1b" "f"),
+                                  "\x1b\xd0\xb0" };
     for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
         app_feed(&a, "\x1b[20~");   /* F9 opens */
         app_step(&a);
@@ -6650,6 +6651,58 @@ UTEST(TtyApp, PrintToPdfUpdatesLastDirButNotHistory)
     ASSERT_EQ(0u, a.path_hist.count);
 
     tty_app_close(&a);
+}
+
+UTEST(TtyApp, SettingsLockUnavailable)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char dir[1024];
+    ASSERT_TRUE(tty_file_config_dir(dir, sizeof dir));
+    ASSERT_TRUE(tty_file_make_dir(dir));
+    char lockpath[1200];
+    snprintf(lockpath, sizeof lockpath, "%s/state.lock", dir);
+    ASSERT_EQ(0, mkdir(lockpath, 0755));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    a.msg[0] = 0;
+    tty_session_commit_settings(&a);
+    ASSERT_TRUE(strstr(a.msg, "lock") != NULL);
+
+    /* the write still lands, unlocked */
+    char path[1200];
+    snprintf(path, sizeof path, "%s/settings.ini", dir);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(path, &bytes, &len, NULL, NULL));
+    free(bytes);
+
+    ASSERT_EQ(0, rmdir(lockpath));
+    a.msg[0] = 0;
+    tty_session_commit_settings(&a);
+    ASSERT_TRUE(strstr(a.msg, "lock") == NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, CloseOnZeroedApp)
+{
+    BrdTtyApp a;
+    memset(&a, 0, sizeof a);
+    tty_app_close(&a);
+    ASSERT_TRUE(true);
 }
 
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the

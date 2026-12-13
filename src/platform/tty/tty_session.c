@@ -54,7 +54,7 @@ static const char *utf8_basename(const char *path)
 {
     const char *base = path;
     for (const char *p = path; p && *p; p++)
-        if (*p == '\\') base = p + 1;
+        if (*p == '/' || *p == '\\') base = p + 1;
     return base;
 }
 
@@ -182,6 +182,7 @@ void tty_session_install_new(BrdTtyApp *a)
     BrdDoc *doc = brd_doc_new(a->pool);
     if (!doc) {
         session_message(a, "New document: out of memory");
+        a->failed = true;
         return;
     }
     tty_app_install(a, NULL, doc, NULL);
@@ -445,10 +446,16 @@ void tty_session_clear_mru(BrdTtyApp *a)
     char *text = brd_mru_serialize(&a->mru, &len);
     if (!text) return;
     TtyFileLock lock;
-    (void)tty_file_lock_acquire(dir, &lock);
+    bool locked = tty_file_lock_acquire(dir, &lock);
+    if (!locked) session_message(a, "state: lock unavailable");
     tty_file_make_dir(dir);
-    tty_file_write_atomic(path, (const uint8_t *)text, len, NULL);
-    tty_file_lock_release(&lock);
+    uint32_t werr = 0;
+    if (!tty_file_write_atomic(path, (const uint8_t *)text, len, &werr)) {
+        char reason[64];
+        file_reason(reason, sizeof reason, werr, true);
+        session_message(a, "mru: %s", reason);
+    }
+    if (locked) tty_file_lock_release(&lock);
     free(text);
 }
 
@@ -459,7 +466,8 @@ void tty_session_commit_mru(BrdTtyApp *a)
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/mru.ini", dir);
     TtyFileLock lock;
-    (void)tty_file_lock_acquire(dir, &lock);
+    bool locked = tty_file_lock_acquire(dir, &lock);
+    if (!locked) session_message(a, "state: lock unavailable");
     BrdMru disk;
     brd_mru_init(&disk);
     brd_mru_set_fold_case(&disk, tty_file_names_fold_case());
@@ -475,10 +483,16 @@ void tty_session_commit_mru(BrdTtyApp *a)
     char *text = brd_mru_serialize(&a->mru, &out_len);
     if (text) {
         tty_file_make_dir(dir);
-        tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
+        uint32_t werr = 0;
+        if (!tty_file_write_atomic(path, (const uint8_t *)text, out_len,
+                                   &werr)) {
+            char reason[64];
+            file_reason(reason, sizeof reason, werr, true);
+            session_message(a, "state: %s", reason);
+        }
         free(text);
     }
-    tty_file_lock_release(&lock);
+    if (locked) tty_file_lock_release(&lock);
 }
 
 static void parse_paths(TtyPathHist *h, char *last_dir, size_t last_cap,
@@ -543,7 +557,8 @@ void tty_session_commit_paths(BrdTtyApp *a)
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/paths.ini", dir);
     TtyFileLock lock;
-    (void)tty_file_lock_acquire(dir, &lock);
+    bool locked = tty_file_lock_acquire(dir, &lock);
+    if (!locked) session_message(a, "state: lock unavailable");
 
     TtyPathHist disk;
     tty_path_hist_init(&disk, tty_file_names_fold_case());
@@ -569,12 +584,18 @@ void tty_session_commit_paths(BrdTtyApp *a)
     char *text = serialize_paths(&merged, last_dir, &out_len);
     if (text) {
         tty_file_make_dir(dir);
-        tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
+        uint32_t werr = 0;
+        if (!tty_file_write_atomic(path, (const uint8_t *)text, out_len,
+                                   &werr)) {
+            char reason[64];
+            file_reason(reason, sizeof reason, werr, true);
+            session_message(a, "state: %s", reason);
+        }
         free(text);
     }
     tty_path_hist_free(&merged);
     tty_path_hist_free(&disk);
-    tty_file_lock_release(&lock);
+    if (locked) tty_file_lock_release(&lock);
 }
 
 void tty_session_note_path(BrdTtyApp *a, const char *file_path)
@@ -770,7 +791,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/settings.ini", dir);
     TtyFileLock lock;
-    (void)tty_file_lock_acquire(dir, &lock);
+    bool locked = tty_file_lock_acquire(dir, &lock);
+    if (!locked) session_message(a, "settings: lock unavailable");
     uint8_t *bytes = NULL;
     size_t len = 0;
     uint32_t rerr = 0;
@@ -779,7 +801,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
         char reason[64];
         file_reason(reason, sizeof reason, rerr, false);
         session_message(a, "settings: %s", reason);
-        tty_file_lock_release(&lock);
+        if (locked) tty_file_lock_release(&lock);
         return;
     }
 
@@ -850,7 +872,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
     if (!build_ok || !out) {
         free(out);
         session_message(a, "settings: out of memory");
-        tty_file_lock_release(&lock);
+        if (locked) tty_file_lock_release(&lock);
         return;
     }
     tty_file_make_dir(dir);
@@ -861,7 +883,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
         session_message(a, "settings: %s", reason);
     }
     free(out);
-    tty_file_lock_release(&lock);
+    if (locked) tty_file_lock_release(&lock);
 }
 
 void tty_session_commit_prefs(BrdTtyApp *a)
@@ -870,7 +892,8 @@ void tty_session_commit_prefs(BrdTtyApp *a)
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/find.ini", dir);
     TtyFileLock lock;
-    (void)tty_file_lock_acquire(dir, &lock);
+    bool locked = tty_file_lock_acquire(dir, &lock);
+    if (!locked) session_message(a, "find: lock unavailable");
     BrdFindPrefs disk;
     brd_find_prefs_init(&disk);
     uint8_t *bytes = NULL;
@@ -884,8 +907,14 @@ void tty_session_commit_prefs(BrdTtyApp *a)
     char *text = brd_find_prefs_serialize(&a->prefs, &out_len);
     if (text) {
         tty_file_make_dir(dir);
-        tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
+        uint32_t werr = 0;
+        if (!tty_file_write_atomic(path, (const uint8_t *)text, out_len,
+                                   &werr)) {
+            char reason[64];
+            file_reason(reason, sizeof reason, werr, true);
+            session_message(a, "state: %s", reason);
+        }
         free(text);
     }
-    tty_file_lock_release(&lock);
+    if (locked) tty_file_lock_release(&lock);
 }

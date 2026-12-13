@@ -32,6 +32,7 @@ int main(int argc, char **argv)
     BrdTtyApp app;
     if (!tty_app_init(&app, tty_term_ops())) {
         if (app.msg[0]) fprintf(stderr, "br4: %s\n", app.msg);
+        tty_app_close(&app);
         return 1;
     }
     if (argv[1] && !tty_app_load(&app, argv[1])) {

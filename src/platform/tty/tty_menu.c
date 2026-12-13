@@ -456,8 +456,8 @@ static bool menu_toggle_key(const BrdTtyEvent *ev)
         return ev->key == BRD_TTY_KEY_F9 || ev->key == BRD_TTY_KEY_F10;
     if (ev->kind != BRD_TTY_EV_TEXT || ev->mods != BRD_TTY_MOD_ALT)
         return false;
-    uint8_t ch = ev->utf8_len ? ev->utf8[0] : (ev->len ? ev->bytes[0] : 0);
-    return ch == 'f' || ch == 'F';
+    /* the binding layer normalizes non-QWERTY layouts the same way */
+    return tty_key_qwerty_letter(tty_ev_first_cp(ev)) == 'f';
 }
 
 void tty_menu_key(BrdTtyApp *a, const BrdTtyEvent *ev)

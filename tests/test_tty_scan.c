@@ -235,6 +235,31 @@ UTEST(TtyScan, DiagnosticsPublishedAndCounted)
     tty_app_close(&a);
 }
 
+UTEST(TtyScan, JsoncBasenameOnPosixPath)
+{
+    FakeOps f;
+    memset(&f, 0, sizeof f);
+    f.rows = 24;
+    f.cols = 80;
+    f.size_ok = f.raw_ok = f.write_ok = true;
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    static const char text[] = "{\n// note\n\"a\": 1\n}\n";
+    char path[300];
+    ASSERT_TRUE(td_write("tsconfig.json", text, sizeof text - 1));
+    ASSERT_TRUE(tty_app_load(&a, td_path("tsconfig.json", path, sizeof path)));
+    ASSERT_EQ(0u, brd_diag_count(a.sess.doc));
+
+    ASSERT_TRUE(td_write("strict.json", text, sizeof text - 1));
+    ASSERT_TRUE(tty_app_load(&a, td_path("strict.json", path, sizeof path)));
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyScan, TickIsBoundedAndRepeatable)
 {
     FakeOps f;

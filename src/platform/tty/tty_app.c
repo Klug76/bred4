@@ -134,7 +134,10 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     tty_session_load_prefs(a);
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
     a->pool = flo_pool_create(TTY_POOL_MB, tty_vmem_ops());
-    if (!a->pool) return false;
+    if (!a->pool) {
+        snprintf(a->msg, sizeof a->msg, "no memory for the document pool");
+        return false;
+    }
     brd_oom_set_hook(app_oom_report);
     tty_theme_dark(&a->theme);
     a->gutter = true;   /* win parity: Show Line Numbers on */

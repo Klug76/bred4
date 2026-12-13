@@ -106,6 +106,8 @@ static void ev_paste_slice(BrdTtyDecode *d, const uint8_t *bytes,
 
 static void ev_text_cp(BrdTtyDecode *d, uint32_t cp, uint32_t mods)
 {
+    if (cp == 0 || (cp >= 0xD800u && cp <= 0xDFFFu) || cp > 0x10FFFFu)
+        return;
     BrdTtyEvent ev = { .kind = BRD_TTY_EV_TEXT, .mods = mods };
     if (cp < 0x80) {
         ev.utf8[0] = (uint8_t)cp;
@@ -173,7 +175,7 @@ static uint32_t csi_mods(const uint8_t *p, uint32_t len)
 }
 
 static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
-                         uint8_t final)
+                         uint8_t final, bool ss3)
 {
     if (len == 2 && p[0] == '[') {
         /* Linux console: the second '[' is an intermediate byte, and
@@ -230,7 +232,10 @@ static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
     case 'Z': ev_key(d, BRD_TTY_KEY_TAB, mods | BRD_TTY_MOD_SHIFT); return;
     case 'P': ev_key(d, BRD_TTY_KEY_F1, mods); return;
     case 'Q': ev_key(d, BRD_TTY_KEY_F2, mods); return;
-    case 'R': ev_key(d, BRD_TTY_KEY_F3, mods); return;
+    case 'R':
+        /* SS3 R is F3; CSI row;col R is a cursor-position report. */
+        if (ss3) ev_key(d, BRD_TTY_KEY_F3, mods);
+        return;
     case 'S': ev_key(d, BRD_TTY_KEY_F4, mods); return;
 
     case 'u': {
@@ -363,9 +368,10 @@ static bool seq_complete(const BrdTtyDecode *d)
 static void seq_dispatch(BrdTtyDecode *d)
 {
     if (d->seq_csi)
-        csi_dispatch(d, d->seq + 2, d->seq_len - 2, d->seq[d->seq_len - 1]);
+        csi_dispatch(d, d->seq + 2, d->seq_len - 2, d->seq[d->seq_len - 1],
+                     false);
     else if (d->seq_ss3)
-        csi_dispatch(d, NULL, 0, d->seq[2]);
+        csi_dispatch(d, NULL, 0, d->seq[2], true);
     seq_reset(d);
 }
 
@@ -438,7 +444,6 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
     if (!d->in_paste) return;
 
     uint32_t start = *i;
-    uint32_t hold = 0;
     while (*i < len) {
         if (data[*i] == 0x1B) {
             uint32_t n = len - *i;
@@ -465,20 +470,8 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
         (*i)++;
     }
 
-    /* no closer: a closer prefix at the feed tail is held for the next */
-    uint32_t avail = len - start;
-    for (uint32_t k = avail < 5 ? avail : 5; k >= 1; k--) {
-        if (memcmp(data + len - k, PASTE_END_SEQ, k) == 0) {
-            hold = k;
-            break;
-        }
-    }
-    if (len - hold > start)
-        ev_paste_slice(d, data + start, len - hold - start);
-    if (hold) {
-        memcpy(d->paste_hold, data + len - hold, hold);
-        d->paste_hold_len = hold;
-    }
+    if (len > start)
+        ev_paste_slice(d, data + start, len - start);
 }
 
 /* ── feed ───────────────────────────────────────────────────────────── */

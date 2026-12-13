@@ -25,6 +25,7 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
     }
     if (pid == 0) {
         setpgid(0, 0);
+        close(STDIN_FILENO);   /* lp/lpstat never read the editor's tty */
         dup2(fds[1], STDOUT_FILENO);
         dup2(fds[1], STDERR_FILENO);
         close(fds[0]);
