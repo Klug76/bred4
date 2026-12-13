@@ -475,8 +475,6 @@ static void hist_push_commit(FloPool     *pool,
     h->pos++;
     h->count = h->pos;
 
-    h->last_type    = type;
-    h->last_row     = row;
     h->last_col_end = (type == BRD_OP_INSERT) ? col + (int)text_len : col;
     /* A prepared plan may still need the chunk it reserved. */
     if (!prep) hist_release_tail(h);

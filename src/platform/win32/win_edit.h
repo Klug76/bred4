@@ -119,8 +119,8 @@ typedef enum {
                                      * ask the frame to close             */
     BRED4CMD_TOGGLE_OVERWRITE,      /* Insert                             */
     BRED4CMD_OUTDENT,               /* Shift+Tab                          */
-    BRED4CMD_TOGGLE_INVISIBLES,     /* Ctrl+Shift+8                       */
-    BRED4CMD_TOGGLE_CROSSHAIR,      /* Ctrl+Shift+9                       */
+    BRED4CMD_TOGGLE_INVISIBLES,     /* Ctrl+8                             */
+    BRED4CMD_TOGGLE_CROSSHAIR,      /* Ctrl+9                             */
     BRED4CMD_TOGGLE_WRAP,           /* Alt+Z: window-wide word wrap       */
     BRED4CMD_COPY,
     BRED4CMD_CUT,

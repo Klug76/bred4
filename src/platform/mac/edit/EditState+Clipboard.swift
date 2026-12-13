@@ -125,8 +125,8 @@ extension EditState {
         return Array(UnsafeBufferPointer(start: out, count: Int(outLen)))
     }
 
-    /* An empty clip changes nothing unless it covers a rectangle (which
-     * it clears); a bare caret and a zero-width axis are no-ops. */
+    /* An empty clip clears a stream or rectangle selection; a block axis
+     * and a bare caret are no-ops. */
     private func emptyPasteNoop() -> Bool {
         if !view.has_selection { return true }
         return view.sel_mode == BRD_SEL_BLOCK && isBlockAxis

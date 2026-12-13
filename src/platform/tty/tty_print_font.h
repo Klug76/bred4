@@ -8,8 +8,8 @@
  * The PDF writer embeds the font as FontFile2 and the viewer renders the
  * outlines, so this module never parses glyf: it exposes the table
  * directory, head/hhea metrics, hmtx advances and the Unicode->glyph
- * map (cmap formats 4 and 12). All reads are bounds-checked; a font that
- * fails validation is rejected as a whole.
+ * map (cmap formats 4 and 12). Table extents and cmap glyph offsets are
+ * bounds-checked; a font that fails validation is rejected as a whole.
  */
 
 typedef struct {
@@ -17,6 +17,7 @@ typedef struct {
     uint32_t len;
     uint32_t hmtx_off;
     uint32_t cmap_sub;      /* selected cmap subtable offset */
+    uint32_t cmap_end;      /* end of the cmap table (exclusive) */
     uint16_t cmap_fmt;      /* 4 or 12 */
     uint16_t units_per_em;
     int16_t  ascent;        /* hhea */

@@ -139,6 +139,7 @@ bool tty_print_font_init(TtyPrintFont *f, const uint8_t *data, uint32_t len)
     f->len = len;
     f->hmtx_off = hmtx;
     f->cmap_sub = sub;
+    f->cmap_end = cmap + cmap_len;
     f->cmap_fmt = fmt;
     f->units_per_em = units;
     f->ascent = rds16(data, hhea + 4);
@@ -182,7 +183,10 @@ static uint16_t gid4(const TtyPrintFont *f, uint32_t cp)
     if (ro == 0) {
         g = (uint16_t)((cp + (uint16_t)delta_v) & 0xFFFFu);
     } else {
-        g = rd16(d, range + 2u * lo + ro + 2u * (cp - first));
+        uint64_t off = (uint64_t)range + 2u * lo + ro + 2u * (cp - first);
+        if (off + 2u > f->cmap_end)
+            return 0;
+        g = rd16(d, (uint32_t)off);
         if (g)
             g = (uint16_t)((g + (uint16_t)delta_v) & 0xFFFFu);
     }

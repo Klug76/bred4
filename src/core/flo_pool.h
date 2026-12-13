@@ -1,7 +1,6 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
-#include <string.h>   /* memset — needed for FLO_CALLOC */
 
 /*
  * flo_pool.h — floating memory pool with relocatable blocks.
@@ -42,10 +41,12 @@
  *   - exhaustion reports through brd_oom_report("flo", ...) and the
  *     failing try-call returns NULL/false with the pool left valid; the
  *     fatal wrappers abort right there;
+ *   - a size request that would wrap is an allocation failure, not an
+ *     invariant violation: it reports "size_overflow" and follows the
+ *     same try/fatal split;
  *   - misuse aborts with "FloPool invariant": a NULL or foreign data
- *     pointer, a double free, a foreign slot or a size request that
- *     would wrap. These checks are O(1) and stay on in Release
- *     (test_flo_pool_silent runs the shipped mode);
+ *     pointer, a double free or a foreign slot. These checks are O(1) and
+ *     stay on in Release (test_flo_pool_silent runs the shipped mode);
  *   - structural self-tests, freed-memory poisoning and the failure
  *     injection seams exist only at FLO_DEBUG_MODE > 0 (the ordinary
  *     test core builds with 2).
@@ -129,6 +130,10 @@ void   **flo_try_alloc_kind(FloPool *pool, size_t size, size_t reserved,
 void   **flo_alloc_kind    (FloPool *pool, size_t size, size_t reserved,
                             FloBlockKind kind);
 
+/* Test/bench seam: the shipped code allocates through flo_alloc /
+ * flo_try_alloc; these variants exercise the bare-slot and dynamic-block
+ * paths in test_flo_pool. */
+
 /* Allocate only a slot in the static area (without a flo block).
  * Used for external persistent pointers. NULL on exhaustion. */
 void   **flo_alloc_static (FloPool *pool);
@@ -159,7 +164,6 @@ void     flo_realloc (FloPool *pool, void *ptr, size_t size, size_t reserved);
 /* Fallible variants: false on exhaustion; the old block and its
  * data_size are untouched (a down-size never fails). */
 bool     flo_try_realloc (FloPool *pool, void *ptr, size_t size, size_t reserved);
-bool     flo_try_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved);
 
 /* ── Utilities ────────────────────────────────────────────────────────── */
 
@@ -188,7 +192,6 @@ void     flo_live_state_kind(const FloPool *pool,
 
 /* ── Debug ────────────────────────────────────────────────────────────── */
 
-void     flo_check_magic   (void *ptr);
 bool     flo_is_ptr_in_area(FloPool *pool, const void *ptr);
 
 /* Test seams (FLO_DEBUG_MODE > 0; no-ops otherwise).
@@ -218,19 +221,3 @@ void     flo_self_test     (FloPool *pool, bool detailed);
 
 #define FLO_ALLOC_RESERVE(pool, pp, size, reserved) \
     do { *(pp) = flo_alloc((pool), (size), (reserved)); } while(0)
-
-#define FLO_CALLOC(pool, pp, size) \
-    do { \
-        size_t _flo_sz = (size); \
-        void **_flo_h  = flo_alloc((pool), _flo_sz, 0); \
-        *(pp) = _flo_h; \
-        if (_flo_h) memset(*_flo_h, 0, _flo_sz); \
-    } while(0)
-
-#define FLO_CALLOC_RESERVE(pool, pp, size, reserved) \
-    do { \
-        size_t _flo_sz  = (size); \
-        void **_flo_h   = flo_alloc((pool), _flo_sz, (reserved)); \
-        *(pp) = _flo_h; \
-        if (_flo_h) memset(*_flo_h, 0, _flo_sz); \
-    } while(0)

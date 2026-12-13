@@ -2838,8 +2838,8 @@ UTEST(Edit, EndThenHomeScrollsBackToStart)
 
 /* Drag autoscroll: speed ramps over ~1s to the cap; WM_MOUSEMOVE must
  * advance the scroll too (a capture-flood starves WM_TIMER, and WM_TIMER
- * is even lower priority than WM_PAINT). Timings are real-time based;
- * sleep overshoots only grow the deltas. */
+ * is even lower priority than WM_PAINT). Timings use the virtual clock
+ * (win_edit_debug_advance_ms); WM_TIMER must advance them as well. */
 UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
 {
     ASSERT_TRUE(env_ensure());

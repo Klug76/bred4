@@ -19,8 +19,10 @@
  * EOL = NONE — it contributes 0 bytes on save). The document model holds
  * "the last line always has EOL=NONE" on top of this.
  *
- * Limit: 256 MB. Binary detection: a 0x00 byte in the first 8 KB
- * (skipped for UTF-16, where NUL bytes are normal).
+ * Limit: 256 MB. Binary detection for byte encodings: a 0x00 byte in the
+ * first 8 KB. UTF-16 decodes first, then runs the same scan on decoded
+ * bytes, plus controls outside TAB/CR/LF (>=1/5 of the scan) and byte
+ * escapes (>=8 and >=1/30 of the whole decoded body).
  */
 
 #define BRD_MAX_FILE_SIZE  (256u * 1024u * 1024u)

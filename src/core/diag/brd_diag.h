@@ -190,7 +190,8 @@ bool     brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode);
 bool     brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
                                uint32_t max_spans);
 /* JSON attach with a registered schema (brd_schema_register); an unknown
- * key attaches without schema checks. Non-JSON languages ignore the key. */
+ * key is rejected and the previous pass is kept. Non-JSON languages ignore
+ * the key. */
 bool     brd_diag_attach_json_schema(BrdDoc *doc, uint32_t json_mode,
                                      const char *schema_key,
                                      uint32_t max_spans);

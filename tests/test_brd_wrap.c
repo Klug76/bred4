@@ -352,7 +352,8 @@ UTEST_F(WrapFixture, scan_step_respects_cluster_budget)
 #define BUDGET_ROWS       400u   /* BUDGET_LINE_BYTES at width 20 */
 
 /* Each line needs ~3.2 KB of break points at width 20, so the whole
- * layout is ~97 KB: above the 64 KiB default budget. */
+ * layout is ~97 KB: above the 64 KiB budget this test installs below
+ * (the production default is 64 MiB). */
 static void fill_wrapped_lines(BrdDoc *doc, int lines)
 {
     static char text[BUDGET_LINE_BYTES + 1];

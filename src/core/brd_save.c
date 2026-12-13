@@ -186,10 +186,6 @@ uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
     for (int r = 0; r < d->line_count; r++) {
         size_t part = emit_line(d, r, opts, raw_escapes, UINT32_MAX, true,
                                 NULL, &st);
-        if (part == (size_t)-1) {
-            *out_len = 0;
-            return NULL;
-        }
         total += part;
     }
     if (stats) *stats = st;
@@ -219,11 +215,6 @@ uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
         for (int r = 0; r < d->line_count; r++) {
             size_t part = emit_line(d, r, opts, raw_escapes, UINT32_MAX, true,
                                     buf + pos, NULL);
-            if (part == (size_t)-1) {
-                free(buf);
-                *out_len = 0;
-                return NULL;
-            }
             pos += part;
         }
     }

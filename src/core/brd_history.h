@@ -183,9 +183,9 @@ typedef struct {
  * Trimming from the bottom only advances `head` and releases whole
  * chunks, so entries are never copied and an entry pointer stays valid
  * until its chunk is released (trim, redo-tail release, free).
- * 1024 entries keep a fresh chunk near 200 KiB: Windows commits and
- * zeroes the whole chunk on the first push (memo/facts-windows.md),
- * macOS/Linux fault the pages in lazily. */
+ * 1024 entries keep a fresh chunk near 200 KiB: on Windows the first
+ * push commits and zeroes the whole chunk; macOS/Linux fault the pages
+ * in lazily. */
 #define HIST_CHUNK_OPS 1024
 
 typedef struct {
@@ -203,9 +203,7 @@ typedef struct {
     uint64_t   base_state_id; /* content state at pos 0 after a trim */
     uint64_t   payload_bytes; /* live payload bytes in the pool     */
     uint32_t   trimmed_groups;
-    int        last_row;
     int        last_col_end;  /* first col NOT covered by last op */
-    BrdOpType  last_type;
     int        group_depth;
     bool       group_marked;
     bool       pending_range;

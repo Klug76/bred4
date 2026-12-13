@@ -62,6 +62,11 @@ static uint8_t *finish(TtyPrintPdf *p, uint32_t *len)
     return out;
 }
 
+static uint16_t be16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
+}
+
 UTEST(Font, Fmt4Lookup)
 {
     TtyPrintFont f;
@@ -74,6 +79,28 @@ UTEST(Font, Fmt4Lookup)
     ASSERT_EQ(7u, tty_print_font_gid(&f, 0x25A1));
     ASSERT_EQ(0u, tty_print_font_gid(&f, 0x4F60));
     ASSERT_EQ(0u, tty_print_font_gid(&f, 0x1F600));
+}
+
+/* A format-4 glyphIdArray offset that points past the cmap table must
+ * yield .notdef instead of reading a neighboring table (hmtx). */
+UTEST(Font, Fmt4RejectsOutOfTableOffset)
+{
+    static uint8_t font[512];
+    ASSERT_TRUE((size_t)test_font_fmt4_len <= sizeof font);
+    memcpy(font, test_font_fmt4, test_font_fmt4_len);
+
+    TtyPrintFont f;
+    ASSERT_TRUE(tty_print_font_init(&f, font, test_font_fmt4_len));
+    ASSERT_EQ(4u, f.cmap_fmt);
+    ASSERT_EQ(2u, tty_print_font_gid(&f, 'A'));
+
+    uint32_t seg2 = be16(font + f.cmap_sub + 6);
+    uint32_t end = f.cmap_sub + 14;
+    uint32_t start = end + seg2 + 2;
+    uint32_t range = start + seg2 * 2;
+    font[range + 2] = 0;    /* segment 1 is 'A'; aim its glyphIdArray */
+    font[range + 3] = 126;  /* at the first hmtx advance (past cmap)  */
+    ASSERT_EQ(0u, tty_print_font_gid(&f, 'A'));
 }
 
 UTEST(Font, Fmt12Lookup)

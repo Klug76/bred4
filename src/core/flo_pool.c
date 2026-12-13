@@ -13,10 +13,12 @@
  * Ported from C++ (amemory.cpp / amemory.h, 2005).
  * No platform headers — only VMemOps vtable.
  *
- * Pool exhaustion is FATAL: after the brd_oom_report hook (app log) the
- * process aborts in every configuration. An exhausted pool cannot serve
- * an allocation, and half of the codebase relies on flo_realloc/flo_alloc
- * never failing — silent continuation would corrupt memory.
+ * Allocation failures split by entry point: flo_try_* reports through
+ * brd_oom_report and returns NULL/false with the pool left valid; the
+ * fatal wrappers (flo_alloc/flo_realloc/flo_alloc_dynamic) abort after
+ * the report. flo_alloc_static and flo_pool_create return NULL instead
+ * of aborting. Half of the codebase relies on the fatal wrappers never
+ * failing — silent continuation would corrupt memory.
  */
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -925,21 +927,9 @@ bool flo_try_realloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
     return ok;
 }
 
-bool flo_try_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
-{
-    bool ok = pool_realloc_impl(pool, ptr, size, reserved, true);
-    if (!ok) pool_basic_check(pool);
-    return ok;
-}
-
 void flo_realloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
 {
     if (!flo_try_realloc(pool, ptr, size, reserved)) pool_fatal_alloc();
-}
-
-void flo_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved)
-{
-    if (!flo_try_recalloc(pool, ptr, size, reserved)) pool_fatal_alloc();
 }
 
 size_t flo_avail(FloPool *pool)
@@ -978,12 +968,6 @@ bool flo_squeeze(FloPool *pool)
                             avail - FLO_PAGE_SIZE, pool->last_header);
     }
     return true;
-}
-
-void flo_check_magic(void *ptr)
-{
-    FloHeader *hdr = (FloHeader *)ptr - 1;
-    CHECK_MAGIC(hdr);
 }
 
 bool flo_is_ptr_in_area(FloPool *pool, const void *ptr)

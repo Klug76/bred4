@@ -103,8 +103,9 @@ uint32_t  brd_gap_grow_bytes(const BrdGap *g, uint32_t add);
 void      brd_gap_destroy(FloPool *pool, BrdGapSlab *slab, BrdGap *g);
 
 /* Insert len bytes at logical position pos (see CLIENT RULES for src).
- * Growth happens in the pool, whose exhaustion is fatal: the insert
- * always completes. */
+ * The caller must have reserved room (brd_gap_reserve) in the prepare
+ * phase: a missed reserve is an API violation, reported and aborted, not
+ * an OOM path. Growth itself happens in brd_gap_reserve. */
 void      brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
                                uint32_t pos, const uint8_t *src, uint32_t len);
 

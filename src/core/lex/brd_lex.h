@@ -11,8 +11,8 @@
  * per-language tables (comments, strings, numbers, literal keywords and a
  * few language-specific tokens). There is no regex engine, no lookaround,
  * no backreferences, no while-contexts and no captures. It never writes
- * BrdLine.pad: authoritative states belong to tier A, which is not part
- * of this layer yet.
+ * BrdLine.pad: authoritative states belong to tier A (brd_lex_a), which
+ * is layered over it and may run its own scan.
  *
  * Cross-line state (block comments, Markdown fences/tables, XML CDATA,
  * C# verbatim and PowerShell here-strings) is kept in a separate
@@ -212,8 +212,8 @@ bool     brd_lex_scan_failed(const BrdDoc *doc);
 uint32_t brd_lex_valid_to(const BrdDoc *doc);
 
 /* Kind of the authoritative tier-A span at byte (row,col). False when the
- * row is outside the watermark or tier A is unavailable; never starts a
- * scan. */
+ * row is outside the watermark or tier A is unavailable; evaluates the
+ * requested row's spans but never starts the on-demand/background scan. */
 bool     brd_lex_span_kind_at(BrdDoc *doc, int row, uint32_t col,
                               uint8_t *kind);
 /* Same, falling back to tier-B spans (approximate; a far jump may seed the

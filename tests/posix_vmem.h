@@ -4,12 +4,13 @@
 /*
  * posix_vmem.h — POSIX (mmap-based) implementation of VMemOps.
  *
- * TEST-ONLY. The shipped product always uses win_vmem.c (VirtualAlloc) —
- * this file exists purely so that flo_pool-dependent unit tests (gap
- * buffer, undo history, document editing) can actually EXECUTE on Linux
- * during development, not just cross-compile-check via mingw. Without
- * this, the only way to verify these tests pass would be running the
- * mingw .exe under Wine (unavailable) or on a real Windows machine.
+ * TEST-ONLY. Shipped builds link the platform implementation: win_vmem.c
+ * (VirtualAlloc), tty_vmem.c or mac_vmem.c (mmap). This file exists purely
+ * so that flo_pool-dependent unit tests (gap buffer, undo history,
+ * document editing) can actually EXECUTE on Linux during development, not
+ * just cross-compile-check via mingw. Without this, the only way to verify
+ * these tests pass would be running the mingw .exe under Wine (unavailable)
+ * or on a real Windows machine.
  *
  * Semantics mirror win_vmem.c exactly:
  *   reserve  → mmap(PROT_NONE, MAP_ANONYMOUS)      == VirtualAlloc(MEM_RESERVE)

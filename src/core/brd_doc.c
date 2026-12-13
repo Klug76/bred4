@@ -1138,9 +1138,10 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     size_t reserved = brd_doc_line_array_bytes(doc->line_count);
     size_t avail    = flo_avail(pool);
     if (need > avail || overhead > avail - need) {
-        /* the pool contract makes exhaustion fatal; a document whose
-         * line array cannot fit at all is refused here so the caller can
-         * tell the user. Headroom (reserved) is not a condition. */
+        /* a document whose line array cannot fit at all is refused here
+         * so the caller can tell the user; the try-alloc below still
+         * handles a race with the remaining pool. Headroom (reserved) is
+         * not a condition. */
         char detail[80];
         snprintf(detail, sizeof detail, "pool avail %zu need %zu",
                  avail, need);
