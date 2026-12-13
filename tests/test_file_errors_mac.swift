@@ -14,6 +14,7 @@ struct TestFileErrorsMac {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         testMapper()
+        testGoneClassifier()
         testOpenMissing(dir)
         testOpenDirectory(dir)
         testSaveAccessDenied(dir)
@@ -111,6 +112,29 @@ struct TestFileErrorsMac {
         expectKind(cocoa(NSFileReadUnknownError, posixCode: EISDIR), false,
                    BRD_FILE_ERR_IS_DIRECTORY, "the path is a directory",
                    "underlying errno wins")
+    }
+
+    /* Only "file/path is gone" removes a Recent entry; network, access and
+     * device failures keep the path for a retry. */
+    private static func testGoneClassifier() {
+        MacTest.expect(FileErrors.isGone(BRD_FILE_ERR_NOT_FOUND),
+                       "gone not found")
+        MacTest.expect(FileErrors.isGone(BRD_FILE_ERR_PATH_NOT_FOUND),
+                       "gone path not found")
+        MacTest.expect(!FileErrors.isGone(BRD_FILE_ERR_NETWORK),
+                       "gone keeps network out")
+        MacTest.expect(!FileErrors.isGone(BRD_FILE_ERR_ACCESS_DENIED),
+                       "gone keeps access out")
+        MacTest.expect(!FileErrors.isGone(BRD_FILE_ERR_DEVICE_NOT_READY),
+                       "gone keeps device out")
+        MacTest.expect(!FileErrors.isGone(BRD_FILE_ERR_OTHER),
+                       "gone keeps other out")
+        MacTest.expect(MacRecentPolicy.forgets(BRD_FILE_ERR_NOT_FOUND),
+                       "recent forgets a missing file")
+        MacTest.expect(!MacRecentPolicy.forgets(BRD_FILE_ERR_NETWORK),
+                       "recent keeps a network path")
+        MacTest.expect(!MacRecentPolicy.forgets(BRD_FILE_ERR_ACCESS_DENIED),
+                       "recent keeps a denied path")
     }
 
     private static func testOpenMissing(_ dir: URL) {

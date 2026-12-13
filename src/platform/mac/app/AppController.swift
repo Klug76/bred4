@@ -347,7 +347,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private enum PrepareOutcome {
         case prepared(MacSession, deleteCandidate: URL?)
         case cancelled
-        case failed
+        case failed(NSError)
     }
 
     /* Startup with a path: a container for that exact path wins; a
@@ -474,7 +474,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             } catch {
                 showFileError("Could not open", name: name, error: error,
                               writing: false)
-                return .failed
+                return .failed(error as NSError)
             }
         }
         let current = MacFileStat.capture(path)
@@ -499,7 +499,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             } catch {
                 showFileError("Could not open", name: name, error: error,
                               writing: false)
-                return .failed
+                return .failed(error as NSError)
             }
         case .disk:
             do {
@@ -509,7 +509,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             } catch {
                 showFileError("Could not open", name: name, error: error,
                               writing: false)
-                return .failed
+                return .failed(error as NSError)
             }
         }
     }
@@ -672,9 +672,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                            name: PathBrief.brief(path, maxChars: 60)) {
         case .cancelled:
             return
-        case .failed:
-            mru?.remove(path: path)
-            rebuildRecentMenu()
+        case .failed(let error):
+            if MacRecentPolicy.forgets(FileErrors.kind(error, writing: false)) {
+                mru?.remove(path: path)
+                rebuildRecentMenu()
+            }
             return
         case .prepared(let opened, let deleteCandidate):
             MacLog.event("open recent: \(PathBrief.brief(path, maxChars: 60))"

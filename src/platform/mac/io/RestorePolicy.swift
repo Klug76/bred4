@@ -1,3 +1,4 @@
+import Bred4Core
 import Foundation
 
 /* What the open path offers when a recovery candidate exists. Pure: the
@@ -38,5 +39,13 @@ enum MacRecoveryPolicy {
         case .background: return bytes <= backgroundLimit
         case .sessionEnd: return true
         }
+    }
+}
+
+/* A Recent entry is forgotten only when the path is gone; a temporary
+ * network or access failure must keep a live path in the list. */
+enum MacRecentPolicy {
+    static func forgets(_ kind: BrdFileErrorKind) -> Bool {
+        FileErrors.isGone(kind)
     }
 }

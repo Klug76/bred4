@@ -28,6 +28,12 @@ enum FileErrors {
         return "system error \(systemCode(error))"
     }
 
+    /* The path points at nothing: the file or its directory is gone.
+     * Network, access and device failures may be temporary. */
+    static func isGone(_ kind: BrdFileErrorKind) -> Bool {
+        kind == BRD_FILE_ERR_NOT_FOUND || kind == BRD_FILE_ERR_PATH_NOT_FOUND
+    }
+
     /* The errno-like number for unmapped failures: the errno when the
      * system gave one, otherwise the Cocoa code. */
     static func systemCode(_ error: NSError) -> Int {
