@@ -15,6 +15,7 @@
 | `brd_lex_scan_next_row` | следующая строка, с которой продолжится скан |
 | `brd_lex_scan_active` | пасс идёт (по последнему шагу) |
 | `brd_lex_scan_pending` | есть непросканированные строки; false при `a_oom`/`lex == NULL` |
+| `brd_lex_scan_failed` | скан остановлен: cap/stack-предел — до следующего attach, отказ `a_buf` — до следующей правки |
 | `brd_lex_valid_to` | строки `[0, valid_to)` имеют достоверный `pad` |
 | `brd_lex_doc_cap_check` | пересчитать размер и выключить A/B при превышении капа |
 | `brd_lex_debug_set_doc_max` | тестовый шов: синтетический кап без 16 МБ |

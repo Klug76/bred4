@@ -39,6 +39,7 @@ typedef struct {
     uintptr_t owner;
     int       first;
     int       last;
+    uint64_t  seq;
 } BrdLexPin;
 
 #define BRD_LEX_PIN_SLOTS 4
@@ -63,10 +64,12 @@ struct BrdLex {
     uint8_t            *a_buf;
     uint32_t            a_buf_cap;
     bool                a_oom;
+    bool                a_oom_retry;
     BrdLexRowSpans     *a_rows;
     BrdLexSpan         *a_span_buf;
     uint32_t            a_span_used;
     uint32_t            a_span_cap;
     uint32_t            a_span_gen;
     BrdLexPin           a_pins[BRD_LEX_PIN_SLOTS];
+    uint64_t            a_pin_seq;
 };

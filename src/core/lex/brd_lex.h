@@ -143,6 +143,10 @@ bool     brd_lex_doc_cap_check(BrdDoc *doc);
 void     brd_lex_debug_set_doc_max(uint32_t bytes);
 /* Caps-pool limit of the attached tier-A VM; no-op without a debug build. */
 void     brd_lex_debug_set_cap_limit(BrdDoc *doc, uint32_t limit);
+/* Test seam: fail the next line-buffer growth once (debug builds; no-op
+ * otherwise). Disarm before any assertion so a failure cannot leak into
+ * the next test. */
+void     brd_lex_debug_fail_a_buf(bool on);
 void     brd_lex_detach(BrdDoc *doc);
 void     brd_lex_free(BrdLex *lex);
 uint32_t brd_lex_gen(const BrdDoc *doc);
@@ -182,7 +186,8 @@ uint32_t brd_lex_row_span_gen(const BrdDoc *doc, int row);
  * stored spans. first > last clears the pin. The legacy call acts as owner
  * 0; with split, each pane pins its viewport under its own owner key, and
  * a pinned row is dropped only when the scan publishes a row pinned by
- * another owner. */
+ * another owner. With more live owners than slots, the least recently
+ * pinned owner loses its pin. */
 void     brd_lex_pin_rows(BrdDoc *doc, int first, int last);
 void     brd_lex_pin_rows_for(BrdDoc *doc, uintptr_t owner, int first,
                               int last);
@@ -214,7 +219,9 @@ bool     brd_lex_scan_active(const BrdDoc *doc);
 /* True while any rows are still outside the authoritative scan. */
 bool     brd_lex_scan_pending(const BrdDoc *doc);
 /* True when the scanner hit an internal limit (caps/stack id space) and
- * this document stays on tier B until the next attach. */
+ * this document stays on tier B until the next attach, or when a line
+ * buffer allocation failed; the latter is retried by the next content
+ * change. */
 bool     brd_lex_scan_failed(const BrdDoc *doc);
 
 /* Rows [0, valid_to) carry tier-A spans. */

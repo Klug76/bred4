@@ -26,6 +26,7 @@ struct DocFixture { FloPool *pool; BrdDoc *doc; BrdFile *file; };
 
 UTEST_F_SETUP(DocFixture)
 {
+    brd_lex_debug_fail_a_buf(false);
     utest_fixture->pool = flo_pool_create(8, test_vmem_ops());
     ASSERT_TRUE(utest_fixture->pool != NULL);
     utest_fixture->doc = NULL;
@@ -35,6 +36,7 @@ UTEST_F_SETUP(DocFixture)
 UTEST_F_TEARDOWN(DocFixture)
 {
     (void)utest_result;
+    brd_lex_debug_fail_a_buf(false);
     brd_lex_debug_set_doc_max(BRD_LEX_DOC_MAX);
     if (utest_fixture->doc) brd_doc_close(utest_fixture->doc);
     if (utest_fixture->file) brd_file_close(utest_fixture->file);
@@ -2102,6 +2104,64 @@ UTEST_F(DocFixture, pin_clear_restores_eviction)
         EXPECT_FALSE(brd_lex_row_spans_ready(doc, r));
     for (int r = 10; r < 20; r++)
         EXPECT_TRUE(brd_lex_row_spans_ready(doc, r));
+}
+
+/* More live owners than slots: the least recently pinned owner loses its
+ * band, not whichever owner happens to sit in slot 0. */
+UTEST_F(DocFixture, pin_fifth_owner_evicts_oldest)
+{
+    enum { ROWS = 3000 };
+    char *text = (char *)malloc((size_t)ROWS * 8 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS; i++)
+        off += (size_t)snprintf(text + off, (size_t)ROWS * 8 + 1 - off,
+                                "k%d=1\n", i);
+    text[off] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    brd_lex_pin_rows_for(doc, 0, 10, 19);
+    brd_lex_pin_rows_for(doc, 1, 300, 309);
+    brd_lex_pin_rows_for(doc, 2, 600, 609);
+    brd_lex_pin_rows_for(doc, 3, 900, 909);
+    brd_lex_pin_rows_for(doc, 4, 1200, 1209);
+    brd_lex_pin_rows_for(doc, 0, 10, 19);
+
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_FALSE(brd_lex_scan_failed(doc));
+    ASSERT_TRUE(brd_lex_valid_to(doc) >= (uint32_t)ROWS);
+    EXPECT_FALSE(brd_lex_row_spans_ready(doc, 300));
+    EXPECT_FALSE(brd_lex_row_spans_ready(doc, 309));
+    EXPECT_TRUE(brd_lex_row_spans_ready(doc, 10));
+    EXPECT_TRUE(brd_lex_row_spans_ready(doc, 19));
+    EXPECT_TRUE(brd_lex_row_spans_ready(doc, 600));
+    EXPECT_TRUE(brd_lex_row_spans_ready(doc, 900));
+    EXPECT_TRUE(brd_lex_row_spans_ready(doc, 1200));
+    EXPECT_TRUE(brd_lex_row_spans_ready(doc, 1209));
+}
+
+/* A line-buffer allocation failure is transient: the next content change
+ * retries the scan instead of leaving tier A off for the document. */
+UTEST_F(DocFixture, a_oom_retry_after_edit)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "k1=1\nk2=2\n", BRD_LANG_INI));
+    BrdDoc *doc = utest_fixture->doc;
+    brd_lex_debug_fail_a_buf(true);
+    (void)brd_lex_scan_to(doc, -1, UINT32_MAX);
+    brd_lex_debug_fail_a_buf(false);
+    ASSERT_TRUE(brd_lex_scan_failed(doc));
+    ASSERT_FALSE(brd_lex_scan_pending(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 0, 0, 'x', &ei, &nr, &nc));
+    ASSERT_FALSE(brd_lex_scan_failed(doc));
+    ASSERT_TRUE(brd_lex_scan_pending(doc));
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_FALSE(brd_lex_scan_failed(doc));
+    ASSERT_TRUE(brd_lex_row_spans_ready(doc, 0));
+    ASSERT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
 }
 
 UTEST_MAIN();

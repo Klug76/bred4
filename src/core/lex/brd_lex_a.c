@@ -6,6 +6,19 @@
 #define BRD_LEX_ONDEMAND_ROWS  64
 #define BRD_LEX_ONDEMAND_BYTES (8u * 1024u)
 
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+static bool g_fail_a_buf;
+#endif
+
+void brd_lex_debug_fail_a_buf(bool on)
+{
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+    g_fail_a_buf = on;
+#else
+    (void)on;
+#endif
+}
+
 void lexa_release(BrdLex *l)
 {
     brd_lex_vm_free(l->a_vm);
@@ -28,21 +41,30 @@ void lexa_release(BrdLex *l)
     l->a_note_lines = 0;
     l->a_pad_rows = 0;
     l->a_oom = false;
+    l->a_oom_retry = false;
     l->a_rows = NULL;
     l->a_span_buf = NULL;
     l->a_span_used = 0;
     l->a_span_cap = 0;
     l->a_span_gen = 0;
+    l->a_pin_seq = 0;
     for (int i = 0; i < BRD_LEX_PIN_SLOTS; i++) {
         l->a_pins[i].owner = 0;
         l->a_pins[i].first = -1;
         l->a_pins[i].last = -1;
+        l->a_pins[i].seq = 0;
     }
 }
 
 static bool a_buf_ensure(BrdLex *l, uint32_t need)
 {
     if (need <= l->a_buf_cap) return true;
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+    if (g_fail_a_buf) {
+        g_fail_a_buf = false;
+        return false;
+    }
+#endif
     uint32_t cap = l->a_buf_cap ? l->a_buf_cap : 256;
     while (cap < need) cap *= 2;
     uint8_t *p = (uint8_t *)realloc(l->a_buf, cap);
@@ -219,13 +241,18 @@ uint32_t lexa_row_span_gen(const BrdDoc *doc, int row)
 static BrdLexPin *a_pin_slot(BrdLex *l, uintptr_t owner)
 {
     BrdLexPin *free_slot = NULL;
+    BrdLexPin *oldest = NULL;
     for (int i = 0; i < BRD_LEX_PIN_SLOTS; i++) {
         BrdLexPin *p = &l->a_pins[i];
         if (p->first >= 0 && p->owner == owner) return p;
-        if (p->first < 0 && !free_slot) free_slot = p;
+        if (p->first < 0) {
+            if (!free_slot) free_slot = p;
+            continue;
+        }
+        if (!oldest || p->seq < oldest->seq) oldest = p;
     }
-    /* More live owners than slots: the oldest key loses its pin. */
-    return free_slot ? free_slot : &l->a_pins[0];
+    /* More live owners than slots: the least recently pinned owner loses. */
+    return free_slot ? free_slot : oldest;
 }
 
 void lexa_pin_clear(BrdDoc *doc, uintptr_t owner)
@@ -250,6 +277,7 @@ void lexa_pin_rows_for(BrdDoc *doc, uintptr_t owner, int first, int last)
     p->owner = owner;
     p->first = first;
     p->last = last;
+    p->seq = ++l->a_pin_seq;
 }
 
 void lexa_pin_rows(BrdDoc *doc, int first, int last)
@@ -391,6 +419,7 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
         }
         if (!a_buf_ensure(l, total)) {
             l->a_oom = true;
+            l->a_oom_retry = true;
             break;
         }
         if (len && lb.ptr) memcpy(l->a_buf, lb.ptr, len);
@@ -420,6 +449,7 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
                                    &overflow, &end);
         if (n < 0) {
             l->a_oom = true;
+            l->a_oom_retry = false;
             doc->lex_valid_to = 0;
             l->a_scan_stack = 0;
             l->a_next_row = 0;
@@ -557,6 +587,7 @@ static bool a_scan_row_publish(BrdDoc *doc, int row, uint32_t len,
     int elen = a_vm_eol((BrdEol)brd_doc_line(doc, row)->eol, eol);
     if (!a_buf_ensure(l, len + (uint32_t)elen)) {
         l->a_oom = true;
+        l->a_oom_retry = true;
         return false;
     }
     if (len) memcpy(l->a_buf, lb.ptr, len);
@@ -573,6 +604,7 @@ static bool a_scan_row_publish(BrdDoc *doc, int row, uint32_t len,
                                l->s.span_cap, &overflow, &end);
     if (n < 0) {
         l->a_oom = true;
+        l->a_oom_retry = false;
         return false;
     }
     if (overflow) {

@@ -52,6 +52,10 @@ void brd_lex_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
     if (max_row < min_row) max_row = min_row;
 
     BrdLex *l = doc->lex;
+    if (l && l->a_oom_retry) {
+        l->a_oom = false;
+        l->a_oom_retry = false;
+    }
     uint32_t old = doc->lex_valid_to;
     if (l) lexa_spans_cache_note_edit(l, doc->content_version, doc->line_count,
                                       min_row, max_row);
