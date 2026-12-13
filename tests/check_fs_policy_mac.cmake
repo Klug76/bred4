@@ -90,7 +90,7 @@ set(write_calls
 set(panel_plains "NSOpenPanel" "NSSavePanel")
 
 set(mac_wrappers
-    MacFileStat.capture MacFileStat.isDirectory
+    MacFileStat.capture MacFileStat.isDirectory MacFileStat.sameFile
     DocLoader.load DocLoader.createEmpty
     FileWriter.write)
 
@@ -98,6 +98,8 @@ set(wrap_MacFileStat.capture
     "io/FileState.swift;io/DocLoader.swift;app/MacSession.swift;app/AppController.swift")
 set(wrap_MacFileStat.isDirectory
     "io/FileState.swift;io/DocLoader.swift")
+set(wrap_MacFileStat.sameFile
+    "app/MacSession.swift")
 set(wrap_DocLoader.load "io/DocLoader.swift;app/MacSession.swift")
 set(wrap_DocLoader.createEmpty "io/DocLoader.swift;app/MacSession.swift")
 set(wrap_FileWriter.write "io/FileWriter.swift;app/MacSession.swift")

@@ -331,7 +331,7 @@ final class MacSession {
         guard let doc = doc else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
-        if !overwrite, path == target {
+        if !overwrite, let path = path, MacFileStat.sameFile(path, target) {
             switch disk.state {
             case .ok:
                 let current = MacFileStat.capture(target)

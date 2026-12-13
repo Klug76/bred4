@@ -1,4 +1,5 @@
 import Bred4Core
+import Darwin
 import Foundation
 
 /* Headless session tests: open → edit → save round-trips that keep the
@@ -21,6 +22,7 @@ struct TestSessionMac {
         testSnapshotBaseline(dir)
         testReloadAnchor(dir)
         testSaveConflict(dir)
+        testSaveConflictAlias(dir)
         testFileWriterAttributes(dir)
         testSaveAsAndDirty(dir)
         testFailedSaveKeepsDirty(dir)
@@ -401,6 +403,79 @@ struct TestSessionMac {
             MacTest.expectEq(text(read(copy)), "onexy", "save as skips the guard")
         } catch {
             MacTest.expect(false, "save as skips the guard")
+        }
+    }
+
+    /* A symlink or hard link to the open file is the same target: the
+     * changed-on-disk guard must run even though the strings differ. */
+    private static func testSaveConflictAlias(_ dir: URL) {
+        let original = url(dir, "alias-original.txt")
+        MacTest.expect(write(Array("one".utf8), to: original), "alias fixture")
+        guard let session = MacSession.open(path: original.path) else {
+            MacTest.expect(false, "alias open")
+            return
+        }
+        defer { session.close() }
+        append(session, "x")
+        MacTest.expect(write(Array("external".utf8), to: original),
+                       "alias external")
+
+        let symlink = url(dir, "alias-link.txt")
+        do {
+            try FileManager.default.createSymbolicLink(
+                atPath: symlink.path, withDestinationPath: original.path)
+        } catch {
+            MacTest.expect(false, "alias symlink fixture")
+            return
+        }
+        expectChanged(session, to: symlink.path, "symlink")
+        do {
+            try session.saveChecked(to: symlink.path, overwrite: true)
+            MacTest.expectEq(text(read(original)), "onex",
+                             "symlink overwrite writes the target")
+        } catch {
+            MacTest.expect(false, "symlink overwrite")
+        }
+
+        let hardTarget = url(dir, "alias-hard.txt")
+        MacTest.expect(write(Array("hard".utf8), to: hardTarget),
+                       "alias hard fixture")
+        guard let second = MacSession.open(path: hardTarget.path) else {
+            MacTest.expect(false, "alias hard open")
+            return
+        }
+        defer { second.close() }
+        append(second, "y")
+        MacTest.expect(write(Array("hard-external".utf8), to: hardTarget),
+                       "alias hard external")
+        let hard = url(dir, "alias-hard-link.txt")
+        let rc = hardTarget.path.withCString { src in
+            hard.path.withCString { dst in link(src, dst) }
+        }
+        MacTest.expectEq(rc, 0, "alias hardlink fixture")
+        expectChanged(second, to: hard.path, "hardlink")
+        do {
+            try second.saveChecked(to: hard.path, overwrite: true)
+            MacTest.expectEq(text(read(hard)), "hardy",
+                             "hardlink overwrite writes the alias")
+        } catch {
+            MacTest.expect(false, "hardlink overwrite")
+        }
+    }
+
+    private static func expectChanged(_ session: MacSession, to path: String,
+                                      _ name: String) {
+        do {
+            _ = try session.saveChecked(to: path)
+            MacTest.expect(false, "\(name) conflict detected")
+        } catch let conflict as MacSaveConflict {
+            if case .changed = conflict {
+                MacTest.expect(true, "\(name) conflict is changed")
+            } else {
+                MacTest.expect(false, "\(name) conflict is changed")
+            }
+        } catch {
+            MacTest.expect(false, "\(name) conflict is an error")
         }
     }
 

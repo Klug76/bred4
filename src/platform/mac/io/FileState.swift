@@ -57,6 +57,20 @@ struct MacFileStat: Equatable {
         return (st.st_mode & S_IFMT) == S_IFDIR
     }
 
+    /* Same file through stat identity: case variants on a case-insensitive
+     * volume, symlinks and hard links. st_ino == 0 (some network mounts)
+     * cannot prove identity, and an already missing path only matches by
+     * its stored string. */
+    static func sameFile(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        var sa = stat()
+        var sb = stat()
+        guard a.withCString({ stat($0, &sa) }) == 0,
+              b.withCString({ stat($0, &sb) }) == 0,
+              sa.st_ino != 0, sb.st_ino != 0 else { return false }
+        return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino
+    }
+
     static func isDirectory(descriptor: Int32) throws -> Bool {
         var st = stat()
         guard fstat(descriptor, &st) == 0 else {
