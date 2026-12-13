@@ -793,6 +793,25 @@ UTEST_F(DocFixture, asset_incremental_html)
 
 /* ── convergence / watermark ──────────────────────────────────────────── */
 
+/* A tier-A lookup on the scan head extends the watermark without touching
+ * the global lex generation: render caches key on the row's span
+ * generation, and a bump here invalidated tier-B/bracket caches per
+ * lookup (the bracket path reaches the block through convergence). */
+UTEST_F(DocFixture, span_kind_at_keeps_lex_gen)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "int x;\nint y;\n", BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_EQ(1u, brd_lex_valid_to(doc));
+
+    uint32_t gen = brd_lex_gen(doc);
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    ASSERT_EQ(BRD_LEX_K_TYPE, kind);
+    ASSERT_EQ(gen, brd_lex_gen(doc));
+    /* the head really moved: the lookup published the head row */
+    ASSERT_EQ(2u, brd_lex_valid_to(doc));
+}
+
 UTEST_F(DocFixture, convergence_small_edit)
 {
     char text[800];

@@ -672,6 +672,43 @@ UTEST_F(LexFixture, md_fence_scrolled_first)
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6)); /* x     */
 }
 
+/* Inline constructs keep their spans on the tier-B paint path. */
+UTEST_F(LexFixture, md_inline_spans)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "[a](b) *c* `d`\n", BRD_LANG_MD));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 0));   /* [a](b) */
+    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 7));   /* *c*    */
+    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 11));  /* `d`    */
+}
+
+/* A line of unmatched brackets used to rescan its suffix per `[`
+ * (~2.6e8 byte ops at 32 KB). The forward-search budget bounds the work
+ * and leaves such a line plain. */
+UTEST_F(LexFixture, md_bracket_line_scan_is_bounded)
+{
+    enum { LEN = 32768 };
+    char *text = (char *)malloc(LEN + 2);
+    ASSERT_TRUE(text != NULL);
+    for (int i = 0; i < LEN; i += 2) {
+        text[i] = '[';
+        text[i + 1] = 'x';
+    }
+    text[LEN] = '\n';
+    text[LEN + 1] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, LEN + 1, BRD_LANG_MD));
+    free(text);
+
+    uint64_t before = brd_lex_debug_md_scan_bytes();
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    uint64_t spent = brd_lex_debug_md_scan_bytes() - before;
+    EXPECT_EQ(0, n);
+    EXPECT_TRUE(spent <= BRD_LEX_MD_SCAN_BUDGET);
+}
+
 /* Painting must never scan: the view API serves rows past the watermark as
  * tier B and leaves the watermark untouched. */
 UTEST_F(LexFixture, paint_path_never_scans)

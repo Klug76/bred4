@@ -3692,6 +3692,34 @@ UTEST_F(DocFixture, LineBytesSurvivesScratchFailure)
     brd_file_close(f);
 }
 
+/* Length queries read gap metadata; a scratch miss would copy the whole
+ * active line, which the budgets used to pay for on every edit. */
+UTEST_F(DocFixture, LineLenDoesNotFlatten)
+{
+    BrdFile *f = make_file((const uint8_t *)"abcdef", 6);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 3, (const uint8_t *)"X", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(line_eq(doc, 0, "abcXdef"));
+
+    /* the insert itself flattens for the cell bookkeeping; drop the cache
+     * so only the length queries can warm it again */
+    free(doc->scratch);
+    doc->scratch = NULL;
+    doc->scratch_cap = 0;
+    doc->scratch_row = UINT32_MAX;
+
+    ASSERT_EQ(7u, brd_doc_line_len(doc, 0));
+    ASSERT_EQ(7u, (unsigned)brd_doc_text_bytes(doc));
+    ASSERT_EQ(UINT32_MAX, doc->scratch_row);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
 /* ── scratch_fit: growth reserve and lazy shrink ─────────────────────── */
 
 /* Builds "ab\n<big>" so row 0 is short and row 1 a ~200 KB mega row. */

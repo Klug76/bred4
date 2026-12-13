@@ -652,10 +652,11 @@ static bool lexa_line_spans_impl(BrdDoc *doc, int row, uint32_t len,
         l->a_scan_stack = end;
         uint32_t nv = (uint32_t)(row + 2 <= line_count ? row + 2
                                                         : line_count);
-        if (doc->lex_valid_to < nv) {
-            doc->lex_valid_to = nv;
-            doc->lex_gen++;
-        }
+        /* The row's span generation already tells the render caches that
+         * it changed; bumping lex_gen here invalidated tier-B and bracket
+         * caches for a mere watermark extension (the bracket path reaches
+         * this block through the convergence seam). */
+        if (doc->lex_valid_to < nv) doc->lex_valid_to = nv;
     }
     lexs_build_kind_map(&l->s, l->s.spans, (uint32_t)n, 0, len);
     l->s.cache_row = (uint32_t)row;

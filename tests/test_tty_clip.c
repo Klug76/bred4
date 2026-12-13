@@ -1,9 +1,13 @@
 #include "utest.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "platform/tty/tty_clip.h"
 #include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_exec.h"
 
 /*
  * OSC 52 codec and the in-session clip store behind the BrdEditEnv
@@ -185,6 +189,73 @@ UTEST(TtyClipExec, BackendSeam)
 
     /* restore the prod backend; the seam must not leak the stub */
     tty_clip_exec_set_backend(NULL, NULL);
+}
+
+/* The tool probe used the full 30 s exec timeout per tool, so a hung tool
+ * froze the main loop for up to ~90 s. It now runs on a short deadline and
+ * a timeout is not cached as "no tool": the session keeps retrying. */
+static const char *const k_probe_tools[] = { "pbpaste", "xclip", "xsel" };
+
+struct TtyClipProbe {
+    char dir[256];
+    char saved[4096];
+    bool have_saved;
+};
+
+UTEST_F_SETUP(TtyClipProbe)
+{
+    snprintf(utest_fixture->dir, sizeof utest_fixture->dir,
+             "/tmp/tty_clip_probeXXXXXX");
+    ASSERT_TRUE(mkdtemp(utest_fixture->dir) != NULL);
+    const char *path = getenv("PATH");
+    utest_fixture->have_saved = path != NULL;
+    snprintf(utest_fixture->saved, sizeof utest_fixture->saved, "%s",
+             path ? path : "");
+}
+
+UTEST_F_TEARDOWN(TtyClipProbe)
+{
+    (void)utest_result;
+    for (size_t i = 0; i < sizeof k_probe_tools / sizeof k_probe_tools[0];
+         i++) {
+        char p[512];
+        snprintf(p, sizeof p, "%s/%s", utest_fixture->dir,
+                 k_probe_tools[i]);
+        unlink(p);
+    }
+    rmdir(utest_fixture->dir);
+    if (utest_fixture->have_saved) setenv("PATH", utest_fixture->saved, 1);
+    else unsetenv("PATH");
+    tty_clip_exec_set_backend(NULL, NULL);
+    tty_clip_exec_debug_reset_probe();
+}
+
+UTEST_F(TtyClipProbe, ProbeHangingToolsIsBounded)
+{
+    for (size_t i = 0; i < sizeof k_probe_tools / sizeof k_probe_tools[0];
+         i++) {
+        char p[512];
+        snprintf(p, sizeof p, "%s/%s", utest_fixture->dir,
+                 k_probe_tools[i]);
+        FILE *f = fopen(p, "wb");
+        ASSERT_TRUE(f != NULL);
+        fputs("#!/bin/sh\n/bin/sleep 3\n", f);
+        fclose(f);
+        ASSERT_EQ(0, chmod(p, 0755));
+    }
+    char path[4608];
+    snprintf(path, sizeof path, "%s:%s", utest_fixture->dir,
+             utest_fixture->have_saved ? utest_fixture->saved : "");
+    ASSERT_EQ(0, setenv("PATH", path, 1));
+    tty_clip_exec_set_backend(NULL, NULL);
+    tty_clip_exec_debug_reset_probe();
+
+    int64_t start = tty_exec_now_ms();
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_FALSE(tty_clip_exec_read(&bytes, &len));
+    ASSERT_TRUE(tty_exec_now_ms() - start < 4000);
+    free(bytes);
 }
 
 UTEST_MAIN()

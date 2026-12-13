@@ -50,6 +50,11 @@ static const struct {
     { k_xsel_read, k_xsel_write },
 };
 
+/* The probe only asks "is the tool installed", so it runs on a short
+ * deadline instead of the full exec timeout of real clipboard work. */
+#define TTY_CLIP_PROBE_TIMEOUT_MS 500
+#define TTY_CLIP_PROBE_TOTAL_MS   1500
+
 /* Runs argv as a child in its own process group; child_fd becomes stdin
  * (child_reads) or stdout, stderr is closed, and the parent's pipe end is
  * closed in the child — otherwise a writer keeps the pipe open and the
@@ -91,8 +96,11 @@ static bool reap(pid_t pid, int64_t deadline)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
+static bool run_read_until(const char *const argv[], uint8_t **out,
+                           size_t *out_len, int64_t deadline,
+                           bool *out_timed_out)
 {
+    if (out_timed_out) *out_timed_out = false;
     int fds[2];
     if (pipe(fds) != 0)
         return false;
@@ -117,7 +125,6 @@ static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
         }
     }
 
-    int64_t deadline = tty_exec_now_ms() + tty_exec_timeout_ms();
     char scratch[4096];
     bool timed_out = false;
     for (;;) {
@@ -173,6 +180,7 @@ static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
         tty_exec_kill(pid);
         (void)reap(pid, tty_exec_now_ms() + 1000);
         free(buf);
+        if (out_timed_out) *out_timed_out = true;
         return false;
     }
     if (!reap(pid, deadline)) {
@@ -184,6 +192,12 @@ static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
         *out_len = len;
     }
     return true;
+}
+
+static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
+{
+    return run_read_until(argv, out, out_len,
+                          tty_exec_now_ms() + tty_exec_timeout_ms(), NULL);
 }
 
 static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len)
@@ -253,14 +267,37 @@ static bool probe_ready(void)
 {
     if (s_probe_ready)
         return s_tool >= 0;
-    s_probe_ready = true;
     s_tool = -1;
-    for (size_t i = 0; i < sizeof k_tools / sizeof k_tools[0]; i++)
-        if (run_read(k_tools[i].read_argv, NULL, NULL)) {
-            s_tool = (int)i;
+    int64_t deadline = tty_exec_now_ms() + TTY_CLIP_PROBE_TOTAL_MS;
+    bool timed_out = false;
+    for (size_t i = 0; i < sizeof k_tools / sizeof k_tools[0]; i++) {
+        int64_t left = deadline - tty_exec_now_ms();
+        if (left <= 0) {
+            timed_out = true;
             break;
         }
-    return s_tool >= 0;
+        int64_t tool_deadline = tty_exec_now_ms() + TTY_CLIP_PROBE_TIMEOUT_MS;
+        if (tool_deadline > deadline) tool_deadline = deadline;
+        bool tool_timed_out = false;
+        if (run_read_until(k_tools[i].read_argv, NULL, NULL, tool_deadline,
+                           &tool_timed_out)) {
+            s_probe_ready = true;
+            s_tool = (int)i;
+            return true;
+        }
+        if (tool_timed_out) timed_out = true;
+    }
+    /* A timeout says nothing about the tool being installed: leave the
+     * negative uncached so a later operation retries instead of
+     * disabling the terminal clipboard for the whole session. */
+    s_probe_ready = !timed_out;
+    return false;
+}
+
+void tty_clip_exec_debug_reset_probe(void)
+{
+    s_probe_ready = false;
+    s_tool = -1;
 }
 
 static bool exec_read(uint8_t **out, size_t *out_len)

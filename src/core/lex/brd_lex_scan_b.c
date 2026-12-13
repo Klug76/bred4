@@ -1,7 +1,17 @@
 #include "brd_lex_scan_b.h"
+#include <stdatomic.h>
 #include <string.h>
 
 extern const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT];
+
+/* Forward-search bytes spent by Markdown inline scans; the regression test
+ * asserts the per-line budget against it. */
+static _Atomic uint64_t g_md_scan_bytes;
+
+uint64_t brd_lex_debug_md_scan_bytes(void)
+{
+    return atomic_load_explicit(&g_md_scan_bytes, memory_order_relaxed);
+}
 
 enum { FENCE_NONE = 0, FENCE_JSON = 1, FENCE_JS = 2, FENCE_TS = 3 };
 
@@ -359,11 +369,43 @@ static int md_is_table_sep(const uint8_t *s, int i, int len)
     return pipes > 0 && dashes > 0;
 }
 
-static int md_link_end(const uint8_t *s, int i, int len)
+/* Forward-search budget of one Markdown inline scan. The searches below
+ * re-examine the line suffix per construct, which is quadratic on lines of
+ * unmatched brackets; the budget turns the worst case into a couple of
+ * passes and leaves the rest of such a line plain. */
+typedef struct {
+    int      left;   /* remaining search bytes */
+    uint32_t spent;  /* consumed by this scan, for the debug counter */
+} MdScan;
+
+static void md_spend(MdScan *md, int used)
 {
+    if (used <= 0) return;
+    if (used >= md->left) {
+        md->spent += (uint32_t)md->left;
+        md->left = 0;
+    } else {
+        md->left -= used;
+        md->spent += (uint32_t)used;
+    }
+}
+
+static int md_limit(const MdScan *md, int from, int len)
+{
+    int64_t limit = (int64_t)from + md->left;
+    return limit < len ? (int)limit : len;
+}
+
+/* Matching `]` plus the `(...)`/`[...]` target. When the budget runs out
+ * mid-search the construct is not recognised (the caller stops scanning
+ * constructs) — it never means "found". */
+static int md_link_end(const uint8_t *s, int i, int len, MdScan *md)
+{
+    if (md->left <= 0) return -1;
+    int limit = md_limit(md, i, len);
     int j = i + 1;
     int depth = 0;
-    while (j < len) {
+    while (j < limit) {
         if (s[j] == '\\') {
             j += 2;
             continue;
@@ -375,17 +417,32 @@ static int md_link_end(const uint8_t *s, int i, int len)
         }
         j++;
     }
-    if (j >= len) return -1;
+    if (j >= limit && limit < len) {
+        md_spend(md, limit - i);
+        return -1;
+    }
+    if (j >= len) {
+        md_spend(md, len - i);
+        return -1;
+    }
+    md_spend(md, j - i);
     int close = j++;
     if (j < len && s[j] == '(') {
+        limit = md_limit(md, j, len);
         int k = j + 1;
-        while (k < len && s[k] != ')') k++;
-        if (k < len) return k + 1;
+        while (k < limit && s[k] != ')') k++;
+        md_spend(md, (k < limit ? k : limit) - j);
+        if (k < limit) return k + 1;
+        if (limit < len) return -1;
     }
     if (j < len && s[j] == '[') {
+        if (md->left <= 0) return -1;
+        limit = md_limit(md, j, len);
         int k = j + 1;
-        while (k < len && s[k] != ']') k++;
-        if (k < len) return k + 1;
+        while (k < limit && s[k] != ']') k++;
+        md_spend(md, (k < limit ? k : limit) - j);
+        if (k < limit) return k + 1;
+        if (limit < len) return -1;
     }
     if (i + 1 < len && s[i + 1] == '^') return close + 1;
     return -1;
@@ -480,7 +537,9 @@ static void scan_md(const BrdLexTable *t, uint16_t *state,
         }
     }
 
+    MdScan md = { (int)BRD_LEX_MD_SCAN_BUDGET, 0 };
     for (int k = i; k < len;) {
+        if (md.left <= 0) break;
         if (s[k] == '\\') {
             k += 2;
             continue;
@@ -498,7 +557,7 @@ static void scan_md(const BrdLexTable *t, uint16_t *state,
         }
         if (s[k] == '[' || (s[k] == '!' && k + 1 < len && s[k + 1] == '[')) {
             int start = s[k] == '!' ? k + 1 : k;
-            int end = md_link_end(s, start, len);
+            int end = md_link_end(s, start, len, &md);
             if (end > 0) {
                 emit(e, k, end, BRD_LEX_K_MARKUP);
                 k = end;
@@ -509,16 +568,18 @@ static void scan_md(const BrdLexTable *t, uint16_t *state,
             uint8_t c = s[k];
             int run = 1;
             while (k + run < len && s[k + run] == c) run++;
-            int end = k + run;
+            int start = k + run;
+            int limit = md_limit(&md, start, len);
+            int end = start;
             int found = -1;
-            while (end < len) {
+            while (end < limit) {
                 if (s[end] == '\\') {
                     end += 2;
                     continue;
                 }
                 if (s[end] == c) {
                     int r = 1;
-                    while (end + r < len && s[end + r] == c) r++;
+                    while (r < run && end + r < len && s[end + r] == c) r++;
                     if (r >= run) {
                         found = end;
                         break;
@@ -528,16 +589,21 @@ static void scan_md(const BrdLexTable *t, uint16_t *state,
                     end++;
                 }
             }
+            md_spend(&md, (found >= 0 ? found : end) - start);
             if (found > k + run) {
                 emit(e, k, found + run, BRD_LEX_K_MARKUP);
                 k = found + run;
                 continue;
             }
+            if (md.left <= 0) break;
             k += run;
             continue;
         }
         k++;
     }
+    if (md.spent)
+        atomic_fetch_add_explicit(&g_md_scan_bytes, md.spent,
+                                  memory_order_relaxed);
 }
 
 static void scan_markup(const BrdLexTable *t, uint16_t *state,

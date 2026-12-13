@@ -569,8 +569,11 @@ static uint32_t point_of_byte(const WrapBreaks *br, uint32_t off)
 
 /* Assemble a line's new break list: `npref` points copied verbatim, the
  * walk's `nwalk` points, then — when `rejoin` is set — the tail of `old`
- * from rejoin + 1 shifted by (dcell, dbyte). *out is NULL with
- * *out_points == 1 for a one-row line. False only on allocation failure. */
+ * from rejoin + 1 shifted by (dcell, dbyte). Two points describe one row
+ * (the start and the line end), which the canonical NULL list also does:
+ * installing a two-point list per edited single-row line used to exhaust
+ * the byte budget. *out is NULL with *out_points == 2 for a one-row line.
+ * False only on allocation failure. */
 static bool breaks_compose(const WrapPoint *prefix, uint32_t npref,
                            const WrapPoint *walk, uint32_t nwalk,
                            const WrapPoint *old, uint32_t old_count,
@@ -582,7 +585,7 @@ static bool breaks_compose(const WrapPoint *prefix, uint32_t npref,
     uint32_t count  = npref + nwalk + suffix;
     *out = NULL;
     *out_points = count;
-    if (count <= 1) return true;
+    if (count <= 2) return true;
 
     WrapBreaks *nb = breaks_alloc(count);
     if (!nb) return false;

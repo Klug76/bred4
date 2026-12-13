@@ -31,6 +31,11 @@
 #define BRD_LEX_KIND_MAX             15u
 #define BRD_LEX_SYNTAX_COUNT        15u
 #define BRD_LEX_STYLE_MAX           32u
+/* Forward-search bytes one Markdown inline scan may spend (link text and
+ * target closes, emphasis closes). Realistic lines stay far below it; a
+ * pathological bracket run degrades to plain text instead of rescanning
+ * its suffix per bracket. */
+#define BRD_LEX_MD_SCAN_BUDGET (64u * 1024u)
 
 typedef enum {
     BRD_LEX_MODE_PLAIN = 0,
@@ -127,7 +132,8 @@ typedef struct {
     uint8_t  kind;
 } BrdLexSpan;
 
-/* Increments doc->lex_gen on every language/attachment change. */
+/* Increments doc->lex_gen on every language/attachment change and on a
+ * published tier-A scan step. */
 bool     brd_lex_attach(BrdDoc *doc, BrdLang lang);
 /* Same, but reports why attachment did not enable highlighting. A
  * document above BRD_LEX_DOC_MAX disables both tiers and clears pad. */
@@ -147,6 +153,9 @@ uint32_t brd_lex_state_id(const BrdDoc *doc);
 /* Bytes replayed by the last tier-B slice seed; bounded by the internal
  * checkpoint step. 0 when the slice was served from the span cache. */
 uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc);
+/* Cumulative forward-search bytes spent by Markdown inline scans. Bounded
+ * by BRD_LEX_MD_SCAN_BUDGET per scanned line. */
+uint64_t brd_lex_debug_md_scan_bytes(void);
 
 /* Lex [start,end) of line `row`; whole line is [0,line_len). Returns the
  * span count and points *out at the internal cache. A slice seeds its

@@ -1322,7 +1322,11 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
 
 uint32_t brd_doc_line_len(BrdDoc *doc, int row)
 {
-    return brd_doc_line_bytes(doc, row).len;
+    if (!doc || row < 0 || row >= doc->line_count) return 0;
+    BrdLine *line = brd_doc_line(doc, row);
+    if (line->flags & BRD_LF_ACTIVE)
+        return line->gap ? brd_gap_len(line->gap) : 0;
+    return line->text_len;
 }
 
 bool brd_doc_has_text(BrdDoc *doc)

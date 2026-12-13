@@ -62,8 +62,6 @@ static const WCHAR *const k_emoji_plain_fonts[] = {
     L"Segoe UI Symbol", L"Segoe UI Emoji", L"Segoe UI", NULL
 };
 
-static WCHAR g_font_families[FONT_COUNT][64];
-
 static BrdColor rgb(BrdThemeColor c)
 {
     BrdColor o = { c.r, c.g, c.b, c.a };
@@ -160,6 +158,7 @@ struct EditRenderer {
     uint32_t font_version;
     bool     show_gutter;
     bool     color_glyphs;          /* target can draw color glyph layers */
+    WCHAR    font_families[FONT_COUNT][64];
     float    scan_mark;             /* 0..1 progress, < 0 hidden */
     HWND     hwnd;
     UINT     width, height;
@@ -444,10 +443,10 @@ static void pick_font_families(EditRenderer *r)
         while (cand[n] != NULL) n++;
         int pick = brd_dw_pick_font_family(r->dw, cand, n);
         const WCHAR *name = pick >= 0 ? cand[pick] : cand[0];
-        wcsncpy(g_font_families[i], name, 63);
-        g_font_families[i][63] = 0;
+        wcsncpy(r->font_families[i], name, 63);
+        r->font_families[i][63] = 0;
         win_log(WIN_LOG_INFO, "font slot %d: '%ls'%s", i,
-                g_font_families[i], pick < 0 ? " (not found, default)" : "");
+                r->font_families[i], pick < 0 ? " (not found, default)" : "");
     }
 }
 
@@ -462,11 +461,11 @@ static void rebuild_fonts(EditRenderer *r)
     BrdTextFormat *nfmt[FONT_COUNT] = { NULL };
     bool ok = true;
     for (int i = 0; i < FONT_COUNT; i++) {
-        if (FAILED(brd_dw_create_text_format(r->dw, g_font_families[i],
+        if (FAILED(brd_dw_create_text_format(r->dw, r->font_families[i],
                                              r->font_px, &nfmt[i]))
             || !nfmt[i]) {
             win_log(WIN_LOG_ERROR, "font format failed: '%ls'",
-                    g_font_families[i]);
+                    r->font_families[i]);
             ok = false;
             break;
         }

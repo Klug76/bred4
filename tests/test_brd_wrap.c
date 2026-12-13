@@ -345,6 +345,46 @@ UTEST_F(WrapFixture, scan_step_respects_cluster_budget)
     brd_wrap_destroy(w);
 }
 
+/* A single-row line has no breaks to store: a fresh measure installs NULL,
+ * and an edit must keep that canonical form. A two-point list per edited
+ * line used to grow the budgeted bytes with the document size. */
+UTEST_F(WrapFixture, single_row_edits_allocate_no_breaks)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    enum { LINES = 400 };
+    BrdEditInfo ei;
+    int nr, nc;
+    for (int i = 0; i < LINES; i++) {
+        put_text(doc, i, 0, "abc");
+        if (i + 1 < LINES) brd_doc_enter(doc, i, 3, &ei, &nr, &nc);
+    }
+    ASSERT_EQ(LINES, doc->line_count);
+
+    BrdWrap *w = wrap_for(doc, 40);
+    ASSERT_TRUE(w != NULL);
+    for (int i = 0; i < LINES; i++)
+        ASSERT_TRUE(brd_wrap_ensure_line(w, doc, i));
+    uint64_t base = brd_wrap_bytes(w);   /* the scratch walk buffer only */
+    ASSERT_TRUE(base <= 1024u);
+
+    for (int i = 0; i < LINES; i++) {
+        put_text(doc, i, 3, "d");
+        brd_wrap_line_edited(w, doc, i, 3, 3, 0, 1);
+        ASSERT_TRUE(brd_wrap_line_exact(w, i));
+        ASSERT_EQ(1u, brd_wrap_line_rows(w, i));
+    }
+    ASSERT_TRUE(brd_wrap_bytes(w) <= base + 64u);
+
+    for (int i = 0; i < LINES; i++) {
+        uint32_t col = 0;
+        /* no break list: the single-row fallback answers, as it does for
+         * a freshly measured line */
+        ASSERT_FALSE(brd_wrap_byte_cell(w, doc, i, 2, &col));
+        ASSERT_FALSE(brd_wrap_cell_col(w, doc, i, 2, &col));
+    }
+    brd_wrap_destroy(w);
+}
+
 /* ── byte budget ───────────────────────────────────────────────────── */
 
 #define BUDGET_LINE_BYTES 8000u
