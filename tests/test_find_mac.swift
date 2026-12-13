@@ -12,6 +12,7 @@ struct TestFindMac {
         testReplaceOne()
         testReplaceAll()
         testReplaceMultiline()
+        testCollectFailureShowsUnknown()
         testMultiLinePattern()
         testFindInSelection()
         MacTest.finish()
@@ -238,6 +239,32 @@ struct TestFindMac {
             MacTest.expectEq(find.total, 0, "replace-one clears matches")
             MacTest.expect(state.undo(), "replace-one is one undo")
             MacTest.expectEq(line(doc, 0), "foo bar", "replace-one undo")
+        }
+    }
+
+    /* An OOM in the match collection is "unknown", not "no matches". */
+    private static func testCollectFailureShowsUnknown() {
+        withDoc("foo bar foo\nFOO foo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.status, "0 of 4", "counted status")
+
+            brd_search_debug_fail_collect_once()
+            find.invalidate()
+            MacTest.expectEq(find.status, "\u{2014}", "collect OOM is unknown")
+
+            find.invalidate()
+            MacTest.expectEq(find.status, "0 of 4",
+                             "the failure seam is one-shot")
+
+            brd_search_debug_fail_collect_once()
+            MacTest.expect(find.replaceAll(with: "z") == -3,
+                           "replace-all reports a failed collect")
+            MacTest.expect(find.replaceFailure == .editFailed,
+                           "replace-all failure reason")
+            MacTest.expectEq(line(doc, 0), "foo bar foo",
+                             "failed replace-all changes nothing")
         }
     }
 

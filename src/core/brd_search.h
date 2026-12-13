@@ -97,6 +97,10 @@ bool brd_find_collect_capped(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
                              BrdFindMatch **out_matches, int32_t *out_count,
                              int32_t *out_total);
 
+/* Test seam: the next match collection fails once (the search path
+ * allocates with plain malloc, so brd_alloc_fail_at cannot reach it). */
+void brd_search_debug_fail_collect_once(void);
+
 /* Document-wide total with no match array: one full pass, used by the
  * deferred counter after brd_find_next and by callers that only need M. */
 bool brd_find_count(BrdDoc *doc, const BrdFindQuery *q, int32_t *out_total);

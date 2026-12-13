@@ -5,6 +5,7 @@
 #include "platform/win32/win_find.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
+#include "core/brd_edit_state.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -562,6 +563,37 @@ UTEST_F(FindFixture, PerPaneMatchStateIsIndependent)
     win_find_set_pane(g_edit);
     win_find_debug_counter(c, 64);
     ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+}
+
+UTEST_F(FindFixture, UnknownStateShowsDashNotNoResults)
+{
+    (void)utest_fixture;
+    open_text("alpha alpha");
+    win_find_open(g_edit, false);
+
+    /* a real search first: the counter path works */
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    WCHAR c[64] = L"";
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+
+    /* an empty pattern is "unknown", not "no results" */
+    win_find_debug_set_text(L"", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"\u2014") == 0);
+
+    /* a collect failure is "unknown" too; the seam is one-shot */
+    win_find_debug_set_text(L"alpha", L"z");
+    brd_search_debug_fail_collect_once();
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"\u2014") == 0);
+    ASSERT_TRUE(line_is(0, "alpha alpha"));
+
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    ASSERT_TRUE(line_is(0, "z z"));
 }
 
 UTEST_F(FindFixture, PartialInitFailureIsCleanedUp)

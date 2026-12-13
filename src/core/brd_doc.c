@@ -604,6 +604,7 @@ void brd_cells_recompute_max(BrdDoc *doc)
     doc->max_cells       = m;
     doc->max_cells_row   = arg;
     doc->max_scan_active = false;   /* fresh document state */
+    doc->max_scan_restart = false;
 }
 
 /* Load-time shortcut: cells <= bytes + tab slack (a tab is one byte but
@@ -798,14 +799,25 @@ void cells_apply_edit(BrdDoc *doc, int row, uint32_t cells_before,
     brd_cells_publish(doc, row, new_cells);
 }
 
-void brd_doc_max_cells_scan_begin(BrdDoc *doc)
+static void max_scan_restart_pass(BrdDoc *doc)
 {
-    if (doc->max_scan_active) return;
-    doc->max_scan_active  = true;
     doc->max_scan_row     = 0;
     doc->max_scan_max     = 0;
     doc->max_scan_arg     = -1;
     doc->max_scan_version = doc->content_version;
+    doc->max_scan_restart = false;
+}
+
+void brd_doc_max_cells_scan_begin(BrdDoc *doc)
+{
+    if (doc->max_scan_active) {
+        /* The pass has already covered rows whose value just changed: it
+         * can no longer prove a lower maximum, so it must start over. */
+        doc->max_scan_restart = true;
+        return;
+    }
+    doc->max_scan_active = true;
+    max_scan_restart_pass(doc);
 }
 
 bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done)
@@ -815,6 +827,7 @@ bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done)
         if (done) *done = true;
         return true;
     }
+    if (doc->max_scan_restart) max_scan_restart_pass(doc);
 
     int end = doc->max_scan_row + (int)rows_cap;
     if (end > doc->line_count) end = doc->line_count;
@@ -832,13 +845,19 @@ bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done)
     /* Publish only full passes: a partial maximum may be smaller than
      * the true one — the forbidden direction. Edits during the pass grow
      * the max synchronously, so a stale-high max is kept generously
-     * unless the pass covered one exact content_version. */
+     * unless the pass covered one exact content_version. A dirty pass
+     * that would lower the max restarts instead of disarming. */
     bool clean_pass = doc->content_version == doc->max_scan_version;
+    if (!clean_pass && doc->max_scan_max < doc->max_cells) {
+        max_scan_restart_pass(doc);
+        return true;
+    }
     if (doc->max_scan_max >= doc->max_cells || clean_pass) {
         doc->max_cells     = doc->max_scan_max;
         doc->max_cells_row = doc->max_scan_arg;
     }
     doc->max_scan_active = false;
+    doc->max_scan_restart = false;
     if (done) *done = true;
     return true;
 }

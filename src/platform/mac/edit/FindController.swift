@@ -22,6 +22,9 @@ final class FindController {
     private(set) var rank = 0
     private var collectedVersion: UInt32 = 0
     private var collectFresh = false
+    /* The collect or the count failed (OOM): the panel must say
+     * "unknown" instead of claiming there are no matches. */
+    private var collectFailed = false
     /* Find in Selection: a snapshot of the pane's stream selection taken
      * when the toggle is turned on; any edit, pane switch or panel close
      * drops it, like the win widget. */
@@ -60,6 +63,7 @@ final class FindController {
 
     var status: String {
         guard hasQuery else { return "" }
+        if collectFailed { return "\u{2014}" }
         if total == 0 { return rank > 0 ? "\(rank) of ?" : "No results" }
         return "\(rank) of \(total)"
     }
@@ -88,10 +92,17 @@ final class FindController {
         rank = Int(result.rank)
         total = Int(result.total)
         if total == Int(BRD_FIND_TOTAL_UNKNOWN) {
-            total = queryBytes.withUnsafeBufferPointer { bp -> Int in
+            let counted = queryBytes.withUnsafeBufferPointer { bp -> Int32? in
                 let q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
                                      len: UInt32(bp.count), range: range)
-                return Int(state.findTotal(q) ?? 0)
+                return state.findTotal(q)
+            }
+            if let counted = counted {
+                total = Int(counted)
+                collectFailed = false
+            } else {
+                total = 0
+                collectFailed = true
             }
         }
         return result.found
@@ -139,8 +150,9 @@ final class FindController {
     }
 
     /* Returns the number of replacements, -1 when the replacement text is
-     * not representable in the line model, or -2 when a match spans lines
-     * (a multi-line pattern is search-only). */
+     * not representable in the line model, -2 when a match spans lines
+     * (a multi-line pattern is search-only), or -3 when the match
+     * collection failed (replaceFailure is .editFailed). */
     @discardableResult
     func replaceAll(with text: String) -> Int {
         replaceFailure = .none
@@ -157,7 +169,11 @@ final class FindController {
             var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
             return brd_find_collect(doc, &q, &raw, &count)
         }
-        guard ok, let all = raw else { return 0 }
+        guard ok else {
+            replaceFailure = .editFailed
+            return -3
+        }
+        guard let all = raw else { return 0 }
         let hits = Array(UnsafeBufferPointer(start: all, count: Int(count)))
         free(raw)
         guard !hits.isEmpty else { return 0 }
@@ -196,6 +212,7 @@ final class FindController {
             matches = []
             total = 0
             rank = 0
+            collectFailed = false
             collectedVersion = state.doc.pointee.content_version
             collectFresh = true
             return
@@ -209,9 +226,11 @@ final class FindController {
         guard let collected else {
             matches = []
             total = 0
+            collectFailed = true
             collectFresh = false
             return
         }
+        collectFailed = false
         matches = collected.matches
         total = Int(collected.total)
         collectedVersion = state.doc.pointee.content_version

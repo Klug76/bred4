@@ -47,7 +47,7 @@ E16-5 и collect-failure). Ритм: план → аудит → реализа�
 | # | Место | Сейчас | Факт | Правка |
 |---|---|---|---|---|
 | 9 | `src/platform/mac/edit/FindController.swift:61-65` (`status`), `:194-220` (`collect`), `:88-98` (`find`), `:155-160` (`replaceAll`) | `collect()` при `state.findCollect == nil` ставит `matches = []`, `total = 0`, `collectFresh = false`; `status` для `total == 0` отдаёт «No results»/«N of ?». `find()`: `findTotal ?? 0` → 0. `replaceAll`: отказ собственного `find_collect` возвращает 0 с `replaceFailure == .none`, UI (`AppController.swift:1300-1312`) ничего не показывает | OOM сбора молча показывается как «совпадений нет» / «Replace All сделал 0» | `private var collectFailed = false`: `true` при nil из `findCollect` и nil из `findTotal`, `false` при успешном/пустом сборе; `status` первым отдаёт `"\u{2014}"` при `collectFailed` (конвенция win). `replaceAll`: `guard ok` отдельно; при `!ok` — `replaceFailure = .editFailed`, `return -3` (обновить док-комментарий: -3 = сбой сбора), вызывающий уже трактует `< 0` через `reportReplaceFailure` |
-| 10 | `tests/test_find_mac.swift` | OOM-путь не тестируется; `brd_alloc_fail_at` **не достаёт** до search: `brd_search.c` использует plain malloc/realloc (`:475,493,741-750,858`), seam в `brd_alloc.c` хукает только `brd_*` | нужен явный шов | core: `void brd_edit_find_debug_fail_collect_once(void)` в `brd_edit_find.c` (одноразовый флаг, checked в начале `brd_edit_find_collect`, `brd_edit_find.c:362-375`), объявление в `brd_edit_state.h` (входит в Swift umbrella `bridging/bred4core.h`). Тест: успешный сбор «foo»; `brd_edit_find_debug_fail_collect_once()`; `find.invalidate()`; `ASSERT(status == "\u{2014}")`; `find.invalidate()`; снова числовой статус. Плюс `replaceAll` с тем же швом → `-3`/`.editFailed` |
+| 10 | `tests/test_find_mac.swift` | OOM-путь не тестируется; `brd_alloc_fail_at` **не достаёт** до search: `brd_search.c` использует plain malloc/realloc (`:475,493,741-750,858`), seam в `brd_alloc.c` хукает только `brd_*` | нужен явный шов | core: `void brd_search_debug_fail_collect_once(void)` в `brd_search.c`, одноразовый флаг в начале `collect_impl` (общий для `brd_find_collect` и `brd_find_collect_capped`), объявление в `brd_search.h`. Шов обязан жить в search, а не в `brd_edit_find_collect`: win-путь `win_edit_find_collect` (`win_edit_edit.c:789`) зовёт `brd_find_collect` напрямую; проверено при реализации. Тест: успешный сбор «foo»; `brd_search_debug_fail_collect_once()`; `find.invalidate()`; `ASSERT(status == "\u{2014}")`; `find.invalidate()`; снова числовой статус. Плюс `replaceAll` с тем же швом → `-3`/`.editFailed` |
 
 **Mac-оговорка:** #9/#10 — Swift; на Windows не компилируются и не гоняются.
 Windows-гейт их не проверяет; закрытие H4 требует прогона `test_find_mac`
@@ -59,7 +59,7 @@ Windows-гейт их не проверяет; закрытие H4 требуе�
 |---|---|---|---|---|
 | 11 | `src/platform/win32/win_find.c:524-532` (`do_search`) | пустой паттерн по IDOK/F3 → «No results»; live-путь и `counter_from_pane` (`:227-236`) для пустого/неудачного запроса показывают «—» | E16-5: пустой ввод выглядит как «совпадений нет» | пустой паттерн → `set_counter_text(L"\u2014")` без тоста |
 | 12 | `src/platform/win32/win_find.c:618-628` (`count_now`) | `!win_edit_find_collect(...) || count == 0` вместе → «No results» + тост | отказ сбора неотличим от нуля совпадений | разделить: `if (!ok) { free; set_counter_text(L"\u2014"); return; }`; `count == 0` — прежние «No results» + тост |
-| 13 | `tests/test_find_win32.c` | оба пути не покрыты | шов #10 доступен и win-тесту (core-библиотека) | кейсы: (а) пустой find-текст + `win_find_debug_exec(WIN_FIND_CMD_NEXT)` → counter «—»; (б) текст `"alpha"`, `brd_edit_find_debug_fail_collect_once()`, exec NEXT → counter «—»; затем exec NEXT без шва → нормальный counter |
+| 13 | `tests/test_find_win32.c` | оба пути не покрыты | шов #10 доступен и win-тесту (core-библиотека) | кейсы: (а) пустой find-текст + `win_find_debug_exec(WIN_FIND_CMD_NEXT)` → counter «—»; (б) текст `"alpha"`, `brd_search_debug_fail_collect_once()`, `win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL)` (collect идёт в `do_replace_all`) → counter «—», документ не изменён; затем тот же exec без шва → нормальная замена |
 
 `FindController.replaceAll` (Swift) входит в #9. Фраза аудита «max_cells/disabled-
 меню» отдельного raw-пункта не имеет — в H4 не входит.
@@ -87,7 +87,7 @@ Windows-гейт их не проверяет; закрытие H4 требуе�
   no-op получают пре-гейты (undo без истории, outdent без префикса,
   backspace в начале документа). Существующий корпус (seed 1) обязан пройти.
 - #9–#10: mac-код не компилируется на Windows — обязательный mac-прогон;
-  core-шов `brd_edit_find_debug_fail_collect_once` process-global одноразовый,
+  core-шов `brd_search_debug_fail_collect_once` process-global одноразовый,
   тест его снимает успешным вызовом.
 - #11–#12: «—» — уже принятая конвенция win-виджета для «неизвестно»; тост
   «No matches found.» остаётся только для честного нуля.

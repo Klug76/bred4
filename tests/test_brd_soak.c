@@ -163,6 +163,9 @@ static bool soak_roundtrip(BrdDoc *doc)
     bool ok = copy && doc_bytes_equal(doc, copy);
     if (copy) brd_doc_close(copy);
     if (file) brd_file_close(file);
+    size_t live = 0, bytes = 0;
+    flo_live_state(pool, &live, &bytes);
+    ok = ok && live == 0 && bytes == 0;
     flo_pool_destroy(pool);
     return ok;
 }
@@ -212,6 +215,10 @@ static bool soak_undo_redo(BrdDoc *doc)
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     bool more = false;
+    if (doc->hist.pos == 0) {          /* fresh document: legal no-op */
+        free(before);
+        return true;
+    }
     bool ok = brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL, NULL);
     while (ok && more) {
         more = false;
@@ -219,7 +226,7 @@ static bool soak_undo_redo(BrdDoc *doc)
     }
     if (!ok) {
         free(before);
-        return true;               /* no history: nothing to check */
+        return false;
     }
     if (!doc_valid(doc)) {
         free(before);
@@ -249,7 +256,10 @@ static bool soak_replace_all(BrdDoc *doc)
     q.len = 2;
     BrdFindMatch *matches = NULL;
     int32_t count = 0;
-    if (!brd_find_collect(doc, &q, &matches, &count)) return true;
+    if (!brd_find_collect(doc, &q, &matches, &count)) {
+        free(matches);
+        return false;
+    }
     if (count <= 0 || count > 10000) {
         free(matches);
         return true;
@@ -258,7 +268,7 @@ static bool soak_replace_all(BrdDoc *doc)
     bool ok = brd_doc_replace_matches(doc, matches, count,
                                       (const uint8_t *)"zz", 2, 0, 0, &ei);
     free(matches);
-    return ok ? doc_valid(doc) : true;
+    return ok && doc_valid(doc);
 }
 
 static bool soak_indent(BrdDoc *doc)
@@ -272,10 +282,22 @@ static bool soak_indent(BrdDoc *doc)
     if (!deltas) return false;
     BrdEditInfo ei;
     bool outdent = (rnd_u32() & 1u) != 0;
+    if (outdent) {
+        bool any = false;
+        for (int r = r0; r <= r1 && !any; r++) {
+            BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+            if (lb.len && (lb.ptr[0] == ' ' || lb.ptr[0] == '\t'))
+                any = true;
+        }
+        if (!any) {                  /* nothing to outdent: a legal no-op */
+            free(deltas);
+            return true;
+        }
+    }
     bool ok = brd_doc_indent_range(doc, r0, r1, outdent, 0, 0, deltas, &ei);
     free(deltas);
     if (ok && ei.kind != BRD_EI_PREFIX) return false;
-    return ok ? doc_valid(doc) : true;
+    return ok && doc_valid(doc);
 }
 
 static bool soak_insert(BrdDoc *doc)
@@ -290,7 +312,7 @@ static bool soak_insert(BrdDoc *doc)
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     bool ok = brd_doc_insert_bytes(doc, row, (int)col, text, n, &ei, &nr, &nc);
-    return ok ? doc_valid(doc) : true;
+    return ok && doc_valid(doc);
 }
 
 static bool soak_delete(BrdDoc *doc)
@@ -310,7 +332,7 @@ static bool soak_delete(BrdDoc *doc)
     if (r0 == r1 && c0 == c1) return true;
     BrdEditInfo ei;
     bool ok = brd_doc_delete_range(doc, r0, (int)c0, r1, (int)c1, &ei);
-    return ok ? doc_valid(doc) : true;
+    return ok && doc_valid(doc);
 }
 
 static bool soak_enter(BrdDoc *doc)
@@ -321,7 +343,7 @@ static bool soak_enter(BrdDoc *doc)
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     bool ok = brd_doc_enter(doc, row, (int)col, &ei, &nr, &nc);
-    return ok ? doc_valid(doc) : true;
+    return ok && doc_valid(doc);
 }
 
 static bool soak_backspace(BrdDoc *doc)
@@ -329,13 +351,14 @@ static bool soak_backspace(BrdDoc *doc)
     int row = (int)rnd_below((uint32_t)doc->line_count);
     uint32_t col = snap_col(doc, row,
                             rnd_below(brd_doc_line_len(doc, row) + 1));
+    if (row == 0 && col == 0) return true;   /* start of document: no-op */
     uint32_t prev = brd_doc_col_step(doc, row, col, -1);
     int count = (int)(col - prev);
     if (count < 1) count = 1;
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     bool ok = brd_doc_backspace(doc, row, (int)col, count, &ei, &nr, &nc);
-    return ok ? doc_valid(doc) : true;
+    return ok && doc_valid(doc);
 }
 
 UTEST(BrdSoak, DeterministicEdits)
@@ -405,6 +428,10 @@ UTEST(BrdSoak, DeterministicEdits)
 
     brd_doc_close(doc);
     brd_file_close(file);
+    size_t live = 0, bytes = 0;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
     flo_pool_destroy(pool);
 }
 

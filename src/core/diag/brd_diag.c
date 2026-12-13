@@ -24,7 +24,11 @@ static bool ckpt_ensure(BrdDiag *d, int line_count)
 static void ckpt_store(BrdDiag *d, int row)
 {
     if (d->ckpt_full || row < 0 || (row % BRD_DIAG_CKPT_ROWS) != 0) return;
-    if (d->impl->state_clean && !d->impl->state_clean(d)) return;
+    uint32_t bi = (uint32_t)row / BRD_DIAG_CKPT_ROWS;
+    if (d->impl->state_clean && !d->impl->state_clean(d)) {
+        if (bi < d->ckpt_cap) d->ckpts[bi].valid = 0;
+        return;
+    }
     if (!ckpt_ensure(d, d->doc->line_count)) {
         d->ckpt_full = true;
         return;
@@ -32,10 +36,12 @@ static void ckpt_store(BrdDiag *d, int row)
     uint8_t blob[BRD_DIAG_CKPT_BLOB_MAX];
     uint16_t len = d->impl->state_save(d, blob);
     if (!len || len > BRD_DIAG_CKPT_BLOB_MAX) {
-        d->ckpt_full = true;
+        /* The state cannot be represented in a blob: skip this
+         * checkpoint but keep the later (small) ones. The old blob at
+         * this index belongs to another prefix and must not survive. */
+        if (bi < d->ckpt_cap) d->ckpts[bi].valid = 0;
         return;
     }
-    uint32_t bi = (uint32_t)row / BRD_DIAG_CKPT_ROWS;
     DiagCkpt *c = &d->ckpts[bi];
     if (c->valid && c->len >= len) {
         memcpy(d->arena + c->off, blob, len);
@@ -105,12 +111,15 @@ static void intra_clear(BrdDiag *d)
 static void intra_store(BrdDiag *d, uint32_t byte_off)
 {
     if (d->ckpt_full || byte_off == 0) return;
-    if (d->impl->state_clean && !d->impl->state_clean(d)) return;
     if ((int)d->intra_row != d->scan_row) {
         d->intra_row = (uint32_t)d->scan_row;
         intra_clear(d);
     }
     uint32_t idx = byte_off / BRD_DIAG_CKPT_BYTES;
+    if (d->impl->state_clean && !d->impl->state_clean(d)) {
+        if (idx < d->intra_cap) d->intra[idx].valid = 0;
+        return;
+    }
     if (idx < d->intra_count) return;
     if (!intra_ensure(d, idx + 1)) {
         d->ckpt_full = true;
@@ -119,7 +128,7 @@ static void intra_store(BrdDiag *d, uint32_t byte_off)
     uint8_t blob[BRD_DIAG_CKPT_BLOB_MAX];
     uint16_t len = d->impl->state_save(d, blob);
     if (!len || len > BRD_DIAG_CKPT_BLOB_MAX) {
-        d->ckpt_full = true;
+        if (idx < d->intra_cap) d->intra[idx].valid = 0;
         return;
     }
     DiagIntraCkpt *c = &d->intra[idx];

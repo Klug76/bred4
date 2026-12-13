@@ -753,6 +753,13 @@ static bool collect_sink(void *vctx, int32_t row, const BrdFindMatch *m)
     return true;
 }
 
+static bool g_fail_collect_once;
+
+void brd_search_debug_fail_collect_once(void)
+{
+    g_fail_collect_once = true;
+}
+
 static bool collect_impl(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
                          BrdFindMatch **out_matches, int32_t *out_count,
                          int32_t *out_total)
@@ -760,6 +767,10 @@ static bool collect_impl(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
     if (out_matches) *out_matches = NULL;
     if (out_count) *out_count = 0;
     if (out_total) *out_total = 0;
+    if (g_fail_collect_once) {
+        g_fail_collect_once = false;
+        return false;
+    }
     if (!doc || doc->line_count <= 0 || !out_matches || !out_count)
         return false;
 

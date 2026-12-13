@@ -3310,4 +3310,43 @@ UTEST_F(DiagFixture, resume_keeps_ini_continuation_col_past_16_bits)
     resume_off_case(utest_result, utest_fixture);
 }
 
+/* A checkpoint whose parser state is too large for a blob must be skipped,
+ * not latch checkpointing off; the old blob at that index belongs to a
+ * different prefix and must be invalidated. */
+UTEST_F(DiagFixture, json_deep_state_skips_checkpoint_without_latching)
+{
+    enum { ROWS = 200, DEEP = 200 };
+    char *text = (char *)malloc((size_t)ROWS + DEEP + 2);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    for (int r = 0; r < ROWS; r++) {
+        if (r == 64) {
+            text[n++] = '1';
+        } else if (r == 65) {
+            memset(text + n, ']', DEEP);
+            n += DEEP;
+        }
+        text[n++] = '\n';
+    }
+    text[n] = 0;
+    bool opened = open_text_lang(utest_fixture, text, BRD_DIAG_JSON, 0);
+    free(text);
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_FALSE(utest_fixture->doc->diag->ckpt_full);
+    ASSERT_TRUE(utest_fixture->doc->diag->ckpts[1].valid);
+
+    /* the same document becomes deeply nested at the row-64 checkpoint */
+    uint8_t opens[200];
+    memset(opens, '[', sizeof opens);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(utest_fixture->doc, 63, 0, opens,
+                                     (uint32_t)sizeof opens, &ei, &nr, &nc));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_FALSE(utest_fixture->doc->diag->ckpt_full);
+    ASSERT_FALSE(utest_fixture->doc->diag->ckpts[1].valid);
+    ASSERT_TRUE(utest_fixture->doc->diag->ckpts[2].valid);
+}
+
 UTEST_MAIN();

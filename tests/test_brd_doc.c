@@ -1610,6 +1610,74 @@ UTEST_F(DocFixture, MaxCellsEditsDuringPassNeverShrinkBelow)
     ASSERT_EQ(10u, doc->max_cells);
 }
 
+UTEST_F(DocFixture, MaxCellsShrinkBehindPassFrontierReachesExact)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdef");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 6, &ei, &nr, &nc);   /* row1 starts empty */
+    col = 0;
+    type_text(doc, 1, &col, "gh");
+    brd_doc_enter(doc, 1, 2, &ei, &nr, &nc);   /* row2 starts empty */
+    brd_cells_recompute_max(doc);
+    ASSERT_EQ(6u, doc->max_cells);
+
+    brd_doc_max_cells_scan_begin(doc);
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 1u, &done);   /* row 0 is now behind */
+    ASSERT_FALSE(done);
+
+    brd_doc_delete_fwd(doc, 0, 0, 6, &ei);         /* argmax emptied */
+    ASSERT_TRUE(doc->max_scan_active);
+
+    for (int k = 0; k < 200 && doc->max_scan_active; k++)
+        brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(2u, doc->max_cells);
+    ASSERT_EQ(1, doc->max_cells_row);
+}
+
+UTEST_F(DocFixture, MaxCellsPassRestartTerminates)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdef");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 6, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 1, &col, "gh");
+    brd_doc_enter(doc, 1, 2, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 2, &col, "ij");
+    brd_doc_enter(doc, 2, 2, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 3, &col, "kl");
+    brd_doc_enter(doc, 3, 2, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 4, &col, "mn");
+    brd_cells_recompute_max(doc);
+    ASSERT_EQ(6u, doc->max_cells);
+
+    brd_doc_max_cells_scan_begin(doc);
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 1u, &done);
+    brd_doc_delete_fwd(doc, 0, 0, 6, &ei);     /* argmax: restart pending */
+    brd_doc_max_cells_scan_step(doc, 1u, &done);   /* applies the restart */
+    ASSERT_TRUE(doc->max_scan_active);
+    brd_doc_max_cells_scan_step(doc, 2u, &done);   /* past row 1 */
+
+    col = 2;
+    type_text(doc, 1, &col, "zzzzzz");         /* grow behind the frontier */
+    ASSERT_EQ(8u, doc->max_cells);
+
+    for (int k = 0; k < 200 && doc->max_scan_active; k++)
+        brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(8u, doc->max_cells);
+    ASSERT_EQ(1, doc->max_cells_row);
+}
+
 UTEST_F(DocFixture, MaxCellsLongLineEditStaysExact)
 {
     const uint32_t n = 70000;

@@ -212,6 +212,7 @@ typedef struct {
                                    * background shrink (render ms)   */
     int        max_cells_row;     /* argmax row; -1 = unknown        */
     bool       max_scan_active;   /* shrink pass running             */
+    bool       max_scan_restart;  /* the running pass lost its base   */
     int        max_scan_row;      /* next row of the running pass    */
     uint32_t   max_scan_max;      /* pass maximum so far             */
     int        max_scan_arg;      /* row holding max_scan_max        */

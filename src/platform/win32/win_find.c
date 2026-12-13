@@ -529,7 +529,7 @@ static void do_search(bool backward, bool restart)
     char pat[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
     if (!plen) {
-        set_counter_text(L"No results");
+        set_counter_text(L"\u2014");
         return;
     }
     remember_find();
@@ -617,9 +617,14 @@ static void do_replace_all(void)
 
     BrdFindMatch *all = NULL;
     int32_t count = 0;
-    if (!win_edit_find_collect(F.pane, (const uint8_t *)pat, plen, F.flags,
-                               &all, &count)
-        || count == 0) {
+    bool collected = win_edit_find_collect(F.pane, (const uint8_t *)pat,
+                                           plen, F.flags, &all, &count);
+    if (!collected) {
+        free(all);
+        set_counter_text(L"\u2014");
+        return;
+    }
+    if (count == 0) {
         free(all);
         set_counter_text(L"No results");
         win_toast_show(L"No matches found.");
