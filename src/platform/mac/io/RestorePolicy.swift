@@ -18,3 +18,25 @@ enum MacRestorePolicy {
         return diskMatches ? .offerRestore : .offerBufferSwap
     }
 }
+
+/* Why a recovery snapshot is being written: the debounce must stay cheap,
+ * losing focus may snapshot more, and a session end must not drop work. */
+enum MacRecoveryTrigger {
+    case periodic
+    case background
+    case sessionEnd
+}
+
+enum MacRecoveryPolicy {
+    static let periodicLimit: UInt64 = 16 * 1024 * 1024
+    static let backgroundLimit: UInt64 = 64 * 1024 * 1024
+
+    static func shouldSnapshot(bytes: UInt64,
+                               trigger: MacRecoveryTrigger) -> Bool {
+        switch trigger {
+        case .periodic: return bytes <= periodicLimit
+        case .background: return bytes <= backgroundLimit
+        case .sessionEnd: return true
+        }
+    }
+}

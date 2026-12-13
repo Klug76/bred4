@@ -28,6 +28,7 @@ struct TestRecoveryMac {
         testEnvOverride(dir)
         testQuitPolicy()
         testRestorePolicy()
+        testRecoveryPolicy()
         testRecoveredSession(dir)
         testReappearedFile(dir)
         MacTest.finish()
@@ -470,6 +471,27 @@ struct TestRecoveryMac {
                                                  requested: true,
                                                  diskMatches: false),
                          .offerBufferSwap, "diverged baseline")
+    }
+
+    /* The snapshot budget is per trigger: the timer stays cheap, losing
+     * focus may write more, a session end writes whatever fits. */
+    private static func testRecoveryPolicy() {
+        let mb: UInt64 = 1024 * 1024
+        MacTest.expect(MacRecoveryPolicy.shouldSnapshot(bytes: 16 * mb,
+                                                        trigger: .periodic),
+                       "periodic boundary included")
+        MacTest.expect(!MacRecoveryPolicy.shouldSnapshot(bytes: 16 * mb + 1,
+                                                         trigger: .periodic),
+                       "periodic above boundary skipped")
+        MacTest.expect(MacRecoveryPolicy.shouldSnapshot(bytes: 64 * mb,
+                                                        trigger: .background),
+                       "background boundary included")
+        MacTest.expect(!MacRecoveryPolicy.shouldSnapshot(bytes: 64 * mb + 1,
+                                                         trigger: .background),
+                       "background above boundary skipped")
+        MacTest.expect(MacRecoveryPolicy.shouldSnapshot(bytes: 3 * 256 * mb,
+                                                        trigger: .sessionEnd),
+                       "session end has no cap")
     }
 
     /* MARK: - Recovered session */

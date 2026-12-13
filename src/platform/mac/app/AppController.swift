@@ -208,7 +208,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* A quick snapshot whenever the app loses focus: the debounce timer may
      * still be waiting when the system starts a logout. */
     func applicationDidResignActive(_ notification: Notification) {
-        flushRecovery(force: true)
+        flushRecovery(trigger: .background)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -233,7 +233,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                          + " session-ending=\(sessionEnding)\(why)")
         }
         if sessionEnding {
-            if documentDirty { flushRecovery(force: true) }
+            if documentDirty { flushRecovery(trigger: .sessionEnd) }
             closeConfirmed = true
             return .terminateNow
         }
@@ -527,7 +527,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* The invariant is "a container exists while the document is dirty":
      * a clean buffer deletes it, a dirty one rewrites it in place. */
     @discardableResult
-    private func flushRecovery(force: Bool = false) -> Bool {
+    private func flushRecovery(trigger: MacRecoveryTrigger = .periodic) -> Bool {
         guard !recoveryWriteInProgress,
               let session = session, let doc = session.doc else { return false }
         guard documentDirty else {
@@ -536,10 +536,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         commitComposition()
         let bytes = brd_doc_text_bytes(doc)
-        let limit: UInt64 = (force ? 64 : 16) * 1024 * 1024
-        guard bytes <= limit else {
-            MacLog.event("recovery: skipped \(bytes) bytes "
-                         + "(limit \(limit))")
+        guard MacRecoveryPolicy.shouldSnapshot(bytes: bytes,
+                                               trigger: trigger) else {
+            MacLog.event("recovery: skipped \(bytes) bytes (\(trigger))")
             return false
         }
         let pane = activePane ?? view
@@ -596,12 +595,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc private func workspaceWillPowerOff(_ notification: Notification) {
         powerOffPending = true
         MacLog.event("workspace: power off")
-        flushRecovery(force: true)
+        flushRecovery(trigger: .sessionEnd)
     }
 
     /* Fast user switching: the process keeps running, no termination. */
     @objc private func workspaceSessionResigned(_ notification: Notification) {
-        flushRecovery(force: true)
+        flushRecovery(trigger: .sessionEnd)
     }
 
     /* MARK: - File actions */
@@ -740,7 +739,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
              * still the live one, so dis-arm the close and restore its
              * container. */
             closeConfirmed = false
-            flushRecovery(force: true)
+            flushRecovery(trigger: .background)
             return false
         }
         cancelRecoveryTimer()
