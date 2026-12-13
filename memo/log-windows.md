@@ -75,3 +75,18 @@
 **Гейты.** Windows: `build.bat Debug`, fast 71/71, `gate.bat` — 74/74, «ctest gate: no skipped tests», perf 4/4. **Mac-часть (FindController + Swift-тест) на Windows не компилируется и не гонялась** — H4 закрыт не полностью: нужен `test_find_mac` (+ mac-гейт) на mac-машине после pull; до этого в handoff — явная строка. Asan/Release не гонялись. Коммит реализации — `f6fcf025`.
 
 **Дальше.** H5 — POSIX/tty + mac-специфика (JSONC, CSI `...R`, kitty CSI-u, Alt+F, lock failures, lp stdin; mac CRC/путь case/BOM/INI/Recent/invisibles/recovery 64 МБ); там же — прогон отложенных mac-проверок H1–H4.
+## 2026-12-13 — P3-H5 (tty/POSIX): JSONC, CSI R, CSI-u, Alt+F, локи, init
+
+**Ритм.** План `docs/notes/plan_p3_h5_tty_2026-12-13.md`, независимый аудит `docs/notes/audit_plan_p3_h5_tty_2026-12-13.md` (approve-with-changes; 2 блокера: `case 'R'` обслуживает и SS3 — удаление убило бы F3 xterm; тест лока на blocking flock — deadlock; major: политика при отказе лока, `install_new` не выставляет `failed`). Коммит плана+аудита — `d482f962`.
+
+**Декодер.** `csi_dispatch` получил флаг `ss3`: SS3 `ESC O R` → F3, CSI `row;col R` (CPR) игнорируется. `ev_text_cp` отбрасывает cp=0, суррогаты и >0x10FFFF (kitty и modifyOtherKeys). Alt+F в меню нормализует раскладку через `tty_ev_first_cp` + `tty_key_qwerty_letter` — кириллическая `а` закрывает меню, как `f`. Удалена недостижимая tail-hold ветка в `paste_feed`.
+
+**JSONC.** `utf8_basename` делит и `/`, и `\`: `tsconfig.json`/`settings.json` и т.п. получают JSONC на POSIX-путях; тест чёрным ящиком в `test_tty_scan` (комментарий в tsconfig → 0 диагностик, тот же текст в strict.json → >0).
+
+**Локи/выход.** Пять commit-сайтов больше не игнорируют отказ `tty_file_lock_acquire`: сообщение (`settings:`/`find:`/`state: lock unavailable`) и запись **без лока** (atomic rename; блокирующий acquire сохраняет сериализацию при живой конкуренции); `werr` от `tty_file_write_atomic` пробрасывается в сообщение у mru/paths/prefs. `lp`/`lpstat` child закрывает stdin. `tty_session_install_new` при отказе ставит `a->failed = true`, отказ пула пишет `a->msg`, `tty_main` зовёт `tty_app_close` перед выходом; тест `TtyApp.CloseOnZeroedApp` (close на нулевом app).
+
+**Тесты и дискриминация.** WSL Ubuntu 24.04 (`/tmp/b4_h5`, `--clean-first`, только целевые таргеты): `test_tty_decode`, `test_tty_app`, `test_tty_prompt`, `test_tty_scan` — 4/4. Новые кейсы: `CprIsNotF3`, `Ss3F3StillWorks`, `InvalidCsiUCodepoints`, `JsoncBasenameOnPosixPath`, `SettingsLockUnavailable`, `CloseOnZeroedApp`, расширен `MenuToggleKeysClose`. Снятием фиксов (git stash) проверено: decode-кейсы, Alt+F, JSONC и лок падают на старом коде. Windows `gate.bat` зелёный (74/74, skip-check, perf 4/4) — tty-код на Windows не компилируется, но tty/mac preflight политик прошёл.
+
+**Ловушка WSL.** Полный `--clean-first` build падает на pre-existing `-Werror=format-truncation` в `tests/test_tty_file_io.c` (этот GCC): собирать только нужные tty-таргеты. Записано в `facts-windows.md`.
+
+**Дальше.** H5M (mac): CRC контейнера, case-путь, BOM, INI, Recent, invisibles, recovery 64 МБ — на mac-машине, туда же верификация H1/H4. Затем H6 (производительность).
