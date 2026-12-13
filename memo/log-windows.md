@@ -34,3 +34,16 @@
 **Гейты.** Windows: `build.bat Debug` + `test.bat fast` (71/71) + `gate.bat` — Debug 74/74, «ctest gate: no skipped tests», perf 4/4, preflight mac/tty зелёный. Asan/Release не гонялись (комментарии + удаление мёртвого кода + один bounds-check). Коммит реализации — `f2961962`.
 
 **Дальше.** H2 (утечки/жизненный цикл: popup'ы `win_find_init`/`build_menus`, `ensure_ole` sticky, `win_find_destroy` на ранних выходах), затем H3 (границы/усечение) по плану этапа.
+## 2026-12-13 — P3-H2: утечки и жизненный цикл
+
+**Ритм.** План `docs/notes/plan_p3_h2_lifecycle_2026-12-13.md`, независимый аудит `docs/notes/audit_plan_p3_h2_lifecycle_2026-12-13.md` (approve-with-changes, 2 блокера: приватный `FC_*` из теста не называется — принят no-arg шов; перенос `win_find_destroy` только в `app_shutdown` не спасает обычное закрытие, т.к. popup умирает в `WM_CLOSE`, — плюс 6 major). Коммит плана+аудита — `85face87`.
+
+**win_find.** Частичный отказ init теперь убирает за собой: `widget_abandon` уничтожает popup (с owned tooltip и контролами), шрифт и обнуляет `F`, сохраняя `headless`. Швы `win_find_debug_fail_init_once` (одноразовый отказ следующего `make_control`, заказ снимается на входе init и гасится на выходе) и `win_find_debug_widget_alive` (поиск окна класса `Bred4FindWnd` с фильтром pid — герметично при втором экземпляре bred4), тест `FindFixture.PartialInitFailureIsCleanedUp`. Дискриминация проверена: со снятым `widget_abandon` кейс падает на `widget_alive == true`, с фиксом зелёный.
+
+**Закрытие и COM.** `win_find_destroy` теперь в `WM_CLOSE` до `DestroyWindow(wnd)` — раньше вызов после цикла сообщений читал мёртвый combo, и набранный в live-режиме запрос терялся из истории; плюс вызов в начале `app_shutdown` для ранних выходов, вызов после цикла убран. `ensure_ole` кэширует только успех: разовый отказ и `RPC_E_CHANGED_MODE` больше не отключают системные диалоги до конца процесса (лог один раз, повтор на следующем вызове). Edit-подменю логирует отказ append. E13-1 (`build_menus`/`SetMenu`) проверен — уже закрыт `2ab7e79f`, правок не было.
+
+**Тесты.** Глобальное состояние восстанавливается до assert'ов teardown'а: rev/ws_run — в начале `LexFixture` под `FLO_DEBUG_MODE`-гейтом; fence-тест `lex_a_flat.md_fence_family_preserves_spans` — body-helper + безусловный `set_fence(true)`; chdir/`XDG_CONFIG_HOME` в `TtyApp.RelativeSpellingsShareOneMruEntry` — capture до первого assert, restore безусловно; 8 render-кейсов с `win_log_set_level` переведены на фикстуру `render` (setup запоминает уровень, teardown возвращает), в `main` добавлен `win_log_init()` до `utest_main` (иначе первый выбранный perf-фильтром кейс запоминал `WIN_LOG_OFF`). Имена тестов сохранены — `--filter=render.sample_minified*`/`render.big_file*` живы. Остальные глобальные швы (`brd_alloc_fail_at`, `brd_wrap_debug_fail_edit`, blob provider, deriv watermark, render backend) — H8, список в H2F плана.
+
+**Гейты.** Windows: `build.bat Debug`, `test.bat fast` 71/71 (33 с), `gate.bat` — Debug 74/74, «ctest gate: no skipped tests», perf 4/4; perf-фильтры отдельно 2/2. WSL Ubuntu 24.04: `test_tty_app` собран и прошёл (0,38 с) — chdir-правка. Asan/Release не гонялись (отказные пути + тестовая гигиена). Коммит — `df11c4c8`.
+
+**Дальше.** H3 — границы/усечение (`tty_render.c:317` underflow, 16-битные row/col diag, `swprintf` статусбара, float32 hit-test, int-сужения paste).
