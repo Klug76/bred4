@@ -64,11 +64,17 @@ static void w_decommit(void *addr, size_t size)
     VirtualFree(addr, size, MEM_DECOMMIT);
 }
 
+static size_t w_page_size(void)
+{
+    return 4096;   /* user-mode page size on every supported Windows arch */
+}
+
 static const VMemOps s_win_vmem = {
     .reserve  = w_reserve,
     .release  = w_release,
     .commit   = w_commit,
     .decommit = w_decommit,
+    .page_size = w_page_size,
 };
 
 const VMemOps *win_vmem_ops(void)

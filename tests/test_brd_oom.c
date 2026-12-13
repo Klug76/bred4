@@ -78,4 +78,20 @@ UTEST(BrdOom, HookStillCalled)
     ASSERT_STREQ("flo", g_hook_source);
 }
 
+UTEST(BrdOom, EarliestUnrecoveredSurvivesEviction)
+{
+    /* A report storm of recovered failures must not hide the one
+     * unrecovered failure the UI has to explain. The fresh mark makes the
+     * reports of the tests above irrelevant (their seq is <= mark). */
+    uint64_t mark = brd_oom_mark();
+    brd_oom_report("history", "test.first", 1, NULL);
+    for (int i = 0; i < 10; i++)
+        brd_oom_report("limit", "test.flood", 0, NULL);
+    brd_oom_recover_since(mark + 1);
+
+    ASSERT_EQ(BRD_OOM_KIND_HISTORY, brd_oom_unrecovered_since(mark));
+    brd_oom_recover_since(mark);
+    ASSERT_EQ(BRD_OOM_KIND_NONE, brd_oom_unrecovered_since(mark));
+}
+
 UTEST_MAIN()

@@ -45,7 +45,10 @@ static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
 {
     uint32_t add = brd_gap_grow_bytes(g, need);
     if (add == 0) return true;
-    if (g->capacity > UINT32_MAX - add) return false;
+    if (g->capacity > UINT32_MAX - add) {
+        brd_oom_report("flo", "brd_gap.grow.overflow", add, NULL);
+        return false;
+    }
     uint32_t new_cap = g->capacity + add;
     uint32_t rlen    = g->capacity - g->gap_end;   /* right text length */
 
@@ -135,6 +138,11 @@ BrdGap *brd_gap_create(FloPool *pool, BrdGapSlab *slab,
     if (!slot) return NULL;
     BrdGap *g = &slot->gap;
 
+    if (len > UINT32_MAX - BRD_GAP_INITIAL) {
+        brd_oom_report("flo", "brd_gap.size_overflow", len, NULL);
+        slab_put(slab, g);
+        return NULL;
+    }
     uint32_t cap = len + BRD_GAP_INITIAL;
     g->handle = flo_try_alloc_kind(pool, cap, 0, FLO_KIND_GAP);
     if (!g->handle) {
@@ -161,7 +169,17 @@ BrdGap *brd_gap_create_parts(FloPool *pool, BrdGapSlab *slab,
     if (!slot) return NULL;
     BrdGap *g = &slot->gap;
 
+    if (alen > UINT32_MAX - blen) {
+        brd_oom_report("flo", "brd_gap.size_overflow", alen, NULL);
+        slab_put(slab, g);
+        return NULL;
+    }
     uint32_t len = alen + blen;
+    if (len > UINT32_MAX - BRD_GAP_INITIAL) {
+        brd_oom_report("flo", "brd_gap.size_overflow", len, NULL);
+        slab_put(slab, g);
+        return NULL;
+    }
     uint32_t cap = len + BRD_GAP_INITIAL;
     g->handle = flo_try_alloc_kind(pool, cap, 0, FLO_KIND_GAP);
     if (!g->handle) {
@@ -213,18 +231,23 @@ void brd_gap_delete(BrdGap *g, uint32_t pos, uint32_t count)
 {
     uint32_t len = brd_gap_len(g);
     if (pos >= len) return;
-    if (pos + count > len) count = len - pos;
+    if (count > len - pos) count = len - pos;
     gap_move_to(g, pos);
     g->gap_end += count;   /* expand gap right to swallow the bytes */
 }
 
 void brd_gap_shrink(FloPool *pool, BrdGap *g)
 {
-    uint32_t len     = brd_gap_len(g);
+    uint32_t len = brd_gap_len(g);
+    if (len > UINT32_MAX - BRD_GAP_INITIAL)
+        return;   /* an impossible size: keep the block as it is */
     uint32_t new_cap = len + BRD_GAP_INITIAL;
     /* keep the growth reserve of a large block (see gap_grow) so a
      * delete does not throw away the headroom typing just paid for */
-    if (len >= 4096) new_cap += len / 8;
+    if (len >= 4096) {
+        if (len / 8 > UINT32_MAX - new_cap) return;
+        new_cap += len / 8;
+    }
     if (g->capacity <= new_cap + BRD_GAP_GROW) return;
     gap_move_to(g, len);
     flo_realloc(pool, *g->handle, new_cap, 0);

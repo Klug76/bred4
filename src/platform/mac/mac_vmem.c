@@ -1,4 +1,5 @@
 #define _DEFAULT_SOURCE   /* madvise/MADV_DONTNEED visibility */
+#include <stdatomic.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <stdint.h>
@@ -11,10 +12,22 @@
  * page-aligned address, so ranges are rounded out to whole pages here.
  */
 
+static _Atomic long g_page_size;
+
 static size_t page_size(void)
 {
-    static long sz = 0;
-    if (sz == 0) sz = sysconf(_SC_PAGESIZE);
+    long sz = atomic_load_explicit(&g_page_size, memory_order_relaxed);
+    if (sz <= 0) {
+        sz = sysconf(_SC_PAGESIZE);
+        if (sz <= 0) {
+#if defined(__APPLE__) && defined(__aarch64__)
+            sz = 16384;
+#else
+            sz = 4096;
+#endif
+        }
+        atomic_store_explicit(&g_page_size, sz, memory_order_relaxed);
+    }
     return (size_t)sz;
 }
 
@@ -64,6 +77,7 @@ static const VMemOps s_mac_vmem = {
     .release  = p_release,
     .commit   = p_commit,
     .decommit = p_decommit,
+    .page_size = page_size,
 };
 
 const VMemOps *mac_vmem_ops(void)

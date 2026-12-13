@@ -5,9 +5,12 @@
 
 /* Reports within one command are rare; eight slots cover a failed
  * prepare followed by a failed retry plus unrelated tolerated failures.
- * On wrap the oldest entry is lost, which is acceptable: the UI still
- * sees a failure after its mark. */
+ * An unrecovered entry evicted from the ring is not lost: it moves to the
+ * carry list, so a report storm of recovered failures cannot hide the one
+ * failure the UI must explain. Both lists are bounded (8 + 32 entries per
+ * command); beyond that the oldest unrecovered report is dropped. */
 #define OOM_RING 8
+#define OOM_CARRY 32
 
 typedef struct {
     uint64_t   seq;
@@ -19,6 +22,8 @@ static _Atomic(BrdOomFn) g_hook;
 static _Atomic uint64_t g_seq;
 static atomic_flag g_lock = ATOMIC_FLAG_INIT;
 static OomEntry g_ring[OOM_RING];
+static OomEntry g_carry[OOM_CARRY];   /* evicted unrecovered, oldest first */
+static int      g_carry_n;
 
 static void oom_lock(void)
 {
@@ -61,6 +66,16 @@ void brd_oom_report(const char *source, const char *site,
     uint64_t seq = atomic_load_explicit(&g_seq, memory_order_relaxed) + 1;
     atomic_store_explicit(&g_seq, seq, memory_order_release);
     OomEntry *e = &g_ring[seq % OOM_RING];
+    if (e->seq && !e->recovered && e->kind != BRD_OOM_KIND_INTERNAL) {
+        /* Keep the failure the ring is about to evict: queries ask for the
+         * earliest unrecovered report, not for the newest one. */
+        if (g_carry_n == OOM_CARRY) {
+            memmove(g_carry, g_carry + 1,
+                    (OOM_CARRY - 1) * sizeof g_carry[0]);
+            g_carry_n--;
+        }
+        g_carry[g_carry_n++] = *e;
+    }
     e->seq       = seq;
     e->kind      = oom_classify(source);
     e->recovered = false;
@@ -76,6 +91,12 @@ void brd_oom_recover_since(uint64_t mark)
     oom_lock();
     for (int i = 0; i < OOM_RING; i++)
         if (g_ring[i].seq > mark) g_ring[i].recovered = true;
+    int keep = 0;
+    for (int i = 0; i < g_carry_n; i++) {
+        if (g_carry[i].seq > mark) continue;   /* recovered: drop */
+        g_carry[keep++] = g_carry[i];
+    }
+    g_carry_n = keep;
     oom_unlock();
 }
 
@@ -86,6 +107,15 @@ BrdOomKind brd_oom_unrecovered_since(uint64_t mark)
     oom_lock();
     for (int i = 0; i < OOM_RING; i++) {
         const OomEntry *e = &g_ring[i];
+        if (e->seq > mark && !e->recovered
+            && e->kind != BRD_OOM_KIND_INTERNAL
+            && e->seq < best) {
+            best = e->seq;
+            kind = e->kind;
+        }
+    }
+    for (int i = 0; i < g_carry_n; i++) {
+        const OomEntry *e = &g_carry[i];
         if (e->seq > mark && !e->recovered
             && e->kind != BRD_OOM_KIND_INTERNAL
             && e->seq < best) {

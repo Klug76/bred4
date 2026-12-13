@@ -367,4 +367,42 @@ UTEST(GapPoolFailure, CreateReturnsNull)
     flo_pool_destroy(pool);
 }
 
+UTEST_F(GapFixture, CreateRejectsHugeLen)
+{
+    BrdGap *g = brd_gap_create(utest_fixture->pool, &utest_fixture->slab,
+                               NULL, UINT32_MAX);
+    ASSERT_TRUE(g == NULL);
+    /* the refused attempt returns its slab slot */
+    g = brd_gap_create(utest_fixture->pool, &utest_fixture->slab,
+                       (const uint8_t *)"x", 1);
+    ASSERT_TRUE(g != NULL);
+    ASSERT_GAP_EQ(g, "x");
+    brd_gap_destroy(utest_fixture->pool, &utest_fixture->slab, g);
+}
+
+UTEST_F(GapFixture, CreatePartsRejectsWrappingLengths)
+{
+    uint8_t a = 'a', b = 'b';
+    /* alen + blen wraps: must be refused before the sum */
+    BrdGap *g = brd_gap_create_parts(utest_fixture->pool, &utest_fixture->slab,
+                                     &a, 0xFFFFFFF0u, &b, 0x20u);
+    ASSERT_TRUE(g == NULL);
+    /* the sum itself fits, but adding the initial reserve does not */
+    g = brd_gap_create_parts(utest_fixture->pool, &utest_fixture->slab,
+                             &a, 0xFFFFFFC0u, &b, 0x10u);
+    ASSERT_TRUE(g == NULL);
+    ASSERT_EQ(0u, brd_gap_slab_live(&utest_fixture->slab));
+}
+
+UTEST_F(GapFixture, DeleteClampsHugeCount)
+{
+    BrdGap *g = brd_gap_create(utest_fixture->pool, &utest_fixture->slab,
+                               (const uint8_t *)"abcdef", 6);
+    ASSERT_TRUE(g != NULL);
+    brd_gap_delete(g, 0, UINT32_MAX);
+    ASSERT_EQ(0u, brd_gap_len(g));
+    ASSERT_GAP_EQ(g, "");
+    brd_gap_destroy(utest_fixture->pool, &utest_fixture->slab, g);
+}
+
 UTEST_MAIN()

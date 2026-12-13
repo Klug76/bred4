@@ -71,6 +71,12 @@ typedef struct VMemOps {
 
     /* Decommit pages (return RAM to OS, VA stays). */
     void  (*decommit) (void *addr, size_t size);
+
+    /* Native OS page size. The pool's flo page must be at least this
+     * large: commit/decommit round out to whole OS pages, so a smaller
+     * flo page could release a page shared with live data. 0 = unknown
+     * (the pool skips the check). */
+    size_t (*page_size)(void);
 } VMemOps;
 
 /* ── Block classes ────────────────────────────────────────────────────── */

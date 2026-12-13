@@ -31,9 +31,11 @@
 /* A flo page is the commit/decommit unit AND the guard-page unit, so it must
  * equal the OS page size: on a larger OS page a sub-page decommit would free
  * a page shared with live data, and a 4 KiB guard would sit in the same OS
- * page as the following area. Apple Silicon (macOS arm64) uses 16 KiB pages;
- * x86 hosts use 4 KiB. */
-#if defined(__APPLE__) && defined(__aarch64__)
+ * page as the following area. Apple Silicon (macOS arm64) and Linux arm64
+ * kernels commonly use 16 KiB pages; x86 hosts use 4 KiB. A kernel page
+ * larger than this is refused at flo_pool_create. */
+#if (defined(__APPLE__) && defined(__aarch64__)) \
+    || (defined(__linux__) && (defined(__aarch64__) || defined(__arm__)))
 #define FLO_PAGE_SIZE         16384u
 #else
 #define FLO_PAGE_SIZE         4096u
@@ -703,6 +705,18 @@ static bool pool_realloc_impl(FloPool *pool, void *ptr,
 
 FloPool *flo_pool_create(size_t max_flo_mb, const VMemOps *vmem)
 {
+    if (!vmem) return NULL;
+    /* The layout below assumes every reserved/committed range stays inside
+     * one flo page; a larger kernel page would make commit/decommit round
+     * onto live neighbours. Refuse cleanly instead of corrupting memory. */
+    if (vmem->page_size) {
+        size_t os_page = vmem->page_size();
+        if (os_page > FLO_PAGE_SIZE) {
+            brd_oom_report("flo", "page_size_unsupported", os_page, NULL);
+            return NULL;
+        }
+    }
+
     /* Compute layout */
     size_t max_flo_pages = (max_flo_mb * 1024u * 1024u) / FLO_PAGE_SIZE;
 

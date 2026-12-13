@@ -8,6 +8,7 @@
 
 #include "utest.h"
 #include "core/flo_pool.h"
+#include "core/brd_oom.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -244,15 +245,15 @@ UTEST(PoolSlots, TwoMillionLiveAllocations)
     }
     ASSERT_TRUE(all_ok);
 
-    flo_squeeze(pool);   /* full compaction with 2M live blocks */
-    ASSERT_EQ(0xA5, *(uint8_t *)*handles[0]);   /* handle updated through moves */
+    ASSERT_TRUE(flo_squeeze(pool));   /* compacts the free tail */
+    ASSERT_EQ(0xA5, *(uint8_t *)*handles[0]);
     flo_self_test(pool, false);
 
     for (int i = 0; i < N; i++)
         flo_free(pool, *handles[i]);
     free(handles);
 
-    /* Slots must be recyclable after the mass free. */
+/* Slots must be recyclable after the mass free. */
     void **h;
     FLO_ALLOC(pool, &h, 32);
     ASSERT_TRUE(h != NULL && *h != NULL);
@@ -260,6 +261,33 @@ UTEST(PoolSlots, TwoMillionLiveAllocations)
 
     flo_self_test(pool, false);
     flo_pool_destroy(pool);
+}
+
+/* Defragmentation with real holes: freed neighbours let live blocks move,
+ * the handles must follow and the payload must survive. */
+UTEST_F(PoolFixture, SqueezeCompactsLiveBlocks)
+{
+    enum { N = 200 };
+    void ***hs = (void ***)calloc(N, sizeof *hs);
+    ASSERT_TRUE(hs != NULL);
+    for (int i = 0; i < N; i++) {
+        FLO_ALLOC(utest_fixture->pool, &hs[i], 512);
+        ASSERT_TRUE(hs[i] != NULL && *hs[i] != NULL);
+        memset(*hs[i], i & 0xff, 16);
+    }
+    for (int i = 0; i < N; i += 2) {
+        flo_free(utest_fixture->pool, *hs[i]);
+        hs[i] = NULL;
+    }
+
+    ASSERT_TRUE(flo_squeeze(utest_fixture->pool));
+    for (int i = 1; i < N; i += 2) {
+        for (int k = 0; k < 16; k++)
+            ASSERT_EQ((uint8_t)(i & 0xff), ((uint8_t *)*hs[i])[k]);
+        flo_free(utest_fixture->pool, *hs[i]);
+    }
+    free(hs);
+    flo_self_test(utest_fixture->pool, false);
 }
 
 /* flo_live_state drives the exit leak report: blocks by non-NULL slots,
@@ -382,12 +410,14 @@ static bool  fv_commit(void *addr, size_t size)
     return g_fault_base->commit(addr, size);
 }
 static void  fv_decommit(void *addr, size_t size) { g_fault_base->decommit(addr, size); }
+static size_t fv_page_size(void) { return g_fault_base->page_size(); }
 
 static const VMemOps g_fault_vmem = {
     .reserve  = fv_reserve,
     .release  = fv_release,
     .commit   = fv_commit,
     .decommit = fv_decommit,
+    .page_size = fv_page_size,
 };
 
 static FloPool *fault_pool_create(size_t mb)
@@ -396,6 +426,60 @@ static FloPool *fault_pool_create(size_t mb)
     g_commit_calls   = 0;
     g_commit_fail_at = 0;
     return flo_pool_create(mb, &g_fault_vmem);
+}
+
+/* A backend whose OS page is larger than any flo page: the pool must refuse
+ * before reserving, because commit/decommit would round onto live data. */
+static int g_guard_reserved;
+static int g_guard_reports;
+
+static void *gv_reserve(size_t size)
+{
+    (void)size;
+    g_guard_reserved++;
+    return NULL;
+}
+static void  gv_release(void *base, size_t size) { (void)base; (void)size; }
+static bool  gv_commit(void *addr, size_t size) { (void)addr; (void)size; return false; }
+static void  gv_decommit(void *addr, size_t size) { (void)addr; (void)size; }
+static size_t gv_page_size(void) { return 65536; }
+
+static const VMemOps g_guard_vmem = {
+    .reserve  = gv_reserve,
+    .release  = gv_release,
+    .commit   = gv_commit,
+    .decommit = gv_decommit,
+    .page_size = gv_page_size,
+};
+
+static void guard_hook(const char *source, const char *site, size_t bytes,
+                       const char *detail)
+{
+    (void)source;
+    (void)bytes;
+    (void)detail;
+    if (site && strcmp(site, "page_size_unsupported") == 0)
+        g_guard_reports++;
+}
+
+UTEST(Pool, PageSizeGuardRejectsLargePages)
+{
+    g_guard_reserved = 0;
+    g_guard_reports  = 0;
+    brd_oom_set_hook(guard_hook);
+    FloPool *pool = flo_pool_create(4, &g_guard_vmem);
+    brd_oom_set_hook(NULL);
+
+    ASSERT_TRUE(pool == NULL);
+    ASSERT_EQ(0, g_guard_reserved);   /* refused before any reservation */
+    ASSERT_EQ(1, g_guard_reports);
+}
+
+UTEST(Pool, PageSizeGuardAcceptsNativePages)
+{
+    /* The platform backend reports a page the pool can run on. */
+    ASSERT_TRUE(test_vmem_ops()->page_size != NULL);
+    ASSERT_TRUE(test_vmem_ops()->page_size() > 0);
 }
 
 static void fault_arm(unsigned ordinal)
@@ -546,14 +630,17 @@ UTEST(CommitFailure, ReallocUpKeepsData)
 
 UTEST(CommitFailure, SqueezeStopsAndPoolStaysValid)
 {
-    enum { N = 4000 };
+    /* Holes must span a whole flo page: a squeeze moving a block into a
+     * smaller hole never calls vmem->commit and would not exercise the
+     * failure path this test exists for. */
+    enum { N = 200, BLOCK = 8000 };
     FloPool *pool = fault_pool_create(4);
     ASSERT_TRUE(pool != NULL);
 
     void ***hs = (void ***)calloc(N, sizeof *hs);
     ASSERT_TRUE(hs != NULL);
     for (int i = 0; i < N; i++) {
-        hs[i] = flo_try_alloc(pool, 512, 0);
+        hs[i] = flo_try_alloc(pool, BLOCK, 0);
         ASSERT_TRUE(hs[i] != NULL && *hs[i] != NULL);
         memset(*hs[i], i & 0xff, 8);
     }
@@ -565,10 +652,13 @@ UTEST(CommitFailure, SqueezeStopsAndPoolStaysValid)
     fault_arm(1);
     bool compacted = flo_squeeze(pool);
     flo_self_test(pool, false);
-    if (!compacted) {
-        ASSERT_TRUE(flo_squeeze(pool));
-        flo_self_test(pool, false);
-    }
+    ASSERT_FALSE(compacted);
+    /* the pool stays valid: the same squeeze succeeds once the fault is
+     * consumed */
+    ASSERT_TRUE(flo_squeeze(pool));
+    flo_self_test(pool, false);
+    for (int i = 1; i < N; i += 2)
+        ASSERT_EQ((uint8_t)(i & 0xff), *(uint8_t *)*hs[i]);
 
     for (int i = 1; i < N; i += 2)
         if (hs[i]) flo_free(pool, *hs[i]);
