@@ -34,8 +34,11 @@ final class RecoveryStore {
 
     /* "MCR4" — deliberately different from the Win32 container magic. */
     private static let magic: UInt32 = 0x3452_434D
-    private static let version: UInt16 = 1
-    private static let preSize = 28
+    private static let version: UInt16 = 2
+    private static let legacyVersion: UInt16 = 1
+    /* v1: through path_len; v2 inserts the header CRC after path_len. */
+    private static let preSizeV1 = 28
+    private static let preSize = 32
     private static let postSize = 88
     private static let pathCap = 64 * 1024
     /* The internal form may be up to 3x the raw file (every byte an
@@ -149,6 +152,7 @@ final class RecoveryStore {
         Self.appendU32(&header, UInt32(snapLen))
         Self.appendU64(&header, UInt64(Date().timeIntervalSince1970))
         Self.appendU32(&header, UInt32(pathBytes.count))
+        Self.appendU32(&header, 0)          /* header CRC, patched below */
         header.append(contentsOf: pathBytes)
         Self.appendU32(&header, info.encoding.rawValue)
         Self.appendU32(&header, info.bom ? 1 : 0)
@@ -168,6 +172,12 @@ final class RecoveryStore {
         Self.appendI32(&header, view.h_scroll)
         Self.appendI32(&header, view.v_scroll)
         guard header.count == headerSize else { return nil }
+        var headerBytes = [UInt8](header)
+        var crc = Self.headerCrc(headerBytes).littleEndian
+        withUnsafeBytes(of: &crc) {
+            headerBytes.replaceSubrange(Self.preSizeV1..<Self.preSize,
+                                        with: $0)
+        }
 
         let target = existing ?? Self.newFileURL(in: directory)
         guard let target = target else {
@@ -186,7 +196,7 @@ final class RecoveryStore {
         }
         let temp = URL(fileURLWithPath: String(cString: template))
 
-        var ok = Self.writeAll(fd, header)
+        var ok = Self.writeAll(fd, Data(headerBytes))
         if ok {
             ok = snapLen == 0 || Self.writeAll(
                 fd, UnsafeRawBufferPointer(start: snap, count: snapLen))
@@ -323,8 +333,8 @@ final class RecoveryStore {
         } catch {
             return nil
         }
-        guard size >= UInt64(preSize),
-              let pre = try? readExactly(handle, preSize) else { return nil }
+        guard size >= UInt64(preSizeV1),
+              let pre = try? readExactly(handle, preSizeV1) else { return nil }
         var r = Reader([UInt8](pre), 0)
         let fileMagic = r.u32()
         let fileVersion = r.u16()
@@ -333,19 +343,30 @@ final class RecoveryStore {
         let snapLen = r.u32()
         let time = r.u64()
         let pathLen = r.u32()
-        guard r.ok, fileMagic == magic, fileVersion == version else { return nil }
+        guard r.ok, fileMagic == magic,
+              fileVersion == version || fileVersion == legacyVersion else {
+            return nil
+        }
         guard pathLen <= UInt32(pathCap) else { return nil }
-        let expected = preSize + Int(pathLen) + postSize
+        let preLen = fileVersion == version ? Self.preSize : Self.preSizeV1
+        let expected = preLen + Int(pathLen) + postSize
         guard headerSize == UInt32(expected) else { return nil }
         guard snapLen >= 32, snapLen <= UInt32(maxBytes) else { return nil }
         guard UInt64(expected) <= size,
               UInt64(expected) + UInt64(snapLen) <= size else { return nil }
-        guard let rest = try? readExactly(handle, expected - preSize) else {
+        guard let rest = try? readExactly(handle, expected - preSizeV1) else {
             return nil
         }
         let all = [UInt8](pre) + [UInt8](rest)
+        if fileVersion == version {
+            let stored = UInt32(all[preSizeV1])
+                | (UInt32(all[preSizeV1 + 1]) << 8)
+                | (UInt32(all[preSizeV1 + 2]) << 16)
+                | (UInt32(all[preSizeV1 + 3]) << 24)
+            guard stored == Self.headerCrc(all) else { return nil }
+        }
 
-        var p = Reader(all, preSize + Int(pathLen))
+        var p = Reader(all, preLen + Int(pathLen))
         let encodingRaw = p.u32()
         let bomRaw = p.u32()
         let eolRaw = p.u32()
@@ -371,7 +392,7 @@ final class RecoveryStore {
 
         var path = ""
         if pathLen > 0 {
-            let raw = Data(all[preSize..<(preSize + Int(pathLen))])
+            let raw = Data(all[preLen..<(preLen + Int(pathLen))])
             guard let text = String(data: raw, encoding: .utf8),
                   !text.utf8.contains(0) else { return nil }
             /* A relative header path cannot be a save target; Win32 also
@@ -459,6 +480,22 @@ final class RecoveryStore {
 
         mutating func i32() -> Int32 { Int32(bitPattern: u32()) }
         mutating func i64() -> Int64 { Int64(bitPattern: u64()) }
+    }
+
+    /* The CRC covers the header with its own field (28..32) skipped. */
+    private static func headerCrc(_ header: [UInt8]) -> UInt32 {
+        guard header.count >= preSize else { return 0 }
+        var crc = header.withUnsafeBytes { raw in
+            brd_crc32_update(0xFFFF_FFFF, raw.baseAddress, preSizeV1)
+        }
+        if header.count > preSize {
+            crc = header.withUnsafeBytes { raw in
+                brd_crc32_update(crc,
+                                 raw.baseAddress!.advanced(by: preSize),
+                                 header.count - preSize)
+            }
+        }
+        return brd_crc32_final(crc)
     }
 
     private static func appendU16(_ data: inout Data, _ value: UInt16) {

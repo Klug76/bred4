@@ -24,6 +24,13 @@
 #define BRD_SNAPSHOT_MAGIC   0x34524442u
 #define BRD_SNAPSHOT_VERSION 2u
 
+/* CRC32 (IEEE, reflected) shared by the snapshot trailer and platform
+ * containers: start with BRD_CRC32_INIT, feed ranges, finish with
+ * brd_crc32_final. */
+#define BRD_CRC32_INIT 0xFFFFFFFFu
+uint32_t brd_crc32_update(uint32_t crc, const void *data, size_t len);
+uint32_t brd_crc32_final(uint32_t crc);
+
 /* malloc'd blob; *out_len receives its size. NULL on failure. */
 uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len);
 

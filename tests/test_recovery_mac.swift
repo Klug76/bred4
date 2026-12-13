@@ -16,6 +16,7 @@ struct TestRecoveryMac {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         testRoundTrip(dir)
+        testV1Container(dir)
         testNoName(dir)
         testAtomicReplace(dir)
         testCorrupt(dir)
@@ -82,6 +83,52 @@ struct TestRecoveryMac {
         MacTest.expect(restored.doc?.pointee.has_saved == false,
                        "restored document has no saved marker")
         expectView(restored.recoveryView, info.view, "restored view")
+    }
+
+    /* A v1 container (pre-CRC header) is still offered and loads: its
+     * prefix is 28 bytes and carries no CRC field. */
+    private static func testV1Container(_ dir: URL) {
+        let store = RecoveryStore(directory: dir.appendingPathComponent("v1"))
+        let v2 = validContainer()
+        guard v2.count >= 32 else {
+            MacTest.expect(false, "v1 fixture")
+            return
+        }
+        func u32(_ off: Int) -> Int {
+            Int(v2[off]) | Int(v2[off + 1]) << 8
+                | Int(v2[off + 2]) << 16 | Int(v2[off + 3]) << 24
+        }
+        let pathLen = u32(24)
+        let headerSize = u32(8)
+        guard headerSize == 32 + pathLen + 88, headerSize <= v2.count else {
+            MacTest.expect(false, "v1 header")
+            return
+        }
+        var v1 = v2
+        v1.removeSubrange(28..<32)
+        v1[4] = 1
+        v1[5] = 0
+        var hs = UInt32(headerSize - 4).littleEndian
+        withUnsafeBytes(of: &hs) { v1.replaceSubrange(8..<12, with: $0) }
+        let file = dir.appendingPathComponent("v1")
+            .appendingPathComponent("legacy.brd")
+        try? FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        guard (try? Data(v1).write(to: file)) != nil else {
+            MacTest.expect(false, "v1 write")
+            return
+        }
+        guard let candidate = store.newest() else {
+            MacTest.expect(false, "v1 scans")
+            return
+        }
+        guard let restored = restore(store, candidate, path: "/tmp/v.txt") else {
+            MacTest.expect(false, "v1 loads")
+            return
+        }
+        defer { restored.close() }
+        MacTest.expectEq(restored.doc.map { line($0, 0) }, "valid", "v1 body")
     }
 
     private static func testNoName(_ dir: URL) {
@@ -173,13 +220,16 @@ struct TestRecoveryMac {
         foreign[0] = 0x00
         cases.append(("magic", foreign))
         var version = valid
-        version[4] = 2
+        version[4] = 3
         version[5] = 0
         cases.append(("version", version))
+        var crc = valid
+        crc[16] ^= 0x01            /* header time: valid range, bad CRC */
+        cases.append(("crc", crc))
         cases.append(("truncated", Array(valid.dropLast(16))))
         var flags = valid
         let pathLen = Int(flags[24]) | Int(flags[25]) << 8
-        let flagsOffset = 28 + pathLen + 40
+        let flagsOffset = 32 + pathLen + 40
         if flagsOffset < flags.count {
             flags[flagsOffset] = 0x80   /* unknown view flag */
         }
@@ -657,12 +707,34 @@ struct TestRecoveryMac {
 
     @discardableResult
     private static func setTime(_ url: URL, _ seconds: UInt64) -> Bool {
-        guard var data = try? Data(contentsOf: url), data.count >= 24 else {
+        guard var data = try? Data(contentsOf: url), data.count >= 32 else {
             return false
         }
         var value = seconds.littleEndian
         withUnsafeBytes(of: &value) { data.replaceSubrange(16..<24, with: $0) }
+        guard patchHeaderCrc(&data) else { return false }
         return (try? data.write(to: url)) != nil
+    }
+
+    /* The time field sits inside the CRC-covered header: patching it must
+     * refresh the v2 trailer. */
+    private static func patchHeaderCrc(_ data: inout Data) -> Bool {
+        var bytes = [UInt8](data)
+        guard bytes.count >= 32 else { return false }
+        let headerSize = Int(bytes[8]) | Int(bytes[9]) << 8
+            | Int(bytes[10]) << 16 | Int(bytes[11]) << 24
+        guard headerSize > 32, headerSize <= bytes.count else { return false }
+        var crc = bytes.withUnsafeBytes { raw in
+            brd_crc32_update(0xFFFF_FFFF, raw.baseAddress, 28)
+        }
+        crc = bytes.withUnsafeBytes { raw in
+            brd_crc32_update(crc, raw.baseAddress!.advanced(by: 32),
+                             headerSize - 32)
+        }
+        var le = brd_crc32_final(crc).littleEndian
+        withUnsafeBytes(of: &le) { bytes.replaceSubrange(28..<32, with: $0) }
+        data = Data(bytes)
+        return true
     }
 
     private static func countFiles(_ dir: URL?, suffix: String) -> Int {

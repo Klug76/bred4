@@ -61,9 +61,8 @@ static uint32_t get_u32(const uint8_t *p)
          | ((uint32_t)p[3] << 24);
 }
 
-/* CRC32 (IEEE) with a nibble table: one linear pass, no allocation. The
- * trailer bytes themselves are not part of the checksum. */
-static uint32_t crc32_feed(uint32_t crc, const uint8_t *p, size_t len)
+/* CRC32 (IEEE) with a nibble table: one linear pass, no allocation. */
+uint32_t brd_crc32_update(uint32_t crc, const void *data, size_t len)
 {
     static const uint32_t nibble[16] = {
         0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu,
@@ -71,6 +70,7 @@ static uint32_t crc32_feed(uint32_t crc, const uint8_t *p, size_t len)
         0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu,
         0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
     };
+    const uint8_t *p = (const uint8_t *)data;
     while (len--) {
         crc ^= *p++;
         crc = (crc >> 4) ^ nibble[crc & 0xFu];
@@ -79,13 +79,19 @@ static uint32_t crc32_feed(uint32_t crc, const uint8_t *p, size_t len)
     return crc;
 }
 
+uint32_t brd_crc32_final(uint32_t crc)
+{
+    return ~crc;
+}
+
+/* The trailer bytes themselves are not part of the checksum. */
 static uint32_t snapshot_crc(const uint8_t *buf, size_t used)
 {
-    uint32_t crc = 0xFFFFFFFFu;
-    crc = crc32_feed(crc, buf, SNAP_V2_FLAG_OFF);
-    crc = crc32_feed(crc, buf + SNAP_HEADER_SIZE_V2,
-                     used - SNAP_HEADER_SIZE_V2);
-    return ~crc;
+    uint32_t crc = BRD_CRC32_INIT;
+    crc = brd_crc32_update(crc, buf, SNAP_V2_FLAG_OFF);
+    crc = brd_crc32_update(crc, buf + SNAP_HEADER_SIZE_V2,
+                           used - SNAP_HEADER_SIZE_V2);
+    return brd_crc32_final(crc);
 }
 
 /* Line length without flattening an active line: snapshot needs the size
