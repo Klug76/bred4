@@ -404,12 +404,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--file", action="append", required=True)
     ap.add_argument("--from-sha", action="append", default=None,
-                    help="per --file: start the window at this commit "
-                         "(first rev-list entry that touches the file "
-                         "afterwards)")
+                    help="per --file: start the window at this commit and "
+                         "move forward (the commit plus its descendants "
+                         "that touch the file)")
     ap.add_argument("--revs", type=int, default=8,
-                    help="edit steps per case, starting at the oldest "
-                         "commit that touches the file")
+                    help="edit steps per case; the base revision is the "
+                         "oldest of the newest revs+1 commits that touch "
+                         "the file")
     ap.add_argument("--max-hunk-lines", type=int, default=400)
     ap.add_argument("--max-steps", type=int, default=12)
     ap.add_argument("--out", default="tests/test_edit_replay_data.c")

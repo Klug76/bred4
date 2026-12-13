@@ -3,11 +3,12 @@
 
 Each schema is minified and emitted as a C string literal split into
 chunks below the MSVC 64 KiB literal limit. Run:
-    python -I tools/gen_schemas.py
+    python -I tools/gen_schemas.py [--check]
 """
 
 import json
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "tools", "schemas")
@@ -65,19 +66,32 @@ def emit_literal(name, data):
     return "\n".join(lines)
 
 
-def main():
+def render():
     parts = [HEADER]
     for src, sym in FILES:
         with open(os.path.join(SRC, src), "r", encoding="utf-8") as f:
             text = f.read()
-        body = emit_literal(sym, text)
-        parts.append(body)
-        plain = len(minify(text).encode("utf-8"))
-        print("%s -> %s (%d bytes minified)" % (src, sym, plain))
+        parts.append(emit_literal(sym, text))
+    return "\n\n".join(parts) + "\n"
+
+
+def main():
+    source = render()
+    if "--check" in sys.argv[1:]:
+        current = ""
+        if os.path.exists(OUT):
+            with open(OUT, "r", encoding="utf-8", newline="") as f:
+                current = f.read()
+        if current.replace("\r\n", "\n") != source:
+            print("out of date: %s" % OUT, file=sys.stderr)
+            return 1
+        print("ok: %s" % os.path.basename(OUT))
+        return 0
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n\n".join(parts) + "\n")
+        f.write(source)
     print("written", OUT)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

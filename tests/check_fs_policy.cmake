@@ -91,6 +91,7 @@ set(fs_api_calls
     "SetCurrentDirectoryW(" "SetCurrentDirectoryA("
     "GetTempPathW(" "GetTempPathA(" "GetTempPath2W(" "GetTempPath2A("
     "GetTempFileNameW(" "GetTempFileNameA("
+    "SHGetKnownFolderPath(" "ShellExecuteW(" "ShellExecuteExW("
     "SHGetFolderPathW(" "SHGetFolderPathA("
     "CreateProcessW(" "CreateProcessA("
     "GetOpenFileNameW(" "GetOpenFileNameA("
@@ -154,8 +155,8 @@ foreach(src IN LISTS platform_sources)
     endif()
   endif()
 
-  string(FIND "${text}" "win_path_canonical" pos)
-  if(NOT pos EQUAL -1 AND NOT rel IN_LIST canonical_owner_paths)
+  policy_calls_in("${text}" "win_path_canonical(" canonical_calls)
+  if(canonical_calls AND NOT rel IN_LIST canonical_owner_paths)
     message(FATAL_ERROR
       "${rel}: win_path_canonical is restricted to "
       "win_file_io.c/win_main.c/win_recovery.c/win_session.c")
@@ -178,6 +179,8 @@ file(GLOB_RECURSE all_sources
 
 foreach(forbidden
         SHGetFileInfoW SHGetFileInfoA
+        SHGetKnownFolderPath
+        ShellExecuteW ShellExecuteExW
         GetVolumeInformationW GetVolumeInformationA
         GetLogicalDrives
         GetLongPathNameW GetLongPathNameA

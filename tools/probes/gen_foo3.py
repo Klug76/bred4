@@ -1,6 +1,7 @@
 import pathlib
 
-A = pathlib.Path("E:/cpp/work/bred4/assets/foo3.txt")
+A = (pathlib.Path(__file__).resolve().parents[2]
+     / "assets" / "render" / "foo3.txt")
 
 
 def ZWJ(s):
@@ -15,8 +16,8 @@ LINES = [
     ("halfwidth: \uFF71\uFF72\uFF73\uFF74\uFF75 \uFF76\uFF9E\uFF77\uFF9E\uFF78\uFF9E", "lf"),
     ("kana kanji: \u30AB\u30BF\u30AB\u30CA \u3072\u3089\u304C\u306A \u618B\u9B31 \U00020BB7", "cr"),
     ("skin: \U0001F44D\U0001F3FB \U0001F44D\U0001F3FD \U0001F44D\U0001F3FF "
-        + ZWJ(["\U0001F469", "\U0001F3FB", "\U0001F4BB"]) + " "
-        + ZWJ(["\U0001F9D1", "\U0001F3FE", "\U0001F4BB"]), "crlf"),
+        "\U0001F469\U0001F3FB\u200D\U0001F4BB "
+        "\U0001F9D1\U0001F3FE\u200D\U0001F4BB", "crlf"),
     ("family: " + ZWJ(["\U0001F468", "\U0001F469", "\U0001F467", "\U0001F466"]) + " "
         + ZWJ(["\U0001F469", "\U0001F467", "\U0001F466"]) + " "
         + ZWJ(["\U0001F408", "\u2B1B"]) + " "

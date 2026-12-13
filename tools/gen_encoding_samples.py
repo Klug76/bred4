@@ -12,7 +12,7 @@ generated deterministically:
 The historical third-party originals are kept outside the repository
 (`local-assets/`, gitignored).
 
-Run:  python -I tools/gen_encoding_samples.py [out_dir]
+Run:  python -I tools/gen_encoding_samples.py [out_dir] [--check]
 """
 
 import os
@@ -113,11 +113,30 @@ def write(path, data):
 
 def main(argv):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    out_dir = argv[1] if len(argv) > 1 else os.path.join(root, "assets",
-                                                        "encodings")
+    positional = [a for a in argv[1:] if not a.startswith("--")]
+    out_dir = positional[0] if positional else os.path.join(
+        root, "assets", "encodings")
+    files = [
+        (os.path.join(out_dir, "KOI8.TXT"), koi8_text()),
+        (os.path.join(out_dir, "mixed_eol.txt"), mixed_eol_text()),
+    ]
+    if "--check" in argv[1:]:
+        ok = True
+        for path, data in files:
+            current = None
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    current = f.read()
+            if current != data:
+                print(f"out of date: {path}", file=sys.stderr)
+                ok = False
+        if ok:
+            print("ok: encoding samples")
+        return 0 if ok else 1
     os.makedirs(out_dir, exist_ok=True)
-    write(os.path.join(out_dir, "KOI8.TXT"), koi8_text())
-    write(os.path.join(out_dir, "mixed_eol.txt"), mixed_eol_text())
+    for path, data in files:
+        write(path, data)
+    return 0
 
 
 if __name__ == "__main__":

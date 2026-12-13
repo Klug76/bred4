@@ -12,7 +12,8 @@
 
 param(
     [int]$TargetPid = 0,
-    [switch]$List
+    [switch]$List,
+    [int]$TimeoutMs = 60000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,8 +39,10 @@ public static class Bred4W32
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg,
+        IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout,
+        out IntPtr lpdwResult);
 }
 "@
 
@@ -47,6 +50,7 @@ $WM_QUERYENDSESSION = 0x0011
 $WM_ENDSESSION      = 0x0016
 $WM_DESTROY         = 0x0002
 $ENDSESSION_LOGOFF  = [IntPtr]0x80000000
+$SMTO_ABORTIFHUNG   = 0x0002
 
 $targets = New-Object System.Collections.Generic.List[object]
 $cb = [Bred4W32+EnumWindowsProc]{
@@ -98,13 +102,41 @@ if (-not $pick.Title.StartsWith('*')) {
 }
 
 Write-Host ('Sending WM_QUERYENDSESSION to HWND 0x{0:X} (PID {1})' -f $pick.Hwnd.ToInt64(), $pick.Pid)
-[void][Bred4W32]::SendMessage($pick.Hwnd, $WM_QUERYENDSESSION, [IntPtr]::Zero, $ENDSESSION_LOGOFF)
+$query = [IntPtr]::Zero
+$ok = [Bred4W32]::SendMessageTimeout($pick.Hwnd, $WM_QUERYENDSESSION,
+    [IntPtr]::Zero, $ENDSESSION_LOGOFF, $SMTO_ABORTIFHUNG,
+    [uint32]$TimeoutMs, [ref]$query)
+if ($ok -eq [IntPtr]::Zero) {
+    $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    Write-Host "WM_QUERYENDSESSION was not answered (error $err); is the app hung?"
+    exit 3
+}
+if ($query.ToInt64() -eq 0) {
+    Write-Host 'The app refused session end (WM_QUERYENDSESSION returned 0).'
+    exit 3
+}
 
 Write-Host 'Sending WM_ENDSESSION(TRUE)'
-[void][Bred4W32]::SendMessage($pick.Hwnd, $WM_ENDSESSION, [IntPtr]1, $ENDSESSION_LOGOFF)
+$end = [IntPtr]::Zero
+$ok = [Bred4W32]::SendMessageTimeout($pick.Hwnd, $WM_ENDSESSION,
+    [IntPtr]1, $ENDSESSION_LOGOFF, $SMTO_ABORTIFHUNG,
+    [uint32]$TimeoutMs, [ref]$end)
+if ($ok -eq [IntPtr]::Zero) {
+    $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    Write-Host "WM_ENDSESSION was not delivered (error $err)."
+    exit 3
+}
 
 Write-Host 'Sending WM_DESTROY (bypasses WM_CLOSE, so the recovery file is kept)'
-[void][Bred4W32]::SendMessage($pick.Hwnd, $WM_DESTROY, [IntPtr]::Zero, [IntPtr]::Zero)
+$destroy = [IntPtr]::Zero
+$ok = [Bred4W32]::SendMessageTimeout($pick.Hwnd, $WM_DESTROY,
+    [IntPtr]::Zero, [IntPtr]::Zero, $SMTO_ABORTIFHUNG,
+    [uint32]$TimeoutMs, [ref]$destroy)
+if ($ok -eq [IntPtr]::Zero) {
+    $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    Write-Host "WM_DESTROY was not delivered (error $err)."
+    exit 3
+}
 
 $gone = $false
 for ($i = 0; $i -lt 50; $i++) {

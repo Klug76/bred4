@@ -5047,7 +5047,7 @@ UTEST(DocPerf, HistoryCapEditCost)
     BrdEditInfo ei;
     int nr = 0, nc = 0;
 
-    clock_t t0 = clock();
+    double t0 = test_now_ms();
     for (int i = 0; i < N; i++) {
         brd_doc_begin_group(doc);
         ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
@@ -5055,8 +5055,7 @@ UTEST(DocPerf, HistoryCapEditCost)
                                          &ei, &nr, &nc));
         brd_doc_end_group(doc);
     }
-    clock_t t1 = clock();
-    double shallow = (double)(t1 - t0) * 1000.0 / CLOCKS_PER_SEC / N;
+    double shallow = (test_now_ms() - t0) / N;
 
     for (int i = N; i < budget; i++) {
         brd_doc_begin_group(doc);
@@ -5067,7 +5066,7 @@ UTEST(DocPerf, HistoryCapEditCost)
     }
     ASSERT_EQ(budget, brd_doc_history_pos(doc));
 
-    t0 = clock();
+    t0 = test_now_ms();
     for (int i = 0; i < N; i++) {
         brd_doc_begin_group(doc);
         ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
@@ -5075,8 +5074,7 @@ UTEST(DocPerf, HistoryCapEditCost)
                                          &ei, &nr, &nc));
         brd_doc_end_group(doc);
     }
-    t1 = clock();
-    double deep = (double)(t1 - t0) * 1000.0 / CLOCKS_PER_SEC / N;
+    double deep = (test_now_ms() - t0) / N;
 
     printf("history cap edit: shallow %.4f ms, at cap %.4f ms\n",
            shallow, deep);

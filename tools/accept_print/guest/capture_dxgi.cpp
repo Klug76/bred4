@@ -76,8 +76,16 @@ static HRESULT capture_hwnd(IWICImagingFactory *wic, HWND hwnd,
     void *bits = nullptr;
     HBITMAP bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, &bits,
                                       nullptr, 0);
-    HGDIOBJ old = bitmap ? SelectObject(mem, bitmap) : nullptr;
-    const BOOL painted = bitmap ? PrintWindow(hwnd, mem, 2) : FALSE;
+    if (!bitmap || !bits) {
+        if (bitmap)
+            DeleteObject(bitmap);
+        DeleteDC(mem);
+        ReleaseDC(nullptr, screen);
+        fwprintf(stderr, L"CreateDIBSection failed\n");
+        return E_FAIL;
+    }
+    HGDIOBJ old = SelectObject(mem, bitmap);
+    const BOOL painted = PrintWindow(hwnd, mem, 2);
     bool any = false;
     const BYTE *pixels = (const BYTE *)bits;
     for (UINT y = 0; y < (UINT)height && !any; y++) {
@@ -165,7 +173,11 @@ int wmain(int argc, wchar_t **argv)
         return 1;
     }
     ComPtr<IDXGIDevice> dxgi_dev;
-    dev.As(&dxgi_dev);
+    hr = dev.As(&dxgi_dev);
+    if (FAILED(hr)) {
+        fwprintf(stderr, L"IDXGIDevice 0x%08lX\n", (unsigned long)hr);
+        return 1;
+    }
     ComPtr<IDXGIAdapter> adapter;
     hr = dxgi_dev->GetAdapter(&adapter);
     if (FAILED(hr)) {

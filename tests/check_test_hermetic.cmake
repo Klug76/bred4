@@ -25,8 +25,11 @@ set(forbidden
     "SetActiveWindow\\("
     "BringWindowToTop\\("
     "GetFocus\\("
+    "GetForegroundWindow\\("
     "GetKeyState\\("
     "GetAsyncKeyState\\("
+    "GetKeyboardState\\("
+    "GetCursorPos\\("
     "GetMessageTime\\("
     "GetDoubleClickTime\\("
     "SystemParametersInfo"
@@ -51,7 +54,12 @@ set(forbidden
 set(clock_forbidden
     "QueryPerformanceCounter"
     "QueryPerformanceFrequency"
-    "Sleep\\(")
+    "Sleep\\("
+    "(^|[^A-Za-z0-9_])time\\("
+    "(^|[^A-Za-z0-9_])clock\\("
+    "(^|[^A-Za-z0-9_])clock_gettime\\("
+    "(^|[^A-Za-z0-9_])gettimeofday\\("
+    "GetTickCount")
 
 # mac tests drive the hidden EditView through the mac_edit_debug_* seams:
 # no shared application, no window ordering, no desktop focus, no system

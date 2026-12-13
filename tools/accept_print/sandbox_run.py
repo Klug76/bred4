@@ -10,10 +10,15 @@ Usage:
     python -I tools/accept_print/sandbox_run.py -Smoke -Config ReleaseStatic
     python -I tools/accept_print/sandbox_run.py --lock-wait 120
 
-Exit codes: 3 - the lock is busy, 4 - sandbox processes did not tear down,
-otherwise the harness exit code.
+The lock wait is spelled as two words ("--lock-wait 120"); the "=" form is
+not accepted.
+
+Exit codes: 2 - bad arguments, 3 - the lock is busy, 4 - sandbox processes
+did not tear down, 5 - the lock was lost during the run (its result is not
+trustworthy), otherwise the harness exit code.
 """
 
+import math
 import os
 import subprocess
 import sys
@@ -34,12 +39,29 @@ HEARTBEAT_S = 300
 TEARDOWN_S = 180
 
 
+def parse_lock_wait(argv):
+    if "--lock-wait" not in argv:
+        return 0.0
+    index = argv.index("--lock-wait")
+    if index + 1 >= len(argv):
+        return None
+    raw = argv[index + 1]
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value < 0:
+        return None
+    del argv[index:index + 2]
+    return value
+
+
 def main(argv):
-    lock_wait = 0.0
-    if "--lock-wait" in argv:
-        index = argv.index("--lock-wait")
-        lock_wait = float(argv[index + 1])
-        del argv[index:index + 2]
+    lock_wait = parse_lock_wait(argv)
+    if lock_wait is None:
+        print("usage: --lock-wait <seconds> (a non-negative number)",
+              file=sys.stderr)
+        return 2
 
     running = wsb_lock.foreign_processes()
     if running:
@@ -52,10 +74,16 @@ def main(argv):
         return 3
 
     stop = threading.Event()
+    lost = threading.Event()
 
     def heartbeat():
         while not stop.wait(HEARTBEAT_S):
             if not wsb_lock.heartbeat(lock):
+                # The harness owns the sandbox teardown in its finally block,
+                # so it keeps running: killing it here would orphan the VM and
+                # break the single-instance rule. The exit code reports that
+                # the run cannot be trusted.
+                lost.set()
                 print("wsb: heartbeat lost; the lock is no longer ours",
                       file=sys.stderr)
                 return
@@ -74,6 +102,10 @@ def main(argv):
             print("wsb: sandbox teardown did not finish within "
                   f"{TEARDOWN_S} s; check the host", file=sys.stderr)
             return 4
+        if lost.is_set():
+            print("wsb: the lock was lost during the run; the result is "
+                  "not trustworthy", file=sys.stderr)
+            return 5
         return rc
     finally:
         stop.set()

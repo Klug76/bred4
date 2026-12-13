@@ -406,10 +406,13 @@ function Invoke-Pass([string]$backend, [string]$label) {
                         $capArgs = @(Join-Path $shots 'dxgi-before.png')
                         if ($printWin) { $capArgs += $printWin.Handle }
                         $old = $ErrorActionPreference
-                        $ErrorActionPreference = 'Continue'
-                        $capOut = & $cap @capArgs 2>&1
-                        $capCode = $LASTEXITCODE
-                        $ErrorActionPreference = $old
+                        try {
+                            $ErrorActionPreference = 'Continue'
+                            $capOut = & $cap @capArgs 2>&1
+                            $capCode = $LASTEXITCODE
+                        } finally {
+                            $ErrorActionPreference = $old
+                        }
                         W ('smoke {0} dxgi-before exit={1} {2}' -f $label,
                             $capCode, ($capOut -join ' '))
                     }
@@ -424,10 +427,13 @@ function Invoke-Pass([string]$backend, [string]$label) {
                         $capArgs = @(Join-Path $shots 'dxgi-after.png')
                         if ($printWin) { $capArgs += $printWin.Handle }
                         $old = $ErrorActionPreference
-                        $ErrorActionPreference = 'Continue'
-                        $capOut = & $cap @capArgs 2>&1
-                        $capCode = $LASTEXITCODE
-                        $ErrorActionPreference = $old
+                        try {
+                            $ErrorActionPreference = 'Continue'
+                            $capOut = & $cap @capArgs 2>&1
+                            $capCode = $LASTEXITCODE
+                        } finally {
+                            $ErrorActionPreference = $old
+                        }
                         W ('smoke {0} dxgi-after exit={1} {2}' -f $label,
                             $capCode, ($capOut -join ' '))
                     }

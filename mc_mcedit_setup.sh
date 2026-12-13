@@ -37,17 +37,26 @@ mkdir -p "$dir"
 ini="$dir/ini"
 touch "$ini"
 
+# Keep the first backup and replace the content in place, so mode, owner and
+# a symlink target survive a re-run.
+backup_ini() {
+    [ -f "$ini.bak" ] || cp -p "$ini" "$ini.bak"
+}
+install_ini() {
+    backup_ini
+    cat "$ini.tmp" > "$ini"
+    rm -f "$ini.tmp"
+}
+
 # The option lives in [Midnight-Commander]; [Misc] is a different section.
 if grep -q '^use_internal_edit[[:space:]]*=.*true' "$ini"; then
     echo "already internal: $ini"
 elif grep -q '^use_internal_edit[[:space:]]*=' "$ini"; then
-    cp "$ini" "$ini.bak"
     sed 's/^use_internal_edit[[:space:]]*=.*/use_internal_edit=true/' \
         "$ini" > "$ini.tmp"
-    mv "$ini.tmp" "$ini"
+    install_ini
     echo "mc ini: $ini  (use_internal_edit=true)"
 elif grep -q '^\[Midnight-Commander\]' "$ini"; then
-    cp "$ini" "$ini.bak"
     awk 'BEGIN { done = 0 }
          /^\[Midnight-Commander\]/ {
              print
@@ -55,9 +64,10 @@ elif grep -q '^\[Midnight-Commander\]' "$ini"; then
              next
          }
          { print }' "$ini" > "$ini.tmp"
-    mv "$ini.tmp" "$ini"
+    install_ini
     echo "mc ini: $ini  (use_internal_edit=true, inserted)"
 else
+    backup_ini
     printf '\n[Midnight-Commander]\nuse_internal_edit=true\n' >> "$ini"
     echo "mc ini: $ini  (use_internal_edit=true, new section)"
 fi
@@ -66,11 +76,16 @@ if [ "$clean_rc" -eq 1 ]; then
     for rc in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.bash_login" \
               "$HOME/.profile" "$HOME/.zshrc"; do
         [ -f "$rc" ] || continue
-        if grep -qF 'export EDITOR=br4' "$rc"; then
-            cp "$rc" "$rc.bak"
-            grep -vF 'export EDITOR=br4' "$rc.bak" > "$rc.tmp"
-            mv "$rc.tmp" "$rc"
-            echo "rc: $rc  (EDITOR=br4 line removed, backup $rc.bak)"
+        if grep -qF -e 'export EDITOR=br4' \
+                     -e 'export PATH="$HOME/.local/bin:$PATH"' "$rc"; then
+            [ -f "$rc.bak" ] || cp -p "$rc" "$rc.bak"
+            # exact-line removal: an export such as EDITOR=br4vim stays
+            grep -vxF -e 'export EDITOR=br4' \
+                      -e 'export PATH="$HOME/.local/bin:$PATH"' "$rc" \
+                > "$rc.tmp"
+            cat "$rc.tmp" > "$rc"
+            rm -f "$rc.tmp"
+            echo "rc: $rc  (br4 lines removed, backup $rc.bak)"
         fi
     done
 fi

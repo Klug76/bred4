@@ -4,11 +4,16 @@
 #   export EDITOR=br4        in the startup files of the login shell
 # Idempotent. Close every mc instance first: mc rewrites the ini on exit.
 # Run it sourced ('. ./mc_br4_setup.sh') to also fix the CURRENT shell:
-# a plain 'sh script' cannot export into its parent.
+# a plain 'sh script' cannot export into its parent. Sourced mode is
+# detected for bash and zsh; sourcing from a plain POSIX sh is not
+# detected (run it as a script there).
 sourced=0
 if [ -n "${BASH_SOURCE:-}" ] && [ "${BASH_SOURCE[0]}" != "$0" ]; then
     sourced=1
 fi
+case "${ZSH_EVAL_CONTEXT:-}" in
+*:file) sourced=1 ;;
+esac
 if [ "$sourced" -eq 1 ]; then
     set -u      # never leave -e behind in the caller's shell
 else
@@ -42,15 +47,25 @@ mkdir -p "$dir"
 ini="$dir/ini"
 touch "$ini"
 
+# Keep the first backup: re-runs must not overwrite the pristine copy. The
+# final write replaces the content in place, so the file keeps its mode,
+# owner and a symlink target (a plain mv would replace the inode).
+backup_ini() {
+    [ -f "$ini.bak" ] || cp -p "$ini" "$ini.bak"
+}
+install_ini() {
+    backup_ini
+    cat "$ini.tmp" > "$ini"
+    rm -f "$ini.tmp"
+}
+
 # The option lives in [Midnight-Commander]; [Misc] is a different section
 # (codepages and formats) and never applies here.
 if grep -q '^use_internal_edit[[:space:]]*=' "$ini"; then
-    cp "$ini" "$ini.bak"
     sed 's/^use_internal_edit[[:space:]]*=.*/use_internal_edit=false/' \
         "$ini" > "$ini.tmp"
-    mv "$ini.tmp" "$ini"
+    install_ini
 elif grep -q '^\[Midnight-Commander\]' "$ini"; then
-    cp "$ini" "$ini.bak"
     awk 'BEGIN { done = 0 }
          /^\[Midnight-Commander\]/ {
              print
@@ -58,8 +73,9 @@ elif grep -q '^\[Midnight-Commander\]' "$ini"; then
              next
          }
          { print }' "$ini" > "$ini.tmp"
-    mv "$ini.tmp" "$ini"
+    install_ini
 else
+    backup_ini
     printf '\n[Midnight-Commander]\nuse_internal_edit=false\n' >> "$ini"
 fi
 
