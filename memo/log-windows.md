@@ -145,3 +145,68 @@ true за ~6 с, на новом — false за 1.5 с.
 **Дальше.** H6M (mac PrintPainter, E24-1) и H5M/H1/H4 — на mac-машину; затем
 H7 (CI/инструменты) и H8 (пул/тест-инфраструктура). Бесхозные E15-2/E15-3/E15-5
 (win32-рендер) — отдельный пакет, зафиксировать в handoff.
+## 2026-12-13 — P3-H7 (CI/релиз и инструменты): workflow'ы, приёмка, генераторы, policy
+
+**Ритм.** План `docs/notes/plan_p3_h7_ci_tools_2026-12-13.md`, независимый
+аудит `docs/notes/audit_plan_p3_h7_ci_tools_2026-12-13.md`
+(approve-with-changes: ZWJ в `gen_foo3.py` испорчен — смена пути перезаписала бы
+fixture; `profile.bat` вёл на несуществующий ассет; `-KeepOut` без `Test-Path`
+падал; `pdf-printer` — имя, не `True`; `linux-core` уже с таймаутом; остаток
+E10-4/E10-5 и K3-5 не назначены). Коммит «план+аудит» — `243f229d`.
+
+**CI/релиз (`656e4005`).** `release.yml`: `timeout-minutes` 5/60/15
+(version/windows/publish); версия передаётся через `env` и валидируется
+(`0-9A-Za-z.+-`), в `run:` больше нет `${{ }}`-подстановок (включая pwsh
+`${env:VERSION}`); пять actions запинены по SHA (`checkout`, `upload-artifact`,
+`download-artifact`, `setup-msbuild`, `action-gh-release`); workflow-level
+`contents: read`, `write` только у `publish`; `linux-core`/`macos-core` —
+явный read; `macos-release` — `env`-версия. Комментарии над `files:`/`body:`
+фиксируют намеренные два ассета и ручной блок «In this build» (E10-9/10 без
+изменения поведения). `build.bat Asan` — алиас `DebugAsan` (раньше создавал
+`build\Asan` с `CMAKE_BUILD_TYPE=Asan` без `BRED4_ASAN`); `profile.bat` —
+`setlocal` и пути от `%~dp0` к `assets\perf\sample_minified.js` (E10-14/B2).
+
+**Инструменты (`78b9442d`).** Приёмка: `-KeepOut` удаляет только старый
+`result.txt` с `Test-Path` (живую песочницу ловит проверка процессов);
+smoke-вердикт переехал на host — `exit 4` при `*-app=False` и при
+`cli-*-ok=False`, если `pdf-printer` непустой (`PrintUi` информационный);
+`build_capture.bat` проверяется по коду возврата; удалена мёртвая
+`Invoke-WinappUi`; EAP восстанавливается через `try/finally` (host 1 место
+после удаления, guest 2); ps1 стали ASCII; `capture_dxgi.cpp` проверяет
+`bits`/`CreateDIBSection` и `dev.As(&dxgi_dev)`. `sandbox_run.py`:
+`--lock-wait` валидируется (нет значения/не число/NaN/inf/отрицательное →
+exit 2), потеря heartbeat — дослушать харнесс (его `finally` убирает
+песочницу) и вернуть 5. `sim_session_end.ps1`:
+`SendMessageTimeout` (`SMTO_ABORTIFHUNG`, `-TimeoutMs` 60 с), проверка
+доставки и veto `WM_QUERYENDSESSION` → exit 3. `gen_edit_replay.py` — help
+`--revs/--from-sha` приведён к коду. `gen_foo3.py` — исправлен skin-tone ZWJ
+(`base+skin+ZWJ+laptop`) и путь на `assets/render/foo3.txt`: 673 байта,
+`git status` чист. `--check` добавлен в gen_schemas/gen_encoding_samples/
+gen_perf_assets, в `generated_tables` подключены все четыре (gen_test_font
+тоже), gen_width_table исключён комментарием. mc-скрипты: sourced-детект
+bash+zsh (`ZSH_EVAL_CONTEXT`), `.bak` только при отсутствии, запись in-place
+(`cat >`) сохраняет symlink/mode у ini и rc, `--clean-rc` удаляет только две
+точные строки.
+
+**Policy.** `test_hermetic`: добавлены `GetForegroundWindow`,
+`GetKeyboardState`, `GetCursorPos` и real-time API (`time(`, `clock(`,
+`clock_gettime`, `gettimeofday`, `GetTickCount`) с identifier-boundary;
+`test_brd_doc` perf-кейс переведён с `clock()` на санкционированный
+`test_now_ms()`. `fs_policy`: `win_path_canonical` проверяется как вызов (не
+подстрока), в deny-list добавлены `SHGetKnownFolderPath`, `ShellExecuteW`,
+`ShellExecuteExW`.
+
+**Проверки.** `gate.bat`: 74/74 blocking + «no skipped tests» + perf 4/4.
+`generated_tables` (новые 4 проверки) — 1.35 с, ok. Скрипты
+`check_test_hermetic`/`check_fs_policy` — OK на текущем дереве.
+PowerShell-парсер: три ps1 ok; `sim_session_end -List` без bred4 → exit 1.
+`sandbox_run --lock-wait` (пусто/abc/nan/1e999/-5) → exit 2. `gen_* --check`
+и `gen_foo3` — ok (673 байта). WSL Ubuntu-24.04: 14/14 mc-проверок (bash и
+zsh sourced без `-e`, EDITOR=br4, symlink/mode, `.bak` не перезаписан,
+точные строки rc). `build.bat Asan` создаёт только `build\DebugAsan`,
+`test.bat core Asan` 40/40. Workflow'ы разобраны GitHub
+(`gh workflow list`: Release/macOS release/macOS core/Linux core активны).
+
+**Дальше.** H8 (пул и тест-инфраструктура: E10-1/E11-3 тайминговые assert'ы,
+реплей-корпус, monkey opt-in, вакуумные тесты). Mac-долги H5M/H6M/H1/H4 — на
+mac-машине; полнота policy-списков и CI-джобы slow/perf/sanitizer — в handoff.
