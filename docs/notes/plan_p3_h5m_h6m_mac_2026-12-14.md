@@ -150,3 +150,21 @@ Core-правка одна — экспорт CRC32-хелпера из `brd_sna
 BOM-детали LE/BE и init; `RecoverySizePolicy` в `test_recovery_mac`;
 `test_print_tty` отдельной командой; `MacRecentPolicy` — чистый хелпер;
 `MCR4 0200` в чек-листе; E24-1 помечен частичным.
+
+## Результат реализации (2026-12-14)
+
+- Коммиты: `19d6d47` (CRC), `7444e30` (same-file guard), `40c6353` (BOM),
+  `ff8af35` (INI-ключи), `fd1e7d1` (recovery-триггеры), `194706f`
+  (Recent gone-класс), `ec3313e` (active pane + PrintPainter), плюс
+  план/аудит `8ee8ab9`.
+- Дискриминация проверена снятием фикса: alias-тест — `FAIL symlink/
+  hardlink conflict detected`; CRC-тест — `FAIL crc rejected/quarantined`;
+  INI-тест — `FAIL settings sanitizes/weird round-trip`.
+- Гейт: `./build.sh Debug` зелёный; блокирующий ctest **76/76** (policy
+  11/11, tty 11/11); strict-perf 2/2 (`--repeat until-pass:3`).
+- Печать: `PrintPage` median 16.32–17.34 мс Debug (бюджет 150 мс); старый
+  painter на том же кейсе 17.00 мс — выигрыш ниже шума, правка снимает
+  per-row аллокации, per-cluster `CTLine` остаётся долгом E24-1.
+- Отложенные долги закрыты верификацией: H1 (`-L policy` + `test_print_tty`),
+  H4 (`test_find_mac`), H8 (`test_flo_pool`, `test_brd_doc_threads`,
+  `mac_vmem` 16 KiB), H6-ядро (`test_brd_doc`/`test_brd_wrap`/`test_brd_lex`).

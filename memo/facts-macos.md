@@ -83,7 +83,7 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **M9.8c — cell-first при неизвестном счёте клеток (выполнено 19.11):** stale-мега-строка больше не трактуется как «за EOL». `brd_grid_col_of_cell` использует bounded-счётчик + goal-окно и не вызывает unbounded `brd_grid_line_cells`; `UINT32_MAX` — «не разрешено», `line_len` — только при доказанном конце (счётчик или последняя запись окна). В mac `colOfCell`/`colOfCellWrapped` возвращают optional; `setCaretCell` при неизвестном счётчике ставит по byteCol, клетке 0 или окну, при отказе не двигает каретку; `placeCaret`/вертикальная навигация/wrap Home-End (по `start_byte`/`end_byte`)/tooltip/IME-координаты обрабатывают nil. Тесты: `test_brd_grid` (`col_of_cell_mega_line_stays_bounded`, `col_of_cell_stale_mega_line_refuses` — walk-stats без whole-line счёта, stale → `UINT32_MAX`), `test_edit_mac` (`testMegaLineCellFallbacks`: cell 0 → колонка 0, cell 5 → 5, неразрешимая клетка не двигает каретку, byteCol приоритетнее, vspace cell 0 без padding), perf `mega_caret` (0.01 мс). Unbounded fallback `lineCells` оставлен для edit-путей (clipboard/axis/history) — навигация его больше не использует; 20.11 пункт закрыт анализом: пути ограничены кэшем скаляра `cells` (1 проход O(line) на строку×версию) и deriv-эвикцией, деградация до устаревших cells отвергнута (см. handoff 20.11 §6.3). Проверка: Debug 44/44, strict perf, Release 44/44 + strict perf.
 
-- **M9.9 — backlog-полировка 1 (выполнено 19.11):** File → Close идёт по responder chain (`performClose:`, target nil) — `⌘W` закрывает Settings/панель, а не всегда окно документа; dirty-флоу документа не менялся. Save As: аксессуар `NSSavePanel` с popup из `brd_enc_list` и чекбоксом BOM; `MacSession.save(to:encoding:bom:)` принимает override, после записи сессия усыновляет кодировку/BOM/path; UTF-16 принудительно с BOM, cp1251/cp866/koi8-r без BOM. Autoscroll при протяжке мышью: таймер 0.05 с, вертикально/горизонтально, drag/BLOCK тянется за край viewport; в тестах — `debugAutoscrollStep`/`debugEndDrag`. Тесты: `test_view_mac` (viewport двигается, выделение растягивается, внутри области скролла нет), `test_session_mac` (UTF-16 BOM round-trip, cp1251 байты, сессия усыновляет метаданные). Живая приёмка 19.11: Settings закрывается `⌘W`, панель Save As показывает Encoding/BOM; autoscroll живьём CUA не удержал drag дольше тика — покрыт headless-тестом.
+- **M9.9 — backlog-полировка 1 (выполнено 19.11):** File → Close идёт по responder chain (`performClose:`, target nil) — `⌘W` закрывает Settings/панель, а не всегда окно документа; dirty-флоу документа не менялся. Save As: аксессуар `NSSavePanel` с popup из `brd_enc_list` и чекбоксом BOM; `MacSession.save(to:encoding:bom:)` принимает override, после записи сессия усыновляет кодировку/BOM/path; UTF-16 принудительно с BOM, cp1251/cp866/koi8-r без BOM; `SaveBomPolicy` (14.12) хранит выбор пользователя, пока чекбокс выключен (UTF-8 on → 866 off → UTF-8 снова on). Autoscroll при протяжке мышью: таймер 0.05 с, вертикально/горизонтально, drag/BLOCK тянется за край viewport; в тестах — `debugAutoscrollStep`/`debugEndDrag`. Тесты: `test_view_mac` (viewport двигается, выделение растягивается, внутри области скролла нет), `test_session_mac` (UTF-16 BOM round-trip, cp1251 байты, сессия усыновляет метаданные). Живая приёмка 19.11: Settings закрывается `⌘W`, панель Save As показывает Encoding/BOM; autoscroll живьём CUA не удержал drag дольше тика — покрыт headless-тестом.
 
 - **M9.10 — IME-долги 1 (выполнено 19.11):** отмена состава откатывает всю composition-группу через history (возвращает текст, выделение и pre-caret из `group_pre`-снимка) и удаляет redo-хвост новым `brd_history_discard_redo`/`brd_doc_discard_redo` — нетто-нулевой undo-записи не остаётся, отменённый состав не redoable. `EditState.replaceText(byteRange:with:)` + маршрутизация `replacementRange` в `EditView.insertText` вне состава: delete + `composeInsert` в одной группе (autocorrect/dictation); `insertText` внутри группы не используется, потому что его newline/Tab-команды закрывают внешнюю группу. Тесты: `test_brd_history` (discard redo), `test_edit_mac` (cancel без записи, с prior edit, поверх выделения; replaceText ASCII/multiline/newline), `test_view_mac` (routing). Клаузулы IME, live dead keys и `replacementRange` внутри `setMarkedText` — backlog.
 
@@ -245,7 +245,9 @@ ctest --test-dir build -LE perf --output-on-failure
 - **Язык и диагностика:** `MacSession` владеет политикой: `brd_lang_detect`
   (путь + 16 строк/4096 байт, binary→NONE), master
   `syntax`/`diagnostics`/`diag_tips`, per-extension `syntax.<ext>` (0=Off,
-  >0=BrdLang) и `diag.<ext>` (0=default/1=on/2=off), `brd_lex_attach` +
+  >0=BrdLang) и `diag.<ext>` (0=default/1=on/2=off); ext-ключи санируются
+  (`safeExtension`: control/`=` → `_`, пустое → `untitled`), при загрузке
+  пустой/невалидный суффикс дропается (14.12), `brd_lex_attach` +
   `brd_diag_attach_limit` (JSON strict/jsonc/jsonl, CSV-диалекты, лимит
   100), Save As пересчитывает язык. F8/⇧F8 → `brd_edit_cmd`
   `NEXT/PREV_ERROR` (select+reveal+finish); `goToDiagnostic` возвращает
@@ -261,6 +263,8 @@ ctest --test-dir build -LE perf --output-on-failure
   `U+XXXX`/`byte 0xNN`, кодировка+BOM, EOL/Mixed, `×N`/`bin`) с AX-value.
   Настройки — `SettingsStore` (`settings.ini` v1 через `brd_ini_*`:
   line_numbers/invisibles/crosshair/highlight_brackets/font_pt/theme/wrap/indent).
+  View-тоглы invisibles/crosshair читают активную панель (fallback
+  `session.state`) и применяются ко всем панелям (14.12).
 
 - **Файловый контур:** `MacSession` — владелец `pool → file → doc`, пути,
   кодировки/BOM/EOL, saved-маркера (`brd_doc_mark_saved` только после
@@ -276,7 +280,9 @@ ctest --test-dir build -LE perf --output-on-failure
   без setuid/setgid, fsync файла и каталога, `realpath` для симлинка,
   xattr best-effort; ACL/владелец/hardlink не переносятся), статистика
   замен алертом. Перед записью `MacSession.saveChecked` сверяет текущий
-  stat с baseline (только `target == path`, `overwrite` пропускает) и
+  stat с baseline, если `target` — тот же файл (строка или `stat`
+  dev+ino через `MacFileStat.sameFile`: case-вариант, симлинк, хардлинк;
+  `overwrite` пропускает), и
   бросает `MacSaveConflict.changed/.removed`; `AppController` показывает
   Cancel/Reload from Disk/Save Over или Cancel/Save Over, Reload
   прерывает save и оставляет окно открытым (win-паритет).
@@ -320,7 +326,9 @@ ctest --test-dir build -LE perf --output-on-failure
   NSCocoaErrorDomain → OTHER; направление read/write влияет только на
   EIO/unknown-фолбэки), тексты причин повторяют win-тосты
   (`win_file_io.c`), unknown → `system error <N>`; `ELOOP` → `BAD_NAME`
-  (dangling symlink на save); alert: lead не меняется
+  (dangling symlink на save); `openRecent` забывает запись только для
+  gone-класса (`FileErrors.isGone`/`MacRecentPolicy`: NOT_FOUND,
+  PATH_NOT_FOUND), сеть/доступ/устройство путь сохраняют (14.12); alert: lead не меняется
   (`Could not open “name”.`), причина — в `informativeText`;
   `localizedDescription` не использовать (локализация ОС). Литерал 641
   вместо `NSFileWriteNoSuchFileError` — константа не импортируется в Swift.
@@ -328,7 +336,8 @@ ctest --test-dir build -LE perf --output-on-failure
 - **Recovery и неблокирующий end session (30.11).** `RecoveryStore.swift` —
   контейнер `rec-<pid>-<unix>.brd` в `Application Support/Bred4/Recovery`
   (override `BRED4_RECOVERY_DIR`) вокруг `brd_doc_snapshot`: magic `MCR4`,
-  version 1, UTF-8 path (только абсолютный), encoding/BOM/EOL,
+  version 2 (заголовок с CRC32 `[28,32)` через `brd_crc32_*`; v1 без CRC
+  читается), UTF-8 path (только абсолютный), encoding/BOM/EOL,
   `MacFileStat`-baseline, `BrdViewPersist`; mkstemp+fsync+rename,
   снимок v2 с CRC32 (v1/legacy-v2 читаются), битый/чужой — `.bad`,
   `AppController` показывает alert о невосстановленном буфере, newest по
@@ -349,7 +358,9 @@ ctest --test-dir build -LE perf --output-on-failure
   stat запрошенного пути (класс 2) vs baseline → Restore/Discard или
   Restore Buffer/Open from Disk/Cancel; no-arg — Restore/Discard по
   метаданным (baseline `missing` + появившийся файл → changed на первом
-  Save). Пороги 16 MiB (timer) / 64 MiB (forced). Тест `test_recovery_mac`
+  Save). Пороги `MacRecoveryPolicy` по причине: 16 MiB (timer), 64 MiB
+  (resign-active/reload-failure), session end без порога (14.12); жёсткий
+  cap контейнера — `RecoveryStore.maxBytes`. Тест `test_recovery_mac`
   (fast;core); `RecoveryStore` в `state_owners` `check_fs_policy_mac.cmake`.
   Живая приёмка 30.11 и 07.12: обычный Quit (Save/Don't Save/Cancel),
   disk-changed (Open from Disk/Save Over/Reload from Disk), lifecycle
