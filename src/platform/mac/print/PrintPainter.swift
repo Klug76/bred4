@@ -40,6 +40,11 @@ enum PrintPainter {
                                        size: context.fontPt,
                                        scale: PrintPageGeometry.units)
 
+        var out16: [UniChar] = []
+        var raw: [BrdDisplayCluster] = []
+        var clusters: [RowDisplayData.Cluster] = []
+        var styles: [UInt8] = []
+
         for index in 0..<geom.rows_per_page {
             var row = BrdWrapRow()
             if !brd_print_row_at(context.layout, context.page, index, &row) {
@@ -52,17 +57,24 @@ enum PrintPainter {
             let rowBottom = g.imgH - CGFloat(index + 1) * g.lineH
             let baseline = rowBottom + g.descent
 
-            var out16 = [UniChar](repeating: 0, count: Int(sliceLen) * 2 + 8)
-            var raw = [BrdDisplayCluster](repeating: BrdDisplayCluster(),
-                                          count: Int(sliceLen) + 8)
+            let u16Need = Int(sliceLen) * 2 + 8
+            if out16.count < u16Need {
+                out16 = [UniChar](repeating: 0, count: u16Need)
+            }
+            let rawNeed = Int(sliceLen) + 8
+            if raw.count < rawNeed {
+                raw = [BrdDisplayCluster](repeating: BrdDisplayCluster(),
+                                          count: rawNeed)
+            }
             let n = brd_print_row_clusters(
                 context.layout, context.page, index, spans, spanCount,
                 &out16, UInt32(out16.count), &raw, UInt32(raw.count))
             if n == 0 { continue }
 
-            var clusters = [RowDisplayData.Cluster]()
-            var styles = [UInt8](repeating: 0, count: Int(n))
+            clusters.removeAll(keepingCapacity: true)
+            styles.removeAll(keepingCapacity: true)
             clusters.reserveCapacity(Int(n))
+            styles.reserveCapacity(Int(n))
             for i in 0..<Int(n) {
                 let c = raw[i]
                 var cluster = RowDisplayData.Cluster(
@@ -81,7 +93,7 @@ enum PrintPainter {
                             .prefix(Int(c.comp_count)))
                     }
                 }
-                styles[i] = c.style
+                styles.append(c.style)
                 clusters.append(cluster)
             }
 

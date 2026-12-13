@@ -22,6 +22,7 @@ struct TestPerfMac {
         testTypingMegaLine(mega)
         testPasteUndo(lang)
         testLexScan(mega)
+        testPrintPage(lang)
         MacTest.finish()
     }
 
@@ -275,5 +276,54 @@ struct TestPerfMac {
                          ms, ticks, rate))
             MacPerf.check("lex_scan", ms, under: 3000)
         }
+    }
+
+    /* Print page paint: the same CoreText painter the print job uses. */
+    private static func testPrintPage(_ path: String) {
+        guard let fixture = DocFixture(path: path) else {
+            MacTest.expect(false, "perf print fixture")
+            return
+        }
+        let metrics = GridMetrics.make(fontName: "Menlo", size: 12,
+                                       scale: PrintPageGeometry.units)
+        let geometry = PrintPageGeometry(
+            paper: CGSize(width: 595, height: 842),
+            imageable: CGRect(x: 18, y: 41, width: 559, height: 783),
+            metrics: metrics)
+        var geom = geometry.brdGeom(tabSize: 4)
+        guard let layout = brd_print_layout_create(fixture.doc, &geom, nil,
+                                                   posix_vmem_ops()) else {
+            MacTest.expect(false, "perf print layout")
+            return
+        }
+        defer { brd_print_layout_destroy(layout) }
+        let pages = brd_print_page_count(layout)
+        guard pages > 0 else {
+            MacTest.expect(false, "perf print pages")
+            return
+        }
+        let s = PrintPageGeometry.units
+        let width = max(1, Int(geometry.imgW / s))
+        let height = max(1, Int(geometry.imgH / s))
+        guard let ctx = makeContext(width: width, height: height) else {
+            MacTest.expect(false, "perf print context")
+            return
+        }
+        ctx.scaleBy(x: 1 / s, y: 1 / s)
+        let style = BrdPrintStyle(syntax_colors: false, page_numbers: true)
+        var times: [Double] = []
+        for index in 0..<min(pages, 10) {
+            let (_, ms) = MacPerf.measure {
+                PrintPainter.drawPage(ctx: ctx, context: .init(
+                    layout: layout, page: index, totalPages: pages,
+                    geometry: geometry, style: style,
+                    fontName: "Menlo", fontPt: 12,
+                    spans: nil, spanCount: 0))
+            }
+            times.append(ms)
+        }
+        MacPerf.check("print_page median", MacPerf.median(times), under: 150)
+        MacPerf.check("print_page worst", times.max() ?? .infinity,
+                      under: 400)
     }
 }

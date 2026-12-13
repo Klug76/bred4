@@ -806,8 +806,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func toggleInvisibles(_ sender: Any?) {
-        guard let state = session?.state else { return }
-        let on = !state.showInvisibles
+        guard session != nil else { return }
+        let current = activePane?.state?.showInvisibles
+            ?? session?.state?.showInvisibles ?? false
+        let on = !current
         for pane in panes {
             pane.state?.setShowInvisibles(on)
             pane.needsDisplay = true
@@ -817,8 +819,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func toggleCrosshair(_ sender: Any?) {
-        guard let state = session?.state else { return }
-        let on = !state.showCrosshair
+        guard session != nil else { return }
+        let current = activePane?.state?.showCrosshair
+            ?? session?.state?.showCrosshair ?? false
+        let on = !current
         for pane in panes {
             pane.state?.setCrosshair(on)
             pane.needsDisplay = true
@@ -1848,9 +1852,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if item.action == #selector(toggleLineNumbers(_:)) {
             item.state = (view?.showLineNumbers ?? true) ? .on : .off
         } else if item.action == #selector(toggleInvisibles(_:)) {
-            item.state = (session?.state?.showInvisibles ?? false) ? .on : .off
+            let current = activePane?.state?.showInvisibles
+                ?? session?.state?.showInvisibles ?? false
+            item.state = current ? .on : .off
         } else if item.action == #selector(toggleCrosshair(_:)) {
-            item.state = (session?.state?.showCrosshair ?? false) ? .on : .off
+            let current = activePane?.state?.showCrosshair
+                ?? session?.state?.showCrosshair ?? false
+            item.state = current ? .on : .off
         } else if item.action == #selector(toggleHighlightBrackets(_:)) {
             item.state = (settings?.values.highlightBrackets ?? true)
                 ? .on : .off

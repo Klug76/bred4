@@ -54,7 +54,7 @@ pgrep -fl "Contents/MacOS/bred4"
 
 ```sh
 ls -la "$TMP/rec"
-xxd -l 8 "$TMP"/rec/*.brd        # ожидается "MCR4 0100" (magic + version 1)
+xxd -l 8 "$TMP"/rec/*.brd        # ожидается "MCR4 0200" (v1 до 14.12 — 0100, читается)
 ```
 
 ## 2. Быстрый шов session end (до реального logout)
