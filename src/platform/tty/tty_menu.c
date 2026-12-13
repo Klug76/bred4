@@ -89,7 +89,7 @@ static const TtyMenuItem *sub_items_of(BrdTtyApp *a, const TtyMenuItem *parent,
                                        int *count)
 {
     /* Open Recent is the dynamic submenu: built from the MRU on every
-     * access (the items live in g_dyn until the next build). */
+     * access; the items live in g_dyn until the next build. */
     if (parent->sub && parent->act == TTY_ACT_OPEN_RECENT
         && parent->sub_items == NULL) {
         *count = open_recent_items(a, g_dyn, TTY_MENU_DYN_MAX);

@@ -208,6 +208,281 @@ case_file("${ft}" "src/platform/tty/tty_app.c"
 run_case(fs_tty_bad "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
          FALSE "tty_app\\.c")
 
+# ── deny-list hardening: Win32 tokens and wrappers ─────────────────
+
+set(fw "${root}/fs_win_ansi")
+case_file("${fw}" "src/platform/win32/sub/evil_ansi.c"
+  [=[void f(void) { CreateFileA("x", 0, 0, 0, 0, 0, 0); }
+]=])
+run_case(fs_win_ansi "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "CreateFileA\\(")
+
+set(fw "${root}/fs_win_wstat")
+case_file("${fw}" "src/platform/win32/sub/evil_wstat.c"
+  [=[void f(void) { _wstat64i32(0, 0); }
+]=])
+run_case(fs_win_wstat "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "_wstat64i32\\(")
+
+set(fw "${root}/fs_win_narrow_stat")
+case_file("${fw}" "src/platform/win32/sub/evil_stat.c"
+  [=[void f(void) { _stat("x", 0); }
+]=])
+run_case(fs_win_narrow_stat "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "_stat\\(")
+
+set(fw "${root}/fs_win_secure_stdio")
+case_file("${fw}" "src/platform/win32/sub/evil_fopen_s.c"
+  [=[void f(void) { fopen_s(0, "x", "r"); }
+]=])
+run_case(fs_win_secure_stdio "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "fopen_s\\(")
+
+set(fw "${root}/fs_win_call_space")
+case_file("${fw}" "src/platform/win32/sub/evil_space.c"
+  [=[void f(void) { _open ("x", 0); }
+]=])
+run_case(fs_win_call_space "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "_open\\(")
+
+set(fw "${root}/fs_win_boundary_ok")
+case_file("${fw}" "src/platform/win32/win_find_extra.c"
+  [=[void win_find_open(void); int _opent(void); int statt(void);
+]=])
+run_case(fs_win_boundary_ok "${tests_dir}/check_fs_policy.cmake" "${fw}" TRUE "")
+
+set(fw "${root}/fs_win_wrapper_bad")
+case_file("${fw}" "src/platform/win32/win_find.c"
+  [=[void f(void) { win_file_stat(0); }
+]=])
+run_case(fs_win_wrapper_bad "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "win_file_stat\\(")
+
+set(fw "${root}/fs_win_wrapper_moved")
+case_file("${fw}" "src/platform/win32/sub/win_main_mru.c"
+  [=[void f(void) { win_file_stat(0); }
+]=])
+run_case(fs_win_wrapper_moved "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "win_file_stat\\(")
+
+set(fw "${root}/fs_win_wrapper_ok")
+case_file("${fw}" "src/platform/win32/win_main_mru.c"
+  [=[void f(void) { win_file_stat(0); }
+]=])
+run_case(fs_win_wrapper_ok "${tests_dir}/check_fs_policy.cmake" "${fw}" TRUE "")
+
+set(fw "${root}/fs_win_stat_ex_ok")
+case_file("${fw}" "src/platform/win32/win_main_save.c"
+  [=[void f(void) { win_file_stat_ex(0, 0); }
+]=])
+run_case(fs_win_stat_ex_ok "${tests_dir}/check_fs_policy.cmake" "${fw}" TRUE "")
+
+set(fw "${root}/fs_win_capped_ok")
+case_file("${fw}" "src/platform/win32/win_session.c"
+  [=[void f(void) { win_file_read_bytes_capped(0, 0, 0, 0, 0, 0); }
+]=])
+run_case(fs_win_capped_ok "${tests_dir}/check_fs_policy.cmake" "${fw}" TRUE "")
+
+set(fw "${root}/fs_win_owner_new_tokens")
+case_file("${fw}" "src/platform/win32/win_file_io.c"
+  [=[void f(void) { CreateFileA("x", 0, 0, 0, 0, 0, 0); _wstat64i32(0, 0); }
+]=])
+run_case(fs_win_owner_new_tokens "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         TRUE "")
+
+set(fw "${root}/fs_win_forbid_ansi")
+case_file("${fw}" "src/platform/win32/win_ok.c"
+  [=[void f(void) { }
+]=])
+case_file("${fw}" "src/evil.c"
+  [=[void f(void) { SHGetFileInfoA(0, 0, 0, 0, 0); }
+]=])
+run_case(fs_win_forbid_ansi "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "SHGetFileInfoA")
+
+# ── deny-list hardening: tty tokens and wrappers ───────────────────
+
+set(ft "${root}/fs_tty_fchmod")
+case_file("${ft}" "src/platform/tty/tty_render.c"
+  [=[void f(void) { fchmod(1, 0600); }
+]=])
+run_case(fs_tty_fchmod "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "fchmod")
+
+set(ft "${root}/fs_tty_futimes")
+case_file("${ft}" "src/platform/tty/tty_render.c"
+  [=[void f(void) { futimes(1, 0); }
+]=])
+run_case(fs_tty_futimes "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "futimes")
+
+set(ft "${root}/fs_tty_at_family")
+case_file("${ft}" "src/platform/tty/tty_render.c"
+  [=[void f(void) { mkdirat(1, "x", 0700); linkat(1, "a", 2, "b", 0);
+                  symlinkat("a", 1, "b"); }
+]=])
+run_case(fs_tty_at_family "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "mkdirat\\(")
+
+set(ft "${root}/fs_tty_access_space")
+case_file("${ft}" "src/platform/tty/tty_render.c"
+  [=[/* access (the cache) */ void f(void) { }
+]=])
+run_case(fs_tty_access_space "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "access\\(")
+
+set(ft "${root}/fs_tty_wrapper_bad")
+case_file("${ft}" "src/platform/tty/tty_render.c"
+  [=[void f(void) { tty_file_stat_ex(0, 0); }
+]=])
+run_case(fs_tty_wrapper_bad "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "tty_file_stat_ex\\(")
+
+set(ft "${root}/fs_tty_wrapper_moved")
+case_file("${ft}" "src/platform/tty/sub/tty_session.c"
+  [=[void f(void) { tty_file_stat_ex(0, 0); }
+]=])
+run_case(fs_tty_wrapper_moved "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "tty_file_stat_ex\\(")
+
+set(ft "${root}/fs_tty_wrapper_ok")
+case_file("${ft}" "src/platform/tty/tty_session.c"
+  [=[void f(void) { tty_file_stat_ex(0, 0); }
+]=])
+run_case(fs_tty_wrapper_ok "${tests_dir}/check_fs_policy_tty.cmake" "${ft}" TRUE "")
+
+set(ft "${root}/fs_tty_owner_new_tokens")
+case_file("${ft}" "src/platform/tty/tty_file_io.c"
+  [=[void f(void) { fchmod(1, 0600); unlinkat(1, "x", 0); }
+]=])
+run_case(fs_tty_owner_new_tokens "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         TRUE "")
+
+# ── deny-list hardening: mac tokens, open rule and wrappers ────────
+
+set(fm "${root}/fs_mac_darwin_access")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { _ = Darwin.access("x", 0) }
+]=])
+run_case(fs_mac_darwin_access "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "access")
+
+set(fm "${root}/fs_mac_open_flags")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { let fd = open(path, O_RDONLY) }
+]=])
+run_case(fs_mac_open_flags "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "POSIX open")
+
+set(fm "${root}/fs_mac_open_space")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { let fd = open (path, O_RDONLY) }
+]=])
+run_case(fs_mac_open_space "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "POSIX open")
+
+set(fm "${root}/fs_mac_open_multiline")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() {
+    let fd = open(
+        path, O_RDONLY)
+}
+]=])
+run_case(fs_mac_open_multiline "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "POSIX open")
+
+set(fm "${root}/fs_mac_open_forms_ok")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[static func open(path: String) -> Int { return 0 }
+func g() { _ = openDisk(path, O_RDONLY); _ = openDocument(nil);
+           _ = openGroup(); _ = options.remove(.x); _ = open(path, flags) }
+]=])
+run_case(fs_mac_open_forms_ok "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         TRUE "")
+
+set(fm "${root}/fs_mac_recovery_darwin_open")
+case_file("${fm}" "src/platform/mac/io/RecoveryStore.swift"
+  [=[func f() { let fd = directory.path.withCString { Darwin.open($0, O_RDONLY) } }
+]=])
+run_case(fs_mac_recovery_darwin_open "${tests_dir}/check_fs_policy_mac.cmake"
+         "${fm}" TRUE "")
+
+set(fm "${root}/fs_mac_wrapper_bad")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { _ = MacFileStat.capture(path) }
+]=])
+run_case(fs_mac_wrapper_bad "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "MacFileStat.capture")
+
+set(fm "${root}/fs_mac_wrapper_moved")
+case_file("${fm}" "src/platform/mac/sub/MacSession.swift"
+  [=[func f() { _ = MacFileStat.capture(path) }
+]=])
+run_case(fs_mac_wrapper_moved "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "MacFileStat.capture")
+
+set(fm "${root}/fs_mac_wrapper_ok")
+case_file("${fm}" "src/platform/mac/app/MacSession.swift"
+  [=[func f() { _ = MacFileStat.capture(path) }
+]=])
+run_case(fs_mac_wrapper_ok "${tests_dir}/check_fs_policy_mac.cmake" "${fm}" TRUE "")
+
+set(fm "${root}/fs_mac_filemanager")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { _ = FileManager.default }
+]=])
+run_case(fs_mac_filemanager "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "FileManager")
+
+set(fm "${root}/fs_mac_panel")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { _ = NSOpenPanel() }
+]=])
+run_case(fs_mac_panel "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "NSOpenPanel")
+
+set(fm "${root}/fs_mac_xattr_f")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { _ = fgetxattr(0, 0, 0, 0, 0, 0) }
+]=])
+run_case(fs_mac_xattr_f "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "fgetxattr")
+
+set(fm "${root}/fs_mac_lstat")
+case_file("${fm}" "src/platform/mac/app/Evil.swift"
+  [=[func f() { _ = lstat(path, &st) }
+]=])
+run_case(fs_mac_lstat "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "lstat")
+# ── deny-list hardening: core FS ban ───────────────────────────────
+
+set(fc "${root}/core_fs_fopen")
+case_file("${fc}" "src/core/brd_bad.c"
+  [=[void f(void) { fopen("x", "r"); }
+]=])
+run_case(core_fs_fopen "${tests_dir}/check_core_pure.cmake" "${fc}"
+         FALSE "filesystem call")
+
+set(fc "${root}/core_fs_fopen_s")
+case_file("${fc}" "src/core/brd_bad.c"
+  [=[void f(void) { fopen_s(0, "x", "r"); }
+]=])
+run_case(core_fs_fopen_s "${tests_dir}/check_core_pure.cmake" "${fc}"
+         FALSE "fopen_s")
+
+set(fc "${root}/core_fs_identifier_ok")
+case_file("${fc}" "src/core/brd_doc.c"
+  [=[void brd_doc_open(void); void brd_mru_remove(void);
+]=])
+run_case(core_fs_identifier_ok "${tests_dir}/check_core_pure.cmake" "${fc}" TRUE "")
+
+set(fc "${root}/core_fs_miniz")
+case_file("${fc}" "src/core/lex/miniz/evil.c"
+  [=[void f(void) { fopen("x", "r"); }
+]=])
+run_case(core_fs_miniz "${tests_dir}/check_core_pure.cmake" "${fc}"
+         FALSE "filesystem call")
+
 # ── ctest skip parser ───────────────────────────────────────────────
 
 run_junit_case(junit_ok

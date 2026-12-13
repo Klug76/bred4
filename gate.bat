@@ -5,6 +5,11 @@ set "VSDIR=C:\Program Files\Microsoft Visual Studio\18\Community"
 set "PATH=%PATH%;%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
 
 call "%ROOT%build.bat" Debug || exit /b 1
+rem The mac/tty policy scripts are text-only. Run them on the real trees
+rem here as well: the Windows ctest never builds those layers, so drift in
+rem their sources would otherwise be found only on another machine.
+cmake -DBRED4_SOURCE_DIR="%ROOT%." -P "%ROOT%tests\check_fs_policy_mac.cmake" || exit /b 1
+cmake -DBRED4_SOURCE_DIR="%ROOT%." -P "%ROOT%tests\check_fs_policy_tty.cmake" || exit /b 1
 rem A skipped test is a failure in the blocking gate as well: the JUnit
 rem output goes through check_ctest_skips.cmake for Debug too.
 ctest --test-dir "%ROOT%build" --output-on-failure -j1 -LE perf --no-tests=error --output-junit "%ROOT%build\ctest-junit.xml" || exit /b 1

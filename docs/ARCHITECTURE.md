@@ -238,8 +238,18 @@ find-хит, reload-анкоры и clipboard-движок через
 запрашиваемого файла (документ или явная цель). `win_path_lexical` — чисто строковая нормализация.
 Канонический путь документа кэшируется в `DocMeta.canon` при загрузке/сохранении и
 копируется из recovery-заголовка при восстановлении; маркер и session-end recovery
-используют кэш. Stat текущего документа на `WM_ACTIVATE` разрешён. Политику проверяет
-статический тест `fs_policy` (`tests/check_fs_policy.cmake`).
+используют кэш. Stat текущего документа на `WM_ACTIVATE` разрешён.
+Политику проверяют `fs_policy` (`tests/check_fs_policy.cmake`), `fs_policy_mac`,
+`fs_policy_tty` и `core_pure`: вызовы сопоставляются по границе идентификатора
+(`_open(` не ловится в `win_find_open(`, `link(` — в `unlink(`), владельцы — по
+относительному пути. Платформенные обёртки (`win_file_stat`, `win_file_read_bytes`,
+`MacFileStat.capture`, `tty_file_stat_ex`, …) дополнительно ограничены
+allowlist'ом вызывающих. В `src/core` любые FS-вызовы (`fopen`/`open`/`stat`/
+`remove`/…) запрещены; исключение — generated-данные `lex/types/` (байтовые
+таблицы, их стерегут `generated_tables`/`generated_lex_vm`). На mac неквалифицированный POSIX `open(path, O_*)` ловится
+отдельным регэкспом; `remove(` без `Darwin.` — документированная дыра (совпал бы
+со Swift-методами). `gate.bat` прогоняет tty/mac-скрипты и по реальным деревьям
+на Windows — там эти слои не собираются.
 
 ## 3. Память: flo_pool (двойные указатели)
 

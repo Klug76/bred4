@@ -6,7 +6,18 @@
 # fails the build, mirroring check_fs_policy.cmake on the Win32 side.
 # Owners are matched by relative path.
 #
+# Calls are matched at an identifier boundary (spaces/tabs before "(" are
+# allowed), so "link(" does not hit "unlink(" and "stat(" does not hide
+# inside "fstatat(". fd-level read/write are free: the fd can only come
+# from a policy-guarded open. fd metadata (fchmod/fchown/ftruncate/...)
+# is FS access and is guarded like path calls.
+#
+# The tty_file_* wrapper API is guarded separately: a call site outside
+# the listed owner callers fails even though no raw POSIX name appears.
+#
 # Usage: cmake -DBRED4_SOURCE_DIR=<repo root> -P check_fs_policy_tty.cmake
+
+cmake_minimum_required(VERSION 3.28)
 
 if(NOT BRED4_SOURCE_DIR)
   message(FATAL_ERROR "BRED4_SOURCE_DIR is not set")
@@ -18,26 +29,89 @@ if (NOT tty_sources)
   message(FATAL_ERROR "fs policy: no C sources found under src/platform/tty")
 endif()
 
-set(read_owner  "tty_file_io.c")
+function(policy_calls_in text tokens out)
+  set(names "")
+  foreach(tok IN LISTS tokens)
+    string(REPLACE "(" "" name "${tok}")
+    string(REPLACE "." "\\." name "${name}")
+    list(APPEND names "${name}")
+  endforeach()
+  string(REPLACE ";" "|" alt "${names}")
+  string(REGEX MATCHALL "(^|[^A-Za-z0-9_])(${alt})[ \t]*\\(" hits "${text}")
+  set(found "")
+  foreach(h IN LISTS hits)
+    string(REGEX REPLACE "^[^A-Za-z0-9_]+" "" name "${h}")
+    string(REGEX REPLACE "[ \t]*\\($" "" name "${name}")
+    list(APPEND found "${name}")
+  endforeach()
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
 
-# open-class tokens: every call that names a path. fd-level read/write
-# (terminal I/O in tty_term.c, save streams) is free — the fd itself can
-# only come from a policy-guarded open.
+set(read_owner "tty_file_io.c")
+
 set(fs_tokens
-    "fopen(" "open(" "openat(" "freopen(" "rename(" "renameat("
-    "unlink(" "remove(" "mkdir(" "mkdtemp(" "mkstemp(" "stat("
-    "lstat(" "fstatat(" "access(" "opendir(" "readdir(" "closedir("
-    "truncate(" "tmpfile(" "pathconf(" "realpath(" "readlink(")
+    "fopen(" "fopen64(" "freopen(" "freopen64(" "open(" "openat(" "openat2("
+    "open64(" "openat64("
+    "rename(" "renameat(" "renameat2(" "unlink(" "unlinkat(" "remove("
+    "mkdir(" "mkdirat(" "mkdtemp(" "mkstemp(" "mkostemp(" "mkstemps("
+    "mkostemps(" "mkfifo(" "mkfifoat(" "mknodat("
+    "stat(" "stat64(" "lstat(" "lstat64(" "fstat(" "fstat64("
+    "fstatat(" "fstatat64(" "access(" "faccessat("
+    "opendir(" "readdir(" "readdir64(" "readdir_r(" "closedir("
+    "truncate(" "truncate64(" "ftruncate(" "ftruncate64("
+    "tmpfile(" "pathconf(" "realpath(" "readlink(" "readlinkat("
+    "fchmod(" "fchmodat(" "fchown(" "fchownat("
+    "futimens(" "futimes(" "futimesat(" "utimensat(" "utime(" "utimes("
+    "lutimes(" "lchown(" "lchmod(" "chmod(" "chown("
+    "link(" "linkat(" "symlink(" "symlinkat("
+    "statx(" "statfs(" "statvfs(" "creat(" "rmdir("
+    "chdir(" "getcwd(")
+
+set(tty_wrappers
+    tty_file_read_bytes tty_file_write_atomic tty_file_write_direct
+    tty_file_temp_write tty_file_temp_cleanup tty_file_stat_ex
+    tty_file_canonical tty_file_is_dir tty_file_list_dir
+    tty_file_config_dir tty_file_make_dir
+    tty_file_lock_acquire tty_file_lock_try_acquire tty_file_lock_release
+    tty_file_expand_path)
+
+set(wrap_tty_file_read_bytes      "tty_file_io.c;tty_cli.c;tty_session.c")
+set(wrap_tty_file_write_atomic    "tty_file_io.c;tty_session.c;tty_print.c")
+set(wrap_tty_file_write_direct    "tty_file_io.c")
+set(wrap_tty_file_temp_write      "tty_file_io.c;tty_print.c")
+set(wrap_tty_file_temp_cleanup    "tty_file_io.c;tty_print.c")
+set(wrap_tty_file_stat_ex         "tty_file_io.c;tty_prompt.c;tty_session.c")
+set(wrap_tty_file_canonical       "tty_file_io.c;tty_session.c;tty_prompt.c")
+set(wrap_tty_file_is_dir          "tty_file_io.c;tty_prompt.c")
+set(wrap_tty_file_list_dir        "tty_file_io.c;tty_prompt.c")
+set(wrap_tty_file_config_dir      "tty_file_io.c;tty_session.c")
+set(wrap_tty_file_make_dir        "tty_file_io.c;tty_session.c")
+set(wrap_tty_file_lock_acquire    "tty_file_io.c;tty_session.c")
+set(wrap_tty_file_lock_try_acquire "tty_file_io.c")
+set(wrap_tty_file_lock_release    "tty_file_io.c;tty_session.c")
+set(wrap_tty_file_expand_path     "tty_file_io.c;tty_path_hist.c;tty_prompt.c")
 
 foreach(src IN LISTS tty_sources)
   file(RELATIVE_PATH rel "${tty_dir}" "${src}")
   file(READ "${src}" text)
-  foreach(tok IN LISTS fs_tokens)
-    string(FIND "${text}" "${tok}" pos)
-    if(NOT pos EQUAL -1 AND NOT rel STREQUAL read_owner)
+
+  if(NOT rel STREQUAL read_owner)
+    policy_calls_in("${text}" "${fs_tokens}" calls)
+    if(calls)
+      list(GET calls 0 first)
       message(FATAL_ERROR
-        "${rel}: direct filesystem call '${tok}' is outside the policy "
+        "${rel}: direct filesystem call '${first}(' is outside the policy "
         "(allowed: ${read_owner})")
+    endif()
+  endif()
+
+  policy_calls_in("${text}" "${tty_wrappers}" calls)
+  foreach(wrapper IN LISTS calls)
+    set(allowed "${wrap_${wrapper}}")
+    if(NOT rel IN_LIST allowed)
+      message(FATAL_ERROR
+        "${rel}: '${wrapper}(' is outside the fs policy "
+        "(owner callers: ${allowed})")
     endif()
   endforeach()
 endforeach()

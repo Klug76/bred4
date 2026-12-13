@@ -249,10 +249,12 @@ string(REGEX MATCH "(^|[^A-Za-z0-9_.])open(at)?[ \t]*\\([^)]*O_[A-Z]" m "${text}
 скан — это ожидаемо.
 
 Производительность: core — 31.6 МБ / 218 файлов, крупнейший
-`lex/types/brd_lex_vm_blob_md.c` 10.7 МБ. Перед regex — дешёвый prefilter:
-`string(FIND "${content}" "${name}" pos)`, при `-1` regex не запускать. Замерить
-`core_pure` до/после; при выходе за ~10 с поднять `TIMEOUT` в `CMakeLists.txt`
-(сейчас 60) до 120 и записать цифры в memo.
+`lex/types/brd_lex_vm_blob_md.c` 10.7 МБ. Сопоставление — один alternation-regex
+на файл (`policy_calls_in`), а не проход на каждый токен; generated-данные
+`lex/types/` исключены из FS-скана (это байтовые таблицы, а не код; их
+корректность стерегут `generated_tables`/`generated_lex_vm`). `core_pure` на
+Windows — ~3.0 с (было ~2.2 с), `fs_policy` — ~3.0 с (было ~1.5 с): TIMEOUT 60
+не трогаем, цифры пишем в memo.
 
 ## D6. `policy_selftest`: кейсы
 

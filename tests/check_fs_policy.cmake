@@ -8,6 +8,15 @@
 # comparison leaks into a hot path. Owners are matched by relative path:
 # moving an owner into a subdirectory must not widen the exemption.
 #
+# Calls are matched at an identifier boundary, so "_open(" does not hit
+# "win_find_open(" and "_stat(" does not hide inside "win_file_stat(";
+# spaces/tabs before "(" are allowed. Comments and string literals still
+# count as occurrences. Only *.c/*.cpp are scanned (not headers).
+#
+# The platform wrapper API (win_file_stat, win_file_read_bytes, ...) is
+# guarded separately: a call site outside the listed owner callers fails
+# even though no raw Win32 API name appears there.
+#
 # Usage: cmake -DBRED4_SOURCE_DIR=<repo root> -P check_fs_policy.cmake
 
 # Script mode has no policy version of its own; without this IN_LIST
@@ -29,6 +38,24 @@ if (NOT platform_sources)
     "fs policy: no Win32 sources found under src/platform/win32")
 endif()
 
+function(policy_calls_in text tokens out)
+  set(names "")
+  foreach(tok IN LISTS tokens)
+    string(REPLACE "(" "" name "${tok}")
+    string(REPLACE "." "\\." name "${name}")
+    list(APPEND names "${name}")
+  endforeach()
+  string(REPLACE ";" "|" alt "${names}")
+  string(REGEX MATCHALL "(^|[^A-Za-z0-9_])(${alt})[ \t]*\\(" hits "${text}")
+  set(found "")
+  foreach(h IN LISTS hits)
+    string(REGEX REPLACE "^[^A-Za-z0-9_]+" "" name "${h}")
+    string(REGEX REPLACE "[ \t]*\\($" "" name "${name}")
+    list(APPEND found "${name}")
+  endforeach()
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
 set(fs_owner_paths
     win_file_io.c win_recovery.c win_recovery_spawn.c win_state_file.c win_log.c
     win_dlg_open.c win_dlg_save.c
@@ -39,39 +66,92 @@ set(canonical_owner_paths
     win_file_io.c win_main.c win_recovery.c win_session.c)
 
 set(fs_api_calls
-    "CreateFileW(" "CreateFile2(" "CopyFile2("
+    "CreateFileW(" "CreateFileA(" "CreateFile2("
+    "CopyFile2(" "CopyFileW(" "CopyFileA(" "CopyFileExW(" "CopyFileExA("
+    "MoveFileW(" "MoveFileA(" "MoveFileExW(" "MoveFileExA("
+    "MoveFileWithProgressW(" "MoveFileWithProgressA("
+    "ReplaceFileW(" "ReplaceFileA("
     "ReadFile(" "WriteFile(" "FlushFileBuffers("
     "GetFileSize(" "GetFileSizeEx(" "GetFileTime(" "SetFileTime("
     "SetFilePointer(" "SetEndOfFile("
-    "DeleteFileW(" "CopyFileW(" "CopyFileExW("
-    "MoveFileW(" "MoveFileWithProgressW(" "MoveFileExW("
-    "ReplaceFileW(" "FindFirstFileW(" "FindFirstFileExW("
-    "FindNextFileW(" "FindClose("
-    "GetFileAttributesW(" "GetFileAttributesExW(" "SetFileAttributesW("
-    "CreateDirectoryW(" "RemoveDirectoryW(" "_wmkdir(" "_wrmdir("
-    "GetFullPathNameW(" "GetShortPathNameW("
-    "GetFinalPathNameByHandleW(" "GetDriveTypeW("
-    "GetCurrentDirectoryW(" "SetCurrentDirectoryW("
-    "GetTempPathW(" "GetTempPath2W(" "GetTempFileNameW("
-    "SHGetFolderPathW(" "CreateProcessW("
-    "GetOpenFileNameW(" "GetSaveFileNameW("
-    "_wfsopen(" "_wfopen(" "_wfreopen(" "_wopen("
-    "_wremove(" "_wrename(" "_wstat(" "_wstat64("
-    "GetModuleFileNameW(")
+    "DeleteFileW(" "DeleteFileA("
+    "FindFirstFileW(" "FindFirstFileA(" "FindFirstFileExW(" "FindFirstFileExA("
+    "FindNextFileW(" "FindNextFileA(" "FindClose("
+    "GetFileAttributesW(" "GetFileAttributesA("
+    "GetFileAttributesExW(" "GetFileAttributesExA("
+    "SetFileAttributesW(" "SetFileAttributesA("
+    "CreateDirectoryW(" "CreateDirectoryA("
+    "RemoveDirectoryW(" "RemoveDirectoryA("
+    "_wmkdir(" "_mkdir(" "_wrmdir(" "_rmdir("
+    "GetFullPathNameW(" "GetFullPathNameA("
+    "GetShortPathNameW(" "GetShortPathNameA("
+    "GetFinalPathNameByHandleW(" "GetFinalPathNameByHandleA("
+    "GetDriveTypeW(" "GetDriveTypeA("
+    "GetCurrentDirectoryW(" "GetCurrentDirectoryA("
+    "SetCurrentDirectoryW(" "SetCurrentDirectoryA("
+    "GetTempPathW(" "GetTempPathA(" "GetTempPath2W(" "GetTempPath2A("
+    "GetTempFileNameW(" "GetTempFileNameA("
+    "SHGetFolderPathW(" "SHGetFolderPathA("
+    "CreateProcessW(" "CreateProcessA("
+    "GetOpenFileNameW(" "GetOpenFileNameA("
+    "GetSaveFileNameW(" "GetSaveFileNameA("
+    "GetModuleFileNameW(" "GetModuleFileNameA("
+    "_wfsopen(" "_fsopen(" "_wfopen(" "_wfreopen("
+    "fopen(" "freopen(" "fopen_s(" "freopen_s("
+    "_wfopen_s(" "_wfreopen_s("
+    "_wopen(" "_open(" "_sopen(" "_sopen_s(" "_wsopen(" "_wsopen_s("
+    "creat(" "_wcreat("
+    "_wremove(" "_remove(" "_wrename(" "_rename("
+    "_wstat(" "_stat(" "_wstat64(" "_stat64("
+    "_wstat64i32(" "_stat64i32(" "_wstat32(" "_stat32("
+    "_wstat32i64(" "_stat32i64(" "_wstati64(" "_stati64("
+    "_wfindfirst(" "_findfirst(" "_wfindfirst64(" "_findfirst64("
+    "_wfindfirsti64(" "_findfirsti64(" "_wfindfirst32(" "_findfirst32("
+    "_wfindfirst32i64(" "_findfirst32i64("
+    "_wfindfirst64i32(" "_findfirst64i32("
+    "_wfindnext(" "_findnext(" "_wfindnext64(" "_findnext64("
+    "_wfindnexti64(" "_findnexti64(" "_wfindnext32(" "_findnext32("
+    "_wfindnext32i64(" "_findnext32i64("
+    "_wfindnext64i32(" "_findnext64i32("
+    "_waccess(" "_access(" "_waccess_s(" "_access_s("
+    "_wchmod(" "_chmod(" "_wunlink(" "_unlink("
+    "_wgetcwd(" "_getcwd(" "_wchdir(" "_chdir("
+    "_wfullpath(" "_fullpath(" "_wmktemp(" "_mktemp("
+    "_wmktemp_s(" "_mktemp_s(" "_wtmpnam(" "_tmpnam("
+    "_wtmpnam_s(" "_tmpnam_s(" "tmpfile(" "tmpfile_s("
+    "tmpnam(" "tempnam(" "remove(" "rename("
+    "_utime(" "_utime32(" "_utime64(" "_futime(" "_futime32(" "_futime64("
+    "_wutime(" "_wutime32(" "_wutime64(")
+
+set(win_wrappers
+    win_file_read_bytes win_file_read_bytes_capped
+    win_file_write_atomic
+    win_file_temp_reserve win_file_temp_commit win_file_temp_discard
+    win_file_write_bytes_direct win_file_write_parts_direct
+    win_file_stat win_file_stat_ex)
+
+set(wrap_win_file_read_bytes       "win_file_io.c;win_main.c")
+set(wrap_win_file_read_bytes_capped "win_file_io.c;win_session.c")
+set(wrap_win_file_write_atomic     "win_file_io.c;win_main_save.c;win_print.cpp")
+set(wrap_win_file_temp_reserve     "win_file_io.c;win_print_gdi.c")
+set(wrap_win_file_temp_commit      "win_file_io.c;win_print_gdi.c")
+set(wrap_win_file_temp_discard     "win_file_io.c;win_print_gdi.c")
+set(wrap_win_file_write_bytes_direct "win_file_io.c;win_state_file.c")
+set(wrap_win_file_write_parts_direct "win_file_io.c;win_recovery.c")
+set(wrap_win_file_stat             "win_file_io.c;win_main.c;win_main_mru.c;win_print_gdi.c;win_session.c")
+set(wrap_win_file_stat_ex          "win_file_io.c;win_main_save.c;win_session.c")
 
 foreach(src IN LISTS platform_sources)
   file(RELATIVE_PATH rel "${platform_dir}" "${src}")
   file(READ "${src}" text)
 
   if(NOT rel IN_LIST fs_owner_paths)
-    foreach(api IN LISTS fs_api_calls)
-      string(FIND "${text}" "${api}" pos)
-      if(pos EQUAL -1)
-        continue()
-      endif()
+    policy_calls_in("${text}" "${fs_api_calls}" calls)
+    if(calls)
+      list(GET calls 0 first)
       message(FATAL_ERROR
-        "${rel}: direct filesystem call '${api}' is outside the fs policy")
-    endforeach()
+        "${rel}: direct filesystem call '${first}(' is outside the fs policy")
+    endif()
   endif()
 
   string(FIND "${text}" "win_path_canonical" pos)
@@ -80,6 +160,16 @@ foreach(src IN LISTS platform_sources)
       "${rel}: win_path_canonical is restricted to "
       "win_file_io.c/win_main.c/win_recovery.c/win_session.c")
   endif()
+
+  policy_calls_in("${text}" "${win_wrappers}" calls)
+  foreach(wrapper IN LISTS calls)
+    set(allowed "${wrap_${wrapper}}")
+    if(NOT rel IN_LIST allowed)
+      message(FATAL_ERROR
+        "${rel}: '${wrapper}(' is outside the fs policy "
+        "(owner callers: ${allowed})")
+    endif()
+  endforeach()
 endforeach()
 
 file(GLOB_RECURSE all_sources
@@ -87,8 +177,11 @@ file(GLOB_RECURSE all_sources
      "${BRED4_SOURCE_DIR}/src/*.cpp")
 
 foreach(forbidden
-        SHGetFileInfoW GetVolumeInformationW GetLogicalDrives
-        GetLongPathNameW SHAddToRecentDocs)
+        SHGetFileInfoW SHGetFileInfoA
+        GetVolumeInformationW GetVolumeInformationA
+        GetLogicalDrives
+        GetLongPathNameW GetLongPathNameA
+        SHAddToRecentDocs)
   foreach(src IN LISTS all_sources)
     file(READ "${src}" text)
     string(FIND "${text}" "${forbidden}" pos)

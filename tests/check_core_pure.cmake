@@ -34,6 +34,42 @@ file(TO_CMAKE_PATH "${core_real}" core_real)
 
 set(violations "")
 
+# Identifier-boundary call match: "open(" must not hit brd_doc_open(, and
+# "remove(" must not hit brd_mru_remove(. One alternation pass per file
+# keeps the regex cost bounded on the multi-megabyte generated blobs.
+function(policy_calls_in text tokens out)
+  set(names "")
+  foreach(tok IN LISTS tokens)
+    string(REPLACE "(" "" name "${tok}")
+    list(APPEND names "${name}")
+  endforeach()
+  string(REPLACE ";" "|" alt "${names}")
+  string(REGEX MATCHALL "(^|[^A-Za-z0-9_])(${alt})[ \t]*\\(" hits "${text}")
+  set(found "")
+  foreach(h IN LISTS hits)
+    string(REGEX REPLACE "^[^A-Za-z0-9_]+" "" name "${h}")
+    string(REGEX REPLACE "[ \t]*\\($" "" name "${name}")
+    list(APPEND found "${name}")
+  endforeach()
+  if(found)
+    list(REMOVE_DUPLICATES found)
+  endif()
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+set(core_fs_calls
+    "fopen(" "freopen(" "fopen_s(" "freopen_s(" "tmpfile(" "tmpfile_s("
+    "tmpnam(" "tempnam(" "open(" "openat(" "open64("
+    "stat(" "lstat(" "fstat(" "fstatat(" "access("
+    "unlink(" "remove(" "rename(" "mkdir(" "rmdir("
+    "opendir(" "readdir(" "readdir_r(" "closedir(" "readlink(" "realpath("
+    "truncate(" "ftruncate(" "chmod(" "fchmod(" "chown(" "fchown("
+    "utimes(" "futimes(" "futimens(" "utimensat(" "link(" "symlink("
+    "mkfifo(" "mkstemp(" "mkostemp(" "mkstemps(" "mkostemps(" "mkdtemp("
+    "_open(" "_sopen(" "_wsopen(" "_wopen(" "_creat(" "_wcreat("
+    "_stat(" "_wstat(" "_utime(" "_wutime(" "_wfopen(" "_wfsopen("
+    "CreateFileW(" "CreateFileA(" "popen(" "system(")
+
 # Resolves a quoted include the way the compiler does: the including
 # file's directory, then the "core/"-prefixed root, then a unique
 # basename. Empty when unresolved.
@@ -104,6 +140,18 @@ foreach(f ${CORE_FILES})
              "  ${rel}: include \"${inc}\" escapes src/core\n")
     endif()
   endforeach()
+
+  # lex/types holds generated data tables (byte blobs), not executable
+  # code: a byte sequence cannot call a function, and the generators are
+  # checked by generated_tables/generated_lex_vm. Scanning the ~24 MB of
+  # blobs would dominate the policy runtime.
+  if (NOT rel MATCHES "^lex/types/")
+    policy_calls_in("${content}" "${core_fs_calls}" calls)
+    foreach(api IN LISTS calls)
+      string(APPEND violations
+             "  ${rel}: filesystem call '${api}(' is forbidden in core\n")
+    endforeach()
+  endif()
 endforeach()
 
 if (violations)
