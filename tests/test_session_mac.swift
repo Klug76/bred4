@@ -27,6 +27,7 @@ struct TestSessionMac {
         testSaveAsAndDirty(dir)
         testFailedSaveKeepsDirty(dir)
         testSaveAsEncodingOverride(dir)
+        testSaveBomPolicy()
         testCp1251RoundTrip(dir)
         testUtf16Bom(dir)
         testEmptyFile(dir)
@@ -633,6 +634,34 @@ struct TestSessionMac {
         MacTest.expectEq(session.encoding, BRD_ENC_CP1251,
                          "session adopts cp1251")
         MacTest.expect(!session.bom, "cp1251 has no bom")
+    }
+
+    /* The save-panel BOM box: UTF-16 forces on, legacy forces off, and the
+     * user's UTF-8 choice survives those disabled trips. */
+    private static func testSaveBomPolicy() {
+        var policy = SaveBomPolicy(preferred: true)
+        let state = policy.apply(BRD_ENC_UTF8)
+        MacTest.expect(state.on && state.enabled, "bom utf8 initial on")
+        policy.userToggled(false, enabled: true)
+        MacTest.expect(!policy.apply(BRD_ENC_UTF8).on, "bom utf8 user off")
+        policy.userToggled(true, enabled: false)
+        MacTest.expect(!policy.apply(BRD_ENC_UTF8).on,
+                       "bom disabled toggle ignored")
+
+        policy = SaveBomPolicy(preferred: true)
+        let legacy = policy.apply(BRD_ENC_CP866)
+        MacTest.expect(!legacy.on && !legacy.enabled, "bom legacy off")
+        let back = policy.apply(BRD_ENC_UTF8)
+        MacTest.expect(back.on && back.enabled, "bom utf8 survives legacy")
+        let cp1251 = policy.apply(BRD_ENC_CP1251)
+        MacTest.expect(!cp1251.on && !cp1251.enabled, "bom cp1251 off")
+        for encoding in [BRD_ENC_UTF16_LE, BRD_ENC_UTF16_BE] {
+            let utf16 = policy.apply(encoding)
+            MacTest.expect(utf16.on && !utf16.enabled, "bom utf16 forced")
+        }
+        MacTest.expect(SaveBomPolicy.hasBOM(BRD_ENC_UTF8), "bom has utf8")
+        MacTest.expect(SaveBomPolicy.hasBOM(BRD_ENC_UTF16_BE), "bom has utf16")
+        MacTest.expect(!SaveBomPolicy.hasBOM(BRD_ENC_CP866), "bom lacks cp866")
     }
 
     private static func testCp1251RoundTrip(_ dir: URL) {

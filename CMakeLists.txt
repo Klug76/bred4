@@ -467,6 +467,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
     src/platform/mac/io/DiskPolicy.swift
+    src/platform/mac/io/SaveBomPolicy.swift
     src/platform/mac/io/QuitPolicy.swift
     src/platform/mac/io/RecoveryStore.swift
     src/platform/mac/io/RestorePolicy.swift
@@ -515,6 +516,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
     src/platform/mac/io/DiskPolicy.swift
+    src/platform/mac/io/SaveBomPolicy.swift
     src/platform/mac/io/QuitPolicy.swift
     src/platform/mac/io/RecoveryStore.swift
     src/platform/mac/io/RestorePolicy.swift

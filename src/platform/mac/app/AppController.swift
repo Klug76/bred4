@@ -49,6 +49,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var statusBar: StatusBarView?
     private var saveEncodingPopup: NSPopUpButton?
     private var saveBOMBox: NSButton?
+    private var saveBomPolicy: SaveBomPolicy?
 
     private var findController: FindController?
     private var findPanel: FindPanel?
@@ -1023,12 +1024,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         defer {
             saveEncodingPopup = nil
             saveBOMBox = nil
+            saveBomPolicy = nil
         }
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         let tag = saveEncodingPopup?.selectedTag() ?? Int(session.encoding.rawValue)
         let encoding = brd_enc_is_valid(Int32(tag))
             ? BrdEncoding(UInt32(tag)) : session.encoding
-        let bom = (saveBOMBox?.state == .on) && Self.encodingHasBOM(encoding)
+        let bom = (saveBOMBox?.state == .on) && SaveBomPolicy.hasBOM(encoding)
         return write(session, to: url.path, encoding: encoding, bom: bom)
     }
 
@@ -1057,13 +1059,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         popup.action = #selector(saveEncodingChanged(_:))
         view.addSubview(popup)
 
-        let box = NSButton(checkboxWithTitle: "Write BOM", target: nil, action: nil)
+        let box = NSButton(checkboxWithTitle: "Write BOM", target: self,
+                           action: #selector(saveBOMToggled(_:)))
         box.frame = NSRect(x: 78, y: 4, width: 200, height: 20)
-        box.state = session.bom ? .on : .off
         view.addSubview(box)
 
         saveEncodingPopup = popup
         saveBOMBox = box
+        saveBomPolicy = SaveBomPolicy(preferred: session.bom)
         updateBOMBox(for: session.encoding)
         return view
     }
@@ -1074,22 +1077,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         updateBOMBox(for: BrdEncoding(UInt32(popup.selectedTag())))
     }
 
-    private func updateBOMBox(for encoding: BrdEncoding) {
-        guard let box = saveBOMBox else { return }
-        if encoding == BRD_ENC_UTF16_LE || encoding == BRD_ENC_UTF16_BE {
-            box.state = .on
-            box.isEnabled = false
-        } else if encoding == BRD_ENC_UTF8 {
-            box.isEnabled = true
-        } else {
-            box.state = .off
-            box.isEnabled = false
-        }
+    @objc private func saveBOMToggled(_ sender: Any?) {
+        guard let box = saveBOMBox, var policy = saveBomPolicy else { return }
+        policy.userToggled(box.state == .on, enabled: box.isEnabled)
+        saveBomPolicy = policy
     }
 
-    private static func encodingHasBOM(_ encoding: BrdEncoding) -> Bool {
-        encoding == BRD_ENC_UTF8 || encoding == BRD_ENC_UTF16_LE
-            || encoding == BRD_ENC_UTF16_BE
+    private func updateBOMBox(for encoding: BrdEncoding) {
+        guard let box = saveBOMBox, let policy = saveBomPolicy else { return }
+        let state = policy.apply(encoding)
+        box.state = state.on ? .on : .off
+        box.isEnabled = state.enabled
     }
 
     private func write(_ session: MacSession, to target: String,
