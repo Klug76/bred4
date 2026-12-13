@@ -21,3 +21,16 @@
 **Selftest/гейты.** +30 кейсов: ANSI/wstat/narrow/secure, границы (`win_find_open`, `_opent`, `statt`), wrapper allow/moved/prefix (`stat_ex`, `_capped`), tty fd/`*at`/`access (`, mac open-формы (space/multiline/`func open`/`openDisk`/flags-переменная/RecoveryStore), plain-токены/панели/xattr, core `fopen`/`fopen_s`/miniz/идентификаторы; сообщения матчатся с `\\(`. Debug-гейт: 74/74 + «ctest gate: no skipped tests» + perf 4/4, preflight mac/tty зелёный. fast 71/71 (35,6 с); `fs_policy` 3,15 с, `core_pure` 3,03 с, `policy_selftest` 1,68 с. Asan/Release не гонялись: C-код не менялся (только комментарий в tty-файле).
 
 **Дальше.** На mac после pull — `ctest --test-dir build -L policy` (реальные деревья; окончательная проверка D3/D4). Остаточные дыры задокументированы: unqualified `remove(` на mac, `open(path, flags)`, `std::remove` в Win C++.
+## 2026-12-13 — P3-H1: документы/контракты и мёртвый код
+
+**Ритм.** Этап P3-гигиены начат с H1 (документы/комментарии ↔ код + мёртвый код). План `docs/notes/plan_p3_h1_docs_dead_2026-12-13.md`, независимый аудит `docs/notes/audit_plan_p3_h1_docs_dead_2026-12-13.md` (approve-with-changes, 6 major: строка ARCHITECTURE 263, неполный факт UTF-16-детекта, `span_kind_at` наоборот, граница tty-шрифта по cmap-субтаблице, вакуумный тест, пара `flo_try_recalloc`+`FLO_CALLOC*`). Коммит плана+аудита — `7c226f25`.
+
+**Контракты/комментарии.** `flo_pool.h`/`flo_pool.c`: size-overflow — OOM-класс (try NULL/false, fatal-обёртка abort), а не misuse; `brd_gap.h`: insert требует reserve, missed reserve — API-abort; `brd_doc.c:1141` переписан; `ARCHITECTURE.md`: резерв 512 МБ у редактора/CLI, print-снапшот — от line-array, smoke/bench — свои; `tests/posix_vmem.h`: test-only, shipped — win/tty/mac vmem; `brd_file.h` — фактическая эвристика UTF-16 (декод + NUL/controls/escapes); `brd_lex.h` — tier A существует, `span_kind_at` не запускает скан; `brd_diag.h` — unknown schema key отвергается; `win_edit.h` — Ctrl+8/9; Swift `emptyPasteNoop` — stream selection очищается; комментарии `test_brd_wrap` (64 КиБ ставит сам тест, дефолт 64 МиБ) и `test_edit_win32` (виртуальные часы); `brd_history.h` — без ссылки на memo.
+
+**Мёртвый код.** Удалены поля `last_row`/`last_type` и их записи, недостижимые `(size_t)-1`-проверки в `brd_save.c`, `flo_recalloc`+`flo_try_recalloc`, `flo_check_magic`, макросы `FLO_CALLOC*`; `flo_alloc_static/dynamic/try` помечены test/bench-seam. `brd_sesc_source_len` оставлен (test-covered helper).
+
+**tty-шрифт.** `TtyPrintFont.cmap_end` (конец cmap-таблицы), в `gid4` — 64-битная проверка `off + 2 <= cmap_end` перед чтением glyphIdArray; комментарий «bounds-checked» стал правдой. Тест `Font.Fmt4RejectsOutOfTableOffset` патчит `idRangeOffset` сегмента 'A' на 126 (чтение уходит в hmtx): без правки gid=1170, с правкой — 0. Проверено в WSL Ubuntu 24.04: `test_print_tty` 33/33, со снятой правкой кейс падает.
+
+**Гейты.** Windows: `build.bat Debug` + `test.bat fast` (71/71) + `gate.bat` — Debug 74/74, «ctest gate: no skipped tests», perf 4/4, preflight mac/tty зелёный. Asan/Release не гонялись (комментарии + удаление мёртвого кода + один bounds-check). Коммит реализации — `f2961962`.
+
+**Дальше.** H2 (утечки/жизненный цикл: popup'ы `win_find_init`/`build_menus`, `ensure_ole` sticky, `win_find_destroy` на ранних выходах), затем H3 (границы/усечение) по плану этапа.
