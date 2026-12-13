@@ -60,3 +60,18 @@
 **Ловушка WSL.** Инкрементальная сборка в `/tmp` на `/mnt/e` может не увидеть правок (расхождение mtime 9p): тест гонял старый бинарник и «падал» на уже исправленном коде; после правок нужен `cmake --build ... --clean-first`. Записано в `facts-windows.md`.
 
 **Дальше.** H4 — ошибка vs «молча ничего» (max_cells, soak collect, `ckpt_full`, FindController OOM).
+## 2026-12-13 — P3-H4: ошибка vs «молча ничего»
+
+**Ритм.** План `docs/notes/plan_p3_h4_errors_2026-12-13.md`, независимый аудит `docs/notes/audit_plan_p3_h4_errors_2026-12-13.md` (approve-with-changes; 2 блокера: blanket-ужесточение soak ломается на легитимных no-op — undo без истории (seed 1 начинает с него), outdent без префикса, backspace в (0,0); `brd_alloc_fail_at` не достаёт до search — там plain malloc). Коммит плана+аудита — `f9b398da`.
+
+**max_cells.** Потерянный запрос на пересчёт: `brd_doc_max_cells_scan_begin` при активном проходе теперь ставит `max_scan_restart`; общий `max_scan_restart_pass` сбрасывает row/max/arg/version (иначе грязный проход перезапускается вечно), применяется в начале step и в конце, если грязная версия даёт `max_scan_max < max_cells`; флаг гасится при старте/публикации/recompute. Тесты `MaxCellsShrinkBehindPassFrontierReachesExact` (старый код 6/0, новый 2/1 — проверено снятием фикса) и `MaxCellsPassRestartTerminates` (bounded-цикл, end-ветка без livelock).
+
+**diag ckpt.** Непредставимое состояние (JSON глубина >110, markup overflow) больше не защёлкивает `ckpt_full`: `ckpt_store`/`intra_store` пропускают checkpoint и **инвалидируют слот** (старый blob от другого префикса не должен пережить skip); инвалидация также на `state_clean`-выходе. OOM-защёлки не тронуты. Тест `json_deep_state_skips_checkpoint_without_latching`: сначала мелкий проход (ckpts[1] valid), затем вставка 200 `'['` в строку 63 → rescan: `!ckpt_full`, `ckpts[1]` invalidated, `ckpts[2]` valid; на старом коде `ckpt_full == true` (проверено снятием фикса).
+
+**soak.** Строгость только там, где отказ настоящий: insert/delete/enter/indent-с-префиксом/replace-all → `ok && doc_valid`; `brd_find_collect` failure → false. Легитимные no-op получили пре-гейты: undo при `hist.pos == 0`, outdent без снимаемого префикса, backspace в (0,0). Добавлены проверки `flo_live_state == 0` в `DeterministicEdits` и `soak_roundtrip`. Seed 1 проходит.
+
+**Поиск/UI.** Core-шов отказа сбора переехал в search-слой (`brd_search_debug_fail_collect_once`, флаг в `collect_impl`): win-путь `win_edit_find_collect` зовёт `brd_find_collect` напрямую, а не `brd_edit_find_collect` — план поправлен при реализации. Win-виджет: пустой паттерн по F3 → «—» (E16-5), отказ collect в `do_replace_all` → «—» без тоста (ноль совпадений по-прежнему «No results» + тост); тест `FindFixture.UnknownStateShowsDashNotNoResults`. Mac `FindController`: `collectFailed` (nil из `findCollect`/`findTotal`) → status «—», `replaceAll` при отказе сбора → `-3`/`.editFailed` (UI уже показывает `reportReplaceFailure`); тест `testCollectFailureShowsUnknown` в `test_find_mac.swift`.
+
+**Гейты.** Windows: `build.bat Debug`, fast 71/71, `gate.bat` — 74/74, «ctest gate: no skipped tests», perf 4/4. **Mac-часть (FindController + Swift-тест) на Windows не компилируется и не гонялась** — H4 закрыт не полностью: нужен `test_find_mac` (+ mac-гейт) на mac-машине после pull; до этого в handoff — явная строка. Asan/Release не гонялись. Коммит реализации — `f6fcf025`.
+
+**Дальше.** H5 — POSIX/tty + mac-специфика (JSONC, CSI `...R`, kitty CSI-u, Alt+F, lock failures, lp stdin; mac CRC/путь case/BOM/INI/Recent/invisibles/recovery 64 МБ); там же — прогон отложенных mac-проверок H1–H4.
