@@ -1167,9 +1167,30 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* ── control creation ────────────────────────────────────────────────── */
 
+/* A failed build leaves no half-created widget behind: the popup owns the
+ * controls and the tooltip, so destroying it is enough. The headless flag
+ * belongs to the test harness, not to the widget instance. */
+static void widget_abandon(void)
+{
+    bool headless = F.headless;
+    cancel_live_timer();
+    cancel_count_timer();
+    if (F.self) DestroyWindow(F.self);
+    if (F.font) DeleteObject(F.font);
+    memset(&F, 0, sizeof F);
+    F.headless = headless;
+}
+
+static bool g_fail_init_pending;
+static bool g_init_failing;
+
 static HWND make_control(const WCHAR *cls, const WCHAR *text, DWORD style,
                          int id)
 {
+    if (g_init_failing) {
+        g_init_failing = false;
+        return NULL;
+    }
     HWND h = CreateWindowExW(0, cls, text,
                              WS_CHILD | style, 0, 0, 10, 10,
                              F.self, (HMENU)(INT_PTR)id, svc_instance(), NULL);
@@ -1194,6 +1215,8 @@ bool win_find_init(HWND parent, HINSTANCE inst)
 {
     if (F.inited) return true;
     bool headless = F.headless;
+    bool fail_once = g_fail_init_pending;
+    g_fail_init_pending = false;
     memset(&F, 0, sizeof F);
     F.headless = headless;
     F.parent = parent;
@@ -1228,6 +1251,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                 0, 0, 0, 0, F.self, NULL, inst, NULL);
 
+    g_init_failing = fail_once;
     F.btn_expand = make_control(L"BUTTON", NULL,
                                 WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW
                                     | BS_NOTIFY,
@@ -1285,8 +1309,11 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     if (!F.combo_find || !F.combo_rep || !F.counter || !F.btn_case
         || !F.btn_word || !F.btn_wrap || !F.btn_live || !F.btn_sel
         || !F.btn_prev || !F.btn_next || !F.btn_replace || !F.btn_all
-        || !F.btn_expand || !F.btn_close)
+        || !F.btn_expand || !F.btn_close) {
+        g_init_failing = false;
+        widget_abandon();
         return false;
+    }
 
     SendMessageW(F.combo_find, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
     SendMessageW(F.combo_rep, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
@@ -1702,6 +1729,29 @@ bool win_find_debug_popup_noactivate(void)
 {
     return F.self
         && (GetWindowLongPtrW(F.self, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0;
+}
+
+/* Fault injection for the partial-build path: the next init fails one
+ * control creation. The order is one-shot and never outlives that init. */
+void win_find_debug_fail_init_once(void)
+{
+    g_fail_init_pending = true;
+}
+
+/* The class is the truth, not F.self: a half-created widget that dropped
+ * its handle without destroying the window must still be visible here.
+ * The pid filter keeps the check hermetic when another bred4 instance is
+ * running on the same desktop. */
+bool win_find_debug_widget_alive(void)
+{
+    DWORD self_pid = GetCurrentProcessId();
+    HWND w = NULL;
+    while ((w = FindWindowExW(NULL, w, FIND_WND_CLASS, NULL)) != NULL) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (pid == self_pid) return true;
+    }
+    return false;
 }
 
 bool win_find_debug_focus_find_field(void)

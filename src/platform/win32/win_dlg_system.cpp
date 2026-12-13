@@ -49,20 +49,25 @@ bool bom_capable(BrdEncoding e)
 
 bool ensure_ole()
 {
-    static bool tried = false;
-    static HRESULT hr = E_FAIL;
-    if (!tried) {
-        tried = true;
-        hr = CoInitializeEx(nullptr,
-                            COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        if (FAILED(hr))
-            win_log(WIN_LOG_WARN,
-                    "system dialog: CoInitializeEx failed 0x%08lX",
-                    (unsigned long)hr);
-        else
-            win_log(WIN_LOG_DEBUG, "system dialog: COM initialized");
+    static bool initialized = false;
+    static bool logged = false;
+    if (initialized) return true;
+    HRESULT hr = CoInitializeEx(nullptr,
+                                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (SUCCEEDED(hr)) {
+        initialized = true;
+        win_log(WIN_LOG_DEBUG, "system dialog: COM initialized");
+        return true;
     }
-    return SUCCEEDED(hr);
+    /* A one-off failure must not disable the dialogs for the whole
+     * process: the next call retries. */
+    if (!logged) {
+        logged = true;
+        win_log(WIN_LOG_WARN,
+                "system dialog: CoInitializeEx failed 0x%08lX",
+                (unsigned long)hr);
+    }
+    return false;
 }
 
 void set_initial_folder(IFileDialog *dialog, const WCHAR *dir)

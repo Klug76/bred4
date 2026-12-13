@@ -564,6 +564,24 @@ UTEST_F(FindFixture, PerPaneMatchStateIsIndependent)
     ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
 }
 
+UTEST_F(FindFixture, PartialInitFailureIsCleanedUp)
+{
+    (void)utest_fixture;
+    win_find_destroy();
+    win_find_set_headless(true);
+    ASSERT_FALSE(win_find_debug_widget_alive());
+
+    /* the failed build must not leave a popup or a font behind: a retry
+     * starts from a clean slate and a fresh handle set */
+    win_find_debug_fail_init_once();
+    ASSERT_FALSE(win_find_init(g_main, g_inst));
+    ASSERT_FALSE(win_find_debug_widget_alive());
+
+    ASSERT_TRUE(win_find_init(g_main, g_inst));
+    ASSERT_TRUE(win_find_debug_widget_alive());
+    ASSERT_TRUE(win_find_debug_popup_noactivate());
+}
+
 UTEST_F(FindFixture, HistoryAndOptionsSurviveRestart)
 {
     (void)utest_fixture;

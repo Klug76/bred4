@@ -4706,7 +4706,7 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     tty_app_close(&a);
 }
 
-UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
+static void relative_spellings_case(int *utest_result)
 {
     FakeOps f;
     fake_init(&f);
@@ -4716,13 +4716,8 @@ UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
     TempDir cfg;
     ASSERT_TRUE(td_make(&cfg));
 
-    const char *old = getenv("XDG_CONFIG_HOME");
-    char keep[512] = { 0 };
-    if (old) snprintf(keep, sizeof keep, "%s", old);
     setenv("XDG_CONFIG_HOME", cfg.dir, 1);
 
-    char cwd[1024];
-    bool have_cwd = getcwd(cwd, sizeof cwd) != NULL;
     ASSERT_EQ(0, chdir(td.dir));
 
     BrdTtyApp a;
@@ -4735,12 +4730,24 @@ UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
     ASSERT_EQ('/', a.mru.items[0].path[0]);
 
     tty_app_close(&a);
+}
+
+UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
+{
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    char cwd[1024];
+    bool have_cwd = getcwd(cwd, sizeof cwd) != NULL;
+
+    relative_spellings_case(utest_result);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
     if (have_cwd) {
         int rc = chdir(cwd);
         ASSERT_EQ(0, rc);
     }
-    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
-    else unsetenv("XDG_CONFIG_HOME");
 }
 
 UTEST(TtyApp, MruLoadDropsRelativePaths)

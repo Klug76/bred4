@@ -31,6 +31,12 @@ UTEST_F_SETUP(LexFixture)
 UTEST_F_TEARDOWN(LexFixture)
 {
     (void)utest_result;
+    /* before the asserts: a failed case must not leave the differential
+     * toggles off for the rest of the binary */
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+    brd_lex_vm_debug_set_rev(true);
+    brd_lex_vm_debug_set_ws_run(true);
+#endif
     if (utest_fixture->doc) brd_doc_close(utest_fixture->doc);
     if (utest_fixture->file) brd_file_close(utest_fixture->file);
     size_t live = 0, bytes = 0;

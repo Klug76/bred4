@@ -1196,7 +1196,7 @@ UTEST(lex_a_flat, nested_markdown_fences)
     brd_lex_vm_free(vm);
 }
 
-UTEST(lex_a_flat, md_fence_family_preserves_spans)
+static void md_fence_family_case(int *utest_result)
 {
     static const char text[] =
         "# H\n"
@@ -1266,6 +1266,12 @@ UTEST(lex_a_flat, md_fence_family_preserves_spans)
         ASSERT_EQ(fast[i].end, slow[i].end);
         ASSERT_EQ(fast[i].kind, slow[i].kind);
     }
+}
+
+UTEST(lex_a_flat, md_fence_family_preserves_spans)
+{
+    md_fence_family_case(utest_result);
+    brd_lex_vm_debug_set_fence(true);
 }
 
 UTEST(lex_a_flat, md_frontmatter_document_anchors)

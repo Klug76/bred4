@@ -1322,6 +1322,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         mru_capture_view();
         recovery_forget();
         win_log(WIN_LOG_INFO, "close: exiting");
+        /* the typed query lives in the widget's combo: save and destroy it
+         * while its handles, and the owner it hangs on, are still real */
+        win_find_destroy();
         DestroyWindow(wnd);
         return 0;
 
@@ -1600,6 +1603,7 @@ static void CALLBACK evict_timer_proc(HWND wnd, UINT msg, UINT_PTR id,
 
 static void app_shutdown(void)
 {
+    win_find_destroy();
     if (g_main) {
         KillTimer(g_main, EVICT_TIMER);
         DestroyWindow(g_main);
@@ -1925,7 +1929,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         DispatchMessageW(&msg);
     }
 
-    win_find_destroy();
     app_shutdown();
     if (got < 0) return 1;          /* GetMessage error: msg is undefined */
     return (int)msg.wParam;

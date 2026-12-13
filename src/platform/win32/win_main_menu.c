@@ -312,8 +312,12 @@ void build_menus(HINSTANCE inst)
 
     /* Edit: the same popup builder serves the pane context menu */
     HMENU edit = build_edit_popup();
-    if (edit && menu_add_popup(bar, edit, L"&Edit"))
-        g_edit_menu = edit;
+    if (edit) {
+        if (menu_add_popup(bar, edit, L"&Edit"))
+            g_edit_menu = edit;
+        else
+            win_log(WIN_LOG_ERROR, "menu: edit append failed");
+    }
 
     /* Search: find/replace first, the two diagnostics entries last */
     HMENU search = CreatePopupMenu();

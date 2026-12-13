@@ -62,6 +62,24 @@ static void crt_reports_to_stderr(void)
 }
 #endif
 
+/* Several cases raise the log level to force the debug-gated renderer
+ * diagnostics; the fixture restores it even when an assert returns early.
+ * The set name stays "render" so the full test names, and the ctest
+ * --filter prefixes built on them, do not change. */
+struct render { WinLogLevel level; };
+
+UTEST_F_SETUP(render)
+{
+    (void)utest_result;
+    utest_fixture->level = win_log_get_level();
+}
+
+UTEST_F_TEARDOWN(render)
+{
+    (void)utest_result;
+    win_log_set_level(utest_fixture->level);
+}
+
 static bool ensure_renderer(void)
 {
     if (g_ren) return true;
@@ -417,8 +435,9 @@ UTEST(render, col_step_line_end_windowed)
     flo_pool_destroy(pool);
 }
 
-UTEST(render, foo_asset_clusters)
+UTEST_F(render, foo_asset_clusters)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
     win_log_set_level(WIN_LOG_TRACE);
 
@@ -554,8 +573,9 @@ UTEST(render, invisible_clusters_hold_cells)
     flo_pool_destroy(pool);
 }
 
-UTEST(render, combining_not_widened)
+UTEST_F(render, combining_not_widened)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
     win_log_set_level(WIN_LOG_TRACE);
 
@@ -584,8 +604,9 @@ UTEST(render, combining_not_widened)
     flo_pool_destroy(pool);
 }
 
-UTEST(render, foo3_asset_rows)
+UTEST_F(render, foo3_asset_rows)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
     win_log_set_level(WIN_LOG_TRACE);
 
@@ -646,8 +667,9 @@ UTEST(render, foo3_asset_rows)
  * it: halfwidth voicing pairs take two cells in the core map, matching
  * the mono font (regression: ｸﾞ rendered right of the ↓ marker on foo3
  * row 4). */
-UTEST(render, eol_marker_follows_content)
+UTEST_F(render, eol_marker_follows_content)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
     win_log_set_level(WIN_LOG_OFF);
 
@@ -1408,8 +1430,9 @@ UTEST(render, png_reports_success)
     flo_pool_destroy(pool);
 }
 
-UTEST(render, png_dump_when_requested)
+UTEST_F(render, png_dump_when_requested)
 {
+    (void)utest_fixture;
     const char *out = getenv("BRED4_PNG");
     if (!out) return;
     const char *asset = getenv("BRED4_PNG_ASSET");
@@ -1501,8 +1524,9 @@ UTEST(render, frames_asset_box_chars_single_cell)
     flo_pool_destroy(pool);
 }
 
-UTEST(render, lang_jp_line_click_mapping)
+UTEST_F(render, lang_jp_line_click_mapping)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
     win_log_set_level(WIN_LOG_TRACE);
 
@@ -1671,8 +1695,9 @@ static double frames_median(double *ms, size_t n)
  * the slice-overflow counter stays zero through an h_scroll sweep and
  * the frames fit the time budget (median; ASan full-suite runs spike
  * single frames past any per-frame line). */
-UTEST(render, sample_minified_h_scroll_frames)
+UTEST_F(render, sample_minified_h_scroll_frames)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
@@ -3302,8 +3327,9 @@ UTEST(render, wrap_eol_zone_only_on_last_row)
 /* M6 acceptance: the 2.3-MB single line in wrap mode renders from its
  * cached breaks — the cold frame measures the line once, a thumb jump
  * into its middle does not re-walk and stays within the frame budget. */
-UTEST(render, sample_minified_wrap_frames)
+UTEST_F(render, sample_minified_wrap_frames)
 {
+    (void)utest_fixture;
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
@@ -3633,6 +3659,7 @@ UTEST(render, backend_targets_and_color_capability)
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
+    win_log_init();
     int rc = utest_main(argc, argv);
     if (g_ren) {
         g_vt->destroy(g_ren);
