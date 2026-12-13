@@ -108,4 +108,37 @@ UTEST_F(NoticeFixture, size_cap_once_per_document)
     brd_file_close(file);
 }
 
+/* A transient line-buffer failure recovers on the next edit; a later real
+ * limit must still produce its toast. */
+UTEST_F(NoticeFixture, scan_limit_notice_reappears_after_recovery)
+{
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "let a = \"x\";\n", &file,
+                           true);
+    ASSERT_TRUE(doc != NULL);
+    brd_lex_debug_fail_a_buf(true);
+    (void)brd_lex_scan_to(doc, -1, UINT32_MAX);
+    brd_lex_debug_fail_a_buf(false);
+    ASSERT_TRUE(brd_lex_scan_failed(doc));
+
+    WinLexNotice n = { 0, 0 };
+    EXPECT_EQ(WIN_LEX_NOTICE_SCAN_LIMIT, win_lex_notice_check(&n, doc));
+    EXPECT_EQ(WIN_LEX_NOTICE_NONE, win_lex_notice_check(&n, doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 0, 0, 'x', &ei, &nr, &nc));
+    ASSERT_FALSE(brd_lex_scan_failed(doc));
+    EXPECT_EQ(WIN_LEX_NOTICE_NONE, win_lex_notice_check(&n, doc));
+
+    brd_lex_debug_set_cap_limit(doc, 1);
+    (void)brd_lex_scan_to(doc, -1, UINT32_MAX);
+    ASSERT_TRUE(brd_lex_scan_failed(doc));
+    EXPECT_EQ(WIN_LEX_NOTICE_SCAN_LIMIT, win_lex_notice_check(&n, doc));
+    EXPECT_EQ(WIN_LEX_NOTICE_NONE, win_lex_notice_check(&n, doc));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
 UTEST_MAIN();

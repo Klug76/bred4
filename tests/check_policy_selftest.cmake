@@ -208,6 +208,78 @@ case_file("${ft}" "src/platform/tty/tty_app.c"
 run_case(fs_tty_bad "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
          FALSE "tty_app\\.c")
 
+# ── filesystem policy: tokens previously outside the lists ─────────
+
+set(fw "${root}/fs_win_shcreate_bad")
+case_file("${fw}" "src/platform/win32/sub/evil.cpp"
+  [=[void f(void) { SHCreateItemFromParsingName(L"x", 0, 0, 0); }
+]=])
+run_case(fs_win_shcreate_bad "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "SHCreateItemFromParsingName\\(")
+
+set(fw "${root}/fs_win_shcreate_owner")
+case_file("${fw}" "src/platform/win32/win_dlg_system.cpp"
+  [=[void f(void) { SHCreateItemFromParsingName(L"x", 0, 0, 0); }
+]=])
+run_case(fs_win_shcreate_owner "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         TRUE "")
+
+set(fw "${root}/fs_win_fileinfo_bad")
+case_file("${fw}" "src/platform/win32/sub/evil.c"
+  [=[void f(void) { GetFileInformationByHandle(0, 0); }
+]=])
+run_case(fs_win_fileinfo_bad "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         FALSE "GetFileInformationByHandle\\(")
+
+set(fw "${root}/fs_win_fileinfo_owner")
+case_file("${fw}" "src/platform/win32/win_file_io.c"
+  [=[void f(void) { GetFileInformationByHandle(0, 0); }
+]=])
+run_case(fs_win_fileinfo_owner "${tests_dir}/check_fs_policy.cmake" "${fw}"
+         TRUE "")
+
+set(fm "${root}/fs_mac_resource_bad")
+case_file("${fm}" "src/platform/mac/app/AppController.swift"
+  [=[func f() { _ = url.resourceValues(forKeys: []) }
+]=])
+run_case(fs_mac_resource_bad "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         FALSE "resourceValues\\(")
+
+set(fm "${root}/fs_mac_resource_owner")
+case_file("${fm}" "src/platform/mac/io/RecoveryStore.swift"
+  [=[func f() { _ = url.resourceValues(forKeys: []) }
+]=])
+run_case(fs_mac_resource_owner "${tests_dir}/check_fs_policy_mac.cmake" "${fm}"
+         TRUE "")
+
+set(ft "${root}/fs_tty_fsync_bad")
+case_file("${ft}" "src/platform/tty/tty_app.c"
+  [=[void f(void) { fsync(0); }
+]=])
+run_case(fs_tty_fsync_bad "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "fsync\\(")
+
+set(ft "${root}/fs_tty_fsync_owner")
+case_file("${ft}" "src/platform/tty/tty_file_io.c"
+  [=[void f(void) { fsync(0); }
+]=])
+run_case(fs_tty_fsync_owner "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         TRUE "")
+
+set(ft "${root}/fs_tty_flock_bad")
+case_file("${ft}" "src/platform/tty/tty_app.c"
+  [=[void f(void) { flock(0, 0); }
+]=])
+run_case(fs_tty_flock_bad "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         FALSE "flock\\(")
+
+set(ft "${root}/fs_tty_flock_owner")
+case_file("${ft}" "src/platform/tty/tty_file_io.c"
+  [=[void f(void) { flock(0, 0); }
+]=])
+run_case(fs_tty_flock_owner "${tests_dir}/check_fs_policy_tty.cmake" "${ft}"
+         TRUE "")
+
 # ── deny-list hardening: Win32 tokens and wrappers ─────────────────
 
 set(fw "${root}/fs_win_ansi")

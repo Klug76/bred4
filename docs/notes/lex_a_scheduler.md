@@ -248,6 +248,7 @@ max_cells и до wrap; он пропускается, пока активен q
   `span_gen_tracks_publish` (ниже правки gen сохраняется),
   `old_spans_paint_until_scan_confirms`,
   `line_shift_does_not_serve_old_spans`, `pin_keeps_viewport_rows`,
+  `pin_fifth_owner_evicts_oldest`, `a_oom_retry_after_edit`,
   `incremental_*` (инкрементальный скан = полный, включая пакет
   replace-all; 59 кейсов).
 - `test_brd_lex`: `paint_path_never_scans` (строка за watermark → B без

@@ -65,7 +65,7 @@ set(fs_tokens
     "lutimes(" "lchown(" "lchmod(" "chmod(" "chown("
     "link(" "linkat(" "symlink(" "symlinkat("
     "statx(" "statfs(" "statvfs(" "creat(" "rmdir("
-    "chdir(" "getcwd(")
+    "chdir(" "getcwd(" "fsync(" "flock(")
 
 set(tty_wrappers
     tty_file_read_bytes tty_file_write_atomic tty_file_write_direct

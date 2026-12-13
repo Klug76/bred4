@@ -9,6 +9,7 @@ WinLexNoticeKind win_lex_notice_check(WinLexNotice *n, const BrdDoc *doc)
         n->off_doc = doc->doc_id;
         return WIN_LEX_NOTICE_TOO_LARGE;
     }
+    if (!brd_lex_scan_failed(doc)) n->fail_doc = 0;
     if (n->fail_doc != doc->doc_id && brd_lex_scan_failed(doc)) {
         n->fail_doc = doc->doc_id;
         return WIN_LEX_NOTICE_SCAN_LIMIT;

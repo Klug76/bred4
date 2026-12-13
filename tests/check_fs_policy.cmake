@@ -58,7 +58,7 @@ endfunction()
 
 set(fs_owner_paths
     win_file_io.c win_recovery.c win_recovery_spawn.c win_state_file.c win_log.c
-    win_dlg_open.c win_dlg_save.c
+    win_dlg_open.c win_dlg_save.c win_dlg_system.cpp
     # PNG diagnostics render into a caller-supplied path (test-only define).
     d2d_com/win_d2d_wrap.cpp)
 
@@ -93,6 +93,8 @@ set(fs_api_calls
     "GetTempFileNameW(" "GetTempFileNameA("
     "SHGetKnownFolderPath(" "ShellExecuteW(" "ShellExecuteExW("
     "SHGetFolderPathW(" "SHGetFolderPathA("
+    "SHCreateItemFromParsingName("
+    "GetFileInformationByHandle("
     "CreateProcessW(" "CreateProcessA("
     "GetOpenFileNameW(" "GetOpenFileNameA("
     "GetSaveFileNameW(" "GetSaveFileNameA("

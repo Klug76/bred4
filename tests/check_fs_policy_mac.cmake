@@ -67,6 +67,7 @@ set(all_owners ${read_owner} ${write_owners} ${stat_owners} ${state_owners})
 set(read_plains "Data(contentsOf:" "String(contentsOf" "FileManager.")
 set(read_calls
     "FileHandle(" "stat(" "lstat(" "fstat(" "fstatat("
+    "resourceValues("
     "access(" "faccessat(" "readlink(" "readlinkat("
     "opendir(" "readdir(" "readdir_r(" "closedir("
     "realpath(" "statfs(" "getattrlist("
