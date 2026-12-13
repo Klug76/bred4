@@ -7,6 +7,9 @@ set "PATH=%PATH%;%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;
 call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || goto :fail
 rem Debug lives in build\ (clangd discovers its compile_commands.json only there);
 rem other configs get their own dir and never touch the Debug artifacts
+rem "Asan" is the test.bat spelling of the DebugAsan tree: alias it so a
+rem build never lands in a directory the test runner does not read.
+if /I "%CFG%"=="Asan" set "CFG=DebugAsan"
 set "BUILDDIR=%~dp0build"
 set "BUILDTYPE=%CFG%"
 set "ASANOPT="

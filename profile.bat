@@ -1,3 +1,4 @@
 @echo off
+setlocal
 set "BRED4_PROFILE=1"
-.\build\bred4.exe .\assets\sample_minified.js
+"%~dp0build\bred4.exe" "%~dp0assets\perf\sample_minified.js"

@@ -12,46 +12,61 @@ on:
         default: 0.0.0-dev
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   version:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Resolve version
         id: version
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            version="${GITHUB_REF_NAME#v}"
           else
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            version="$INPUT_VERSION"
           fi
+          case "$version" in
+            ""|*[!0-9A-Za-z.+-]*)
+              echo "::error::invalid version '$version'"
+              exit 1
+              ;;
+          esac
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Verify tag version
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           cmake_version=$(sed -n 's/^project(bred4 VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt)
-          if [ "$cmake_version" != "${{ steps.version.outputs.version }}" ]; then
-            echo "::error::tag version ${{ steps.version.outputs.version }} != project version $cmake_version"
+          if [ "$cmake_version" != "$VERSION" ]; then
+            echo "::error::tag version $VERSION != project version $cmake_version"
             exit 1
           fi
 
   windows:
     needs: version
     runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
 
       - name: Configure
         run: cmake -S . -B build -A x64
@@ -67,10 +82,10 @@ jobs:
 
       - name: Stage artifact
         shell: pwsh
-        run: Copy-Item build/ReleaseStatic/bred4.exe "bred4-${{ needs.version.outputs.version }}-windows-x64.exe"
+        run: Copy-Item build/ReleaseStatic/bred4.exe "bred4-${env:VERSION}-windows-x64.exe"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bred4-${{ needs.version.outputs.version }}-windows-x64
           path: bred4-${{ needs.version.outputs.version }}-windows-x64.exe
@@ -82,9 +97,11 @@ jobs:
     needs: version
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Host
         run: |
@@ -103,10 +120,10 @@ jobs:
       - name: Package
         run: |
           strip build/br4
-          tar -C build -czf "bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz" br4
+          tar -C build -czf "bred4-${VERSION}-linux-x86_64.tar.gz" br4
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bred4-${{ needs.version.outputs.version }}-linux-x86_64
           path: bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
@@ -118,19 +135,25 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: [version, windows, linux]
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           pattern: bred4-*
           merge-multiple: true
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: Bred4 ${{ needs.version.outputs.version }}
           prerelease: ${{ startsWith(needs.version.outputs.version, '0.') }}
+          # The asset list and the "In this build" block are updated by hand
+          # for every release; see .agents/skills/release-windows-tag/SKILL.md.
+          # macOS is built by macos-release.yml and stays an Actions artifact.
           files: |
             dist/bred4-${{ needs.version.outputs.version }}-windows-x64.exe
             dist/bred4-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
