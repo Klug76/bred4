@@ -97,20 +97,24 @@ jobs:
           --repeat until-pass:3 --no-tests=error
 
   sanitizers:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: asan
+            os: ubuntu-24.04
             cmake_opt: -DBRED4_ASAN=ON
           - name: ubsan
+            os: ubuntu-24.04
             cmake_opt: -DBRED4_UBSAN=ON
           - name: tsan
-            # GCC 13's libtsan dies with a SEGV in the threaded doc tests on
-            # the 24.04 image; LLVM's runtime is the one used on the mac gate.
-            cmake_opt: -DBRED4_TSAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+            # The 24.04 libtsan runtimes (gcc 13 and clang 18) die with a
+            # runtime SEGV in the threaded doc tests; the 22.04 image is
+            # the working TSan gate (the mac gate uses Apple clang).
+            os: ubuntu-22.04
+            cmake_opt: -DBRED4_TSAN=ON
     name: sanitizer (${{ matrix.name }})
     steps:
       - name: Checkout
@@ -131,18 +135,3 @@ jobs:
         run: >-
           ctest --test-dir build -LE perf --output-on-failure
           --no-tests=error
-
-      - name: Diagnostic (tsan, on failure)
-        if: failure() && matrix.name == 'tsan'
-        run: |
-          set -x
-          if ! command -v gdb >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq gdb
-          fi
-          command -v gdb
-          ls -l ./build/test_brd_doc
-          TSAN_OPTIONS=handle_segv=0 gdb -q -batch \
-            -ex run -ex "thread apply all bt" \
-            --args ./build/test_brd_doc --filter=threads.* 2>&1 || true
-          echo diagnostic-done
