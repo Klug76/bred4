@@ -135,10 +135,14 @@ jobs:
       - name: Diagnostic (tsan, on failure)
         if: failure() && matrix.name == 'tsan'
         run: |
+          set -x
           if ! command -v gdb >/dev/null; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq gdb
           fi
+          command -v gdb
+          ls -l ./build/test_brd_doc
           TSAN_OPTIONS=handle_segv=0 gdb -q -batch \
-            -ex "thread apply all bt" \
-            --args ./build/test_brd_doc --filter=threads.* || true
+            -ex run -ex "thread apply all bt" \
+            --args ./build/test_brd_doc --filter=threads.* 2>&1 || true
+          echo diagnostic-done
