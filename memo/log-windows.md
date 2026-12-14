@@ -314,3 +314,12 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Не сделано.** Сам аудит не запускался: skill оформляет повторяемый проход, а не заменяет его. Исходный `docs/notes/winapi_c_audit_plan.md` оставлен как есть (untracked) — при необходимости его можно удалить отдельно.
 
 **Проверка.** Skill виден в списке ZCode; файл прочитан после записи. Гейты не гонялись: правка не трогает код и сборку.
+## 2026-12-14 — Разбор второй версии WinAPI-плана
+
+**Вход.** `docs/notes/winapi_c_audit_plan_v2.md` — редакторская версия с confidence-уровнями, сохранением/round-trip, gap/undo, D2D/COM, IME, clipboard и печатью. Полезнее первой: часть пунктов точно про этот проект, но многие либо уже закрыты, либо не применимы (файл ограничен 256 МиБ, mmap нет, реестра/ShellExecute/DllMain нет).
+
+**Взято в skill.** Достоверность `CONFIRMED`/`LIKELY`/`SUSPECT`, группировка однотипных находок, «проверено и чисто»/«не просмотрено», таблица `severity × confidence`, ТОП-3 с S/M/L. Добавлен отдельный шаг «Сохранение и целостность данных»: round-trip без правок, неизменённые строки из исходных байтов, атомарная замена, метаданные/ADS/hard links, конкурентный доступ, `WM_QUERYENDSESSION`/`WM_ENDSESSION`. В COM/D2D добавлены device-dependent vs independent, баланс `BeginDraw`/`EndDraw`/clip/transform, `Resize` с `0×0`, UTF-16-индексы DirectWrite, граница `extern "C"`; в clipboard — чтение с `GlobalSize`/`GlobalLock` без доверия NUL; в карту — контракты `flo_pool`/gap/undo/snapshot и швы `BrdEditEnv`/`VMemOps`.
+
+**Отброшено.** Общий список `strcpy`/`TCHAR`/`strsafe`, реестр, `/sdl`/`/Qspectre`/`/CETCOMPAT`/`activeCodePage`, проверки >4 ГБ и SEH вокруг mmap — no-op или Win7-мимо. Позиционирование IME не оформлено как новая находка: это известный открытый пункт `docs/PLAN.md`.
+
+**Проверка.** Skill обновлён; сам аудит не запускался. Исходные планы оставлены untracked.
