@@ -291,3 +291,10 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **E15-5.** `MAX_FRAME_FILLS` (256, стек) убран: буфер fill'ов живёт в renderer, ёмкость `2*viewport_rows+12+brk_len0+brk_len1`, растёт `grow()`; дроп или отказ аллокации — ERROR раз на renderer (не молчание). Диагностика: `record_frame_fills_auto` (полный путь paint'а, счётчик дропов); `record_frame_fills` сохранил контракт «кап задаёт тест». Тест `render.frame_fills_capacity_covers_tall_block`: локальный renderer на 300 видимых строк, block 0..399, dropped 0, n ≥ 600.
 
 **Проверки.** Debug `test.bat win32` 22/22, фильтр нового кейса ok; DebugAsan `test.bat win32 Asan` 22/22; `gate.bat` 74/74 blocking + «no skipped» + perf 6/6. Обновлены `docs/ARCHITECTURE.md:446` и `memo/facts-windows.md:25`.
+## 2026-12-14 — VM-приёмка BRED4_LOG (ReleaseStatic)
+
+**Срез.** Живая проверка env-переключателя E15-3 в персистентной VM `bred4win32-20261212-222611-01` (интерактивная сессия через scheduled task; окно создаётся, приложение закрывается штатно). Обычный Release в золотом образе не стартует — динамический CRT (`vcruntime140.dll`), процесс умирает до `WinMain` (нет даже лога с `BRED4_LOG=trace`). Для чистой машины собран `build/ReleaseStatic` (static CRT) — он и деплоился.
+
+**Матрица.** `default` (env unset): в логе только exit-записи (108 B: `flo exit: 0 live blocks`, `=== bred4 exit ===`), стартовых INF нет → дефолт OFF. `trace`: 3052 B, INF `dark: dmlib`/`render: target=d3d`/шрифты → уровень включается в Release. `warn`: 108 B, INF подавлены; exit-запись есть штатно (shutdown поднимает уровень до INFO). `bogus`: ровно как default → невалидное значение игнорируется. `=== bred4 start ===` в Release отсутствует by design (баннер под `#ifdef _DEBUG`). В headless-прогоне session 0 с `warn` в лог прошли WRN (`render: d3d unavailable`) — WARN при уровне warn виден.
+
+**Артефакты.** `C:\HyperV\WinRT\projects\bred4win32\results\e15logcheck\{default,trace,warn,bogus}.log` + `results.json`. VM оставлена как персистентная, лишних процессов и задач не осталось.
