@@ -131,3 +131,14 @@ jobs:
         run: >-
           ctest --test-dir build -LE perf --output-on-failure
           --no-tests=error
+
+      - name: Diagnostic (tsan, on failure)
+        if: failure() && matrix.name == 'tsan'
+        run: |
+          if ! command -v gdb >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gdb
+          fi
+          TSAN_OPTIONS=handle_segv=0 gdb -q -batch \
+            -ex "thread apply all bt" \
+            --args ./build/test_brd_doc_threads || true
