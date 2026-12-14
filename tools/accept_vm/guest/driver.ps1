@@ -1,5 +1,6 @@
 # bred4 GUI acceptance driver (runs in the guest's interactive session).
-# Scenarios: S1 menus, S2 Replace All, S3 print window, S4 settings, S5 exit.
+# Scenarios: S1 menus, S2 Replace All, S3 print window, S4 settings, S5 exit,
+# S6 live system theme switch + toolbar survival.
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -55,6 +56,9 @@ public static class Bred4Win {
     [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr h);
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr h, out Bred4Rect r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg,
+        IntPtr wp, string lp, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
@@ -612,6 +616,77 @@ function Invoke-S4($app) {
     return $app2
 }
 
+# ---------------------------------------------------------------- S6
+function Get-ToolbarState([IntPtr]$main) {
+    $tb = @(Get-Descendants $main |
+            Where-Object { $_.cls -eq 'ToolbarWindow32' }) |
+          Select-Object -First 1
+    if (-not $tb) { return $null }
+    $r = New-Object Bred4Rect
+    $ok = [Bred4Win]::GetWindowRect($tb.hwnd, [ref]$r)
+    $count = [Bred4Win]::SendMessageW($tb.hwnd, 0x0418, [IntPtr]::Zero,
+                                      [IntPtr]::Zero)
+    return [pscustomobject]@{
+        hwnd = $tb.hwnd
+        visible = $tb.visible
+        enabled = $tb.enabled
+        rect = ('{0},{1},{2},{3}' -f $r.Left, $r.Top, $r.Right, $r.Bottom)
+        width = ($r.Right - $r.Left)
+        height = ($r.Bottom - $r.Top)
+        buttons = [int]$count
+    }
+}
+function Set-SystemTheme([bool]$dark) {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+    $light = if ($dark) { 0 } else { 1 }
+    Set-ItemProperty -Path $key -Name 'AppsUseLightTheme' -Value $light `
+        -Type DWord
+    Set-ItemProperty -Path $key -Name 'SystemUsesLightTheme' -Value $light `
+        -Type DWord
+    $res = [IntPtr]::Zero
+    [void][Bred4Win]::SendMessageTimeoutW([IntPtr]0xFFFF, 0x001A,
+        [IntPtr]::Zero, 'ImmersiveColorSet', 2, 5000, [ref]$res)
+}
+function Invoke-S6($app) {
+    $hwnd = $app.hwnd
+    [void][Bred4Win]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 800
+    $before = Get-ToolbarState $hwnd
+    $script:extra.s6_before = $before
+    Shot 's6-before-light'
+    $okBefore = $before -and $before.visible -and $before.width -gt 0 -and
+                $before.height -gt 0 -and $before.buttons -gt 0
+    Step 's6-before' $okBefore ("toolbar={0} size={1}x{2} buttons={3}" -f
+         $before.hwnd, $before.width, $before.height, $before.buttons)
+
+    Set-SystemTheme $true
+    Start-Sleep -Milliseconds 2000
+    $dark = Get-ToolbarState $hwnd
+    $script:extra.s6_dark = $dark
+    Shot 's6-after-dark'
+    $okDark = $dark -and $dark.visible -and $dark.width -gt 0 -and
+              $dark.height -gt 0 -and ($dark.hwnd -eq $before.hwnd) -and
+              ($dark.buttons -eq $before.buttons) -and
+              [Bred4Win]::IsWindow($hwnd)
+    Step 's6-dark' $okDark ("hwnd={0} same={1} size={2}x{3} buttons={4}" -f
+         $dark.hwnd, ($dark.hwnd -eq $before.hwnd), $dark.width, $dark.height,
+         $dark.buttons)
+
+    Set-SystemTheme $false
+    Start-Sleep -Milliseconds 2000
+    $light = Get-ToolbarState $hwnd
+    $script:extra.s6_light = $light
+    Shot 's6-after-light'
+    $okLight = $light -and $light.visible -and $light.width -gt 0 -and
+               $light.height -gt 0 -and ($light.hwnd -eq $before.hwnd) -and
+               ($light.buttons -eq $before.buttons) -and
+               [Bred4Win]::IsWindow($hwnd)
+    Step 's6-light' $okLight ("hwnd={0} same={1} size={2}x{3} buttons={4}" -f
+         $light.hwnd, ($light.hwnd -eq $before.hwnd), $light.width,
+         $light.height, $light.buttons)
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
@@ -647,6 +722,7 @@ try {
     if (Want 'S4') {
         $app = Invoke-S4 $app
     }
+    if (Want 'S6') { Invoke-S6 $app }
 
     $code = Close-App $app
     Step 'close' ($code -eq 0) ("exit={0}" -f $code)

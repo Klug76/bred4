@@ -22,8 +22,11 @@
 - **S4**: View → Line Numbers переключается, `%LOCALAPPDATA%\Bred4\settings.ini` содержит
   `show_line_numbers` и print-ключи; после рестарта галочка на месте.
 - **S5**: штатное закрытие WM_CLOSE, `flo exit: 0` в `bred4_dbg.log`, отсутствие `LEAK`.
+- **S6**: живая смена системной темы light → dark → light; toolbar (`ToolbarWindow32`)
+  остаётся видимым, HWND/размер/число кнопок не меняются; скриншоты before/after.
 
-Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S5 на той же VM после зелёного smoke.
+Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S6 (S6 — тема/toolbar) на той же VM
+после зелёного smoke.
 
 ## Параллельные запуски
 

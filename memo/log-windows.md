@@ -356,3 +356,21 @@ toolbar) проверяет, что HWND и число кнопок пережи
 
 **Проверки.** `build.bat Debug` ок; `gate.bat`: 75/75 blocking, no skipped, perf 6/6.
 Отчёт аудита `docs/notes/audit_2026-12-14.md` помечен статусом P1-трио.
+## 2026-12-14 — VM S6: смена темы и toolbar
+
+**Сценарий.** В `tools/accept_vm/guest/driver.ps1` добавлен S6: приложение стартует с
+`doc.txt`, снимается `s6-before-light`; системная тема переключается через
+`HKCU\...\Themes\Personalize` + broadcast `WM_SETTINGCHANGE("ImmersiveColorSet")`,
+снимается `s6-after-dark`; возврат в light и `s6-after-light`. На каждом шаге ищется
+`ToolbarWindow32`, проверяются `IsWindowVisible`, `GetWindowRect`, `TB_BUTTONCOUNT` и
+`IsWindow(main)`; S6 документирован в `tools/accept_vm/README.md`.
+
+**Результат.** `run-acceptance.ps1 -Mode smoke -Scenarios S6` — PASS 8/8. Toolbar:
+HWND `721608`, rect `32,77,1016,113` (984×36), 16 кнопок — одинаковы в light, dark и
+обратно; после dark иконки/фон перекрашены, после возврата снова светлые. Закрытие
+`exit=0`, `flo exit: 0`, `no LEAK`. Использован свежий `DebugStatic` (12 137 984 B)
+из дерева с P1-фиксами.
+
+**Артефакты.** `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261212-222611-01\20261214-212402\`
+(`result.json`, `driver.log`, `bred4_dbg.log`, `screens\s6-*.png`). VM оставлена
+запущенной; приложение закрыто.
