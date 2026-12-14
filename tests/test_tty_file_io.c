@@ -24,7 +24,10 @@ typedef struct {
 static const char *td_path(TempDir *td, const char *name, char *buf,
                            size_t cap)
 {
-    snprintf(buf, cap, "%s/%s", td->dir, name);
+    const int n = snprintf(buf, cap, "%s/%s", td->dir, name);
+    if (n < 0 || (size_t)n >= cap) {
+        if (cap) buf[0] = 0;
+    }
     return buf;
 }
 
