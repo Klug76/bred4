@@ -30,7 +30,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
-#if defined(__STDC_NO_THREADS__)
+#if defined(__STDC_NO_THREADS__) || defined(BRED4_TEST_PTHREAD_SHIM)
 #include "test_threads.h"
 #else
 #include <threads.h>

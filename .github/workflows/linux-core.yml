@@ -97,23 +97,17 @@ jobs:
           --repeat until-pass:3 --no-tests=error
 
   sanitizers:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: asan
-            os: ubuntu-24.04
             cmake_opt: -DBRED4_ASAN=ON
           - name: ubsan
-            os: ubuntu-24.04
             cmake_opt: -DBRED4_UBSAN=ON
           - name: tsan
-            # The 24.04 libtsan runtimes (gcc 13 and clang 18) die with a
-            # runtime SEGV in the threaded doc tests; the 22.04 image is
-            # the working TSan gate (the mac gate uses Apple clang).
-            os: ubuntu-22.04
             cmake_opt: -DBRED4_TSAN=ON
     name: sanitizer (${{ matrix.name }})
     steps:
@@ -130,17 +124,6 @@ jobs:
 
       - name: Build
         run: cmake --build build --parallel
-
-      - name: TSan stack probe (temporary)
-        if: matrix.name == 'tsan'
-        timeout-minutes: 5
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq gdb
-          TSAN_OPTIONS=handle_segv=0 gdb -q -batch \
-            -ex run -ex "thread apply all bt" \
-            --args ./build/test_brd_doc --filter=threads.* 2>&1 || true
-          echo probe-done
 
       - name: Test (${{ matrix.name }}; slow included, perf excluded)
         run: >-
