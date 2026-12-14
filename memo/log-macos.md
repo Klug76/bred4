@@ -42,3 +42,18 @@
 **Гейты.** `./build.sh Debug` зелёный; блокирующий ctest **76/76** (policy 11/11, tty 11/11); strict-perf 2/2 (`--repeat until-pass:3`); `./build.sh Release` — 540 шагов, зелёный (Release-only блокер снят). ctest-счётчик не изменился (новые UTEST внутри существующих бинарников).
 
 **Дальше.** Windows-гейт после pull (policy-кейсы system-диалогов, `test_lex_notice_win32`, общий прогон). Остатки: A1-9 ownership (print-воркер), E15-2/3/5 (win32-рендер), CI slow/perf/sanitizer, E7-4 golden-полы, рост replay-корпуса, E24-1 per-cluster.
+## 2026-12-14 — C1: CI slow/perf/sanitizer
+
+**Ритм.** План `docs/notes/plan_c1_ci_gates_2026-12-14.md`, независимый аудит `docs/notes/audit_plan_c1_ci_gates_2026-12-14.md` (approve-with-changes: dispatch без push/ref-check мог прогнать старый YAML; `continue-on-error` на job вместо шага; mac-часть трижды пересобирала 491 цель; `ubuntu-latest` уже 26.04 при обещанном glibc 2.34; policy-счётчики). Коммиты: `4970516` (план+аудит), `52cb330` (split), `20400e8` (GCC truncation), `3fcbc26` (UBSan-гарды), `20b7c98` (pthread-шим теста), `f5326e9` (pthread-кэш под TSan).
+
+**Linux.** `.github/workflows/linux-core.yml` — `ubuntu-24.04` (пин ради glibc 2.34), dispatch-only, concurrency cancel-in-progress; джобы `core` (61: core+policy+tty, артефакт `br4-linux-x64`), `slow` (3), `perf` (1, `--repeat until-pass:3`, `continue-on-error` на шаге), `sanitizers` matrix asan/ubsan/tsan (по 64, slow входит, perf исключён). Workflow был `disabled_manually` с 28.11 — включён (`gh workflow enable "Linux core"`), автозапусков нет. Финальный прогон **49272849207 — 6/6 success 3m04s** (core 32 с, slow 2m18, perf 22 с, asan 2m14, ubsan 2m14, tsan 2m59).
+
+**Что вскрыли гейты.** GCC 13 — pre-existing `-Werror=format-truncation` в `tests/test_tty_file_io.c` (snprintf пути в 300-байтные буферы; заменено на `td_path`). UBSan — `memcpy`/`memcmp` с NULL и длиной 0 (`tty_session.c:358`, `test_brd_doc.c:1097`; гарды `if (take)`/`if (lb.len)`). ASan и perf — зелёные сразу.
+
+**TSan-слепая зона glibc.** Первые прогоны падали SEGV в `__tsan_func_entry`/`clone3` (24.04 gcc 13 и clang 18, 22.04 gcc 11 — одинаково); gdb-проба показала, что новый поток входит в инструментированный `doc_id_worker` без TSan-состояния. Причина: C11 `thrd_create`/`call_once`/`mtx_*` в glibc зовут внутренние `__pthread_*`, мимо перехватчиков TSan. Под `__SANITIZE_THREAD__` `brd_lex_vm_blob.c` использует pthread напрямую (production Linux — C11 threads), а `test_brd_doc` собирается с `BRED4_TEST_PTHREAD_SHIM=1` (pthread-шим `test_threads.h`). После этого TSan увидел синхронизацию; реальных гонок нет.
+
+**macOS.** `.github/workflows/macos-core.yml` — один job (491 цель один раз): блокирующий `ctest -LE perf` (76) и non-blocking perf-шаг (2, `--repeat until-pass:3`, `continue-on-error` на шаге, `if: always()`); промах бюджета — красный шаг при зелёном job/run. Прогоны 49265315109 и 49273453634 (текущий HEAD) — success; очередь ~5 мин, job ~4m24s. Push/PR по-прежнему выключены.
+
+**Локальные гейты.** Debug 76/76 + strict perf 2/2; DebugAsan 65/65, UBSan 65/65, TSan 65/65 (после фиксов); `./build.sh Release` зелёный.
+
+**Дальше.** Linux CI остаётся enabled для dispatch; push/PR не включались. Windows CI (win32-тесты, MSVC ASan, `gate.bat`-эквивалент) — отдельный фронт; остатки этапов — A1-9, E15-2/3/5, E7-4, replay-корпус, E24-1.

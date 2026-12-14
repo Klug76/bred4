@@ -12,9 +12,9 @@ sh /netdir/files/bred4/unpack_bred4.sh ~/src    # свой каталог
 Релизный ассет `bred4-<версия>-linux-x86_64.tar.gz` (tty `br4`) собирается
 workflow'ом на Ubuntu 22.04 и требует glibc >= 2.35 (Ubuntu 22.04+/Debian
 12+; максимум символов в бинарнике — GLIBC_2.34). Debug-артефакт
-`br4-linux-x64` из `linux-core.yml` собран на Ubuntu 24.04 и требует
-glibc >= 2.34. На CentOS 7 (glibc 2.17) оба не запустятся, поэтому
-собираем локально.
+`br4-linux-x64` из `linux-core.yml` собран на закреплённом Ubuntu 24.04
+(`runs-on: ubuntu-24.04`) и требует glibc >= 2.34. На CentOS 7 (glibc 2.17)
+оба не запустятся, поэтому собираем локально.
 
 ## 0. Проверить окружение
 
@@ -99,7 +99,8 @@ Debug (для отладочных трасс) — `./build.sh Debug`, бина�
 ctest --test-dir build -LE perf --output-on-failure
 ```
 
-Ожидается 63/63 блокирующих (64 записи с perf; тот же набор, что гоняет CI).
+Ожидается 64/64 блокирующих (65 записей с perf; тот же набор, что гоняет CI:
+core 61, slow 3, perf 1; санитайзеры — отдельные джобы `linux-core.yml`).
 
 ## 6. Запуск
 

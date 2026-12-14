@@ -319,9 +319,14 @@ completion/Print to PDF; найден и исправлен дедлок clipboa
 Публикация только по тегу, два файла в одном `action-gh-release`; заявленный
 пол glibc 2.35 (Ubuntu 22.04+/Debian 12+), фактический максимум символов —
 `GLIBC_2.34`, `ldd` — только libc и загрузчик. Проверено локально на Ubuntu
-22.04 (GCC 11.4): сборка `-Werror` чистая, 63/63, tar 6 502 616 Б, режим
-0755, headless PDF smoke. `linux-core.yml` остаётся Debug-артефактом
-`br4-linux-x64` на ubuntu-latest (24.04, glibc 2.34). Прогон
+22.04 (GCC 11.4): сборка `-Werror` чистая, 64/64 (65 с perf), tar 6 502 616 Б,
+режим 0755, headless PDF smoke. `linux-core.yml` остаётся Debug-артефактом
+`br4-linux-x64` на закреплённом `ubuntu-24.04` (glibc 2.34); с 14.12 —
+6 джобов (core 61 / slow 3 / perf 1 non-blocking / sanitizers asan+ubsan+tsan
+по 64), workflow включён для dispatch, финальный прогон 49272849207 — 6/6,
+3m04s; TSan использует pthread-шимы под `__SANITIZE_THREAD__` (glibc C11
+thread-функции обходят перехватчики TSan). Исторический прогон
 `workflow_dispatch` 48772027200 (11.12, без тега): `version` 6 с, `windows`
-3m36s (ReleaseStatic, core 40/40, policy 9/9), `linux` 3m4s (63/63),
-`publish` пропущен; артефакты `bred4-0.0.0-dev-{windows-x64,linux-x86_64}`.
+3m36s (ReleaseStatic, core 40/40, policy 9/9), `linux` 3m4s (63/63 на тот
+момент), `publish` пропущен; артефакты
+`bred4-0.0.0-dev-{windows-x64,linux-x86_64}`.

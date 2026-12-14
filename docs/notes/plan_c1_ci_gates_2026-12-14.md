@@ -152,3 +152,32 @@ workflow (`cancel-in-progress: true`).
 `facts-common`/`BUILD_LINUX` и устаревшие CI-факты; `concurrency`;
 первый прогон может вскрыть pre-existing падения — диагностика/фикс или
 хвост.
+
+## Результат реализации (2026-12-14)
+
+- Коммиты: `4970516` (план+аудит), `52cb330` (split workflow'ов),
+  `20400e8` (GCC-усечение путей в tty-тесте), `3fcbc26` (UBSan-гарды +
+  попытка clang-TSan), `20b7c98` (pthread-шим `test_brd_doc` под TSan),
+  `f5326e9` (pthread-кэш грамматик под `__SANITIZE_THREAD__`).
+  Временные диагностические шаги (`499f7f9`/`a4058cc`/`87c59d3`/
+  `0eef263`/`b58dde0`) в финальном workflow отсутствуют.
+- **Linux**: прогон 49272849207 — **6/6 success, 3m04s** (core 32 с,
+  slow 2m18, perf 22 с, asan 2m14, ubsan 2m14, tsan 2m59); наборы
+  61 core / 3 slow / 1 perf / 64 на санитайзер; пин `ubuntu-24.04`
+  (GCC 13, glibc 2.34 у артефакта). `Linux core` включён для dispatch,
+  push/PR по-прежнему выключены.
+- **macOS**: прогоны 49265315109 и 49273453634 (текущий HEAD) —
+  success; один job: блокирующие 76 и non-blocking perf 2; очередь
+  раннера ~5 мин, сам job ~4m24s.
+- **Найдено и исправлено гейтами**: GCC 13
+  `-Werror=format-truncation` в `tests/test_tty_file_io.c` (пути через
+  `td_path`); UBSan — `memcpy`/`memcmp` с NULL при длине 0
+  (`tty_session.c:358`, `test_brd_doc.c:1097`); TSan — слепая зона
+  glibc C11 threads: `thrd_create`/`call_once`/`mtx_*` идут во внутренние
+  pthread-символы мимо перехватчиков (поток без TSan-состояния →
+  SEGV в `__tsan_func_entry`; ложные гонки кэша). Под
+  `__SANITIZE_THREAD__` кэш грамматик и тестовые потоки используют
+  pthread напрямую; production Linux остаётся на C11 threads.
+- **Локальные гейты после правок**: Debug 76/76 + strict perf 2/2;
+  DebugAsan 65/65, UBSan 65/65, TSan 65/65; `./build.sh Release`
+  зелёный (T1).
