@@ -2,9 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
-#if defined(__STDC_NO_THREADS__)
-/* Apple clang has no C11 <threads.h>; pthreads keep the grammar cache
- * safe when a print worker lexes a clone. */
+#if defined(__STDC_NO_THREADS__) || defined(__SANITIZE_THREAD__)
+/* Apple clang has no C11 <threads.h>; glibc's thrd_once/mtx_* call the
+ * internal pthread symbols, which bypass the TSan interceptors and hide the
+ * cache synchronization from the race detector. pthreads keep the grammar
+ * cache safe and visible in both cases. */
 #include <pthread.h>
 typedef pthread_once_t once_flag;
 #define ONCE_FLAG_INIT PTHREAD_ONCE_INIT
