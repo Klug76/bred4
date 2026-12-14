@@ -282,3 +282,12 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Решение.** Журнал стал потоковым целиком: `g_seq`/`g_ring`/`g_carry`/`g_carry_n` — `_Thread_local` (8 + carry 32 на поток), `g_lock` удалён, mark и оба запроса thread-affine, hook остался глобальным `_Atomic`. Отвергнуты owner-id с фильтрацией (общий бюджет) и глобальный seq (прокрутка слота зависела бы от чужих потоков). Кейс `ThreadJournalIsolation` в `test_brd_oom`: worker сообщает `malloc`, main не видит его до и после своего `recover_since`, worker видит `MEMORY`; assert'ы только после join. Под TSan — pthread-шим для `test_brd_oom` (`CMakeLists.txt`).
 
 **Проверки.** Debug `test.bat core` 40/40, фильтр нового кейса ok; DebugAsan `test.bat core Asan` 40/40; `gate.bat` 74/74 blocking + «no skipped» + perf 6/6. TSan локально на Windows нет — покрытие Linux-сан-джобами C1 и mac-машиной. Обновлены `docs/ARCHITECTURE.md:326-328` и `memo/facts-common.md:183-184`.
+## 2026-12-14 — E15-3/E15-5: WARN-деградации и динамические fill'ы
+
+**Срез.** E15-2 закрыт ранее (`4c6ef457` + `record_glyphs_skips_failed_fill`), E15-1/E15-4 — `b3990411`/`c8a59ec2`. Остаток — E15-3 и E15-5; план и аудит — `docs/notes/plan_e15_win32_render_2026-12-14.md`, `audit_plan_e15_win32_render_2026-12-14.md`.
+
+**E15-3.** Release не имел способа включить лог вообще (`win_log_set_level` звался только на shutdown, CLI-флага нет) — аудит снял исходную премису плана. Добавлен env `BRED4_LOG=off|error|warn|info|debug|trace` в `win_log_init` (app-сборки; `WIN_LOG_TEST` не читает — герметичность). Три деградации glyph-policy → `WIN_LOG_WARN` с one-shot дедупом: `utf16 clusters != map` — раз на renderer, `DrawGlyphRun rejected` и `cluster sum != width` — раз на процесс; проверка суммы под порогом WARN, TRACE-логи остались под `debug_checks`.
+
+**E15-5.** `MAX_FRAME_FILLS` (256, стек) убран: буфер fill'ов живёт в renderer, ёмкость `2*viewport_rows+12+brk_len0+brk_len1`, растёт `grow()`; дроп или отказ аллокации — ERROR раз на renderer (не молчание). Диагностика: `record_frame_fills_auto` (полный путь paint'а, счётчик дропов); `record_frame_fills` сохранил контракт «кап задаёт тест». Тест `render.frame_fills_capacity_covers_tall_block`: локальный renderer на 300 видимых строк, block 0..399, dropped 0, n ≥ 600.
+
+**Проверки.** Debug `test.bat win32` 22/22, фильтр нового кейса ok; DebugAsan `test.bat win32 Asan` 22/22; `gate.bat` 74/74 blocking + «no skipped» + perf 6/6. Обновлены `docs/ARCHITECTURE.md:446` и `memo/facts-windows.md:25`.

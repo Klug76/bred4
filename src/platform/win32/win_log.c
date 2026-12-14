@@ -271,6 +271,31 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+#ifndef WIN_LOG_TEST
+/* App builds only: the test fixture picks its own level, and a stray
+ * environment must not change test behavior. */
+static int level_from_env(WinLogLevel *out)
+{
+    const char *v = getenv("BRED4_LOG");
+    static const struct { const char *name; WinLogLevel level; } names[] = {
+        { "off",   WIN_LOG_OFF },
+        { "error", WIN_LOG_ERROR },
+        { "warn",  WIN_LOG_WARN },
+        { "info",  WIN_LOG_INFO },
+        { "debug", WIN_LOG_DEBUG },
+        { "trace", WIN_LOG_TRACE },
+    };
+    if (!v || !*v) return 0;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        if (_stricmp(v, names[i].name) == 0) {
+            *out = names[i].level;
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
 void win_log_init(void)
 {
     log_lock();
@@ -280,10 +305,18 @@ void win_log_init(void)
 
 #ifdef _DEBUG
     g_level = WIN_LOG_DEBUG;
-    win_log(WIN_LOG_INFO, "=== bred4 start ===");
-    win_log(WIN_LOG_INFO, "pid=%lu build=Debug", GetCurrentProcessId());
 #else
     g_level = WIN_LOG_OFF;
+#endif
+#ifndef WIN_LOG_TEST
+    {
+        WinLogLevel env_level;
+        if (level_from_env(&env_level)) g_level = env_level;
+    }
+#endif
+#ifdef _DEBUG
+    win_log(WIN_LOG_INFO, "=== bred4 start ===");
+    win_log(WIN_LOG_INFO, "pid=%lu build=Debug", GetCurrentProcessId());
 #endif
     log_unlock();
 }

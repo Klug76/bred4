@@ -6,7 +6,8 @@
  * OutputDebugStringW and bred4_dbg.log next to the exe (never in the
  * working directory). The file is rolled at ~10 MB into a single
  * bred4_dbg.old backup (WIN_LOG_MAX_BYTES, overridable per build).
- * Release builds stay silent by default; the level
+ * Release builds stay silent by default; app builds read BRED4_LOG
+ * (off|error|warn|info|debug|trace) at init, and the level
  * is runtime-adjustable, so a Release binary can be switched on too.
  *
  * Tests compile this file with WIN_LOG_TEST: the log goes to

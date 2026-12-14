@@ -457,12 +457,14 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
 {
     GridContext *g = static_cast<GridContext *>(client_ctx);
     if (!g || !g->clusters || g->count == 0 || !glyph_run || glyph_run->glyphCount == 0) {
-        win_log(WIN_LOG_DEBUG,
-                "DrawGlyphRun rejected: ctx=%d clusters=%d count=%u "
-                "run=%d glyphs=%u",
-                g != NULL, g ? g->clusters != NULL : 0,
-                g ? g->count : 0u, glyph_run != NULL,
-                glyph_run ? glyph_run->glyphCount : 0u);
+        static std::atomic<bool> logged{ false };
+        if (!logged.exchange(true))
+            win_log(WIN_LOG_WARN,
+                    "DrawGlyphRun rejected: ctx=%d clusters=%d count=%u "
+                    "run=%d glyphs=%u (further rejections not logged)",
+                    g != NULL, g ? g->clusters != NULL : 0,
+                    g ? g->count : 0u, glyph_run != NULL,
+                    glyph_run ? glyph_run->glyphCount : 0u);
         return E_INVALIDARG;
     }
 
@@ -566,6 +568,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                         std::numeric_limits<FLOAT>::quiet_NaN());
 
     const bool debug_checks = win_log_get_level() >= WIN_LOG_DEBUG;
+    const bool warn_checks  = win_log_get_level() >= WIN_LOG_WARN;
     const UINT32 record_base = g->record_len;
 
     UINT32 i = 0;
@@ -757,20 +760,25 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                 }
             }
 
-            if (debug_checks) {
+            if (warn_checks) {
                 float sum = 0.0f;
                 for (UINT32 k = i; k < extent_end; k++)
                     sum += new_advances[k];
-                if (std::fabs(sum - width) > 0.05f)
-                    win_log(WIN_LOG_DEBUG,
-                            "grid: cluster sum %.3f != width %.3f (cols=%u)",
-                            sum, width, ci->cols);
+                if (std::fabs(sum - width) > 0.05f) {
+                    static std::atomic<bool> sum_logged{ false };
+                    if (!sum_logged.exchange(true))
+                        win_log(WIN_LOG_WARN,
+                                "grid: cluster sum %.3f != width %.3f (cols=%u)"
+                                " (further mismatches not logged)",
+                                sum, width, ci->cols);
+                }
+            }
+            if (debug_checks)
                 win_log(WIN_LOG_TRACE,
                         "alloc: pos=%u comp=%u/%u sole=%d width=%.2f "
                         "extent=%u nat=%.2f",
                         cluster_pos, comp_first, ci->comp_count, sole ? 1 : 0,
                         width, extent_end - i, nat_sum);
-            }
         }
 
         prev_ci = ci;

@@ -1217,8 +1217,8 @@ UTEST(render, edit_above_keeps_cached_rows)
     flo_pool_destroy(pool);
 }
 
-/* The caret fill is pushed first: a small cap truncates selection/
- * crosshair fills, never the caret. */
+/* No bracket cells in this view, so the caret is the first fill pushed:
+ * a small cap truncates selection/crosshair fills, never the caret. */
 UTEST(render, caret_fill_wins_over_selection_truncation)
 {
     ASSERT_TRUE(ensure_renderer());
@@ -1262,6 +1262,48 @@ UTEST(render, caret_fill_wins_over_selection_truncation)
     brd_doc_close(doc);
     brd_file_close(file);
     flo_pool_destroy(pool);
+}
+
+/* A tall viewport keeps every block-selection fill: the old fixed
+ * 256-slot stack array dropped the rectangle of rows past 128. */
+UTEST(render, frame_fills_capacity_covers_tall_block)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("a", 400, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+
+    EditRenderer *ren = g_vt->create(g_wnd, 96);
+    uint32_t dropped = 0;
+    uint32_t n = 0;
+    if (ren) {
+        float cw = 0.0f, lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+        g_vt->get_geometry(ren, doc, &cw, &lh, &pl, &pt, &pr);
+        g_vt->resize(ren, 1200, (UINT)(pt + 300.0f * lh));
+
+        BrdView view = { .doc = doc };
+        view.has_selection = true;
+        view.sel_mode      = BRD_SEL_BLOCK;
+        view.blk_r0        = 0;
+        view.blk_r1        = 399;
+        view.blk_c0        = 0;
+        view.blk_c1        = 10;
+        view.caret_row     = 0;
+        view.caret_cell    = 0;
+
+        n = g_vt->record_frame_fills_auto(ren, &view, &dropped);
+        g_vt->destroy(ren);
+    }
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+
+    ASSERT_TRUE(ren != NULL);
+    ASSERT_EQ(0u, dropped);
+    ASSERT_TRUE(n >= 600u);
 }
 
 UTEST(render, zero_width_block_emits_caret_per_row)

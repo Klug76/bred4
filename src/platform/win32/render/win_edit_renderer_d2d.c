@@ -170,6 +170,11 @@ struct EditRenderer {
     BrdGlyphCluster  *draw_cl;
     uint32_t          draw_cl_cap;
     uint32_t          slice_overflows;
+    BrdFillRect      *fills;
+    uint32_t          fills_cap;
+    uint32_t          fills_dropped;
+    bool              fills_warned;
+    bool              warned_glyph_mismatch;
 #ifdef BRED4_RENDER_DIAGNOSTICS
     int32_t           fill_calls;
     int32_t           fill_fail_from;   /* < 0: every call succeeds */
@@ -883,9 +888,12 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
             d->clusters[lo].first_cell, c->invis,
             c->u16, c->u16_cap, c->slice_cl, n_cl);
         if (n != n_cl) {
-            win_log(WIN_LOG_DEBUG,
-                    "row %d: utf16 clusters %u != map %u (off %u len %u)",
-                    row, n, n_cl, off, len);
+            if (!r->warned_glyph_mismatch) {
+                r->warned_glyph_mismatch = true;
+                win_log(WIN_LOG_WARN,
+                        "row %d: utf16 clusters %u != map %u (off %u len %u);"
+                        " row blanked", row, n, n_cl, off, len);
+            }
             return NULL;
         }
         c->cl_count   = n;
@@ -1401,8 +1409,6 @@ static void draw_eof_marker(EditRenderer *r, const BrdView *view,
  * diagnostics method hands the same geometry to tests. The tier-A scan
  * mark is the topmost layer. */
 
-#define MAX_FRAME_FILLS 256
-
 static float row_top_y(const EditRenderer *r, const BrdView *view, int row)
 {
     return PAD_TOP_PX + (float)(row - view->v_scroll) * r->line_h;
@@ -1481,10 +1487,13 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
 }
 
 static void push_fill(BrdFillRect *out, uint32_t cap, uint32_t *n,
-                      uint8_t kind, int row, float x, float y,
-                      float w, float h)
+                      uint32_t *dropped, uint8_t kind, int row,
+                      float x, float y, float w, float h)
 {
-    if (*n >= cap) return;
+    if (*n >= cap) {
+        if (dropped) (*dropped)++;
+        return;
+    }
     out[*n].kind = kind;
     out[*n].row  = row;
     out[*n].x = x;  out[*n].y = y;
@@ -1496,7 +1505,7 @@ static void push_fill(BrdFillRect *out, uint32_t cap, uint32_t *n,
 static void push_bracket_cell(EditRenderer *r, const BrdView *view,
                               int row, uint32_t col, int64_t first_v,
                               int64_t last_v, BrdFillRect *out, uint32_t cap,
-                              uint32_t *n)
+                              uint32_t *n, uint32_t *dropped)
 {
     if (row < 0) return;
     RowCache *c;
@@ -1521,7 +1530,8 @@ static void push_bracket_cell(EditRenderer *r, const BrdView *view,
         y = row_top_y(r, view, row);
     }
     float x = origin_x(r, view) + row_col_x(r, view, row, c, col);
-    push_fill(out, cap, n, BRD_FILL_BRACKET, row, x, y, r->cell_w, r->line_h);
+    push_fill(out, cap, n, dropped, BRD_FILL_BRACKET, row, x, y,
+              r->cell_w, r->line_h);
 }
 
 /* Scan mark width: 4 DIP, rounded to whole client pixels. The render
@@ -1535,7 +1545,8 @@ static float scan_mark_w(const EditRenderer *r)
 }
 
 static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
-                              BrdFillRect *out, uint32_t cap)
+                              BrdFillRect *out, uint32_t cap,
+                              uint32_t *dropped)
 {
     uint32_t n = 0;
     bool wrap = view_wrap(view);
@@ -1559,11 +1570,11 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         for (uint8_t i = 0; i < len0; i++)
             push_bracket_cell(r, view, (int)view->brk_row0,
                               (uint32_t)view->brk_col0 + i,
-                              first_v, last_v, out, cap, &n);
+                              first_v, last_v, out, cap, &n, dropped);
         for (uint8_t i = 0; i < len1; i++)
             push_bracket_cell(r, view, (int)view->brk_row1,
                               (uint32_t)view->brk_col1 + i,
-                              first_v, last_v, out, cap, &n);
+                              first_v, last_v, out, cap, &n, dropped);
     }
 
     int64_t caret_v = wrap ? wrap_caret_vrow(view)
@@ -1595,17 +1606,18 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         }
     }
 
-    /* The caret is pushed first so a small cap can only truncate
-     * selection/crosshair fills, never the caret itself. */
+    /* Fill order: bracket cells, caret, block caret bars, crosshair,
+     * selection, scan mark. The painter sizes the buffer for the viewport;
+     * a short cap (diagnostics, grow failure) truncates from the end. */
     if (caret_on && caret_x_on && view->sel_mode != BRD_SEL_BLOCK) {
         /* overwrite must stay visible as a block even where there is no
          * cluster to cover: the line end, a row end, an empty line */
         if (view->overwrite) {
             float w = cwd > 0.0f ? cwd : r->cell_w;
-            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
+            push_fill(out, cap, &n, dropped, BRD_FILL_CARET, view->caret_row,
                       cx, caret_y, w, r->line_h);
         } else {
-            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
+            push_fill(out, cap, &n, dropped, BRD_FILL_CARET, view->caret_row,
                       cx, caret_y + 1.0f, 2.0f, r->line_h - 2.0f);
         }
     }
@@ -1627,7 +1639,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
             int ar1 = view->blk_r1 < (int)last_v - 1 ? view->blk_r1
                                                      : (int)last_v - 1;
             for (int row = ar0; row <= ar1; row++) {
-                push_fill(out, cap, &n, BRD_FILL_CARET, row,
+                push_fill(out, cap, &n, dropped, BRD_FILL_CARET, row,
                           (float)ax, row_top_y(r, view, row),
                           2.0f, r->line_h - 2.0f);
             }
@@ -1635,10 +1647,10 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     }
 
     if (view->show_crosshair && caret_on) {
-        push_fill(out, cap, &n, BRD_FILL_XHAIR_ROW, view->caret_row,
+        push_fill(out, cap, &n, dropped, BRD_FILL_XHAIR_ROW, view->caret_row,
                   gw, caret_y, (float)r->width - gw, r->line_h);
         if (caret_x_on)
-            push_fill(out, cap, &n, BRD_FILL_XHAIR_COL, view->caret_row,
+            push_fill(out, cap, &n, dropped, BRD_FILL_XHAIR_COL, view->caret_row,
                       cx, 0.0f, r->cell_w, (float)r->height);
     }
 
@@ -1670,7 +1682,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                     xb += (float)marks * r->cell_w;
                 }
                 if (xb > xa)
-                    push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
+                    push_fill(out, cap, &n, dropped, BRD_FILL_SEL, row, xa,
                               row_top_y(r, view, row), xb - xa, r->line_h);
             }
         } else {
@@ -1706,7 +1718,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                     xb += (float)marks * r->cell_w;
                 }
                 if (xb > xa)
-                    push_fill(out, cap, &n, BRD_FILL_SEL, wr.line, xa,
+                    push_fill(out, cap, &n, dropped, BRD_FILL_SEL, wr.line, xa,
                               PAD_TOP_PX + (float)(v - first_v) * r->line_h,
                               xb - xa, r->line_h);
             }
@@ -1724,7 +1736,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         double x1 = xb < (double)r->width ? xb : (double)r->width;
         if (x1 > x0)
             for (int row = r0; row <= r1; row++)
-                push_fill(out, cap, &n, BRD_FILL_SEL, row, (float)x0,
+                push_fill(out, cap, &n, dropped, BRD_FILL_SEL, row, (float)x0,
                           row_top_y(r, view, row), (float)(x1 - x0),
                           r->line_h);
     }
@@ -1733,11 +1745,20 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
      * immediately left of the native scrollbar, growing from the top. */
     float mw = scan_mark_w(r);
     if (r->scan_mark > 0.0f && (float)r->width > mw)
-        push_fill(out, cap, &n, BRD_FILL_SCAN_PROGRESS, -1,
+        push_fill(out, cap, &n, dropped, BRD_FILL_SCAN_PROGRESS, -1,
                   (float)r->width - mw, 0.0f, mw,
                   (float)r->height * r->scan_mark);
 
     return n;
+}
+
+/* Worst case per visible row: block caret bar + block selection rectangle.
+ * The rest are single fills (caret, crosshair row/col, scan mark) and the
+ * bracket cells; brk_len is a byte length capped by its uint8 type. */
+static uint32_t frame_fills_need(const EditRenderer *r, const BrdView *view)
+{
+    return 2u * viewport_rows(r) + 12u
+         + (uint32_t)view->brk_len0 + (uint32_t)view->brk_len1;
 }
 
 static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
@@ -1769,27 +1790,40 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
     brd_d2d_target_begin_draw(r->rt);
     brd_d2d_target_clear(r->rt, rgb(r->theme.bg));
 
-    BrdFillRect fills[MAX_FRAME_FILLS];
-    uint32_t nf = compute_fills(r, view, fills, MAX_FRAME_FILLS);
+    const uint32_t fills_need = frame_fills_need(r, view);
+    if (!grow((void **)&r->fills, &r->fills_cap, fills_need,
+              sizeof *r->fills) && !r->fills_warned) {
+        r->fills_warned = true;
+        win_log(WIN_LOG_ERROR, "frame fills: grow failed (need %u, cap %u)",
+                fills_need, r->fills_cap);
+    }
+    r->fills_dropped = 0;
+    uint32_t nf = compute_fills(r, view, r->fills, r->fills_cap,
+                                &r->fills_dropped);
+    if (r->fills_dropped && !r->fills_warned) {
+        r->fills_warned = true;
+        win_log(WIN_LOG_ERROR, "frame fills: %u dropped (need %u, cap %u)",
+                r->fills_dropped, fills_need, r->fills_cap);
+    }
 
     /* Selection highlight first, crosshair bands above it, then bracket
      * cells over both: the pair stays readable with selection and
      * crosshair; glyphs and caret are painted last. */
     for (uint32_t i = 0; i < nf; i++) {
-        const BrdFillRect *f = &fills[i];
+        const BrdFillRect *f = &r->fills[i];
         if (f->kind != BRD_FILL_SEL) continue;
         brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                  r->brush_sel);
     }
     for (uint32_t i = 0; i < nf; i++) {
-        const BrdFillRect *f = &fills[i];
+        const BrdFillRect *f = &r->fills[i];
         if (f->kind != BRD_FILL_XHAIR_ROW && f->kind != BRD_FILL_XHAIR_COL)
             continue;
         brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                  r->brush_xhair);
     }
     for (uint32_t i = 0; i < nf; i++) {
-        const BrdFillRect *f = &fills[i];
+        const BrdFillRect *f = &r->fills[i];
         if (f->kind != BRD_FILL_BRACKET) continue;
         brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                  r->brush_bracket);
@@ -1839,7 +1873,7 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
 
     if (view->caret_visible) {
         for (uint32_t i = 0; i < nf; i++) {
-            const BrdFillRect *f = &fills[i];
+            const BrdFillRect *f = &r->fills[i];
             if (f->kind != BRD_FILL_CARET) continue;
             bool block = f->h >= r->line_h;
             brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
@@ -1855,7 +1889,7 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
 
     if (window_target) {
         for (uint32_t i = 0; i < nf; i++) {
-            const BrdFillRect *f = &fills[i];
+            const BrdFillRect *f = &r->fills[i];
             if (f->kind != BRD_FILL_SCAN_PROGRESS) continue;
             brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                      r->brush_scan);
@@ -2242,7 +2276,25 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
 static uint32_t d2d_record_frame_fills(EditRenderer *r, const BrdView *view,
                                        BrdFillRect *out, uint32_t max)
 {
-    return compute_fills(r, view, out, max);
+    return compute_fills(r, view, out, max, NULL);
+}
+
+static uint32_t d2d_record_frame_fills_auto(EditRenderer *r, const BrdView *view,
+                                            uint32_t *dropped)
+{
+    if (!r) {
+        if (dropped) *dropped = 0;
+        return 0;
+    }
+    const uint32_t need = frame_fills_need(r, view);
+    uint32_t local = 0;
+    if (!grow((void **)&r->fills, &r->fills_cap, need, sizeof *r->fills)) {
+        if (dropped) *dropped = need;
+        return 0;
+    }
+    const uint32_t n = compute_fills(r, view, r->fills, r->fills_cap, &local);
+    if (dropped) *dropped = local;
+    return n;
 }
 
 static void d2d_cache_stats(EditRenderer *r, uint32_t *hits, uint32_t *misses,
@@ -2303,6 +2355,7 @@ static void d2d_destroy(EditRenderer *r)
     brd_dw_render_params_release(r->rp);
     brd_dw_factory_release(r->dw);
     brd_d2d_factory_release(r->d2d);
+    free(r->fills);
     free(r->draw_cl);
     free(r);
 }
@@ -2468,6 +2521,7 @@ static const EditRendererVtbl k_vtbl = {
     .debug_slice_overflows_reset = d2d_debug_slice_overflows_reset,
     .debug_fail_fill_draw        = d2d_debug_fail_fill_draw,
     .record_frame_fills          = d2d_record_frame_fills,
+    .record_frame_fills_auto     = d2d_record_frame_fills_auto,
     .debug_cache_stats           = d2d_cache_stats,
     .debug_cache_stats_reset     = d2d_cache_stats_reset,
 #endif

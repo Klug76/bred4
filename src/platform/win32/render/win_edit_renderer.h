@@ -136,6 +136,12 @@ typedef struct {
      * `max` and returns the count written. */
     uint32_t      (*record_frame_fills)(EditRenderer *r, const BrdView *view,
                                         BrdFillRect *out, uint32_t max);
+    /* Same fills through the renderer-owned viewport-sized buffer (the
+     * frame painter's path). `dropped` (optional) reports fills that did
+     * not fit. */
+    uint32_t      (*record_frame_fills_auto)(EditRenderer *r,
+                                             const BrdView *view,
+                                             uint32_t *dropped);
 
     /* Row-cache counters of the last debug_cache_stats reset. */
     void          (*debug_cache_stats)(EditRenderer *r,
