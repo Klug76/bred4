@@ -141,4 +141,4 @@ jobs:
           fi
           TSAN_OPTIONS=handle_segv=0 gdb -q -batch \
             -ex "thread apply all bt" \
-            --args ./build/test_brd_doc_threads || true
+            --args ./build/test_brd_doc --filter=threads.* || true
