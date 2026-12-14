@@ -226,3 +226,7 @@ AX-кнопки `NSAlert` (Save Over, Don’t Save) через System Events н�
 - §5 Restart: persistent `~/bred4-end-restart-2026-12-11`, PID 1382, `MARKER-RESTART-1` → reboot без диалога, лог `quit reason: none session-ending=true (workspace power off)`; контейнер `rec-1382-…brd` (252 Б) пережил reboot, `live.txt` не изменён; relaunch → Restore → Save → маркер в файле, контейнер удалён.
 - Найден и исправлен дефект: quit AppleEvent без `kAEQuitReason`; session-end теперь также по `NSWorkspace.willPowerOffNotification` (`67ca443`).
 - Осталось: §8 реальный `kAEQuitAll`.
+
+## Результаты 14.12.2026 (§8 закрыт)
+
+- Системный logout/restart/shutdown не присылает `kAEQuitReason`: `loginwindow` шлёт `willPowerOffNotification` и стандартный quit без атрибута (`reason == nil`); подтверждено реальным logout 14.12 (`workspace: power off` → `quit reason: none session-ending=true (workspace power off)`) и справкой `docs/notes/macos-quit-events.md`. Реальный `kAEQuitAll` в `applicationShouldTerminate` AppKit-приложения не приходит; reason-ветка остаётся резервной для внешних отправителей, шов `BRED4_QUIT_REASON=quia` проверяет классификатор (обычный prompt, `session-ending=false`). Пункт закрыт как не требующий системного триггера.

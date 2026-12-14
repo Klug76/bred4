@@ -438,7 +438,11 @@ ctest --test-dir build -LE perf --output-on-failure
   stale-offer; шов `BRED4_QUIT_REASON=rlgo` и реальный logout из Apple-меню
   — без диалога (`quit reason: none session-ending=true (workspace power
   off)`), контейнер пережил logout, Restore → Save → маркер, контейнер
-  удалён, `flo exit: 0`. Реальный `kAEQuitAll` — за автором.
+  удалён, `flo exit: 0`. Системный logout/restart/shutdown не присылает
+  `kAEQuitReason`: AppKit-паттерн — quit без причины +
+  `NSWorkspace.willPowerOffNotification` (`docs/notes/macos-quit-events.md`);
+  reason-ветка `rlgo`/`shut`/`rest` — резервная, шов `quia` проверяет
+  классификатор; пункт «реальный kAEQuitAll» закрыт как не требуемый.
 
 - **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
   из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через
