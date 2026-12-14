@@ -64,3 +64,16 @@
 **Закрыто после диапазона.** Док-правки — `e18fc36` (`facts-macos`/`facts-common`, `BUILD_LINUX.md`, запись C1); UBSan/TSan — `3fcbc26`, `20b7c98`, `f5326e9` (гарды NULL+0; pthread-шимы для glibc C11-threads); финальные прогоны: Linux **49272849207 — 6/6 success**, macOS **49273453634 (HEAD) — success**; локально ASan/UBSan/TSan по 65/65. Факты больше не противоречат воркфлоу.
 
 **По замечаниям ревью.** `5592566`: `td_path` теперь отклоняет усечение (пустой путь вместо молчаливого обрезания). Дубли Checkout/Configure/Build и perf-политики оставлены осознанно: composite actions аудит запрещал, а два места политики безвредны. Текст аудита про три mac-джоба историчен — план и реализация используют один job; аудит-файлы не переписываются.
+## 2026-12-14 — E24-1: кэш формы кластера в печати mac
+
+**Ритм.** План `docs/notes/plan_e24_1_print_shape_cache_2026-12-14.md`, независимый аудит `docs/notes/audit_plan_e24_1_print_shape_cache_2026-12-14.md` (approve-with-changes: профильный порог по `CTLineCreate` считал 13–16 % вместо 47–80 % inclusive; абсолютные 8/60 мс привязаны к протухшей базе; нет pixel-parity и интеграционного теста; `PrintPageProse` нереализуем с path-only `DocFixture`; tuple-ключ не `Hashable`; Release одновременно обязателен и «только по указанию»). Коммиты: `029a2eb` (план+аудит), `328079e` (реализация).
+
+**Реализация.** `CoreTextGrid.UnitShape` (глифы/advances/runs), `makeShape`/`drawShape`; `ShapeKey { ObjectIdentifier(font); [UniChar] }` — только владеющий массив; `UnitShapeCache` (internal, cap 8192, закрывается при переполнении); `drawClusters`/`drawUnit` — `cache: …? = nil`; `PrintPainter.drawPage(ctx:context:)` создаёт кэш на страницу, внутренний overload `cache: nil` для parity/A-B. Экранный `RowPainter` остался на `nil`-пути, отдельного кэша нет.
+
+**Fallback и CJK.** Fallback-кластеры (CTRun-шрифт ≠ базовому `CFEqual`) не кэшируются: удержание тысяч per-line `CTFont` дороже повторного шейпинга. CJK/all-unique: 10.5 мс cached против 10.2 uncached (0.97×, нейтрально); первый замер дал 86 мс, потому что первый рисунок страницы платит разрешение fallback-шрифтов — в perf-кейс добавлен per-page warm-up, иначе измерялся не кэш.
+
+**Числа (Debug).** `print_page` 5.14–5.20 против 13.56–13.79 без кэша — 2.6×; `print_page_prose` (2000 разных строк) 7.9 против 21.3–21.6 — 2.7×; production PDF `testFullPDFBaseline` 9.1 мс/страница против 15.7 в базе аудита (~1.7×). Экран: hscroll 10.1–10.8 (база 10.45), vscroll 22.8–23.5 (база 22.4) — шум.
+
+**Тесты.** `ShapeCacheHitsAndCap` (make-вызовы, cap, закрытие), `ShapeCacheFallbackBypass` (CJK не кэшируется), `ShapeCacheIntegration` (`drawPage` реально смотрит в кэш, `count == 1`), `PainterCacheParity` (побайтовое совпадение unicode и styled страниц с nil-кэшем); `test_perf_mac` — ratio `cached ≤ 0.75 × uncached` в strict, бюджеты 12/30/100 мс, CJK — baseline без ratio. Гейт: `./build.sh Debug`, `ctest -LE perf` **76/76**, strict perf 2/2.
+
+**Дальше.** Release-замер (по указанию), реальная печать/приёмка, кросс-страничный кэш (шрифт пересоздаётся на страницу) и батчинг `CTFontDrawGlyphs` для PDF-draw-доминанты — возможные следующие шаги; Windows/D2D/GDI не трогались.

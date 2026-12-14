@@ -188,6 +188,26 @@ ctest --test-dir build -LE perf --output-on-failure
   strict perf, Asan 52/52. Живьём: A4 PDF 10 стр. (txt) и 3 стр. (C),
   цветных пикселей 48 850 из 60 850 чернильных, ч-б — 0 хроматических.
 
+- **E24-1 — page-local кэш формы кластера (14.12):**
+  `CoreTextGrid.UnitShape` (глифы/advances/runs) + `UnitShapeCache`
+  (ключ `ShapeKey { ObjectIdentifier(font); [UniChar] }`, cap 8192,
+  закрывается при переполнении); `drawClusters`/`drawUnit` принимают
+  `cache: …? = nil`, `PrintPainter.drawPage(ctx:context:)` создаёт кэш на
+  страницу, внутренний overload — `cache: nil` для parity/A-B. Fallback-
+  кластеры (CTRun-шрифт ≠ базовому по `CFEqual`) не кэшируются: удержание
+  per-line `CTFont` дороже повторного шейпинга; экранный `RowPainter` —
+  `nil`-путь. Замеры Debug: `print_page` 5.1–5.2 мс против 13.6–13.8 без
+  кэша (**2.6×**), `print_page_prose` 7.9 против 21.3–21.6 (**2.7×**),
+  production PDF 9.1 мс/стр против 15.7 в базе аудита (~1.7×), CJK/all-
+  unique 10.5 против 10.2 (**0.97×**, нейтрально; без per-page warm-up
+  первый рисунок платит разрешение fallback-шрифтов). Экран:
+  `render_hscroll` 10.1–10.8 (база 10.45), `render_vscroll` 22.8–23.5
+  (база 22.4) — шум. Тесты: `ShapeCacheHitsAndCap`,
+  `ShapeCacheFallbackBypass`, `ShapeCacheIntegration`,
+  `PainterCacheParity` (побайтовое совпадение unicode/styled с nil-кэшем);
+  strict — ratio `cached ≤ 0.75 × uncached` + бюджеты 12/30/100 мс.
+  План/аудит — `docs/notes/{plan,audit_plan}_e24_1_print_shape_cache_2026-12-14.md`.
+
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
   (`on_caret`, `on_doc_note`, `clip_get/clip_set`), clipboard-бэкендом,
