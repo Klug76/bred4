@@ -265,3 +265,8 @@ Asan `build.bat DebugAsan` + `test.bat core Asan` — 40/40. WSL Ubuntu-24.04:
 H1/H4 на mac-машине; в handoff — хвосты E7-6/E7-7, A1-2/A1-7, A1-9 ownership
 (print-воркер в журнале команд), полнота policy-списков, CI-джобы
 slow/perf/sanitizer, рост git-корпуса реплея.
+## 2026-12-14 — Ревью CI-гейтов C1 (c0691a0d..20400e88)
+
+**Ревью.** После `git pull` прогнано `/review` по спеке `docs/notes/plan_c1_ci_gates_2026-12-14.md`; отчёт — `docs/notes/review_c1_ci_gates_2026-12-14.md`. Две независимые оси (Standards, Spec) отдельными read-only агентами; сверены воркфлоу, план/аудит и прогоны GitHub Actions.
+
+**Находки.** C1D не сделан: `memo/facts-common.md`, `memo/facts-macos.md`, `docs/BUILD_LINUX.md`, `memo/log-macos.md` не обновлены и противоречат коду (пин 24.04, split 61/3/1/64). Sanitizer-гейт красный на 20400e88: ubsan `tty_session.c:358` null arg, tsan SEGV в `test_brd_doc*`; фикса и зафиксированного хвоста нет. Mac не перепрогнан на HEAD (20400e88 правит `tests/test_tty_file_io.c`). Правка tty-теста планом не заказывалась. Механика воркфлоу сошлась (6 джобов, пины, таймауты, счётчики Linux 61/3/1/64, mac 76+2); остаток — санитайзеры.
