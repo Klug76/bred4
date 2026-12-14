@@ -90,3 +90,10 @@
 **Гейты.** `./build.sh Debug`; `ctest --test-dir build -LE perf` **76/76**; strict perf `ctest --test-dir build -L perf --repeat until-pass:3` **2/2** (3.45 с); strict пороги: bitmap `paired ≤ 0.90`, PDF `paired ≤ 0.85`, PDF batched median ≤ 30 мс; кэш ratio `≤ 0.75` и бюджеты 12/30/100 сохранены. CMake и ctest-счётчик 78 не менялись.
 
 **Дальше.** Остатки фронта mac: E7-4 (golden-полы, нужен Node/VS Code-оракул), рост replay-корпуса, mac live GUI-приёмка (IME/NSAlert/logout — нужен автор), Release-замер E24-1/E24-2 — по указанию; Windows — pull общего HEAD и `gate.bat`.
+## 2026-12-14 — E24-2: живая приёмка печати mac
+
+**Объём.** С разрешения автора запущен `build/bred4.app` (`open -n … --args <file>`); печать через NSPrintPanel → PDF, `Dummy_PDF_Printer`, настройки по умолчанию (18 pt, page numbers). Фикстуры: `assets/acceptance/print_wrap_pages.txt` (многостраничный wrap) и временный `mixed.c` (ASCII, кириллица, CJK, ZWJ-emoji, C-синтаксис; в панели включены `Print syntax colors`). PDF проверялись `pdfinfo`/`pdftotext`, страница `mixed` отрендерена в PNG и просмотрена визуально; приложение закрыто через меню Quit, журнал — `/usr/bin/log show --predicate 'subsystem == "com.bred4.app"'`.
+
+**Результаты.** `wrap`: PDF 10 страниц A4, footer на каждой `1 / 10`…`10 / 10`, маркеры `page boundary check marker A/B` на месте; лог `print: start pages=10 … columns 51 rows 36`, `print: done success=true`. `mixed`: PDF 1 страница A4, `pdftotext` извлекает текст (кириллица/слова), рендер PNG показывает корректные глифы, цвета синтаксиса, CJK/emoji и footer `1 / 1`; лог `print: done success=true`. PDFKit/pdftotext вставляет пробелы между CJK-кластерами/компонентами ZWJ — известное поведение (не регресс E24-2, визуально корректно). После Quit обоих запусков — `flo exit: 0 live blocks, 0 bytes`, процессов `bred4` не осталось; временные PDF/PNG удалены.
+
+**Итог.** Живая приёмка E24-2 пройдена; замечаний по печати и жизненному циклу нет.

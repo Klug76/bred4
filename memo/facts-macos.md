@@ -230,6 +230,11 @@ ctest --test-dir build -LE perf --output-on-failure
   PDF `CTFontDrawGlyphs` 12/71 (~17 %) против 213/311 (~68 %). Strict:
   bitmap `paired ≤ 0.90`, PDF `paired ≤ 0.85`; кэш ratio 0.75 и бюджеты
   12/30/100 сохранены. Гейт: Debug, ctest 76/76, strict perf 2/2.
+  Живая приёмка 14.12 (NSPrintPanel → PDF, `Dummy_PDF_Printer`):
+  `print_wrap_pages.txt` 10 стр. A4 (footer `1 / 10`…`10 / 10`, маркеры
+  A/B), `mixed.c` 1 стр. с syntax colors (кириллица/CJK/ZWJ-emoji,
+  визуально чисто), оба `print: done success=true`, после Quit
+  `flo exit: 0 live blocks, 0 bytes`.
   План/аудит — `docs/notes/{plan,audit_plan}_e24_2_print_draw_batch_2026-12-14.md`.
 
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
