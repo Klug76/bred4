@@ -1,6 +1,7 @@
 #include "win_main_internal.h"
 #include "win_main_split.h"
 #include "win_cli.h"
+#include "win_drop.h"
 #include "win_dlg_settings.h"
 #include "win_dlg_goto.h"
 #include "win_prefs.h"
@@ -1281,17 +1282,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         win_toolbar_refresh_clipboard();
         return 0;
 
-    case WM_DROPFILES: {
-        WCHAR path[MAX_PATH];
-        if (DragQueryFileW((HDROP)wp, 0, path, MAX_PATH)
-            && prompt_save_changes()) {
-            mru_capture_view();
-            if (doc_open_with_recovery(path, BRD_ENC_AUTO, NULL, NULL, NULL))
-                mru_touch_current();
-        }
-        DragFinish((HDROP)wp);
+    case WM_DROPFILES:
+        win_drop_begin((HDROP)wp);
         return 0;
-    }
+
+    case BRED4WM_DROP:
+        win_drop_dispatch();
+        return 0;
 
     case WM_CLOSE:
         if (!IsWindowEnabled(wnd)) {
@@ -1618,6 +1615,7 @@ static void CALLBACK evict_timer_proc(HWND wnd, UINT msg, UINT_PTR id,
 static void app_shutdown(void)
 {
     win_find_destroy();
+    win_drop_shutdown();
     if (g_main) {
         KillTimer(g_main, EVICT_TIMER);
         DestroyWindow(g_main);
@@ -1748,6 +1746,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     INITCOMMONCONTROLSEX icc = {
         sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES
+                     | ICC_LISTVIEW_CLASSES
     };
     InitCommonControlsEx(&icc);
 
@@ -1834,6 +1833,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     const WCHAR *cli_path = cli.opts.open_path;
 
     bool child_mode = false;
+    bool drop_child = false;
+    DWORD drop_parent = 0;
     int restored = 0;
     bool primary_restored = false;
 
@@ -1845,7 +1846,9 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     WCHAR child_claim[MAX_PATH];
     child_mode = win_recovery_child_file(child_claim);
-    if (!child_mode) win_recovery_cleanup();
+    drop_child = win_drop_child_mode();
+    if (drop_child) drop_parent = win_drop_child_parent();
+    if (!child_mode && !drop_child) win_recovery_cleanup();
 
     if (child_mode) {
         WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
@@ -1891,7 +1894,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             }
         }
 
-        if (cli_path[0] && g_session.meta.path[0])
+        if (cli_path[0] && g_session.meta.path[0] && !drop_child)
             mru_touch_current();
 
         if (!g_session.doc) {
@@ -1909,7 +1912,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         /* one window per dirty document, silently; a spawn failure stops
          * the fan-out and leaves the rest of the .brd files for the next
          * launch instead of re-claiming them in a loop */
-        restored += win_recovery_spawn_all(win_recovery_spawn);
+        if (!drop_child)
+            restored += win_recovery_spawn_all(win_recovery_spawn);
         recovery_unclaim_tracked();
     }
     PROF_TMARK("autoload");
@@ -1935,12 +1939,14 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     /* Children start after the parent has shown; insert them directly
      * below it so the initiating window stays on top. */
-    if (child_mode) {
-        HWND parent = find_main_window_for_pid(win_recovery_child_parent());
+    if (child_mode || drop_child) {
+        DWORD parent_pid = child_mode ? win_recovery_child_parent()
+                                      : drop_parent;
+        HWND parent = find_main_window_for_pid(parent_pid);
         if (parent
             && !SetWindowPos(g_main, parent, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
-            win_log(WIN_LOG_WARN, "recovery: z-order failed (err %lu)",
+            win_log(WIN_LOG_WARN, "z-order failed (err %lu)",
                     GetLastError());
             SetWindowPos(g_main, HWND_BOTTOM, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);

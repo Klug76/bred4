@@ -126,6 +126,11 @@ bool win_file_stat_ex(const WCHAR *path, WinFileStat *out);
 
 bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b);
 
+/* True when the path exists and is a directory. One attribute query;
+ * callers gate it on the media class so remote/removable media is not
+ * touched from the UI thread. */
+bool win_path_is_directory(const WCHAR *path);
+
 /* Canonical absolute path: GetFullPathNameW, then the final name through
  * the open handle (8.3 names, symlinks, junctions); the \\?\ prefix is
  * stripped. A missing file falls back to the lexical path. Empty input

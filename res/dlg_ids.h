@@ -71,3 +71,8 @@
 #define IDC_PRINT_NUMS     2187
 #define IDC_PRINT_FIRST    2188
 #define IDC_PRINT_LAST     2189
+
+#define IDD_DROP_LIST          2190
+#define IDC_DROP_COUNT         2191
+#define IDC_DROP_LIST          2192
+#define IDC_DROP_SELECT_ALL    2193

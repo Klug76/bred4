@@ -545,6 +545,14 @@ bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b)
         && a->mtime.dwHighDateTime == b->mtime.dwHighDateTime;
 }
 
+bool win_path_is_directory(const WCHAR *path)
+{
+    if (!path || !path[0]) return false;
+    DWORD attrs = GetFileAttributesW(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) return false;
+    return (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
 bool win_path_is_absolute_lexical(const WCHAR *path)
 {
     if (!path || !path[0]) return false;

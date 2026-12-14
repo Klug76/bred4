@@ -3,6 +3,7 @@
 // into; the rest of the template is ours (the strip below stc32). Labels
 // are ASCII literals here; runtime SetWindowText is for dynamic texts only.
 #include <windows.h>
+#include <commctrl.h>
 #include "dlg_ids.h"
 #include "res_ids.h"
 #include "bred4_version.h"
@@ -77,6 +78,21 @@ BEGIN
                     WS_TABSTOP
     DEFPUSHBUTTON   "OK",IDOK,98,34,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,152,34,50,14
+END
+
+IDD_DROP_LIST DIALOGEX 0, 0, 320, 220
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
+      WS_SYSMENU
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+CAPTION "Open Files"
+BEGIN
+    LTEXT           "",IDC_DROP_COUNT,8,7,304,10,NOT WS_GROUP
+    CONTROL         "",IDC_DROP_LIST,"SysListView32",
+                    LVS_REPORT | LVS_SHOWSELALWAYS | WS_TABSTOP | WS_BORDER |
+                    WS_VSCROLL,8,20,304,170
+    DEFPUSHBUTTON   "Open",IDOK,132,196,56,14
+    PUSHBUTTON      "Select All",IDC_DROP_SELECT_ALL,192,196,64,14
+    PUSHBUTTON      "Cancel",IDCANCEL,260,196,52,14
 END
 
 IDD_PRINT DIALOGEX 0, 0, 388, 400

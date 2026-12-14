@@ -775,6 +775,9 @@ configure_file(res/bred4_version.h.in
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
   src/platform/win32/win_cli.c
+  src/platform/win32/win_drop_policy.c
+  src/platform/win32/win_main_drop.c
+  src/platform/win32/win_dlg_drop.c
   src/platform/win32/win_main_save.c
   src/platform/win32/win_main_menu.c
   src/platform/win32/win_main_mru.c
@@ -1077,6 +1080,16 @@ target_include_directories(test_cli_win32 PRIVATE src)
 bred4_warnings_as_errors(test_cli_win32)
 add_test(NAME test_cli_win32 COMMAND test_cli_win32)
 set_tests_properties(test_cli_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+
+# Multi-file drop decisions: thresholds, dedupe, the 32-file mask and the
+# folder filter. Pure logic, no windows or log.
+add_executable(test_win_drop_win32 tests/test_win_drop_win32.c
+  src/platform/win32/win_drop_policy.c
+)
+target_include_directories(test_win_drop_win32 PRIVATE src)
+bred4_warnings_as_errors(test_win_drop_win32)
+add_test(NAME test_win_drop_win32 COMMAND test_win_drop_win32)
+set_tests_properties(test_win_drop_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Open/Save filters: the shared list built from the language registry and
 # the default extension handed to the dialogs.

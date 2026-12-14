@@ -59,11 +59,14 @@ endfunction()
 set(fs_owner_paths
     win_file_io.c win_recovery.c win_recovery_spawn.c win_state_file.c win_log.c
     win_dlg_open.c win_dlg_save.c win_dlg_system.cpp
+    # Drop children are started from the module path (GetModuleFileNameW);
+    # document access stays on the wrappers.
+    win_main_drop.c
     # PNG diagnostics render into a caller-supplied path (test-only define).
     d2d_com/win_d2d_wrap.cpp)
 
 set(canonical_owner_paths
-    win_file_io.c win_main.c win_recovery.c win_session.c)
+    win_file_io.c win_main.c win_main_drop.c win_recovery.c win_session.c)
 
 set(fs_api_calls
     "CreateFileW(" "CreateFileA(" "CreateFile2("
@@ -141,7 +144,7 @@ set(wrap_win_file_temp_commit      "win_file_io.c;win_print_gdi.c")
 set(wrap_win_file_temp_discard     "win_file_io.c;win_print_gdi.c")
 set(wrap_win_file_write_bytes_direct "win_file_io.c;win_state_file.c")
 set(wrap_win_file_write_parts_direct "win_file_io.c;win_recovery.c")
-set(wrap_win_file_stat             "win_file_io.c;win_main.c;win_main_mru.c;win_print_gdi.c;win_session.c")
+set(wrap_win_file_stat             "win_file_io.c;win_main.c;win_main_drop.c;win_main_mru.c;win_print_gdi.c;win_session.c")
 set(wrap_win_file_stat_ex          "win_file_io.c;win_main_save.c;win_session.c")
 
 foreach(src IN LISTS platform_sources)
