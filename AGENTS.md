@@ -48,7 +48,7 @@ MSYS_NO_PATHCONV=1 cmd /c build.bat Debug
 MSYS_NO_PATHCONV=1 cmd /c gate.bat
 ```
 
-Release-сборка и Release-тесты в обычный гейт не входят: запускать только по явному указанию пользователя (в конце крупного этапа) — `gate.bat release` или `test.bat full Release`. Когда Release собирается, агрегатная сборка обязана компилироваться (`/WX` ловит Release-only предупреждения, тесты с `_DEBUG`-кодом не должны регистрироваться в Release). DebugAsan остаётся отдельным прогоном (`build.bat DebugAsan`, затем `test.bat full Asan`): он медленнее и известен флейком `sample_minified_h_scroll_frames`. На mac-машине то же — `./build.sh DebugAsan`, затем `ctest --test-dir build/DebugAsan -LE perf` (Swift-таргеты в Asan-дерево не создаются; LSAN выключен через CMake ENVIRONMENT).
+Release-сборка и Release-тесты в обычный гейт не входят: запускать только по явному указанию пользователя (в конце крупного этапа) — `gate.bat release` (ReleaseStatic — паритет с тегом) или `test.bat full ReleaseStatic`. Когда Release собирается, агрегатная сборка обязана компилироваться (`/WX` ловит Release-only предупреждения, тесты с `_DEBUG`-кодом не должны регистрироваться в Release). DebugAsan остаётся отдельным прогоном (`build.bat DebugAsan`, затем `test.bat full Asan`): он медленнее и известен флейком `sample_minified_h_scroll_frames`. На mac-машине то же — `./build.sh DebugAsan`, затем `ctest --test-dir build/DebugAsan -LE perf` (Swift-таргеты в Asan-дерево не создаются; LSAN выключен через CMake ENVIRONMENT).
 
 ## Тесты
 

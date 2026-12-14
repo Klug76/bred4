@@ -298,3 +298,10 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Матрица.** `default` (env unset): в логе только exit-записи (108 B: `flo exit: 0 live blocks`, `=== bred4 exit ===`), стартовых INF нет → дефолт OFF. `trace`: 3052 B, INF `dark: dmlib`/`render: target=d3d`/шрифты → уровень включается в Release. `warn`: 108 B, INF подавлены; exit-запись есть штатно (shutdown поднимает уровень до INFO). `bogus`: ровно как default → невалидное значение игнорируется. `=== bred4 start ===` в Release отсутствует by design (баннер под `#ifdef _DEBUG`). В headless-прогоне session 0 с `warn` в лог прошли WRN (`render: d3d unavailable`) — WARN при уровне warn виден.
 
 **Артефакты.** `C:\HyperV\WinRT\projects\bred4win32\results\e15logcheck\{default,trace,warn,bogus}.log` + `results.json`. VM оставлена как персистентная, лишних процессов и задач не осталось.
+## 2026-12-14 — Release-гейт переведён на ReleaseStatic
+
+**Решение.** Динамический `Release` оставлен как dev-сборка (динамический CRT, запускается только на машине с VC runtime), но `gate.bat release` теперь собирает и гоняет `ReleaseStatic` — ту же конфигурацию, что уходит в тег (`.github/workflows/release.yml:74-85`). Причина: локальный release-гейт проверял не тот артефакт, а обычный `Release` в чистой VM не стартует (подтверждено VM-проверкой BRED4_LOG).
+
+**Правки.** `gate.bat` (build + ctest + JUnit skip-check + perf → `build\ReleaseStatic`), `AGENTS.md` (формулировка release-гейта), `README.md`/`README_RU.md` (второй аргумент `test.bat`, описание `gate.bat release`), `memo/facts-windows.md:11`, `docs/PLAN.md:1560`.
+
+**Проверка.** `gate.bat release`: Debug 74/74 + «no skipped» + perf 6/6; ReleaseStatic 74/74 + «no skipped» + perf 6/6 (release-прогон ~117 с).

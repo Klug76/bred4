@@ -148,8 +148,9 @@ test.bat full
 suite, including the slow checked-in-table verification. `test.bat
 core|win32|slow` selects
 narrower sets, and the optional second argument selects `Debug` (default),
-`Release` or `Asan`. `gate.bat` runs the Debug build, the full Debug test suite
-and non-blocking performance tests.
+`ReleaseStatic`, `Release` or `Asan`. `gate.bat` runs the Debug build, the
+full Debug test suite and non-blocking performance tests; `gate.bat release`
+builds and tests `ReleaseStatic` — the same configuration the tag ships.
 
 On macOS/Linux the blocking suite is `ctest --test-dir build -LE perf`; the
 sanitizer trees are built by `build.sh` (`DebugAsan`, `UBSan`, `TSan`). The

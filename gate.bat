@@ -16,12 +16,13 @@ ctest --test-dir "%ROOT%build" --output-on-failure -j1 -LE perf --no-tests=error
 cmake -DBRED4_CTEST_JUNIT="%ROOT%build\ctest-junit.xml" -P "%ROOT%tests\check_ctest_skips.cmake" || exit /b 1
 ctest --test-dir "%ROOT%build" -L perf --repeat until-pass:3 --output-on-failure -j1 || echo perf run failed (non-blocking)
 
-rem Release is built and tested only when explicitly requested.
+rem ReleaseStatic (the tag artifact: static CRT) is built and tested only
+rem when explicitly requested.
 if /I not "%~1"=="release" exit /b 0
 
-call "%ROOT%build.bat" Release || exit /b 1
+call "%ROOT%build.bat" ReleaseStatic || exit /b 1
 rem A release build must exercise the full stack: a skipped test is a
 rem failure, so the JUnit output goes through check_ctest_skips.cmake.
-ctest --test-dir "%ROOT%build\Release" --output-on-failure -j1 -LE perf --no-tests=error --output-junit "%ROOT%build\Release\ctest-junit.xml" || exit /b 1
-cmake -DBRED4_CTEST_JUNIT="%ROOT%build\Release\ctest-junit.xml" -P "%ROOT%tests\check_ctest_skips.cmake" || exit /b 1
-ctest --test-dir "%ROOT%build\Release" -L perf --repeat until-pass:3 --output-on-failure -j1 || echo perf run failed (non-blocking)
+ctest --test-dir "%ROOT%build\ReleaseStatic" --output-on-failure -j1 -LE perf --no-tests=error --output-junit "%ROOT%build\ReleaseStatic\ctest-junit.xml" || exit /b 1
+cmake -DBRED4_CTEST_JUNIT="%ROOT%build\ReleaseStatic\ctest-junit.xml" -P "%ROOT%tests\check_ctest_skips.cmake" || exit /b 1
+ctest --test-dir "%ROOT%build\ReleaseStatic" -L perf --repeat until-pass:3 --output-on-failure -j1 || echo perf run failed (non-blocking)

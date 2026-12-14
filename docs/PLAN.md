@@ -1557,8 +1557,9 @@ live-обновлением превью, A4 доезжает до PDF, прав
   крупных изменений. Тяжёлые `test_brd_doc_stress` (мега-строки, paste storm) и
   `generated_lex_vm` (~45 с, сверка tier-A таблиц) помечены
   `slow` и в fast не входят. Бенчи и perf-прогон — отдельно (`gate.bat`, non-blocking).
-- **Release** — поставляемая конфигурация, но собирается и тестируется только по
-  явному указанию пользователя (`gate.bat release` / `test.bat full Release`).
+- **ReleaseStatic** — поставляемая конфигурация (static CRT, паритет с тегом), а
+  **Release** — dev-сборка с динамическим CRT; обе собираются и тестируются только
+  по явному указанию пользователя (`gate.bat release` / `test.bat full ReleaseStatic`).
 - **TSan (mac clang)** — `./build.sh TSan`, гейт `ctest --test-dir
   build/TSan -LE perf`; C+tty набор без Swift, потоки покрывают
   `threads.*` в `test_brd_doc` (pthread-плечо `tests/test_threads.h`).
