@@ -144,6 +144,46 @@ fallback осознанно не кэшируется, `PrintPainter` созда
   `[UniChar]` в `drawClusters`, ASCII fast path.
 - Release-гейт и замер, физический принтер, Windows/D2D/GDI.
 
-## Результат реализации
+## Результат реализации (2026-12-14)
 
-(заполняется после реализации)
+- **Код:** `CoreTextGrid.GlyphBatch` (`internal final class`, page-local):
+  переиспользуемые `[CGGlyph]`/`[CGPoint]`/scratch, fast path для
+  single-glyph, позиции по формуле `drawShape` для всех глифов `UnitShape`
+  и срезы позиций по тем же индексам на каждый run, `ObjectIdentifier` +
+  `CFEqual` для шрифтов, пустой `flush` — no-op, счётчики `drawCalls`/
+  `glyphCount`. `drawClusters`/`drawUnit` получили `batch: GlyphBatch? =
+  nil`; при смене style — `batch?.flush` до `setFillColor`; `nil`-путь
+  экрана (`RowPainter`) не изменён. `PrintPainter`: 2-арг и 3-арг
+  (`cache:`) overload'ы создают свежий `GlyphBatch`; 4-арг
+  `drawPage(ctx:context:cache:batch:)` с `nil` — legacy для A/B; финальный
+  `batch?.flush` после строк и до `drawFooter`.
+- **Тесты:** `testGlyphBatchParity` (матрица cache × batch, unicode + ZWJ
+  GB11 `👨‍👩‍👧` + styled + rows-footer с `pageNumbers`), `testGlyphBatchSplits`
+  (mono: 1 вызов / 10 глифов; многострочная с пустой: 2 / 8; styled: 16
+  глифов, вызовов >1 и <16; GB11 `glyphCount > 1`; синтетические сегменты
+  стиля: 1 затем 2 вызова; пустой flush), `testGlyphBatchMultiRun`
+  (двух-рунный `UnitShape`: пиксели совпадают с прямыми per-run вызовами),
+  `testGlyphBatchPDFExtraction` (PDFKit-строка legacy == batched, слова и
+  пробелы `int a = 42` сохранены). `test_perf_mac`: paired A/B со свежим
+  кэшем внутри каждого замера и чередованием порядка (10 итераций) +
+  `testPrintPagePDF` (страница 1 в `CGPDFContext`, 6 итераций, `endPDFPage`
+  внутри замера).
+- **Числа (Debug, эта машина, strict-прогон):** bitmap `print_page`
+  batched 3.52 / legacy 5.38 мс (**1.53×**, paired 0.66), cached/uncached
+  3.46 / 11.62 (**3.36×**); `print_page_prose` batched 5.23 / 8.28
+  (**1.58×**, paired 0.65), cached/uncached 5.33 / 18.03 (**3.38×**);
+  `print_page_cjk` batched 9.19 / 10.82 (**1.18×**, paired 0.84),
+  cached/uncached 0.99× (нейтрально); `print_page_pdf` batched 5.70 /
+  legacy 19.61 мс (**3.44×**, paired 0.29); production
+  `testFullPDFBaseline` — **3.9 мс/страница** (146.0 мс / 37 стр.) против
+  9.4–12.4 до. `sample` production PDF: `CTFontDrawGlyphs` 12 из 71 сэмпла
+  ветки `drawPage` (~17 %) против 213 из 311 (~68 %) до. Экран:
+  `render_hscroll` 10.48, `render_vscroll` 23.58 — шум относительно базы.
+- **Пороги strict:** bitmap `paired ≤ 0.90`, PDF `paired ≤ 0.85`,
+  PDF batched median ≤ 30 мс; существующие cache ratio 0.75 и бюджеты
+  12/30/100 сохранены.
+- **Гейт:** `./build.sh Debug`; `ctest --test-dir build -LE perf` **76/76**;
+  strict perf `ctest --test-dir build -L perf --repeat until-pass:3`
+  **2/2** (3.45 с). Новых ctest-записей нет; CMake не менялся.
+- **Не проверено:** Release-замер (по указанию), физический принтер,
+  Windows/D2D/GDI; кросс-страничный кэш и inline-ключ — вне этапа.

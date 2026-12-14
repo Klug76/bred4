@@ -19,6 +19,10 @@ struct TestPrintMac {
         testShapeCacheFallbackBypass()
         testShapeCacheIntegration()
         testPainterCacheParity()
+        testGlyphBatchParity()
+        testGlyphBatchSplits()
+        testGlyphBatchMultiRun()
+        testGlyphBatchPDFExtraction()
         testContinuationRow()
         testSyntaxColors()
         testWrappedRowSpans()
@@ -130,11 +134,14 @@ struct TestPrintMac {
         return NSBitmapImageRep(cgImage: image)
     }
 
-    /* Raw page pixels with an injected shape cache (nil = uncached). */
+    /* Raw page pixels with injected shape cache and glyph batch
+     * (nil = uncached / unbatched). */
     static func rawPage(_ layout: OpaquePointer, page: UInt64, total: UInt64,
                         geometry: PrintPageGeometry, syntaxColors: Bool,
                         pageNumbers: Bool,
-                        cache: CoreTextGrid.UnitShapeCache?) -> [UInt8]? {
+                        cache: CoreTextGrid.UnitShapeCache?,
+                        batch: CoreTextGrid.GlyphBatch? =
+                            CoreTextGrid.GlyphBatch()) -> [UInt8]? {
         let s = PrintPageGeometry.units
         let w = max(1, Int(geometry.imgW / s))
         let h = max(1, Int(geometry.imgH / s))
@@ -162,7 +169,24 @@ struct TestPrintMac {
                 layout: layout, page: page, totalPages: total,
                 geometry: geometry, style: style,
                 fontName: "Menlo", fontPt: 12,
-                spans: spans, spanCount: spanCount), cache: cache)
+                spans: spans, spanCount: spanCount),
+                cache: cache, batch: batch)
+            return true
+        }
+        return ok ? data : nil
+    }
+
+    static func bitmapBytes(width: Int, height: Int,
+                            _ draw: (CGContext) -> Void) -> [UInt8]? {
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(
+                data: raw.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            draw(ctx)
             return true
         }
         return ok ? data : nil
@@ -431,6 +455,232 @@ struct TestPrintMac {
         }
         parity("A а 中 e\u{301} 👍🏽 \u{7} A\n", nil, false, "unicode")
         parity("int a = 42; // k\n", BRD_LANG_CS, true, "styled")
+    }
+
+    static func testGlyphBatchParity() {
+        func parity(_ text: String, _ lang: BrdLang?, _ colors: Bool,
+                    _ numbers: Bool, _ name: String) {
+            guard let f = makeFixture(text) else {
+                MacTest.expect(false, "\(name) fixture")
+                return
+            }
+            defer { close(f) }
+            let g = geometry()
+            guard let l = makeLayout(f, g.brdGeom(tabSize: 4), lang: lang) else {
+                MacTest.expect(false, "\(name) layout")
+                return
+            }
+            defer { brd_print_layout_destroy(l) }
+            var base: [UInt8]? = nil
+            var index = 0
+            for cacheOn in [false, true] {
+                for batchOn in [false, true] {
+                    guard let raw = rawPage(
+                        l, page: 1, total: 1, geometry: g,
+                        syntaxColors: colors, pageNumbers: numbers,
+                        cache: cacheOn
+                            ? CoreTextGrid.UnitShapeCache() : nil,
+                        batch: batchOn ? CoreTextGrid.GlyphBatch() : nil)
+                    else {
+                        MacTest.expect(false, "\(name) render \(index)")
+                        return
+                    }
+                    if let b = base {
+                        MacTest.expect(raw == b,
+                                       "\(name) batch/cache matrix \(index)")
+                    } else {
+                        base = raw
+                    }
+                    index += 1
+                }
+            }
+        }
+        parity("A а 中 e\u{301} 👍🏽 \u{7} A\n", nil, false, false, "unicode")
+        parity("A а 中 e\u{301} 👨‍👩‍👧 \u{7} A\n", nil, false, false, "gb11")
+        parity("int a = 42; // k\n", BRD_LANG_CS, true, false, "styled")
+        parity("int a = 42;\n\n// trailing comment\n",
+               BRD_LANG_CS, true, true, "rows-footer")
+    }
+
+    static func testGlyphBatchSplits() {
+        func pageBatch(_ text: String, lang: BrdLang?, colors: Bool,
+                       numbers: Bool) -> CoreTextGrid.GlyphBatch? {
+            guard let f = makeFixture(text) else {
+                MacTest.expect(false, "batch split fixture")
+                return nil
+            }
+            defer { close(f) }
+            let g = geometry()
+            guard let l = makeLayout(f, g.brdGeom(tabSize: 4), lang: lang) else {
+                MacTest.expect(false, "batch split layout")
+                return nil
+            }
+            defer { brd_print_layout_destroy(l) }
+            let batch = CoreTextGrid.GlyphBatch()
+            guard rawPage(l, page: 1, total: 1, geometry: g,
+                          syntaxColors: colors, pageNumbers: numbers,
+                          cache: CoreTextGrid.UnitShapeCache(),
+                          batch: batch) != nil else {
+                MacTest.expect(false, "batch split render")
+                return nil
+            }
+            return batch
+        }
+        let mono = pageBatch("aaaaaaaaaa\n", lang: nil, colors: false,
+                             numbers: false)
+        MacTest.expectEq(mono?.drawCalls, 1, "mono row is one draw call")
+        MacTest.expectEq(mono?.glyphCount, 10, "mono row glyph count")
+
+        let rows = pageBatch("aaaa\n\nbbbb\n", lang: nil, colors: false,
+                             numbers: false)
+        MacTest.expectEq(rows?.drawCalls, 2,
+                         "blank row skipped, non-empty rows flush")
+        MacTest.expectEq(rows?.glyphCount, 8, "multi-row glyph count")
+
+        let styled = pageBatch("int a = 42; // k\n", lang: BRD_LANG_CS,
+                               colors: true, numbers: false)
+        MacTest.expectEq(styled?.glyphCount, 16, "styled glyph count")
+        if let styled = styled {
+            MacTest.expect(styled.drawCalls > 1,
+                           "styled row splits on style changes")
+            MacTest.expect(styled.drawCalls < styled.glyphCount,
+                           "styled row still batches within a style")
+        }
+
+        let gb11 = pageBatch("👨‍👩‍👧\n", lang: nil, colors: false,
+                             numbers: false)
+        MacTest.expect((gb11?.glyphCount ?? 0) > 1,
+                       "GB11 cluster draws more than one glyph")
+
+        let metrics = GridMetrics.make(size: 12,
+                                       scale: PrintPageGeometry.units)
+        let u16: [UniChar] = [65, 66, 67, 68]
+        var clusters: [RowDisplayData.Cluster] = []
+        for i in 0..<4 {
+            clusters.append(RowDisplayData.Cluster(
+                byteOff: UInt32(i), firstCell: UInt32(i), cells: 1,
+                u16Off: UInt32(i), u16Len: 1))
+        }
+        let color = CGColor(gray: 0, alpha: 1)
+        let batch = CoreTextGrid.GlyphBatch()
+        guard let _ = bitmapBytes(width: 100, height: 40, { ctx in
+            CoreTextGrid.drawClusters(
+                ctx: ctx, metrics: metrics, u16: u16,
+                clusters: clusters, styles: [1, 1, 2, 2],
+                originX: 0, baselineY: 20, cellBase: 0,
+                hScroll: 0, clipEndCell: 10, cache: nil, batch: batch,
+                colorForStyle: { _ in color })
+        }) else {
+            MacTest.expect(false, "style split context")
+            return
+        }
+        MacTest.expectEq(batch.drawCalls, 1,
+                         "style change flushes first segment")
+        MacTest.expectEq(batch.glyphCount, 2, "first segment glyph count")
+        guard let _ = bitmapBytes(width: 100, height: 40, { ctx in
+            batch.flush(ctx: ctx)
+        }) else { return }
+        MacTest.expectEq(batch.drawCalls, 2,
+                         "two style segments, two draw calls")
+        MacTest.expectEq(batch.glyphCount, 4, "two segments glyph count")
+        guard let _ = bitmapBytes(width: 100, height: 40, { ctx in
+            batch.flush(ctx: ctx)
+        }) else { return }
+        MacTest.expectEq(batch.drawCalls, 2, "empty flush is a no-op")
+        MacTest.expectEq(batch.glyphCount, 4, "empty flush keeps count")
+    }
+
+    static func testGlyphBatchMultiRun() {
+        let fontSmall = CTFontCreateWithName("Menlo" as CFString, 12, nil)
+        let fontBig = CTFontCreateWithName("Menlo" as CFString, 18, nil)
+        guard let sA = CoreTextGrid.makeShape([65], font: fontSmall),
+              let sB = CoreTextGrid.makeShape([66], font: fontBig),
+              let gA = sA.glyphs.first, let gB = sB.glyphs.first,
+              let aA = sA.advances.first, let aB = sB.advances.first else {
+            MacTest.expect(false, "multi-run shapes")
+            return
+        }
+        let shape = CoreTextGrid.UnitShape(
+            glyphs: [gA, gB], advances: [aA, aB],
+            runs: [(fontSmall, 0, 1), (fontBig, 1, 1)])
+        let w = 120, h = 60
+        let x: CGFloat = 10, boxW: CGFloat = 60, baseline: CGFloat = 30
+        let color = CGColor(gray: 0, alpha: 1)
+        guard let batched = bitmapBytes(width: w, height: h, { ctx in
+            ctx.setFillColor(color)
+            let batch = CoreTextGrid.GlyphBatch()
+            batch.append(shape: shape, x: x, boxW: boxW,
+                         baselineY: baseline, ctx: ctx)
+            batch.flush(ctx: ctx)
+        }), let legacy = bitmapBytes(width: w, height: h, { ctx in
+            ctx.setFillColor(color)
+            ctx.textMatrix = .identity
+            ctx.textPosition = .zero
+            var g0 = gA
+            var p0 = CGPoint(x: x, y: baseline)
+            CTFontDrawGlyphs(fontSmall, &g0, &p0, 1, ctx)
+            var g1 = gB
+            var p1 = CGPoint(x: x + boxW - aB.width, y: baseline)
+            CTFontDrawGlyphs(fontBig, &g1, &p1, 1, ctx)
+        }) else {
+            MacTest.expect(false, "multi-run contexts")
+            return
+        }
+        MacTest.expect(batched == legacy, "multi-run positions match")
+    }
+
+    static func testGlyphBatchPDFExtraction() {
+        guard let f = makeFixture("int a = 42; // k\n") else {
+            MacTest.expect(false, "batch PDF fixture")
+            return
+        }
+        defer { close(f) }
+        let g = geometry()
+        guard let l = makeLayout(f, g.brdGeom(tabSize: 4),
+                                 lang: BRD_LANG_CS) else {
+            MacTest.expect(false, "batch PDF layout")
+            return
+        }
+        defer { brd_print_layout_destroy(l) }
+        func text(_ batch: CoreTextGrid.GlyphBatch?) -> String? {
+            let url = tempPDF("batch")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let s = PrintPageGeometry.units
+            var box = CGRect(x: 0, y: 0, width: g.imgW / s,
+                             height: g.imgH / s)
+            guard let ctx = CGContext(url as CFURL, mediaBox: &box, nil)
+            else { return nil }
+            var spans: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
+            var spanCount: UInt32 = 0
+            if brd_print_page_spans(l, 1, &spans, &spanCount)
+                != BRD_PRINT_SPANS_OK {
+                spanCount = 0
+            }
+            defer { free(spans) }
+            ctx.beginPDFPage(nil)
+            ctx.scaleBy(x: 1 / s, y: 1 / s)
+            let style = BrdPrintStyle(syntax_colors: true,
+                                      page_numbers: true)
+            PrintPainter.drawPage(ctx: ctx, context: .init(
+                layout: l, page: 1, totalPages: 1,
+                geometry: g, style: style,
+                fontName: "Menlo", fontPt: 12,
+                spans: spans, spanCount: spanCount),
+                cache: CoreTextGrid.UnitShapeCache(), batch: batch)
+            ctx.endPDFPage()
+            ctx.closePDF()
+            return PDFDocument(url: url)?.string
+        }
+        let legacy = text(nil)
+        let batched = text(CoreTextGrid.GlyphBatch())
+        MacTest.expect(legacy != nil && batched != nil,
+                       "batch PDF text extracted")
+        MacTest.expect(legacy == batched,
+                       "batch PDF extraction identical")
+        if let legacy = legacy {
+            MacTest.expect(legacy.contains("int a = 42"),
+                           "batch PDF keeps spaces and words")
+        }
     }
 
     static func testContinuationRow() {

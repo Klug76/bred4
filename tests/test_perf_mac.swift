@@ -25,6 +25,7 @@ struct TestPerfMac {
         testPrintPage(lang)
         testPrintPageProse()
         testPrintPageCJK()
+        testPrintPagePDF()
         MacTest.finish()
     }
 
@@ -383,6 +384,9 @@ struct TestPerfMac {
         let style = BrdPrintStyle(syntax_colors: false, page_numbers: true)
         var cached: [Double] = []
         var uncached: [Double] = []
+        var legacy: [Double] = []
+        var batched: [Double] = []
+        var paired: [Double] = []
         for i in 0..<10 {
             let page = UInt64(i % Int(pages))
             let context = PrintPainter.PageContext(
@@ -401,12 +405,54 @@ struct TestPerfMac {
                 PrintPainter.drawPage(ctx: ctx, context: context, cache: nil)
             }
             uncached.append(off)
+            var legacyMs = 0.0
+            var batchedMs = 0.0
+            if i % 2 == 0 {
+                let (_, l) = MacPerf.measure {
+                    PrintPainter.drawPage(
+                        ctx: ctx, context: context,
+                        cache: CoreTextGrid.UnitShapeCache(), batch: nil)
+                }
+                let (_, b) = MacPerf.measure {
+                    PrintPainter.drawPage(
+                        ctx: ctx, context: context,
+                        cache: CoreTextGrid.UnitShapeCache(),
+                        batch: CoreTextGrid.GlyphBatch())
+                }
+                legacyMs = l
+                batchedMs = b
+            } else {
+                let (_, b) = MacPerf.measure {
+                    PrintPainter.drawPage(
+                        ctx: ctx, context: context,
+                        cache: CoreTextGrid.UnitShapeCache(),
+                        batch: CoreTextGrid.GlyphBatch())
+                }
+                let (_, l) = MacPerf.measure {
+                    PrintPainter.drawPage(
+                        ctx: ctx, context: context,
+                        cache: CoreTextGrid.UnitShapeCache(), batch: nil)
+                }
+                legacyMs = l
+                batchedMs = b
+            }
+            legacy.append(legacyMs)
+            batched.append(batchedMs)
+            if legacyMs > 0 { paired.append(batchedMs / legacyMs) }
         }
         let on = MacPerf.median(cached)
         let off = MacPerf.median(uncached)
+        let legacyMed = MacPerf.median(legacy)
+        let batchedMed = MacPerf.median(batched)
         if off > 0 {
             print(String(format: "perf %@ ratio: %.2fx (cached %.2f, "
                          + "uncached %.2f)", label, off / on, on, off))
+        }
+        if legacyMed > 0 {
+            print(String(format: "perf %@ batch: %.2fx (batched %.2f, "
+                         + "legacy %.2f, paired %.2fx)",
+                         label, legacyMed / batchedMed, batchedMed,
+                         legacyMed, MacPerf.median(paired)))
         }
         MacPerf.check("\(label) cached median", on, under: budget)
         MacPerf.check("\(label) uncached median", off, under: 30)
@@ -414,6 +460,102 @@ struct TestPerfMac {
                       cached.max() ?? .infinity, under: 100)
         if checkRatio && MacPerf.strict() {
             MacTest.expect(on <= off * 0.75, "\(label) cache ratio")
+            MacTest.expect(MacPerf.median(paired) <= 0.90,
+                           "\(label) batch ratio")
+        }
+    }
+
+    private static func testPrintPagePDF() {
+        var lines: [String] = []
+        for i in 0..<2000 {
+            lines.append("line \(i): the quick brown fox \(i % 89) jumps "
+                         + "over \(i % 7) lazy dogs, packet \(i * 37 % 1000).")
+        }
+        guard let fixture = DocFixture(text: lines.joined(separator: "\n"))
+        else {
+            MacTest.expect(false, "perf print pdf fixture")
+            return
+        }
+        let metrics = GridMetrics.make(fontName: "Menlo", size: 12,
+                                       scale: PrintPageGeometry.units)
+        let geometry = PrintPageGeometry(
+            paper: CGSize(width: 595, height: 842),
+            imageable: CGRect(x: 18, y: 41, width: 559, height: 783),
+            metrics: metrics)
+        var geom = geometry.brdGeom(tabSize: 4)
+        guard let layout = brd_print_layout_create(fixture.doc, &geom, nil,
+                                                   posix_vmem_ops()) else {
+            MacTest.expect(false, "perf print pdf layout")
+            return
+        }
+        defer { brd_print_layout_destroy(layout) }
+        let pages = brd_print_page_count(layout)
+        guard pages > 0 else {
+            MacTest.expect(false, "perf print pdf pages")
+            return
+        }
+        let s = PrintPageGeometry.units
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-perf-pdf-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var box = CGRect(x: 0, y: 0, width: geometry.imgW / s,
+                         height: geometry.imgH / s)
+        guard let pdf = CGContext(url as CFURL, mediaBox: &box, nil) else {
+            MacTest.expect(false, "perf print pdf context")
+            return
+        }
+        defer { pdf.closePDF() }
+        let style = BrdPrintStyle(syntax_colors: false, page_numbers: true)
+        let context = PrintPainter.PageContext(
+            layout: layout, page: 1, totalPages: pages,
+            geometry: geometry, style: style,
+            fontName: "Menlo", fontPt: 12, spans: nil, spanCount: 0)
+        func draw(_ batched: Bool) -> Double {
+            pdf.beginPDFPage(nil)
+            pdf.saveGState()
+            pdf.scaleBy(x: 1 / s, y: 1 / s)
+            let (_, ms) = MacPerf.measure {
+                PrintPainter.drawPage(
+                    ctx: pdf, context: context,
+                    cache: CoreTextGrid.UnitShapeCache(),
+                    batch: batched ? CoreTextGrid.GlyphBatch() : nil)
+                pdf.restoreGState()
+                pdf.endPDFPage()
+            }
+            return ms
+        }
+        _ = draw(false)
+        _ = draw(true)
+        var legacy: [Double] = []
+        var batched: [Double] = []
+        var paired: [Double] = []
+        for i in 0..<6 {
+            var l = 0.0
+            var b = 0.0
+            if i % 2 == 0 {
+                l = draw(false)
+                b = draw(true)
+            } else {
+                b = draw(true)
+                l = draw(false)
+            }
+            legacy.append(l)
+            batched.append(b)
+            if l > 0 { paired.append(b / l) }
+        }
+        let legacyMed = MacPerf.median(legacy)
+        let batchedMed = MacPerf.median(batched)
+        if legacyMed > 0 {
+            print(String(format: "perf print_page_pdf batch: %.2fx "
+                         + "(batched %.2f, legacy %.2f, paired %.2fx)",
+                         legacyMed / batchedMed, batchedMed, legacyMed,
+                         MacPerf.median(paired)))
+        }
+        MacPerf.check("print_page_pdf batched median", batchedMed,
+                      under: 30)
+        if MacPerf.strict() {
+            MacTest.expect(MacPerf.median(paired) <= 0.85,
+                           "print_page_pdf batch ratio")
         }
     }
 }

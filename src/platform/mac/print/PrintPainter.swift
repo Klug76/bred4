@@ -24,11 +24,19 @@ enum PrintPainter {
 
     static func drawPage(ctx: CGContext, context: PageContext) {
         drawPage(ctx: ctx, context: context,
-                 cache: CoreTextGrid.UnitShapeCache())
+                 cache: CoreTextGrid.UnitShapeCache(),
+                 batch: CoreTextGrid.GlyphBatch())
     }
 
     static func drawPage(ctx: CGContext, context: PageContext,
                          cache: CoreTextGrid.UnitShapeCache?) {
+        drawPage(ctx: ctx, context: context, cache: cache,
+                 batch: CoreTextGrid.GlyphBatch())
+    }
+
+    static func drawPage(ctx: CGContext, context: PageContext,
+                         cache: CoreTextGrid.UnitShapeCache?,
+                         batch: CoreTextGrid.GlyphBatch?) {
         let g = context.geometry
         let theme = RowPainter.Theme()
 
@@ -109,13 +117,14 @@ enum PrintPainter {
                 originX: 0, baselineY: baseline,
                 cellBase: row.start_cell, hScroll: 0,
                 clipEndCell: row.end_cell,
-                cache: cache,
+                cache: cache, batch: batch,
                 colorForStyle: { style in
                     context.style.syntax_colors
                         ? RowPainter.syntaxColor(style: style, theme: theme) : ink
                 })
         }
 
+        batch?.flush(ctx: ctx)
         if context.style.page_numbers {
             drawFooter(ctx: ctx, context: context, color: ink)
         }
