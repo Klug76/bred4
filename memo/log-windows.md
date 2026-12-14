@@ -305,3 +305,12 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Правки.** `gate.bat` (build + ctest + JUnit skip-check + perf → `build\ReleaseStatic`), `AGENTS.md` (формулировка release-гейта), `README.md`/`README_RU.md` (второй аргумент `test.bat`, описание `gate.bat release`), `memo/facts-windows.md:11`, `docs/PLAN.md:1560`.
 
 **Проверка.** `gate.bat release`: Debug 74/74 + «no skipped» + perf 6/6; ReleaseStatic 74/74 + «no skipped» + perf 6/6 (release-прогон ~117 с).
+## 2026-12-14 — Win32-аудит оформлен как skill
+
+**Вход.** Пользователь предложил внешний план аудита чистого C/WinAPI (`docs/notes/winapi_c_audit_plan.md`) и спросил, стоит ли прогонять его и оформить skill. План полезен как структура классов проверок, но наполовину не про этот проект: здесь C17-ядро + Win32/C и тонкий C++ слой COM/D2D, Win7-пол и зрелые policy-гейты. Пункты про `TCHAR`, `sprintf`, реестр, `CreateThread` и общий DLL-hijacking уже закрыты сборкой и политиками; реальные риск-центры другие — COM/D2D/DXGI lifetime и device loss, worker печати, shutdown-порядок, clipboard `HGLOBAL`, границы путей/процессов.
+
+**Сделано.** `.agents/skills/win32-audit/SKILL.md`: read-only проход из 8 шагов с критериями готовности, карта горячих файлов, инварианты (рендерер за `EditRendererVtbl`, Win7-база, GDI-печать, core без `windows.h`, герметичные тесты), severity P1/P2/P3 и выход в `docs/notes/audit_<дата>.md` плюс запись в `memo/log-windows.md`. В `memo/facts-windows.md` добавлен указатель рядом с release-skill.
+
+**Не сделано.** Сам аудит не запускался: skill оформляет повторяемый проход, а не заменяет его. Исходный `docs/notes/winapi_c_audit_plan.md` оставлен как есть (untracked) — при необходимости его можно удалить отдельно.
+
+**Проверка.** Skill виден в списке ZCode; файл прочитан после записи. Гейты не гонялись: правка не трогает код и сборку.
