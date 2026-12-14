@@ -1,130 +1,168 @@
-# План: пользовательские поля печати (Windows) — настраиваемые отступы внутрь печатной области
+# План: пользовательские поля печати (Windows) — отступы внутрь печатной области
 
-Дата: 2026-12-15. Статус: **план; реализация не начата** (указание автора).
+Дата: 2026-12-15. Версия: **v2** — уточнена решениями автора 15.12 (default
+`20/15`, страница Settings → Print обязательна, API `WinPrintParams`) и
+аудитом `docs/notes/audit_plan_print_margins_2026-12-15.md`. Статус:
+**план; реализация не начата** (указание автора).
 
 Контекст: тестер проверил печать на реальном принтере под Win7 — печать
 корректная, но найти, где задать поля, не удалось. Сейчас на Windows полей
 как настройки нет вообще: текст начинается от аппаратной (непечатаемой)
 зоны драйвера, снизу всегда зарезервирована подвальная полоса. Требования
-прямо относят «пользовательские поля/Page Setup» к «не в v1»
-(`docs/REQUIREMENTS.md:41`), а физическая приёмка «margins/origin» висит
-открытым пунктом (`docs/PLAN.md:1012`). Решение автора 15.12: делать поля
-(вариант 2 из обсуждения), Page Setup по-прежнему не вводить.
+относят «пользовательские поля/Page Setup» к «не в v1»
+(`docs/REQUIREMENTS.md:41`), физическая приёмка «margins/origin» открыта
+(`docs/PLAN.md:1012`). Решение автора: делать поля, Page Setup не вводить.
 
 ## 1. Цель и границы
 
-**Цель.** Дать задавать поля печати в миллиметрах — отдельно left/right и
-top/bottom — и применять их как отступ внутрь печатной области принтера, не
-расширяя её. Поля доступны из окна печати Win7 (с live-превью), из
-настроек Windows и из CLI; значение переживает перезапуск.
+**Цель.** Задавать поля печати в миллиметрах — отдельно left/right и
+top/bottom (`0..50`, default `20/15`) — и применять их отступом внутрь
+печатной области принтера, не расширяя её. Поля доступны из окна печати
+Win7 (превью пересчитывается по подтверждению значения), из Settings →
+Print и из CLI; значение переживает перезапуск.
 
 **В границах.**
 
 - Win7 GDI-бэкенд: окно печати, превью, job, прямой CLI-путь.
-- Win10 WinRT flyout: та же геометрия полей (системный UI не даёт числовых
-  контролов — значения берутся из настроек/CLI).
-- Windows Settings: новая страница Print (единственный UI на Win10).
+- Win10 WinRT flyout: та же геометрия полей (числовых контролов в системном
+  UI нет — значения берутся из настроек/CLI).
+- Windows Settings: страница Print — **обязательный** этап, не опция.
 - `[print]` в settings.ini; CLI `--margin-x-mm`/`--margin-y-mm`.
-- Тесты, доки, физическая приёмка.
+- Тесты, доки, харнес приёмки, физическая проверка.
 
 **Вне границ.**
 
-- Page Setup как контрол, масштаб, выбор лотка, двусторонняя печать —
-  остаются в драйверном UI классического диалога.
-- mac: там свои `NSPageLayout`/`NSPrintInfo` и системные поля; отдельный
-  этап, если понадобится паритет.
-- tty: поля уже есть (20/15 мм, ключи `[print] print_margin_*_mm`) — имена
-  ключей берём те же, код не трогаем.
+- Page Setup как контрол, масштаб, лоток, двусторонняя печать — остаются в
+  драйверном UI классического диалога.
+- mac: свои `NSPageLayout`/`NSPrintInfo` и системные поля; отдельный этап.
+- tty: поля уже есть (`20/15` мм, ключи `[print] print_margin_*_mm`) — код
+  не трогаем, имена ключей берём те же.
 - Печать выделения, номера строк.
 
 **Не меняется.** Ядро пагинации (`brd_print_layout_*`, `brd_print_row_*`,
-`brd_print_spans`) — только одна чистая функция clamp добавляется рядом с
-`brd_print_geom_fit`. Формат вывода, потоковая модель и снапшот-политика
-сеанса не затрагиваются.
+`brd_print_spans`) — только одна чистая функция клампа рядом с
+`brd_print_geom_fit`. Снапшот-политика «контент замораживается при
+открытии» сохраняется: поля — геометрическая опция, меняющая layout из
+того же замороженного клона, а не правка документа.
 
 ## 2. Что уже есть и переиспользуется
 
-**GDI-геометрия.** `win_gdi_geom_from_hdc` снимает `PHYSICALWIDTH/HEIGHT`,
-`PHYSICALOFFSETX/Y`, `HORZRES/VERTRES` и нормализует их
-(`src/platform/win32/win_gdi_page.c:39`, `:12`). `win_gdi_page_setup`
-считает `footer_gap = 8 DIP` и сетку `brd_print_geom_fit(area_w, area_h,
-cell_w, line_h, footer_gap, tab)` (`win_gdi_page.c:65`); ядро фитит целыми
-клетками: `columns = floor(img_w/cell_w)`,
-`rows = floor((img_h - line_h - footer_gap)/line_h)`
-(`src/core/brd_print.c:316`). Пейнтер рисует от `(0,0)` печатной области:
-строка `y = index*line_h`, `x = (cell - row.start_cell)*cell_w`, футер
-`N / M` — в `area_w - len*cell_w`, `area_h - line_h`
-(`win_gdi_page.c:227`, `:244`). Превью окна отображает печатную область со
-сдвигом `off_x/off_y` на белом листе (`win_print_gdi_window.c:137`).
+**GDI-геометрия.** `win_gdi_geom_from_caps/hdc` нормализует dpi, лист,
+аппаратный отступ и печатную область (`src/platform/win32/win_gdi_page.c:12`,
+`:39`). `win_gdi_page_setup` считает `footer_gap = 8 DIP` и сетку
+`brd_print_geom_fit(area_w, area_h, cell_w, line_h, footer_gap, tab)`
+(`:65`); ядро фитит целыми клетками, `fit_cells` принудительно даёт минимум
+1 (`src/core/brd_print.c:308`, `:316`). Пейнтер рисует от `(0,0)` печатной
+области: строка `y = index*line_h`, `x = cell*cell_w` (`:227`), футер
+`N / M` — `x = area_w - len*cell_w` (с клампом в 0), `y = area_h - line_h`
+(`:256-258`).
 
-**Смена геометрии.** `win_gdi_page_setup_changed` сравнивает `page` и
-`cell` (`win_gdi_page.c:84`); по нему окно пересобирает layout из
-замороженного снапшота (`win_print_gdi_window.c:494`, `:554`), а
-`PD_RESULT_APPLY` и печать заново меряют setup с DC, возвращённого
-`PrintDlgExW` (`:516`, `:567`, `:827`).
+**Смена геометрии.** `win_gdi_page_setup_changed` сравнивает только `page`
+и `cell` (`win_gdi_page.c:84`); по нему окно пересобирает layout из
+снапшота (`win_print_gdi_window.c:494`), а `PD_RESULT_APPLY` и печать
+заново меряют setup с DC, возвращённого `PrintDlgExW` (`:516`, `:567`,
+`:827`). Job копирует setup по значению (`:383`).
 
-**WinRT-геометрия.** `PageDims` (DIP): лист `w/h`, печатная область
-`l/t/r/b` из `GetPageDescription` или из DEVMODE
-(`src/platform/win32/win_print.cpp:127`, `:305`, `:323`, `:366`). Кэш
-layout'ов ключуется по `dims` с квантом 0.01 DIP (`:421`), layout строится
-в `build_and_publish` (`:571`). Пейнтер D2D уже работает от `img_l/img_t`, а
-футер прижимает к `img_r/img_b` (`src/platform/win32/d2d_com/win_d2d_print.cpp:250`,
-`:302`), белая заливка — по всему листу (`:381`).
+**Превью.** Рисует белый лист `phys_w×phys_h` и печатную область со
+сдвигом `off_x/off_y`, маппинг — в координатах печатной области
+(`win_print_gdi_window.c:137-177`).
 
-**Настройки.** `[print]` уже содержит `print_syntax_colors` и
-`print_page_numbers`; у машинерии merge/equal/pending есть шесть мест
-сравнения полей (`src/platform/win32/win_prefs.c:620`, `:734`, `:886`,
-`:933`, `:993`, `:1039`, `:1074`). Значения вне диапазона в prefs
-трактуются как default, а не clamp (пример — `win_font_pt_or_default`,
+**Номинальный fallback.** Когда принтера нет, `measure_default` берёт
+`win_gdi_geom_default()` (A4, 600 dpi, `win_gdi_page.c:54`), а ячейку меряет
+на `CreateCompatibleDC(NULL)` (96 dpi) без опций dpi
+(`win_print_gdi_window.c:921-937`, `win_gdi_canvas.c:26-45`, `:100-135`).
+Это существующее рассогласование единиц; с полями по умолчанию оно станет
+заметнее — чинится в P2 (масштаб ячейки под dpi номинальной страницы).
+
+**WinRT-геометрия.** `PageDims` (DIP): лист `w/h`, область `l/t/r/b`
+(`win_print.cpp:127`), источники — `dims_a4` (`:291`), `dims_from_desc`
+(`:305`), `dims_from_options` (`:323`), `printer_dims` (`:366`); ключ кэша
+`quant_key` — 0.01 DIP (`:421`), сборка layout — `build_and_publish`
+(`:571`), кэш/вход — `ensure_layout` (`:631`). Точки сборки layout: начальная
+`build_and_publish(ctx, dims_a4())` (`:1999`), `MakeDocument` (`:995`),
+`Paginate` (`:1136`), прямой путь (`:2243`). Пейнтер D2D уже работает от
+`img_l/img_t`, футер прижат к `img_r/img_b` (`win_d2d_print.cpp:250`,
+`:302`), белая заливка — по листу (`:381`).
+
+**Настройки.** `[print]`: defaults (`win_prefs.c:77`), parse (`:618`),
+serialize (`:734`), equality (`:874`, `:920`), merge в `save_mask`
+(`:992`, поле `print_*` пишется только под битом `PREF_PRINT`), pending во
+`win_prefs_flush` (`:1039`, `:1074`), нормализация в `win_prefs_set`
+(`:1015`). Вне диапазона — default, не clamp (`win_font_pt_or_default`,
 `win_prefs.h:68`).
 
-**CLI.** `WinCliOptions` + правило «print-опции без `--print` — ошибка»
-(`src/platform/win32/win_cli.h:23`, `win_cli.c:229`); флаги
-регистронезависимы, последний выигрывает (`test_cli_win32.c:420`, `:434`).
+**CLI.** `memset` + явные `-1` для tri-state (`win_cli.c:118-124`),
+print-context и правило «print-опции без `--print` — ошибка» (`:229`),
+флаги регистронезависимы, last-wins (`test_cli_win32.c:420`, `:434`),
+`take_value` отвергает значение, начинающееся с `-` (`win_cli.c:30`).
+
+**Окно печати.** `IDD_PRINT` 388×400: превью до `y=355`, ряд навигации
+`y=362..378`, флажки `x=196..294`, Print/Close `x=294..381`; свободна
+полоса `x 9..190`, `y 381..395` (`res/bred4.rc:82-99`). Перехват
+Home/End/PgUp/PgDn в `win_print_gdi_dialog_message` исключает только
+`IDC_PRINT_PAGE` (`win_print_gdi_window.c:1071`), Enter уходит в дефолтную
+кнопку IDOK (`:781`).
+
+**Settings.** Ровно три страницы: `HWND pages[3]`
+(`win_dlg_settings.c:23`), `place_pages`/`show_page` с `i < 3` (`:213`,
+`:225`), имена General/Editor + «Current type» (`:231`), clamp
+`page > WIN_SETTINGS_PAGE_TYPE` (`:494`), TCN_SELCHANGE (`:511`). Тестовая
+цель не линкует `res/bred4.rc`; тесты строят контролы вручную и зовут шов
+`win_dlg_settings_test_collect_indent` (`test_prefs_win32.c:441`).
 
 **Тесты.** Пиксельные проверки GDI-пейнтера на memory DC
-(`tests/test_print_gdi_win32.c:1005`, `:1036`), геометрия setup
-(`:768`), core fit (`tests/test_brd_print.c:1257`), prefs
-(`tests/test_prefs_win32.c:698`), CLI (`test_cli_win32.c:60`).
-
-**Ограничение сейчас.** Ни одного контрола полей нет: окно Win7 — превью,
-навигация, два флажка (`res/bred4.rc:82`); настройки Windows страницы Print
-не имеют (только App/Editor/Type).
+(`test_print_gdi_win32.c:1005`, `:1036`), геометрия setup (`:768`), core
+fit (`test_brd_print.c:1257`), D2D paint (`test_print_win32.c:201`), prefs
+(`test_prefs_win32.c:698`), CLI (`test_cli_win32.c:60`).
+`test_hermetic` запрещает фокус/буфер обмена/часы в тестах.
 
 ## 3. Ключевые решения
 
 ### 3.1 Семантика: inset внутрь печатной области
 
-Поля — отступ от края печатной области (imageable rect), а не от края
-листа: текст начинается в `(inset_x, inset_y)`, текстовая область —
-`area_w - 2*inset_x` × `area_h - 2*inset_y`; подвальная полоса `line_h + 8
-DIP` резервируется внутри этой области (как сейчас резервируется внутри
-печатной). Печать никогда не выходит за imageable rect, поэтому принтер не
-обрежет текст и не появится «второй» край.
+Поля — отступ от края печатной области (imageable rect): текст начинается в
+`(inset_x, inset_y)`, текстовая область `text_w = area_w - 2*inset_x`,
+`text_h = area_h - 2*inset_y`; подвальная полоса `line_h + footer_gap`
+резервируется внутри этой области.
 
-Ограничение (обе оси, независимо): `0 ≤ inset_x ≤ (area_w - cell_w)/2`,
-`0 ≤ inset_y ≤ (area_h - line_h - footer_gap)/2`, чтобы остались хотя бы
-одна клетка в ширину и одна строка в высоту. Запрос вне границы не
-ошибка — клампится, фактические inset'ы пишутся в лог.
+Границы (обе оси независимо, чтобы строка тела и подвальная полоса **не
+перекрывались**):
 
-`0/0` — строго текущее поведение: сетка, число страниц и позиции футера
-совпадают с сегодняшними (регресс-тест на равенство).
+- `0 ≤ inset_x ≤ max(0, (area_w - cell_w)/2)`;
+- `0 ≤ inset_y ≤ max(0, (area_h - 2*line_h - footer_gap)/2)` — именно
+  `2*line_h`: тело занимает `rows*line_h` сверху, полоса — последний
+  `line_h`, а `footer_gap` — зазор между последней строкой тела и полосой.
+
+Запрос вне границы не ошибка — клампится; эффективные inset'ы логируются.
+Если сама печатная область не вмещает строку тела и полосу
+(`area_w < cell_w` или `area_h < 2*line_h + footer_gap`), inset'ы = 0,
+геометрия остаётся прежней (существующее `fit_cells` даёт минимум 1, и
+текст может выйти за область — это унаследованное поведение дегенеративных
+носителей, оно документируется, а не маскируется).
+
+`0/0` — строго текущее поведение (сетка, число страниц и позиции футера
+совпадают с прежними; регресс-тест). Default — `20/15`, поэтому «как
+раньше» — это явное `0/0`, а не отсутствие ключей.
 
 ### 3.2 Единицы и хранение
 
-- UI, prefs, CLI — миллиметры, диапазон `0..50` (как tty,
-  `TTY_PRINT_MARGIN_MAX_MM`), default `0/0`.
+- UI, prefs, CLI — целые миллиметры, `0..50` (как tty,
+  `TTY_PRINT_MARGIN_MAX_MM`), default `20/15` (`tty_print.c:61`,
+  `tty_app.c:149`). Для Windows это осознанная смена поведения: печать по
+  умолчанию перестаёт прижиматься к аппаратному краю.
 - GDI: `px = floor(mm * dpi / 25.4 + 0.5)` по каждой оси из
   `setup.page.dpi_x/dpi_y`; inset хранится целыми device-единицами.
-- WinRT: `dip = mm * 96 / 25.4` (float), inset вычитается из `l/t/r/b`.
+- WinRT: `dip = mm * 96 / 25.4` (float); inset вычитается из `l/t/r/b`.
 - Ключи ровно как у tty: `[print] print_margin_x_mm`,
-  `[print] print_margin_y_mm` (x = left/right, y = top/bottom) — один и тот
-  же settings.ini читается консистентно на всех платформах, где ключ
-  известен.
+  `[print] print_margin_y_mm` (x = left/right, y = top/bottom). Имена
+  совпадают, но каждый писатель переписывает только свои известные ключи:
+  Windows-сериализатор не сохраняет tty-only ключи (`print_paper` и др.),
+  и наоборот. Для одной машины/платформы это не конфликт; формулировку «один
+  и тот же файл читается консистентно» в доках не раздувать.
 
-### 3.3 Один clamp на обе ветки — чистая функция ядра
+### 3.3 Один кламп на обе ветки — чистая функция ядра
 
-Рядом с `brd_print_geom_fit` добавляется
+Рядом с `brd_print_geom_fit`:
 
 ```c
 typedef struct { double x, y; } BrdPrintInsets;
@@ -135,265 +173,368 @@ BrdPrintInsets brd_print_margins_fit(double img_w, double img_h,
                                      double margin_x, double margin_y);
 ```
 
-Возвращает эффективные inset'ы в единицах вызывающего (DIP или px),
-NaN/∞ и отрицательные читаются как 0, клампится по правилу 3.1. Дальше обе
-ветки зовут существующий `brd_print_geom_fit(img_w - 2*x, img_h - 2*y, ...)`.
-Причина: правило «минимум одна клетка/строка» не должно разъехаться между
-GDI и WinRT; ядро остаётся unit-agnostic, как и `geom_fit`.
+Контракт: отрицательные, NaN и ∞ поля читаются как 0; границы — по 3.1 с
+`max(0, …)`; результат в единицах вызывающего, без внутреннего округления
+(округление — забота бэкенда). Непригодные входы (`cell_w <= 0`,
+`line_h <= 0`, `footer_gap < 0`, нефинитные `img_w/img_h`) дают `{0,0}`.
+Вызывающий считает `text_w/text_h` и зовёт `brd_print_geom_fit`. Причина
+выноса: правило «не перекрывать строку и полосу» не должно разъехаться
+между GDI и WinRT; ядро остаётся unit-agnostic.
 
-### 3.4 GDI: inset в составе setup и сдвиг пейнтера
+### 3.4 GDI: inset в setup и сдвиг пейнтера
 
 - `WinGdiPageSetup` получает `int inset_x, inset_y` (device px);
   `win_gdi_page_setup` получает `WinGdiMargins { int x_mm, y_mm; }`
-  (`{0,0}` — `WIN_GDI_MARGINS_NONE`), конвертирует, клампит, строит grid по
-  текстовой области и складывает inset в setup.
+  (`{0,0}` — `WIN_GDI_MARGINS_NONE`), конвертирует, клампит через
+  `brd_print_margins_fit` (в целых px), строит grid по текстовой области и
+  складывает inset в setup.
 - `win_print_gdi_setup_from_hdc` получает те же margins (у него есть DC и
   его dpi).
-- `win_gdi_page_setup_changed` сравнивает и inset'ы — иначе смена полей не
-  пересоберёт layout (окно и прямой путь уже завязаны на этот предикат).
+- `win_gdi_page_setup_changed` сравнивает `page`, `cell` **и inset'ы** —
+  иначе смена полей не пересоберёт layout. Комментарии в
+  `win_gdi_page.h:52-63` обновляются: расхождение inset'ов приходит от
+  пользователя, а не от принтера; `tab_size` по-прежнему не сравнивается.
 - `win_gdi_page_paint`: `x = inset_x + cell*cell_w`,
   `y = inset_y + index*line_h`; футер — `inset_x + text_w - len*cell_w`,
-  `inset_y + text_h - line_h`. Выход за текстовую область невозможен по
-  построению сетки.
-- Превью окна не меняет маппинг (он в координатах печатной области):
-  inset'ы просто сдвигают текст внутри уже нарисованной области. Опционально
-  — тонкая рамка текстовой области, чтобы поля были видны явно.
+  `inset_y + text_h - line_h`.
+- **Футер шире области:** если `len*cell_w > text_w`, футер не рисуется
+  (обрезанный `N / M` хуже отсутствия); WARN логируется один раз на
+  painter (preview- и job-painter'ы раздельные). Тест: узкая область или
+  многозначный номер.
+- Превью не меняет маппинг (он в координатах печатной области); опционально
+  — тонкая рамка текстовой области.
+- **Fallback без принтера:** ячейку в `measure_default` мерить в единицах
+  номинальной страницы — передать canvas опции
+  `{ geom.dpi_x, geom.dpi_y }` вместо dpi memory-DC (иначе 20 мм полей при
+  600-dpi листе и 96-dpi ячейке дают бессмысленную сетку). Небольшая
+  правка существующего рассогласования, помечается в логе как fallback.
 
-### 3.5 WinRT: поля применяются к PageDims до кэша
+### 3.5 WinRT: поля применяются в единственной точке сборки layout
 
-`dims = apply_margins(dims)`: `l += ix`, `r -= ix`, `t += iy`, `b -= iy`;
-`page_w/page_h` не меняются (лист и белая заливка прежние). Вызов — там,
-где dims появляются: `make_document` (`win_print.cpp:987`), `paginate`
-(`:1128`, включая A4-fallback `dims_a4()`), прямой путь (`:2238`), после
-`dims_from_options`/`printer_dims`. Ключ кэша (`quant_key`) считается уже
-от inset-прямоугольника, поэтому смена полей — промах кэша и честный
-relayout; пейнтеру ничего менять не нужно: body/footer уже идут от
-`img_l/img_t/img_r/img_b`.
+Margins фиксируются в `PrintJobContext` при открытии сеанса. Применение —
+**в `ensure_layout`**, до `quant_key`: `dims` инсетятся через
+`brd_print_margins_fit` (те же правила/кламп, DIP), `page_w/page_h` не
+меняются. Начальная сборка (`win_print.cpp:1999`) и прямой путь (`:2243`)
+переводятся с `build_and_publish(ctx, dims_a4()/dims)` на
+`ensure_layout(ctx, …)`, чтобы все четыре точки шли через один шов;
+`build_and_publish` остаётся сырым (без полей). `dims_a4()` **не** трогаем —
+иначе двойное применение в fallback'ах. Ключ кэша считается от
+инсетнутого прямоугольника, поэтому смена геометрии — промах кэша; при
+полях, зафиксированных на сеанс, кэш стабилен. D2D-пейнтеру правок не
+нужно; футер, не влезающий в `img_r - img_l`, не рисуется (тот же принцип,
+WARN один раз на machine).
 
-Маргины фиксируются в `PrintJobContext` при открытии сеанса (как стиль):
-flyout их не редактирует.
+### 3.6 Публичный API: `WinPrintParams`
 
-### 3.6 Публичный API: `WinPrintParams` вместо роста списка аргументов
-
-Сейчас шоу-функция уже принимает 8 аргументов, добавляются ещё поля и
-второй callback. Вводится общий пакет:
+Типы в `win_print.h` (C-совместимые POD); `win_print_gdi.h` включает
+`win_print.h` (сейчас не включает).
 
 ```c
 typedef struct { int32_t x_mm, y_mm; } WinPrintMargins;
 
 typedef struct {
-    BrdPrintColors colors;
-    BrdPrintStyle  style;
-    float          font_px;
+    BrdPrintColors  colors;
+    BrdPrintStyle   style;
+    float           font_px;
     WinPrintMargins margins;
 } WinPrintParams;
 
+/* margins == NULL: изменился только стиль (WinRT при teardown всегда
+ * передаёт NULL); указатели валидны только на время вызова. */
 typedef void (*WinPrintChangedFn)(void *ud, const BrdPrintStyle *style,
                                   const WinPrintMargins *margins);
 ```
 
-`win_print_show/direct`, `win_print_winrt_show/direct`,
-`win_print_gdi_show/direct` принимают `const WinPrintParams *` и
-`WinPrintChangedFn`; старый `style_changed` заменяется общим (WinRT поля не
-меняет — callback несёт текущие значения). Это убирает дублирование
-`colors/style/font_px` в четырёх сигнатурах и даёт одно место для будущих
-опций. Альтернатива при желании меньшего дифа — добавить два аргумента в
-существующие сигнатуры; не рекомендуется.
+`win_print_show`, `win_print_winrt_show`, `win_print_gdi_show` —
+`(…, const WinPrintParams *params, WinPrintChangedFn changed, void *ud)`.
+`win_print_direct`, `win_print_winrt_direct`, `win_print_gdi_direct` —
+только `params` (headless-заданию нечего менять; callback не нужен).
+WinRT при teardown зовёт callback с `margins == NULL`; win_main персистит
+стиль всегда, поля — только при не-NULL. Решение автора: `WinPrintParams`
+принято, вариант «+2 аргумента» отклонён.
 
 ### 3.7 UI: где поля задаются
 
-- **Окно печати Win7 (главный UI).** Два поля `L/R` и `T/B` (мм, 0..50) в
-  свободном месте нижнего левого угла (сейчас занят только ряд навигации,
-  `y≈381`, `x 9..191`; геометрия диалога проверяется скриншотом, при
-  необходимости высота растёт с 400 до ~412). Применение по `EN_KILLFOCUS`
-  и Enter, не по каждой цифре: пересборка идёт из замороженного снапшота и
-  может быть дорогой (тост «preparing the layout» уже есть). После
-  успешного применения — `margins_changed` для персиста. Во время job поля
-  недоступны (как флажки). После relayout страница сбрасывается на 1
-  (существующее поведение `apply_setup`).
-- **Settings → Print (Windows).** Новая страница с теми же двумя
-  значениями — единственный способ задать поля на Win10 и паритет с tty.
-  Валидация 0..50, значения вне диапазона из файла → default (политика
-  prefs), ввод в UI — clamp.
-- **WinRT flyout accessory** не трогаем: числовых полей в системном UI нет.
-- **CLI:** `--margin-x-mm N`, `--margin-y-mm N` (0..50). Без флагов —
-  значения из prefs (как style-флаги tri-state); флаги только с `--print`
-  (print-опции без `--print` — ошибка), последний выигрывает,
-  регистронезависимо. Невалидное значение — новый
-  `WIN_CLI_ISSUE_BAD_MARGIN`, exit 1 (паритет с tty «bad margin»).
+**Окно печати Win7 (главный UI).**
+
+- Поля `L/R` и `T/B` (мм, 0..50) в свободной полосе `x 9..190`, `y 381..395`
+  `IDD_PRINT`; компактная раскладка (`LTEXT`+`EDITTEXT` ×2), высоту диалога
+  не менять, если помещается; точные координаты — в PR с скриншотом.
+- Начальные значения — из prefs (`20/15`), выставляются в `WM_INITDIALOG`
+  под `ui_quiet` (иначе `EN_CHANGE` приходит до `s->dlg`). `update_ui`
+  новые поля только `EnableWindow`, значение не перезаписывает (чтобы не
+  потерять набранное при навигации по страницам).
+- Применение — по `EN_KILLFOCUS` и Enter, не по каждой цифре: пересборка
+  идёт из снапшота и может быть дорогой (тост уже есть). Пустое/невалидное
+  значение — откат к текущему, вне диапазона — кламп в 0..50; пересчёт
+  setup — от уже измеренной `s->setup.page` и `s->setup.cell`, без DC.
+  Персистится **запрошенное** (после клампа 0..50) значение; в лог —
+  эффективные inset'ы.
+- **Enter**: `IsDialogMessageW` отдаёт Enter дефолтной кнопке (IDOK →
+  print dialog), поэтому `win_print_gdi_dialog_message` перехватывает
+  `VK_RETURN`, когда фокус на поле полей, и применяет значение; перехват
+  Home/End/PgUp/PgDn расширяется хелпером «это edit-контрол» на оба новых
+  поля (иначе они листают превью вместо каретки).
+- Во время job поля недоступны; обработчики проверяют `s->closing` и
+  `s->in_dialog`. После relayout страница сбрасывается на 1 (существующее
+  поведение `apply_setup`).
+
+**Settings → Print (Windows).** Страница только с полями (тумблеры
+syntax/page numbers остаются в окне печати и flyout-аксессуаре) —
+единственный UI на Win10 и паритет с tty. Точная обвязка: `pages[4]`,
+`WIN_SETTINGS_PAGE_PRINT = 3` (после TYPE), `names[]` для General/Editor,
+вставка «Current type» и «Print» по индексам, все циклы `i < 4`
+(`place_pages`, `show_page`, create-цикл), clamp начальной страницы,
+диапазон TCN_SELCHANGE, create/init/collect/place, `IDD_SETTINGS_PRINT` и
+`IDC_SETTINGS_PRINT_MARGIN_X/Y` в `res/dlg_ids.h`. Сбор значений — шов
+`win_dlg_settings_test_collect_print` (тестовая цель не линкует ресурсы,
+контролы создаются вручную, как в `DialogIndentControlsCollect`).
+Валидация: 0..50, пустое — прежнее значение; из файла вне диапазона —
+default `20/15`.
+
+**WinRT flyout accessory** не трогаем: числовых полей в системном UI нет.
+
+**CLI.** `--margin-x-mm N`, `--margin-y-mm N` (`0..50`). В `WinCliOptions`
+— sentinel `-1` у обоих (не `0`: 0 — валидное значение), без флагов —
+значения из prefs. Флаги добавляются в `print_ctx` и `first_print_opt`
+(иначе `--margin-x-mm` без `--print` молча принимается); only-with-`--print`
+— fatal `OPTION_WITHOUT_PRINT`; невалидное число — новый
+`WIN_CLI_ISSUE_BAD_MARGIN` + case в `cli_log_issue`; `-1` отвергается
+`take_value` как `MISSING_VALUE` (задокументировано тестом); last-wins,
+регистронезависимо.
 
 ### 3.8 Валидация и наблюдаемость
 
-- Запрос полей никогда не делает печать невозможной: кламп, лог
+- Запрос полей не делает печать невозможной: кламп, лог
   `print: margins x=%d y=%d mm, insets %dx%d px, text area %dx%d`.
-- prefs: значения вне 0..50 → default `0/0` (как `font_pt`), не clamp.
-- Логи сеанса уже печатают area/cell — дополняются inset'ами, чтобы
-  физическая приёмка читалась из `bred4_dbg.log`.
+- prefs: значения вне 0..50 → default `20/15` (как `font_pt`), по каждому
+  полю отдельно (невалидный x не сбрасывает валидный y); нормализация в
+  `win_prefs_set` и в `save_mask`.
+- **Merge:** поля идут под отдельным битом `PREF_PRINT_MARGIN`, а не под
+  `PREF_PRINT`: сейчас `save_mask` под `PREF_PRINT` безусловно пишет оба
+  булевых поля из `g_current` (`win_prefs.c:992`), и добавление полей туда
+  же даст «инстанс, поменявший только цвета, перетирает чужие поля». Бит
+  ставится при расхождении любого из двух полей в `win_prefs_set` и
+  `win_prefs_flush`; `save_mask` пишет только свои поля.
+- Дополнительные точки prefs: defaults (`:77`), parse (`:618`),
+  serialize (`:734`), equality (`:874`, `:920`) — всего семь мест плюс
+  нормализация.
 
 ## 4. Файлы
 
 | Файл | Что меняется |
 |---|---|
 | `src/core/brd_print.h`, `.c` | `BrdPrintInsets`, `brd_print_margins_fit` |
-| `src/platform/win32/win_gdi_page.h`, `.c` | `WinGdiMargins`, inset в setup, paint, `setup_changed` |
-| `src/platform/win32/win_print_gdi.h`, `.c` | margins в `setup_from_hdc`, прямой путь |
-| `src/platform/win32/win_print_gdi_window.c` | margins в сеансе, поля UI, relayout, персист |
-| `src/platform/win32/win_print.h`, `win_print.c`, `win_print.cpp` | `WinPrintParams`/`WinPrintMargins`, dims inset |
-| `src/platform/win32/win_prefs.h`, `.c` | два ключа `[print]`, merge/equal/pending |
-| `src/platform/win32/win_dlg_settings.h`, `.c` | страница Print |
-| `src/platform/win32/win_cli.h`, `.c` | два флага + `BAD_MARGIN` |
-| `src/platform/win32/win_main.c` | сборка `WinPrintParams`, персист полей |
-| `res/bred4.rc`, `res/dlg_ids.h` | поля в `IDD_PRINT`, `IDD_SETTINGS_PRINT` |
-| `tests/test_brd_print.c` | clamp-тесты |
-| `tests/test_print_gdi_win32.c` | setup/changed/painter с полями |
-| `tests/test_print_win32.c` | отрисовка при inset imageable rect |
-| `tests/test_prefs_win32.c` | roundtrip/валидация/merge, контролы страницы |
-| `tests/test_cli_win32.c` | флаги, диапазон, print-only |
+| `src/platform/win32/win_gdi_page.h`, `.c` | `WinGdiMargins`, inset в setup/paint/`setup_changed`, разбор текста полей, fallback-ячейка в единицах страницы |
+| `src/platform/win32/win_print_gdi.h`, `.c` | params, margins в `setup_from_hdc`, прямой путь |
+| `src/platform/win32/win_print_gdi_window.c` | поля UI, commit-по-подтверждению, клавиатурный шов, relayout, персист |
+| `src/platform/win32/win_print.h`, `win_print.c`, `win_print.cpp` | `WinPrintParams`/`WinPrintMargins`, `ensure_layout` как единственный шов полей |
+| `src/platform/win32/win_prefs.h`, `.c` | два ключа, `PREF_PRINT_MARGIN`, defaults/normalize/equality |
+| `src/platform/win32/win_dlg_settings.h`, `.c` | страница Print, шов `collect_print` |
+| `src/platform/win32/win_cli.h`, `.c` | флаги, sentinel, `BAD_MARGIN` |
+| `src/platform/win32/win_main.c` | сборка params, персист полей, case для `BAD_MARGIN` |
+| `res/bred4.rc`, `res/dlg_ids.h` | поля в `IDD_PRINT`, `IDD_SETTINGS_PRINT`, ID |
+| `README.md`, `README_RU.md` | поля в Settings и флаги CLI |
+| `tools/accept_print` | строка лога полей/inset'ов в чек-листе/smoke |
+| `tests/test_brd_print.c` | кламп/неперекрытие/вырожденные входы |
+| `tests/test_print_gdi_win32.c` | setup/changed/painter/футер-не-влезает/fallback-ячейка/парсер |
+| `tests/test_print_win32.c` | D2D-пейнтер с inset-прямоугольником (расширить существующий) |
+| `tests/test_prefs_win32.c` | roundtrip/валидация/merge в обе стороны/контролы страницы |
+| `tests/test_cli_win32.c` | флаги, sentinel, диапазон, print-only |
 | `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/PLAN.md` | требования/архитектура/этап |
 
 ## 5. Этапы и гейты
 
-Правило: каждый этап заканчивается коммитом; gate — как указано. Release
-не собирается без указания автора.
+Правило: гейт каждого этапа начинается с `build.bat Debug` — `test.bat`
+только гоняет ctest и не собирает (AGENTS.md: устаревшие бинарники,
+«сборка молча не выполняется»). Каждый этап — коммит. Release — только по
+указанию автора.
 
 ### P1 — чистая кламп-функция ядра + тесты
 
 `brd_print_margins_fit` с контрактом 3.3; тесты в `test_brd_print.c`:
 нули = текущий fit; типичные поля уменьшают columns/rows; гигантские поля
-клампятся до одной клетки/строки; отрицательные/NaN → 0; футер-полоса
-учитывается в y-клампе; дробные единицы. Гейт: `build.bat Debug`,
-`test.bat core`.
+клампятся; на клампе строка тела и подвальная полоса не перекрываются;
+отрицательные/NaN/∞ → 0; непригодные входы → `{0,0}`; футер-полоса
+учитывается в y-клампе (`2*line_h`); дробные единицы. Гейт:
+`build.bat Debug`, `test.bat core`.
 
-### P2 — GDI: геометрия и пейнтер
+### P2 — GDI: геометрия, пейнтер, fallback
 
-`WinGdiMargins`, inset в setup, `setup_changed`, painter; все вызывающие
-пока передают `{0,0}` (поведение не меняется). Тесты: расширение `Geom`
-(`test_print_gdi_win32.c:768`) и `Page` (`:1005`, `:1036`) — позиции строк,
-футера и границ текстовой области на DIB; `KeyChangedByMargins`. Гейт:
-`test.bat win32`.
+`WinGdiMargins`, inset в setup, `setup_changed`, painter (body/footer,
+политика «футер не влезает — не рисуем»), fallback-ячейка в единицах
+номинальной страницы; все вызывающие пока передают `{0,0}` (поведение не
+меняется). Парсер/кламп текста полей — сюда же, в `win_gdi_page.c`
+(тестируемая объектная библиотека; окно только зовёт). Тесты: `Geom`
+(`test_print_gdi_win32.c:768`), `Page` (`:1005`, `:1036`), нулевые поля =
+попиксельный паритет, `KeyChangedByMargins`, футер-не-влезает, fallback.
+Гейт: `build.bat Debug`, `test.bat win32`.
 
-### P3 — WinRT: inset PageDims
+### P3 — WinRT: единый шов полей
 
-`apply_margins` в трёх точках, margins в контексте (пока `{0,0}` из
-wiring); тест отрисовки страницы с inset-прямоугольником: body от
-`img_l/img_t`, футер прижат к `img_r/img_b`. Гейт: `test.bat win32`.
+Margins в контексте; применение в `ensure_layout` до `quant_key`;
+начальная (`:1999`) и прямая (`:2243`) сборки переводятся на
+`ensure_layout`; `dims_a4` сырой; футер-не-влезает в D2D. Тесты: clamp —
+в P1; D2D-пейнтер с inset-прямоугольником (расширить существующий
+`paint_page_smoke`, он уже рисует с `img_l=img_t=10`); wiring WinRT
+(четыре точки, кэш) — ручная приёмка + строка лога, явно отмечено в плане.
+Гейт: `build.bat Debug`, `test.bat win32`.
 
-### P4 — персист, API, win_main, CLI
+### P4 — prefs, API, win_main, CLI
 
-Ключи `[print]` во всех шести местах prefs (parse/serialize/equal/changed/
-merge/pending) + тесты roundtrip, invalid→default, «чужой инстанс не
-перетирает»; рефактор сигнатур на `WinPrintParams` + обновление стабов
-бэкендов в тестах; `win_main` собирает пакет из prefs и персистит по
-callback; CLI-флаги и `BAD_MARGIN` + тесты. Поля уже реально доходят до
-обеих веток (default 0/0 — поведение прежнее). Гейт: `test.bat full`
-Debug.
+Два ключа во всех семи местах + `PREF_PRINT_MARGIN` (отдельный бит) +
+нормализация; тесты roundtrip, invalid→default по полям, merge в обе
+стороны «тот же [print]»; рефактор сигнатур на `WinPrintParams` (show —
+с callback, direct — без), обновление стабов бэкендов в тестах; `win_main`
+собирает params из prefs, персистит поля только при не-NULL margins; CLI
+sentinel/-флаги/`BAD_MARGIN`/`cli_log_issue` + тесты. Default `20/15` —
+печать Windows впервые идёт с полями (осознанно). Гейт: `build.bat Debug`,
+`test.bat full`.
 
 ### P5 — окно печати Win7
 
-Поля `L/R`/`T/B` в `IDD_PRINT`, применение по kill focus/Enter, relayout
-из снапшота, персист через callback, блокировка во время job, лог
-эффективных inset'ов; чистая функция разбора/клампа текста полей (тест без
-окна). Опционально — рамка текстовой области в превью. Ручная проверка: в
-Win7-окружении тестера/автора открыть окно, поменять поля, увидеть
-пересчёт страниц и совпадение печати с превью. Гейт: `test.bat full`.
+Поля `L/R`/`T/B` в `IDD_PRINT`, инициализация под `ui_quiet`,
+commit по kill focus/Enter, клавиатурный шов (Enter до
+`IsDialogMessageW`, page-keys для всех edit), откат/кламп, relayout из
+снапшота, персист через callback (margins не NULL), блокировка во время
+job, лог эффективных inset'ов. Опционально — рамка текстовой области в
+превью. Ручная проверка: открыть окно, поменять поля, увидеть пересчёт
+страниц и совпадение печати с превью. Гейт: `build.bat Debug`,
+`test.bat full`.
 
 ### P6 — Settings → Print (Windows)
 
-Страница `IDD_SETTINGS_PRINT`, подключение в `win_dlg_settings.c`
-(4-я вкладка), сбор/валидация значений, тест контролов по образцу
-`DialogIndentControlsCollect` (`tests/test_prefs_win32.c:441`). Гейт:
+Страница `IDD_SETTINGS_PRINT` (только поля), полная обвязка вкладки (3.7),
+шов `collect_print`, тест контролов. Гейт: `build.bat Debug`,
 `test.bat full`.
 
-### P7 — доки и физическая приёмка
+### P7 — доки, харнес, физическая приёмка
 
-Обновить `REQUIREMENTS.md` T16 (поля — в продукте, Page Setup — по-прежнему
-нет; default 0/0), `ARCHITECTURE.md` (геометрия с inset, ключи, флаги),
-`PLAN.md` (этап/бэклог). Прогнать `gate.bat`. Физическая приёмка на
-принтере Win7 — за тестером (закрывает пункт Q10 «margins/origin»).
+`REQUIREMENTS.md` T16: поля — в продукте, Page Setup — по-прежнему нет,
+default `20/15`; отдельно уточнить снапшот-политику: контент заморожен при
+открытии, геометрические опции (принтер/бумага/поля) пересобирают layout из
+того же клона (`ARCHITECTURE.md:1300` сейчас говорит иначе). README/CLI,
+`tools/accept_print` (строка лога; напомнить ReleaseStatic и что запуск
+`bred4.exe` требует явного разрешения). `gate.bat`. Физическая приёмка на
+Win7 — за тестером (закрывает Q10 «margins/origin»).
 
 ## 6. Тесты (конкретика)
 
 - **Core** (`fast;core`): `PrintMargins.ZeroKeepsTheFit`,
-  `ClampsToOneCellAndRow`, `ReservesTheFooterInside`,
-  `NonFiniteReadsAsZero`, `FractionalUnitsRoundDown`.
-- **GDI** (`fast;win32`): `Geom.SetupAppliesMargins` (columns/rows по
-  текстовой области, inset в setup), `Geom.MarginsClampToOneCell`,
-  `Geom.KeyChangedByMargins`, `Page.margins_shift_the_body_and_footer`
-  (первый ink — в `[inset_x, inset_x+cell_w)`, первый ряд — от
-  `inset_y`, футер — `x1 ≈ area_w - inset_x`, полоса заканчивается на
-  `area_h - inset_y`), `Page.zero_margins_match_the_old_picture`
-  (попиксельное равенство с прежним setup).
-- **WinRT** (`fast;win32`): `print.margins_footer_follows_img_rect` —
-  страница с inset `img_l/t/r/b`: body от `img_t`, футер прижат к `img_r`,
-  полоса — к `img_b`.
+  `ClampsToOneCellAndRow`, `BodyAndFooterDoNotOverlapAtTheClamp`,
+  `DegenerateRectKeepsZeroInsets`, `NonFiniteReadsAsZero`,
+  `FractionalUnitsPassThrough`.
+- **GDI** (`fast;win32`): `Geom.SetupAppliesMargins`,
+  `Geom.MarginsClampToOneCell`, `Geom.KeyChangedByMargins`,
+  `Page.margins_shift_the_body_and_footer` (первый ink в
+  `[inset_x, inset_x+cell_w)`, первый ряд от `inset_y`, футер —
+  `x1 ≈ area_w - inset_x`, полоса кончается на `area_h - inset_y`),
+  `Page.zero_margins_match_the_old_picture`,
+  `Page.footer_skipped_when_wider_than_the_text_area`,
+  `Canvas.fallback_cell_scales_to_page_dpi`,
+  `Margins.ParseAndClampTheFieldText`.
+- **WinRT** (`fast;win32`): расширение `paint_page_smoke`/`footer_toggle`
+  на inset-прямоугольник (футер прижат к `img_r`, полоса — к `img_b`,
+  body от `img_l/img_t`); wiring `ensure_layout`/кэш — ручная приёмка
+  (тестовая цель не линкует `win_print.cpp`).
 - **Prefs** (`fast;win32`): `PrintMarginsRoundTrip`,
-  `InvalidMarginsFallBackToDefault` (‐1, 51, мусор),
-  `MarginChangeSurvivesAnotherInstanceField`, расширение
+  `InvalidMarginsFallBackToDefault` (по полям), `MarginChangeSurvives
+  AnotherInstanceStyle` и обратно `StyleChangeSurvivesAnotherInstance
+  Margins` (обе стороны одного `[print]`), расширение
   `PrintStyleRoundTrip`; `DialogPrintControlsCollect`.
-- **CLI** (`fast;win32`): `MarginFlags` (значения, default, last-wins,
-  регистр), `BadMargins` (51, −1, текст → exit 1), `MarginsWithoutPrint`
+- **CLI** (`fast;win32`): `MarginFlags` (значения, default из prefs,
+  last-wins, регистр), `BadMargins` (51, текст → exit 1), `NegativeValue
+  ReadsAsMissing` (`-1` → `MISSING_VALUE`), `MarginsWithoutPrint`
   (print-only правило).
-- Гигиена: всё без окон и принтеров, на memory DC и tmp-ini, без чтения
-  пользовательских настроек — новые тесты обязаны проходить `test_hermetic`.
+- Гигиена: без окон и принтеров, memory DC и tmp-ini, без чтения
+  пользовательских настроек — всё проходит `test_hermetic`.
 
 ## 7. Ручная приёмка
 
-1. **Win7 + реальный принтер (тестер).** `0/0` — страница идентична
-   предыдущей сборке. `20/15` — текст заметно отступает от края, футер `N /
-   M` стоит в правом нижнем углу текстовой области; превью = отпечаток.
-   `50/50` — клампится, печать не падает, в логе эффективные inset'ы.
-   Перезапуск — значения сохранились; отмена job не изменилась.
-2. **Win10 + MS Print to PDF.** Поля из Settings применяются в flyout и в
-   `--print --out`: в PDF текст сдвинут на `mm + аппаратное поле`, число
-   страниц совпадает с превью.
+1. **Win7 + реальный принтер (тестер).** Первый запуск без ключей — печать
+   с `20/15`: текст отступает от аппаратного края, футер `N / M` — в правом
+   нижнем углу текстовой области, превью = отпечаток. Явные `0/0` —
+   страница идентична предыдущей сборке. `50/50` — клампится, печать не
+   падает, в логе эффективные inset'ы; на узком носителе футер может
+   отсутствовать (по политике), это не ошибка. Перезапуск — значения
+   сохранились; отмена job не изменилась.
+2. **Win10 + MS Print to PDF.** Default `20/15` из настроек применяется в
+   flyout и в `--print --out`: в PDF текст сдвинут на `mm + аппаратное
+   поле`, число страниц совпадает с превью; `0/0` возвращает прежнюю
+   пагинацию.
 3. **CLI.** `--print f --printer "…" --out p.pdf --margin-x-mm 20
-   --margin-y-mm 15` → exit 0; `51` → exit 1; флаг без `--print` → exit 1.
+   --margin-y-mm 15` → exit 0; `51` → exit 1; `-1` → exit 1
+   (`MISSING_VALUE`); флаг без `--print` → exit 1; без флагов — значения из
+   prefs.
 4. **Регрессия.** Полный Debug-набор и `gate.bat`; Asan — отдельным
    прогоном (`build.bat DebugAsan`, `test.bat full Asan`), известный флейк
    `sample_minified_h_scroll_frames` не считается регрессом.
+5. **Харнес.** `tools/accept_print`: чек-лист + smoke проверяют строку лога
+   с полями/inset'ами для GDI CLI direct; прогон с `settings.ini` без
+   ключей (default `20/15`) и с явными `0/0`. Запуск `bred4.exe` в песочнице
+   — только с разрешения автора (AGENTS.md), сборка для харнеса —
+   ReleaseStatic.
 
 ## 8. Риски и ловушки
 
-- **Забыть inset в `setup_changed`** — превью и layout не пересоберутся,
-  печать уйдёт по старым полям.
-- **Округление и кламп в разных единицах** — GDI клампит и округляет в
-  целых px (иначе текстовая область может стать уже клетки); WinRT — во
-  float DIP. Общее правило живёт в `brd_print_margins_fit`, но конверсия
-  mm→единицы остаётся в бэкенде.
-- **Windows-драйвер меняет dpi/область в PrintDlgEx** — поля применяются
-  после повторного измерения DC (`setup_from_hdc`), не к старым caps.
-- **WinRT: inset после `quant_key`** — кэш сочтёт геометрию прежней; места
-  правки перечислены в 3.5, все до ключа.
-- **Prefs merge** — пропуск любого из шести мест сравнения даст «чужой
-  инстанс перетёр поля»; тест на это обязателен.
-- **Подвальная полоса резервируется всегда** — при больших `T/B` внизу
-  может остаться одна строка; это допустимо, но должно быть видно в логе.
-- **Превью Win7** — маппинг остаётся в координатах печатной области; если
-  попытаться «сжать лист», поедет аппаратный отступ.
-- **Не расширять imageable rect** — поля только внутрь, иначе принтер
-  обрежет край.
-- **UI-поля и relayout по каждой цифре** — дорогая пересборка на больших
-  документах; применять по kill focus/Enter.
+- **Смена default** — печать Windows впервые идёт с полями `20/15`:
+  пагинация и вид отпечатка меняются у всех. Решение автора 15.12 (паритет
+  с tty); страховка — значения видны в UI, `0/0` возвращает прежний вид.
+- **Кламп по Y** — без `2*line_h` строка тела и подвальная полоса
+  перекрываются на пределе (аудит F1); граница закреплена тестом.
+- **WinRT без клампа** — `l/r/t/b` могут инвертироваться, D2D
+  `CreateTextLayout` получает отрицательную ширину (F2); поля проходят
+  через тот же `brd_print_margins_fit`.
+- **Четыре точки dims в WinRT** — начальная сборка (`:1999`) и прямой путь
+  (`:2243`) легко забыть (F5); оба переводятся на `ensure_layout`,
+  `dims_a4` остаётся сырым.
+- **Prefs merge** — общий бит `PREF_PRINT` перетирает поля соседнего
+  инстанса (F3); отдельный `PREF_PRINT_MARGIN` + тест в обе стороны.
+- **Футер шире текстовой области** — GDI клампил x в 0, D2D рисовал левее
+  `img_l` (F6); политика «не рисуем + WARN один раз» и тест.
+- **Клавиатура окна** — Home/End/PgUp/PgDn и Enter уходят не туда, если не
+  расширить шов (F11); хелпер «edit-контрол» + перехват `VK_RETURN`.
+- **Инициализация полей** — запись значения до `s->dlg`/без `ui_quiet` даёт
+  `EN_CHANGE` в NULL и потерю набранного (F25); init под `ui_quiet`,
+  `update_ui` не перезаписывает.
+- **Fallback без принтера** — 600-dpi лист и 96-dpi ячейка (F17); ячейка
+  меряется в единицах страницы, иначе default `20/15` покажет бессмыслицу.
+- **Подвальная полоса** — при больших `T/B` внизу остаётся одна строка; при
+  дегенеративном носителе (меньше строки+полосы) inset'ы 0, поведение
+  унаследованное, логируется.
+- **Превью Win7** — маппинг в координатах печатной области; «сжатие листа»
+  сдвинет аппаратный отступ.
+- **Не расширять imageable rect** — поля только внутрь.
+- **UI-поля и relayout по каждой цифре** — дорогая пересборка; commit по
+  kill focus/Enter.
+- **Снапшот-доки** — T16/ARCHITECTURE сейчас запрещают relayout при
+  открытом окне; формулировка уточняется (контент заморожен, геометрия
+  пересобирается), иначе документация противоречит продукту.
+- **Доки/харнес** — README описывает только Ctrl+P; accept_print требует
+  ReleaseStatic и разрешения на запуск exe.
 
-## 9. Открытые вопросы (рекомендации)
+## 9. Решения
 
-1. **Default полей** — рекомендую `0/0`: сохраняет сегодняшнюю пагинацию и
-   вид отпечатка (тестер оценил печать как хорошую); `20/15` как tty
-   изменит число страниц у всех. Значение всегда видно в UI и правится
-   одним полем.
-2. **Settings → Print на Windows** — рекомендую да (единственный UI на
-   Win10); если нужен минимальный диф — можно отложить, оставив окно Win7
-   и CLI.
-3. **Форма API** — рекомендую `WinPrintParams` (3.6); альтернатива — два
-   новых аргумента.
-4. **mac-паритет** — вне этого этапа; при необходимости отдельный план,
-   чтобы не конфликтовать с `NSPageLayout`.
+**Автора (15.12).** Default `20/15` (tty-паритет); Settings → Print —
+обязательный этап; API — `WinPrintParams`; mac — вне этапа.
+
+**По вопросам аудита (15.12).**
+
+1. Неперекрытие строки тела и полосы на клампе — гарантируется
+   (`2*line_h + footer_gap`); вырожденные носители — inset'ы 0 и
+   унаследованное поведение, явно задокументировано.
+2. Футер, не влезающий в текстовую область, — не рисуется, WARN один раз на
+   painter/machine.
+3. Merge — отдельный бит `PREF_PRINT_MARGIN`, тесты в обе стороны одного
+   `[print]`.
+4. Поля применяются в единственном шве `ensure_layout` (WinRT) и в
+   setup/пейнтере (GDI); `dims_a4()` остаётся сырым.
 
 ## 10. Критерий готовности
 
 - Ответ тестеру на вопрос «где задать поля»: Settings → Print, окно печати
-  Win7 (live-превью) и CLI; диапазон 0..50 мм, default 0/0; Page Setup
-  по-прежнему отсутствует как отдельный контрол.
+  Win7 (превью по подтверждению) и CLI; диапазон 0..50 мм, default `20/15`;
+  Page Setup по-прежнему отсутствует как отдельный контрол.
 - Тесты зелёные на всех затронутых целях, `gate.bat` пройден.
 - Физическая приёмка Win7 (в т.ч. пункт «margins/origin»), сверка PDF на
-  Win10, доки и `memo/` обновлены.
+  Win10, доки/README и `memo/` обновлены.
