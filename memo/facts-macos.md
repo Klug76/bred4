@@ -392,6 +392,22 @@ ctest --test-dir build -LE perf --output-on-failure
   `localizedDescription` не использовать (локализация ОС). Литерал 641
   вместо `NSFileWriteNoSuchFileError` — константа не импортируется в Swift.
 
+- **DnD файла в окно (15.12):** contentView окна — `FileDropView`
+  (`registerForDraggedTypes([.fileURL])`, `onDropFile`, `canAcceptDrop`);
+  drop идёт через `AppController.openDroppedFile` → общий
+  `prepareOpen`/`confirmDestructiveAction`/`install` (recovery, dirty-промпт,
+  MRU, заголовок, панели). `FileDropPolicy` выбирает первый локальный
+  не-каталог; каталог доходит до open-пути и даёт alert `Could not open …
+  / the path is a directory`; same-file drop (`MacFileStat.sameFile`,
+  case/симлинк/хардлинк) → `reloadDocument` (Save пишет, затем читается
+  свежий диск); мульти-drop — только первый файл (`numberOfValidItemsForDrop
+  = 1`, остальные в backlog); drop при печати/модалке/без сессии
+  игнорируется, `showError` активирует приложение перед alert. Лог `drop:`/
+  `open dropped:` (notice). Тесты `FileDropView`/`FileDropPolicy` в
+  `test_view_mac`/`test_session_mac`; CMake и `fs_policy_mac` owners
+  обновлены. Живая приёмка 15.12: b/тройной drop/a, dirty Cancel и
+  Don't Save, same-file reload, folder alert, same-file dirty Save → reload.
+
 - **Recovery и неблокирующий end session (30.11).** `RecoveryStore.swift` —
   контейнер `rec-<pid>-<unix>.brd` в `Application Support/Bred4/Recovery`
   (override `BRED4_RECOVERY_DIR`) вокруг `brd_doc_snapshot`: magic `MCR4`,
