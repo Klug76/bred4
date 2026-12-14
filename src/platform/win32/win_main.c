@@ -880,8 +880,9 @@ static void apply_theme_kind(int kind)
     g_ui.theme = kind;
     win_chrome_set(dark && win_dark_capable());
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
-    /* The strip is recolored at build time, so the toolbar is recreated
-     * before the chrome applies its subclass to the fresh handle. */
+    /* Rebuild the strip in place: the chrome subclass on the toolbar
+     * handle stays valid, and no window is destroyed from a nested
+     * message. */
     win_toolbar_set_dpi(g_dpi);
     win_toolbar_update_state();
     win_dark_apply_chrome(g_main, g_toolbar, g_status, g_panes,
@@ -1656,6 +1657,26 @@ static bool find_prefs_save(const BrdFindPrefs *in)
     return win_find_store_save(in);
 }
 
+static bool startup_recovery_claim(void *ud, WCHAR claim[MAX_PATH])
+{
+    (void)ud;
+    return win_recovery_claim_next(NULL, claim);
+}
+
+static bool startup_recovery_install(void *ud, const WCHAR *claim,
+                                     WinRecoveryLoadStatus *out_status)
+{
+    (void)ud;
+    return recovery_install(claim, true, out_status);
+}
+
+static void startup_recovery_fail(void *ud, const WCHAR *claim,
+                                  WinRecoveryLoadStatus status)
+{
+    (void)ud;
+    recovery_quarantine_claim(claim, status);
+}
+
 int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 {
     (void)prev;
@@ -1843,15 +1864,17 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             }
         } else {
             /* the newest recovery becomes the primary window; a broken
-             * one is quarantined and the next is tried */
-            while (win_recovery_claim_next(NULL, claim)) {
-                WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
-                if (recovery_install(claim, true, &status)) {
-                    restored = 1;
-                    primary_restored = true;
-                    break;
-                }
-                recovery_quarantine_claim(claim, status);
+             * one is quarantined and the next is tried, while a
+             * pool-budget refusal stops the loop for a later launch */
+            WinRecoveryRestoreOps ops = {
+                .claim = startup_recovery_claim,
+                .install = startup_recovery_install,
+                .fail = startup_recovery_fail,
+                .ud = NULL,
+            };
+            if (win_recovery_restore_loop(&ops)) {
+                restored = 1;
+                primary_restored = true;
             }
         }
 

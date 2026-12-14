@@ -722,6 +722,82 @@ UTEST_F(RecFixture, ChildFileEnv)
                                           check, 8));
 }
 
+typedef struct {
+    int claims;
+    int installs;
+    int failures;
+    int claim_limit;
+    WinRecoveryLoadStatus status[8];
+} RestoreLoopFake;
+
+static bool restore_claim(void *ud, WCHAR out[MAX_PATH])
+{
+    RestoreLoopFake *f = (RestoreLoopFake *)ud;
+    if (f->claims >= f->claim_limit || f->claims >= 8) return false;
+    f->claims++;
+    swprintf(out, MAX_PATH, L"claim-%d", f->claims);
+    return true;
+}
+
+static bool restore_install(void *ud, const WCHAR *claim,
+                            WinRecoveryLoadStatus *out_status)
+{
+    RestoreLoopFake *f = (RestoreLoopFake *)ud;
+    (void)claim;
+    int index = f->installs++;
+    WinRecoveryLoadStatus status = index < 8 ? f->status[index]
+                                              : WIN_RECOVERY_LOAD_INVALID;
+    if (out_status) *out_status = status;
+    return status == WIN_RECOVERY_LOAD_OK;
+}
+
+static void restore_fail(void *ud, const WCHAR *claim,
+                         WinRecoveryLoadStatus status)
+{
+    RestoreLoopFake *f = (RestoreLoopFake *)ud;
+    (void)claim;
+    (void)status;
+    f->failures++;
+}
+
+UTEST(RestoreLoop, StopsOnNoPool)
+{
+    RestoreLoopFake f = { 0 };
+    f.claim_limit = 8;
+    f.status[0] = WIN_RECOVERY_LOAD_NO_POOL;
+    WinRecoveryRestoreOps ops = { restore_claim, restore_install,
+                                  restore_fail, &f };
+    ASSERT_EQ(0, win_recovery_restore_loop(&ops));
+    ASSERT_EQ(1, f.claims);
+    ASSERT_EQ(1, f.installs);
+    ASSERT_EQ(1, f.failures);
+}
+
+UTEST(RestoreLoop, ContinuesAfterInvalid)
+{
+    RestoreLoopFake f = { 0 };
+    f.claim_limit = 8;
+    f.status[0] = WIN_RECOVERY_LOAD_INVALID;
+    f.status[1] = WIN_RECOVERY_LOAD_OK;
+    WinRecoveryRestoreOps ops = { restore_claim, restore_install,
+                                  restore_fail, &f };
+    ASSERT_EQ(1, win_recovery_restore_loop(&ops));
+    ASSERT_EQ(2, f.claims);
+    ASSERT_EQ(2, f.installs);
+    ASSERT_EQ(1, f.failures);
+}
+
+UTEST(RestoreLoop, StopsWhenNoClaims)
+{
+    RestoreLoopFake f = { 0 };
+    WinRecoveryRestoreOps ops = { restore_claim, restore_install,
+                                  restore_fail, &f };
+    ASSERT_EQ(0, win_recovery_restore_loop(&ops));
+    ASSERT_EQ(0, f.claims);
+    ASSERT_EQ(0, f.installs);
+    ASSERT_EQ(0, f.failures);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

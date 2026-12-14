@@ -703,7 +703,8 @@ bred4_warnings_as_errors(bred4_print_fe_objs)
 add_library(bred4_print_gdi_objs OBJECT
   src/platform/win32/win_gdi_canvas.c
   src/platform/win32/win_gdi_page.c
-  src/platform/win32/win_print_gdi_job.c)
+  src/platform/win32/win_print_gdi_job.c
+  src/platform/win32/win_print_gdi_handoff.c)
 target_include_directories(bred4_print_gdi_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_gdi_objs)
 
@@ -1369,6 +1370,20 @@ bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
 set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS "fast;win32")
+
+# Toolbar: theme/DPI updates rebuild the image list in place; the control
+# handle and its buttons must survive.
+add_executable(test_toolbar_win32 tests/test_toolbar_win32.c
+  tests/test_toolbar_win32.rc
+  src/platform/win32/win_toolbar.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>)
+target_include_directories(test_toolbar_win32 PRIVATE src tests res)
+target_link_libraries(test_toolbar_win32 PRIVATE
+  bred4_core_test comctl32 user32 gdi32 shlwapi)
+bred4_warnings_as_errors(test_toolbar_win32)
+target_compile_definitions(test_toolbar_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_toolbar_win32 COMMAND test_toolbar_win32)
+set_tests_properties(test_toolbar_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
 endif()   # WIN32: GUI integration tests
 

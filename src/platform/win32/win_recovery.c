@@ -908,3 +908,16 @@ void win_recovery_cleanup(void)
     free(paths);
     free(times);
 }
+
+int win_recovery_restore_loop(const WinRecoveryRestoreOps *ops)
+{
+    if (!ops || !ops->claim || !ops->install) return 0;
+    WCHAR claim[MAX_PATH];
+    while (ops->claim(ops->ud, claim)) {
+        WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
+        if (ops->install(ops->ud, claim, &status)) return 1;
+        if (ops->fail) ops->fail(ops->ud, claim, status);
+        if (status == WIN_RECOVERY_LOAD_NO_POOL) return 0;
+    }
+    return 0;
+}

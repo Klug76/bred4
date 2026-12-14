@@ -15,7 +15,7 @@
 #define TB_BTN         (TBSTYLE_BUTTON | TBSTYLE_AUTOSIZE)
 #define TB_BTN_CHECK   (TB_BTN | TBSTYLE_CHECK)
 
-static HBITMAP  s_bitmap;      /* owned until the toolbar is destroyed */
+static HIMAGELIST s_imagelist; /* owned until the toolbar is destroyed */
 static uint32_t s_bits;        /* last applied enabled-button mask */
 static bool     s_state_valid;
 static bool     s_wrap;
@@ -299,6 +299,50 @@ void win_toolbar_refresh_clipboard(void)
     win_toolbar_update_state();
 }
 
+static HIMAGELIST build_image_list(HINSTANCE inst, UINT dpi, int *out_icon)
+{
+    int icon = 0, count = 0;
+    HBITMAP bmp = load_toolbar_bitmap(inst, dpi, &icon, &count);
+    if (!bmp) return NULL;
+    HIMAGELIST iml = ImageList_Create(icon, icon, ILC_COLOR24 | ILC_MASK,
+                                      count, 0);
+    if (!iml || ImageList_AddMasked(iml, bmp,
+                                    GetSysColor(COLOR_BTNFACE)) < 0) {
+        if (iml) ImageList_Destroy(iml);
+        DeleteObject(bmp);
+        return NULL;
+    }
+    DeleteObject(bmp);
+    *out_icon = icon;
+    return iml;
+}
+
+static void apply_toolbar_metrics(HWND tb, UINT dpi, int icon)
+{
+    int pad = MulDiv(TB_ICON_PAD, (int)dpi, 96);
+    int btn = icon + 2 * pad;
+    SendMessageW(tb, TB_SETINDENT,
+                 (WPARAM)MulDiv(TB_LEFT_INSET, (int)dpi, 96), 0);
+    SendMessageW(tb, TB_SETBITMAPSIZE, 0, (LPARAM)MAKELONG(icon, icon));
+    SendMessageW(tb, TB_SETBUTTONSIZE, 0, (LPARAM)MAKELONG(btn, btn));
+    SendMessageW(tb, TB_SETPADDING, 0, (LPARAM)MAKELONG(pad, pad));
+}
+
+static HIMAGELIST install_image_list(HWND tb, HINSTANCE inst, UINT dpi)
+{
+    int icon = 0;
+    HIMAGELIST iml = build_image_list(inst, dpi, &icon);
+    if (!iml) {
+        win_log(WIN_LOG_ERROR, "toolbar: image list failed");
+        return NULL;
+    }
+    SendMessageW(tb, TB_SETIMAGELIST, 0, (LPARAM)iml);
+    apply_toolbar_metrics(tb, dpi, icon);
+    if (s_imagelist) ImageList_Destroy(s_imagelist);
+    s_imagelist = iml;
+    return iml;
+}
+
 HWND win_toolbar_create(HWND parent, HINSTANCE inst, UINT dpi)
 {
     HWND tb = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
@@ -317,32 +361,10 @@ HWND win_toolbar_create(HWND parent, HINSTANCE inst, UINT dpi)
     s_state_valid = false;
     s_bits = 0;
     s_wrap = false;
-    if (s_bitmap) {
-        DeleteObject(s_bitmap);
-        s_bitmap = NULL;
+    if (!install_image_list(tb, inst, dpi)) {
+        DestroyWindow(tb);
+        return NULL;
     }
-
-    int icon = 0, count = 0;
-    s_bitmap = load_toolbar_bitmap(inst, dpi, &icon, &count);
-    if (!s_bitmap) {
-        win_log(WIN_LOG_ERROR, "toolbar: no bitmaps, buttons skipped");
-        return tb;
-    }
-
-    int pad = MulDiv(TB_ICON_PAD, (int)dpi, 96);
-    int btn = icon + 2 * pad;
-    SendMessageW(tb, TB_SETINDENT,
-                 (WPARAM)MulDiv(TB_LEFT_INSET, (int)dpi, 96), 0);
-    SendMessageW(tb, TB_SETBITMAPSIZE, 0, (LPARAM)MAKELONG(icon, icon));
-    SendMessageW(tb, TB_SETBUTTONSIZE, 0, (LPARAM)MAKELONG(btn, btn));
-    SendMessageW(tb, TB_SETPADDING, 0, (LPARAM)MAKELONG(pad, pad));
-
-    TBADDBITMAP add = { 0 };
-    add.nID = (UINT_PTR)s_bitmap;
-    LRESULT first = SendMessageW(tb, TB_ADDBITMAP, (WPARAM)count,
-                                 (LPARAM)&add);
-    if (first < 0)
-        win_log(WIN_LOG_ERROR, "toolbar: bitmap add failed");
     SendMessageW(tb, TB_ADDBUTTONS,
                  (WPARAM)(sizeof(k_buttons) / sizeof(k_buttons[0])),
                  (LPARAM)k_buttons);
@@ -353,24 +375,26 @@ void win_toolbar_set_dpi(UINT dpi)
 {
     if (!g_main) return;
 
-    if (g_toolbar && IsWindow(g_toolbar))
-        DestroyWindow(g_toolbar);
-    g_toolbar = NULL;
-    if (s_bitmap) {
-        DeleteObject(s_bitmap);
-        s_bitmap = NULL;
+    if (!g_toolbar || !IsWindow(g_toolbar)) {
+        g_toolbar = win_toolbar_create(g_main, g_inst, dpi);
+        win_toolbar_refresh_clipboard();
+        return;
+    }
+    if (!install_image_list(g_toolbar, g_inst, dpi)) {
+        win_toolbar_refresh_clipboard();
+        return;
     }
     s_state_valid = false;
-
-    g_toolbar = win_toolbar_create(g_main, g_inst, dpi);
+    s_bits = 0;
     win_toolbar_refresh_clipboard();
+    InvalidateRect(g_toolbar, NULL, TRUE);
 }
 
 void win_toolbar_destroy(void)
 {
-    if (s_bitmap) {
-        DeleteObject(s_bitmap);
-        s_bitmap = NULL;
+    if (s_imagelist) {
+        ImageList_Destroy(s_imagelist);
+        s_imagelist = NULL;
     }
     s_state_valid = false;
     s_bits = 0;

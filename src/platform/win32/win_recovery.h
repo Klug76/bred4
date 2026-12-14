@@ -68,6 +68,25 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
                              RecoveryInfo *info, BrdFile **out_file,
                              WinRecoveryLoadStatus *out_status);
 
+/* Startup restore loop: claim, install, report failures. Stops after a
+ * successful install or a NO_POOL refusal (the snapshot stays for a
+ * later launch); other failures are reported and the next claim is
+ * tried. Returns 1 when a snapshot was installed. */
+typedef bool (*WinRecoveryClaimFn)(void *ud, WCHAR out_claim[MAX_PATH]);
+typedef bool (*WinRecoveryInstallFn)(void *ud, const WCHAR *claim,
+                                     WinRecoveryLoadStatus *out_status);
+typedef void (*WinRecoveryFailFn)(void *ud, const WCHAR *claim,
+                                  WinRecoveryLoadStatus status);
+
+typedef struct {
+    WinRecoveryClaimFn   claim;
+    WinRecoveryInstallFn install;
+    WinRecoveryFailFn    fail;
+    void                *ud;
+} WinRecoveryRestoreOps;
+
+int win_recovery_restore_loop(const WinRecoveryRestoreOps *ops);
+
 /* Delete a snapshot; true when the file is gone (an already missing file
  * counts as success). A failure to delete is logged. */
 bool win_recovery_delete(const WCHAR *file);

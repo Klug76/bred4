@@ -27,6 +27,7 @@
 #include "platform/win32/win_gdi_page.h"
 #include "platform/win32/win_print.h"
 #include "platform/win32/win_print_gdi.h"
+#include "platform/win32/win_print_gdi_handoff.h"
 #include "test_vmem.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -1780,6 +1781,55 @@ UTEST(Res, orphan_release_closes_thread_and_dc)
 
     win_print_gdi_session_res_release(&thread, &dc);
     win_print_gdi_session_res_release(NULL, NULL);
+}
+
+typedef struct {
+    WinPrintGdiHandoff *h;
+    int calls;
+    LONG state_at_release;
+} HandoffFake;
+
+static void handoff_release(void *ud)
+{
+    HandoffFake *f = (HandoffFake *)ud;
+    f->calls++;
+    f->state_at_release = f->h->state;
+}
+
+/* The UI releases its COM apartment before publishing the handoff: the
+ * worker can free the session only after that release has returned. */
+UTEST(Handoff, ui_releases_before_publish)
+{
+    WinPrintGdiHandoff h = { 0 };
+    HandoffFake f = { &h, 0, -1 };
+    ASSERT_EQ(WIN_PRINT_GDI_HANDOFF_WORKER_FREE,
+              win_print_gdi_handoff_ui(&h, handoff_release, &f));
+    ASSERT_EQ(1, f.calls);
+    ASSERT_EQ(0, (int)f.state_at_release);
+    ASSERT_EQ(1, (int)h.state);
+    ASSERT_EQ(WIN_PRINT_GDI_HANDOFF_WORKER_FREE,
+              win_print_gdi_handoff_worker(&h));
+}
+
+UTEST(Handoff, worker_done_first_makes_ui_free)
+{
+    WinPrintGdiHandoff h = { 0 };
+    HandoffFake f = { &h, 0, -1 };
+    ASSERT_EQ(WIN_PRINT_GDI_HANDOFF_NONE, win_print_gdi_handoff_worker(&h));
+    ASSERT_EQ(WIN_PRINT_GDI_HANDOFF_UI_FREE,
+              win_print_gdi_handoff_ui(&h, handoff_release, &f));
+    ASSERT_EQ(1, f.calls);
+    ASSERT_EQ(2, (int)f.state_at_release);
+}
+
+UTEST(Handoff, reset_allows_next_job)
+{
+    WinPrintGdiHandoff h = { 0 };
+    win_print_gdi_handoff_worker(&h);
+    win_print_gdi_handoff_reset(&h);
+    ASSERT_EQ(0, (int)h.state);
+    ASSERT_EQ(WIN_PRINT_GDI_HANDOFF_WORKER_FREE,
+              win_print_gdi_handoff_ui(&h, NULL, NULL));
 }
 
 UTEST_STATE();

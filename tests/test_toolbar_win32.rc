@@ -1,0 +1,2 @@
+#include "res_ids.h"
+IDB_TOOLBAR24 BITMAP "../res/tools24.bmp"

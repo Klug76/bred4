@@ -1,4 +1,5 @@
 #include "win_print_gdi.h"
+#include "win_print_gdi_handoff.h"
 #include "win_chrome.h"
 #include "win_log.h"
 #include "win_toast.h"
@@ -28,7 +29,7 @@ typedef struct {
     HWND dlg;
     volatile LONG cancel;      /* stops the job; closing reuses it      */
     volatile LONG job_active;
-    volatile LONG orphaned;    /* 0 none, 1 teardown waits, 2 worker done */
+    WinPrintGdiHandoff handoff;
     bool closing;              /* the window dies after the job stops   */
     HANDLE job_thread;
     HDC job_hdc;               /* deleted on the UI thread after a join */
@@ -312,7 +313,8 @@ static unsigned __stdcall job_thread(void *param)
         Sleep(10);
     }
     job_arg_free(a);
-    if (InterlockedExchange(&s->orphaned, 2) == 1)
+    if (win_print_gdi_handoff_worker(&s->handoff)
+        == WIN_PRINT_GDI_HANDOFF_WORKER_FREE)
         session_free(s);
     _endthreadex(0);
     return 0;
@@ -418,7 +420,7 @@ static bool start_job(PrintSession *s, HDC hdc, BrdPrintLayout *layout,
         memcpy(a->job_name, s->job_name, n * sizeof(WCHAR));
     }
     InterlockedExchange(&s->cancel, 0);
-    InterlockedExchange(&s->orphaned, 0);
+    win_print_gdi_handoff_reset(&s->handoff);
     /* One job per process: an orphaned worker keeps the abort hook until
      * it exits, and a second publisher would make the old abort proc
      * read the new session's flag. */
@@ -691,6 +693,15 @@ static void print_command(PrintSession *s)
 
 /* Bounded wait; a worker that outlives the window releases the session
  * through the last-holder handshake instead of blocking the UI. */
+static void session_release_com(void *ud)
+{
+    PrintSession *s = (PrintSession *)ud;
+    if (s->co_init) {
+        CoUninitialize();
+        s->co_init = false;
+    }
+}
+
 static void session_teardown(PrintSession *s)
 {
     if (!s) return;
@@ -698,15 +709,11 @@ static void session_teardown(PrintSession *s)
     InterlockedExchange(&s->cancel, 1);
     if (g_sess == s) g_sess = NULL;
     if (!worker_finish(s, 2000)) {
-        if (InterlockedCompareExchange(&s->orphaned, 1, 0) == 2) {
+        WinPrintGdiHandoffResult r =
+            win_print_gdi_handoff_ui(&s->handoff, session_release_com, s);
+        if (r == WIN_PRINT_GDI_HANDOFF_UI_FREE) {
             session_free(s);   /* the worker finished after the wait */
             return;
-        }
-        /* The worker frees the memory; the COM apartment belongs to
-         * this thread and is released here. */
-        if (s->co_init) {
-            CoUninitialize();
-            s->co_init = false;
         }
         win_log(WIN_LOG_WARN,
                 "print: gdi: the worker outlived the window; the last "

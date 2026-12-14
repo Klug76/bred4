@@ -334,3 +334,25 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Отброшено.** Recovery-write size cap (пул 512 МБ < 768 МиБ), «atomic save противоречит header» (fallback документирован), IME positioning (известный пункт PLAN), D3D factory race (только UI-поток).
 
 **Дальше.** Фиксы отдельным проходом с regression-тестами: print lifetime, crafted-snapshot startup-loop, failure-injection save/recovery. Тесты/гейты не менялись.
+## 2026-12-14 — P1-трио по аудиту Win32
+
+**Recovery.** Вечный startup-цикл на `NO_POOL` закрыт: цикл вынесен в
+`win_recovery_restore_loop` (`win_recovery.c/h`), `wWinMain` передаёт claim/install/fail
+колбэками, а на `NO_POOL` loop выходит, оставляя `.brd` для следующего запуска.
+Регрессия — `RestoreLoop.StopsOnNoPool/ContinuesAfterInvalid/StopsWhenNoClaims`.
+
+**Печать.** Last-holder handshake вынесен в `win_print_gdi_handoff.c/h`: UI сначала
+отпускает COM-квартиру (`session_release_com`), затем публикует `orphaned=1`; worker
+освобождает сессию только после этого. `session_teardown` больше не трогает `s->co_init`
+после публикации. Регрессия — `Handoff.ui_releases_before_publish/worker_done_first_makes_ui_free/
+reset_allows_next_job` (50/50 в `test_print_gdi_win32`).
+
+**Toolbar.** `win_toolbar_set_dpi` больше не разрушает control: image list
+пересобирается на месте (`TB_SETIMAGELIST`, `ImageList_*`), старый список
+освобождается после установки нового, `win_toolbar_create` ставит image list до
+`TB_ADDBUTTONS`; `apply_theme_kind` перекрашивает без `DestroyWindow`, 0×0-регрессия
+уходит. Новый headless-таргет `test_toolbar_win32` (скрытый parent + реальный
+toolbar) проверяет, что HWND и число кнопок переживают `set_dpi(96/120)`.
+
+**Проверки.** `build.bat Debug` ок; `gate.bat`: 75/75 blocking, no skipped, perf 6/6.
+Отчёт аудита `docs/notes/audit_2026-12-14.md` помечен статусом P1-трио.
