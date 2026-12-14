@@ -323,3 +323,14 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Отброшено.** Общий список `strcpy`/`TCHAR`/`strsafe`, реестр, `/sdl`/`/Qspectre`/`/CETCOMPAT`/`activeCodePage`, проверки >4 ГБ и SEH вокруг mmap — no-op или Win7-мимо. Позиционирование IME не оформлено как новая находка: это известный открытый пункт `docs/PLAN.md`.
 
 **Проверка.** Skill обновлён; сам аудит не запускался. Исходные планы оставлены untracked.
+## 2026-12-14 — Аудит Win32-слоя
+
+**Метод.** Read-only, шесть срезов (`main/session`, `save/recovery`, `edit/input/clipboard`, `renderer/COM`, `print`, `dialogs/dark`), каждый файл среза прочитан целиком; независимые агенты + проверка каждой находки по коду. Отчёт — `docs/notes/audit_2026-12-14.md`.
+
+**База.** `build.bat Debug` ок; `test.bat fast` 71/71 (34.65 с), policy-гейты зелёные; NX/DYNAMICBASE/HIGHENTROPY_VA присутствуют, `/guard:cf` нет (P3); ASan/Release и живой exe не запускались.
+
+**Итог.** 3 P1: UAF в GDI-печати (`session_teardown` публикует `orphaned=1` до освобождения COM-квартиры, worker успевает `session_free`); вечный startup-recovery цикл на `NO_POOL` (`win_main.c:1847` возвращает файл в `.brd` и снова его claim'ит); toolbar разрушается из `WM_SETTINGCHANGE` во вложенном modal-loop и после пересоздания остаётся 0×0. 15 P2: молчаливая потеря Settings-write, системный Save As без папки теряет имя, recovery-карантин при OOM, end-session без проверки записи, `ReplaceFileW` без fallback, свежий dead `.claim` висит 24 ч, D3D-resize без rebind, pane 0 без редактора, UNC-stat в `WM_ACTIVATE`, mouse capture после wrap, find-попап Alt+F4, print stale message/shutdown/UI-block, clipboard overflow (SUSPECT). Полный P3-список — в отчёте.
+
+**Отброшено.** Recovery-write size cap (пул 512 МБ < 768 МиБ), «atomic save противоречит header» (fallback документирован), IME positioning (известный пункт PLAN), D3D factory race (только UI-поток).
+
+**Дальше.** Фиксы отдельным проходом с regression-тестами: print lifetime, crafted-snapshot startup-loop, failure-injection save/recovery. Тесты/гейты не менялись.
