@@ -270,3 +270,8 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Ревью.** После `git pull` прогнано `/review` по спеке `docs/notes/plan_c1_ci_gates_2026-12-14.md`; отчёт — `docs/notes/review_c1_ci_gates_2026-12-14.md`. Две независимые оси (Standards, Spec) отдельными read-only агентами; сверены воркфлоу, план/аудит и прогоны GitHub Actions.
 
 **Находки.** C1D не сделан: `memo/facts-common.md`, `memo/facts-macos.md`, `docs/BUILD_LINUX.md`, `memo/log-macos.md` не обновлены и противоречат коду (пин 24.04, split 61/3/1/64). Sanitizer-гейт красный на 20400e88: ubsan `tty_session.c:358` null arg, tsan SEGV в `test_brd_doc*`; фикса и зафиксированного хвоста нет. Mac не перепрогнан на HEAD (20400e88 правит `tests/test_tty_file_io.c`). Правка tty-теста планом не заказывалась. Механика воркфлоу сошлась (6 джобов, пины, таймауты, счётчики Linux 61/3/1/64, mac 76+2); остаток — санитайзеры.
+## 2026-12-14 — Windows после pull: гейт зелёный
+
+**Pull.** Забраны `0cd1fc30` (handoff 17:18, запись C1 в mac-логе, `td_path` отклоняет усечение). Прочитан `handoff/handoff-2026-12-14-171847.md`: C1 закрыт — Linux 6/6 (49272849207), mac на текущем HEAD (49273453634); санитайзер-находки (UBSan null+0, TSan-шимы glibc, `format-truncation`) и доки закрыты коммитами после `20400e88`; следующие фронты — Windows CI, A1-9, E15-2/3/5, E7-4, E24-1.
+
+**Windows-гейт.** `gate.bat` на `0cd1fc30`: Debug-сборка чистая, ctest 74/74 blocking (fast 71, slow 3, win32 22), «no skipped», perf 6/6; 121.5 с + 7.4 с. Обязательный первый pull-прогон после T1/C1 пройден; `test_lex_notice_win32` зелёный.
