@@ -4,6 +4,8 @@ name: macOS core
 # (cmake --build + ctest -LE perf). Push-triggered CI is temporarily off;
 # use "Run workflow" from the Actions page when a remote run is needed.
 # To restore the path-filtered push/PR triggers, uncomment them below.
+# The perf step is non-blocking, mirroring the local gate: a budget miss
+# is a red step with a green job/run, not a gate failure.
 on:
   workflow_dispatch:
 #  push:
@@ -25,6 +27,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: macos-core-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   core:
     runs-on: macos-latest
@@ -42,5 +48,14 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      - name: Test (core, policy, mac view/monkey; perf excluded)
-        run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error
+      - name: Test (core, policy, mac view/monkey, slow; perf excluded)
+        run: >-
+          ctest --test-dir build -LE perf --output-on-failure
+          --no-tests=error
+
+      - name: Perf (non-blocking like the local gate)
+        if: always()
+        continue-on-error: true
+        run: >-
+          ctest --test-dir build -L perf --output-on-failure
+          --repeat until-pass:3 --no-tests=error
