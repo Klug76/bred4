@@ -208,6 +208,30 @@ ctest --test-dir build -LE perf --output-on-failure
   strict — ratio `cached ≤ 0.75 × uncached` + бюджеты 12/30/100 мс.
   План/аудит — `docs/notes/{plan,audit_plan}_e24_1_print_shape_cache_2026-12-14.md`.
 
+- **E24-2 — батчинг `CTFontDrawGlyphs` (14.12):**
+  `CoreTextGrid.GlyphBatch` (internal, page-local) копит глифы/позиции
+  в переиспользуемых массивах; позиции — формула `drawShape` по всему
+  `UnitShape`, срезы позиций по тем же индексам на каждый run;
+  `ObjectIdentifier` + `CFEqual` для шрифтов, пустой `flush` — no-op.
+  `drawClusters`/`drawUnit` — `batch: GlyphBatch? = nil` (смена style
+  флашит до `setFillColor`); `nil`-путь `RowPainter` не изменён.
+  `PrintPainter`: 2-арг и 3-арг (`cache:`) создают свежий batch; 4-арг
+  `drawPage(ctx:context:cache:batch:)` с `nil` — legacy для A/B; финальный
+  flush после строк до `drawFooter`. Тесты: `GlyphBatchParity` (матрица
+  cache × batch, unicode/ZWJ GB11/styled/rows-footer), `GlyphBatchSplits`
+  (mono 1 вызов/10 глифов, styled 16 глифов, GB11 glyphCount>1,
+  синтетические сегменты стиля 2 вызова, пустой flush), `GlyphBatchMultiRun`
+  (двух-рунный `UnitShape`), `GlyphBatchPDFExtraction` (PDFKit-строка
+  идентична, пробелы сохранены). Замеры Debug: `print_page` batched 3.52
+  против legacy 5.38 мс (1.53×, paired 0.66), cached/uncached 3.46/11.62
+  (3.36×); `print_page_prose` 5.23/8.28 (1.58×); `print_page_cjk` 9.19/10.82
+  (1.18×); `print_page_pdf` 5.70/19.61 (3.44×, paired 0.29); production
+  `testFullPDFBaseline` 3.9 мс/стр (146.0 мс/37) против 9.4–12.4; `sample`
+  PDF `CTFontDrawGlyphs` 12/71 (~17 %) против 213/311 (~68 %). Strict:
+  bitmap `paired ≤ 0.90`, PDF `paired ≤ 0.85`; кэш ratio 0.75 и бюджеты
+  12/30/100 сохранены. Гейт: Debug, ctest 76/76, strict perf 2/2.
+  План/аудит — `docs/notes/{plan,audit_plan}_e24_2_print_draw_batch_2026-12-14.md`.
+
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
   (`on_caret`, `on_doc_note`, `clip_get/clip_set`), clipboard-бэкендом,
