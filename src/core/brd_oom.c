@@ -8,7 +8,10 @@
  * An unrecovered entry evicted from the ring is not lost: it moves to the
  * carry list, so a report storm of recovered failures cannot hide the one
  * failure the UI must explain. Both lists are bounded (8 + 32 entries per
- * command); beyond that the oldest unrecovered report is dropped. */
+ * thread); beyond that the oldest unrecovered report of that thread is
+ * dropped. The journal belongs to the reporting thread: a report from a
+ * print worker or any other thread is invisible to a command running
+ * elsewhere and cannot be recovered by it. */
 #define OOM_RING 8
 #define OOM_CARRY 32
 
@@ -19,22 +22,10 @@ typedef struct {
 } OomEntry;
 
 static _Atomic(BrdOomFn) g_hook;
-static _Atomic uint64_t g_seq;
-static atomic_flag g_lock = ATOMIC_FLAG_INIT;
-static OomEntry g_ring[OOM_RING];
-static OomEntry g_carry[OOM_CARRY];   /* evicted unrecovered, oldest first */
-static int      g_carry_n;
-
-static void oom_lock(void)
-{
-    while (atomic_flag_test_and_set_explicit(&g_lock, memory_order_acquire))
-        ;
-}
-
-static void oom_unlock(void)
-{
-    atomic_flag_clear_explicit(&g_lock, memory_order_release);
-}
+static _Thread_local uint64_t g_seq;
+static _Thread_local OomEntry g_ring[OOM_RING];
+static _Thread_local OomEntry g_carry[OOM_CARRY]; /* evicted, oldest first */
+static _Thread_local int      g_carry_n;
 
 static BrdOomKind oom_classify(const char *source)
 {
@@ -56,15 +47,13 @@ void brd_oom_set_hook(BrdOomFn fn)
 
 uint64_t brd_oom_mark(void)
 {
-    return atomic_load_explicit(&g_seq, memory_order_acquire);
+    return g_seq;
 }
 
 void brd_oom_report(const char *source, const char *site,
                     size_t bytes, const char *detail)
 {
-    oom_lock();
-    uint64_t seq = atomic_load_explicit(&g_seq, memory_order_relaxed) + 1;
-    atomic_store_explicit(&g_seq, seq, memory_order_release);
+    uint64_t seq = ++g_seq;
     OomEntry *e = &g_ring[seq % OOM_RING];
     if (e->seq && !e->recovered && e->kind != BRD_OOM_KIND_INTERNAL) {
         /* Keep the failure the ring is about to evict: queries ask for the
@@ -79,7 +68,6 @@ void brd_oom_report(const char *source, const char *site,
     e->seq       = seq;
     e->kind      = oom_classify(source);
     e->recovered = false;
-    oom_unlock();
 
     const BrdOomFn hook =
         atomic_load_explicit(&g_hook, memory_order_acquire);
@@ -88,7 +76,6 @@ void brd_oom_report(const char *source, const char *site,
 
 void brd_oom_recover_since(uint64_t mark)
 {
-    oom_lock();
     for (int i = 0; i < OOM_RING; i++)
         if (g_ring[i].seq > mark) g_ring[i].recovered = true;
     int keep = 0;
@@ -97,14 +84,12 @@ void brd_oom_recover_since(uint64_t mark)
         g_carry[keep++] = g_carry[i];
     }
     g_carry_n = keep;
-    oom_unlock();
 }
 
 BrdOomKind brd_oom_unrecovered_since(uint64_t mark)
 {
     BrdOomKind kind = BRD_OOM_KIND_NONE;
     uint64_t best = UINT64_MAX;
-    oom_lock();
     for (int i = 0; i < OOM_RING; i++) {
         const OomEntry *e = &g_ring[i];
         if (e->seq > mark && !e->recovered
@@ -123,6 +108,5 @@ BrdOomKind brd_oom_unrecovered_since(uint64_t mark)
             kind = e->kind;
         }
     }
-    oom_unlock();
     return kind;
 }

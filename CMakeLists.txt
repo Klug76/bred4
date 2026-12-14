@@ -962,6 +962,7 @@ if (BRED4_TSAN)
   # glibc's thrd_create calls __pthread_create_2_1 directly, bypassing the
   # TSan interceptor; the pthread shim keeps the threaded tests instrumented.
   target_compile_definitions(test_brd_doc PRIVATE BRED4_TEST_PTHREAD_SHIM=1)
+  target_compile_definitions(test_brd_oom PRIVATE BRED4_TEST_PTHREAD_SHIM=1)
 endif()
 add_executable(test_brd_doc_stress tests/test_brd_doc_stress.c ${VMEM_SRC})
 target_link_libraries(test_brd_doc_stress PRIVATE bred4_core_test)

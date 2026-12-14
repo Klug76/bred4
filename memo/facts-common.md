@@ -180,8 +180,8 @@ prepare активирует строки, `brd_gap_reserve`, `doc_lines_reserve
 повтора. Обёртки: `doc_activate_line`, `doc_gap_reserve`,
 `doc_hist_prepare_plan`, retry структурных prepare в публичных правках;
 undo/redo retry не делают (trim во время применения op опасен).
-Отказ виден пользователю: `brd_oom_report` пишет вид в кольцо (8),
-`brd_oom_mark`/`unrecovered_since`/`recover_since`; тост показывает
+Отказ виден пользователю: `brd_oom_report` пишет вид в потоковое кольцо
+(8 + carry 32 на поток), `brd_oom_mark`/`unrecovered_since`/`recover_since`; тост показывает
 самый ранний невосстановленный отчёт после mark (MEMORY/DOC_LIMIT),
 не глядя на bool команды — частичная вставка тоже видна. Поверхности:
 Win `win_edit_note_failure` (дедуп 7 с), TTY `tty_app_note_edit_failure`,

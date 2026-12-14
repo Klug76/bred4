@@ -275,3 +275,10 @@ slow/perf/sanitizer, рост git-корпуса реплея.
 **Pull.** Забраны `0cd1fc30` (handoff 17:18, запись C1 в mac-логе, `td_path` отклоняет усечение). Прочитан `handoff/handoff-2026-12-14-171847.md`: C1 закрыт — Linux 6/6 (49272849207), mac на текущем HEAD (49273453634); санитайзер-находки (UBSan null+0, TSan-шимы glibc, `format-truncation`) и доки закрыты коммитами после `20400e88`; следующие фронты — Windows CI, A1-9, E15-2/3/5, E7-4, E24-1.
 
 **Windows-гейт.** `gate.bat` на `0cd1fc30`: Debug-сборка чистая, ctest 74/74 blocking (fast 71, slow 3, win32 22), «no skipped», perf 6/6; 121.5 с + 7.4 с. Обязательный первый pull-прогон после T1/C1 пройден; `test_lex_notice_win32` зелёный.
+## 2026-12-14 — A1-9: потоковый OOM-журнал
+
+**Постановка.** Handoff 17:18 вынес A1-9 (ownership отчёта) отдельным решением. Аудит плана (`docs/notes/audit_plan_a1_9_oom_ownership_2026-12-14.md`) установил: живой misattribution сегодня невозможен — print-пути `brd_oom_report` не зовут (`brd_print_spans.c:26-34` тихо возвращает false, layout маршалится на UI, GDI-поток только рисует), lexer защёлкивает `a_oom` молча. Дыра латентная: журнал процесс-глобальный, а контракт и все потребители — однопоточные (UI); `brd_oom.h:49-53` при этом утверждал отчёт print-воркера.
+
+**Решение.** Журнал стал потоковым целиком: `g_seq`/`g_ring`/`g_carry`/`g_carry_n` — `_Thread_local` (8 + carry 32 на поток), `g_lock` удалён, mark и оба запроса thread-affine, hook остался глобальным `_Atomic`. Отвергнуты owner-id с фильтрацией (общий бюджет) и глобальный seq (прокрутка слота зависела бы от чужих потоков). Кейс `ThreadJournalIsolation` в `test_brd_oom`: worker сообщает `malloc`, main не видит его до и после своего `recover_since`, worker видит `MEMORY`; assert'ы только после join. Под TSan — pthread-шим для `test_brd_oom` (`CMakeLists.txt`).
+
+**Проверки.** Debug `test.bat core` 40/40, фильтр нового кейса ok; DebugAsan `test.bat core Asan` 40/40; `gate.bat` 74/74 blocking + «no skipped» + perf 6/6. TSan локально на Windows нет — покрытие Linux-сан-джобами C1 и mac-машиной. Обновлены `docs/ARCHITECTURE.md:326-328` и `memo/facts-common.md:183-184`.

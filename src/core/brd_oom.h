@@ -46,8 +46,8 @@
  *         not applicable, e.g. slot exhaustion); detail: extra formatted
  *         info or NULL. source and site must have static lifetime.
  *
- * Threads: brd_oom_report runs on whatever thread hit the failure —
- * including the print worker inside a page span. The hook is read
+ * Threads: brd_oom_report runs on whatever thread hit the failure and
+ * records the report in that thread's journal. The hook is read
  * atomically and must be thread-safe and logging-only; brd_oom_set_hook
  * is called before threads start.
  */
@@ -73,7 +73,13 @@ typedef enum {
  * command is over, brd_oom_unrecovered_since(mark) names the earliest
  * failure that nobody recovered. The command's bool result is not part of
  * this decision: a multi-step paste can return true after a failed
- * insert, and a retried allocation returns true after a report. */
+ * insert, and a retried allocation returns true after a report.
+ *
+ * Ownership: the journal belongs to the thread that issued the mark.
+ * A mark, its recover_since, and its unrecovered_since must all run on
+ * the reporting thread; reports from other threads (a print worker, a
+ * background job) are invisible to that command, and its recover_since
+ * leaves them untouched. The hook still sees every thread's reports. */
 
 uint64_t   brd_oom_mark(void);
 BrdOomKind brd_oom_unrecovered_since(uint64_t mark);

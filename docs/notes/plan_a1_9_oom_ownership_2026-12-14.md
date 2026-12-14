@@ -55,8 +55,9 @@ complete the edit» для успешной правки), а `recover_since(mar
 
 ## Тесты и проверки
 
-- `build.bat Debug`, `test.bat core`, в конце `gate.bat`: 75 blocking +
-  skip-check, perf без изменений.
+- `build.bat Debug`, `test.bat core`, в конце `gate.bat`: 74 blocking +
+  skip-check (кейс живёт в `test_brd_oom`, новых записей ctest нет),
+  perf без изменений.
 - `build.bat DebugAsan` + `test.bat core Asan` — новый threaded-кейс под
   санитайзером.
 - TSan локально на Windows недоступен: покрытие — Linux CI-джобы
