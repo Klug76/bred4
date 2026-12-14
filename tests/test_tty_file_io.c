@@ -213,8 +213,8 @@ UTEST(TtyFileIo, WriteAtomicRelativeDanglingSymlink)
     char sub[300], link[300], real[300];
     td_path(&td, "sub", sub, sizeof sub);
     ASSERT_EQ(0, mkdir(sub, 0755));
-    snprintf(link, sizeof link, "%s/link.txt", sub);
-    snprintf(real, sizeof real, "%s/target.txt", sub);
+    td_path(&td, "sub/link.txt", link, sizeof link);
+    td_path(&td, "sub/target.txt", real, sizeof real);
     ASSERT_EQ(0, symlink("target.txt", link));
 
     ASSERT_TRUE(tty_file_write_atomic(link, (const uint8_t *)"rel", 3, NULL));
