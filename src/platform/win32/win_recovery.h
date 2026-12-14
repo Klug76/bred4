@@ -60,7 +60,13 @@ typedef enum {
     WIN_RECOVERY_LOAD_OK = 0,
     WIN_RECOVERY_LOAD_INVALID,   /* container or snapshot rejected */
     WIN_RECOVERY_LOAD_NO_POOL,   /* valid snapshot, line index over budget */
+    WIN_RECOVERY_LOAD_NO_MEMORY, /* allocation failed */
+    WIN_RECOVERY_LOAD_IO,        /* open/read failed; retry later */
 } WinRecoveryLoadStatus;
+
+/* True for failures that must keep the snapshot in the recovery
+ * namespace instead of quarantining it as .bad. */
+bool win_recovery_status_retryable(WinRecoveryLoadStatus status);
 
 /* Same as win_recovery_load, with the failure reason for the caller's
  * keep-or-drop policy. */
@@ -98,7 +104,7 @@ bool win_recovery_quarantine(const WCHAR *file, const WCHAR *tag,
                              WCHAR out_quarantined[MAX_PATH]);
 
 /* Drops stale .tmp files, quarantines invalid .brd files as .bad, keeps
- * snapshots written by another format version, and reclaims stale claims
- * only when their owner process is gone. Valid recovery files are never
- * removed by age. */
+ * snapshots written by another format version, and reclaims .claim files
+ * once their owner process is gone (after a short handoff grace). Valid
+ * recovery files are never removed by age. */
 void win_recovery_cleanup(void);

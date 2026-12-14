@@ -38,6 +38,7 @@
 #define REC_FIXED   (REC_PRE + REC_POST)
 
 #define REC_STALE_SECS  86400ull
+#define REC_CLAIM_GRACE_SECS 300ull
 
 /* The internal form may be up to 3x the raw file (every byte an escape). */
 #define REC_MAX_BYTES  (3u * BRD_MAX_FILE_SIZE + 4096u)
@@ -573,6 +574,17 @@ BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
     return win_recovery_load_ex(file, pool, info, out_file, NULL);
 }
 
+static const char *recovery_status_name(WinRecoveryLoadStatus s)
+{
+    switch (s) {
+    case WIN_RECOVERY_LOAD_NO_POOL:   return "pool budget";
+    case WIN_RECOVERY_LOAD_NO_MEMORY: return "out of memory";
+    case WIN_RECOVERY_LOAD_IO:        return "I/O error";
+    case WIN_RECOVERY_LOAD_OK:        return "ok";
+    default:                          return "invalid";
+    }
+}
+
 BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
                              RecoveryInfo *info, BrdFile **out_file,
                              WinRecoveryLoadStatus *out_status)
@@ -584,7 +596,15 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
                            FILE_SHARE_READ | FILE_SHARE_WRITE
                            | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (h == INVALID_HANDLE_VALUE) {
+        if (out_status) {
+            DWORD e = GetLastError();
+            *out_status = (e == ERROR_FILE_NOT_FOUND
+                           || e == ERROR_PATH_NOT_FOUND)
+                ? WIN_RECOVERY_LOAD_INVALID : WIN_RECOVERY_LOAD_IO;
+        }
+        return NULL;
+    }
 
     RecoveryInfo tmp;
     uint32_t header_size = 0, snap_len = 0;
@@ -596,6 +616,7 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
 
     uint8_t *snap = (uint8_t *)malloc(snap_len);
     if (!snap) {
+        if (out_status) *out_status = WIN_RECOVERY_LOAD_NO_MEMORY;
         CloseHandle(h);
         return NULL;
     }
@@ -606,20 +627,25 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
     if (ok) ok = ReadFile(h, snap, snap_len, &got, NULL) && got == snap_len;
     CloseHandle(h);
     if (!ok) {
+        if (out_status) *out_status = WIN_RECOVERY_LOAD_IO;
         free(snap);
         return NULL;
     }
 
-    BrdDoc *doc = brd_doc_from_snapshot(snap, snap_len, pool);
+    BrdDocLoadStatus core = BRD_DOC_LOAD_INVALID;
+    BrdDoc *doc = brd_doc_from_snapshot_ex(snap, snap_len, pool, &core);
     if (!doc) {
-        uint32_t lines = brd_snapshot_line_count(snap, snap_len);
-        if (out_status && lines > 0 && lines <= (uint32_t)INT_MAX
-            && brd_doc_line_array_bytes((int)lines) > flo_avail(pool))
-            *out_status = WIN_RECOVERY_LOAD_NO_POOL;
+        if (out_status) {
+            *out_status = core == BRD_DOC_LOAD_POOL
+                ? WIN_RECOVERY_LOAD_NO_POOL
+                : core == BRD_DOC_LOAD_OOM
+                    ? WIN_RECOVERY_LOAD_NO_MEMORY
+                    : WIN_RECOVERY_LOAD_INVALID;
+        }
         free(snap);
         win_log(WIN_LOG_ERROR, "recovery: snapshot rejected by core (%s)",
-                out_status && *out_status == WIN_RECOVERY_LOAD_NO_POOL
-                    ? "pool budget" : "invalid");
+                recovery_status_name(out_status ? *out_status
+                                                : WIN_RECOVERY_LOAD_INVALID));
         return NULL;
     }
     free(snap);
@@ -893,7 +919,6 @@ void win_recovery_cleanup(void)
 
     paths = scan_files(dir, L"*.claim", &count, &times);
     for (size_t i = 0; i < count; i++) {
-        if (!older_than(&times[i], REC_STALE_SECS)) continue;
         WCHAR *path = paths + i * MAX_PATH;
         WCHAR base[MAX_PATH];
         DWORD pid = 0;
@@ -902,11 +927,25 @@ void win_recovery_cleanup(void)
             win_log(WIN_LOG_INFO, "recovery: keeping live claim %ls", path);
             continue;
         }
+        /* A fresh dead claim may belong to the parent->child handoff:
+         * the claim keeps the parent's pid while the child starts. */
+        if (!older_than(&times[i], REC_CLAIM_GRACE_SECS)) {
+            win_log(WIN_LOG_INFO, "recovery: keeping young dead claim %ls",
+                    path);
+            continue;
+        }
         if (win_recovery_unclaim(path, base))
             win_log(WIN_LOG_INFO, "recovery: reclaimed stale %ls", path);
     }
     free(paths);
     free(times);
+}
+
+bool win_recovery_status_retryable(WinRecoveryLoadStatus status)
+{
+    return status == WIN_RECOVERY_LOAD_NO_POOL
+        || status == WIN_RECOVERY_LOAD_NO_MEMORY
+        || status == WIN_RECOVERY_LOAD_IO;
 }
 
 int win_recovery_restore_loop(const WinRecoveryRestoreOps *ops)
@@ -917,7 +956,7 @@ int win_recovery_restore_loop(const WinRecoveryRestoreOps *ops)
         WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
         if (ops->install(ops->ud, claim, &status)) return 1;
         if (ops->fail) ops->fail(ops->ud, claim, status);
-        if (status == WIN_RECOVERY_LOAD_NO_POOL) return 0;
+        if (win_recovery_status_retryable(status)) return 0;
     }
     return 0;
 }

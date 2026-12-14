@@ -17,6 +17,7 @@
 #include "core/brd_snapshot.h"
 #include "core/brd_save.h"
 #include "core/brd_doc.h"
+#include "core/brd_alloc.h"
 #include "test_vmem.h"
 #include "test_asset_paths.h"
 #include <stdio.h>
@@ -845,6 +846,42 @@ UTEST_F(SnapFixture, LiveEscapeCountRoundTrip)
 
     close_doc(back);
     close_doc(doc);
+}
+
+UTEST_F(SnapFixture, LoadStatusReportsOOM)
+{
+    size_t n = 0;
+    uint8_t *bytes = load_asset("f2e5.txt", &n);
+    ASSERT_TRUE(bytes != NULL);
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, bytes, n,
+                                 BRD_ENC_CP1251);
+    free(bytes);
+    ASSERT_TRUE(doc != NULL);
+
+    size_t len = 0;
+    uint8_t *blob = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(blob != NULL);
+    close_doc(doc);
+
+    /* file, lines, raw, then the BrdDoc itself: every one must report
+     * OOM instead of the generic INVALID. */
+    for (unsigned ordinal = 1; ordinal <= 4; ordinal++) {
+        brd_alloc_fail_at(ordinal);
+        BrdDocLoadStatus st = BRD_DOC_LOAD_OK;
+        BrdDoc *back = brd_doc_from_snapshot_ex(blob, len,
+                                                utest_fixture->pool, &st);
+        brd_alloc_fail_at(0);
+        ASSERT_TRUE(back == NULL);
+        ASSERT_EQ(BRD_DOC_LOAD_OOM, st);
+    }
+
+    BrdDocLoadStatus ok = BRD_DOC_LOAD_INVALID;
+    BrdDoc *back = brd_doc_from_snapshot_ex(blob, len, utest_fixture->pool,
+                                            &ok);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(BRD_DOC_LOAD_OK, ok);
+    close_doc(back);
+    free(blob);
 }
 
 UTEST_STATE();

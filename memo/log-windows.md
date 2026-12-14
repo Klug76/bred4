@@ -374,3 +374,45 @@ HWND `721608`, rect `32,77,1016,113` (984×36), 16 кнопок — одинак
 **Артефакты.** `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261212-222611-01\20261214-212402\`
 (`result.json`, `driver.log`, `bred4_dbg.log`, `screens\s6-*.png`). VM оставлена
 запущенной; приложение закрыто.
+## 2026-12-14 — P2 data-loss: recovery, atomic save, end-session, claims
+
+**План и аудит.** `docs/notes/plan_p2_data_loss_2026-12-14.md` (ред. 2),
+независимый аудит `docs/notes/audit_plan_p2_data_loss_2026-12-14.md`
+(approve-with-changes: core OOM всё ещё INVALID, `ShutdownBlockReasonQuery`
+нельзя звать кросс-процессно, claim-handoff родитель→ребёнок требует grace,
+политика quarantine без теста). Все блокеры/ major учтены в ред. 2.
+
+**Core/recovery.** `BrdDocLoadStatus {OK,INVALID,POOL,OOM}` и
+`brd_doc_from_file_ex`/`brd_doc_from_snapshot_ex`; `brd_snapshot.c` переведён на
+`brd_malloc/brd_calloc` (OOM-инъекция). `win_recovery` получил
+`NO_MEMORY`/`IO`, `win_recovery_status_retryable` (NO_POOL/NO_MEMORY/IO);
+restore loop останавливается на retryable, `recovery_quarantine_claim`
+делегирует helper'у (unclaim вместо `.bad`), `recovery_install` ставит
+`NO_MEMORY` при отказе пула. Тесты: `LoadStatusReportsOOM`, `Retryable`,
+`RestoreLoop.StopsOnNoMemory/StopsOnIo`.
+
+**Atomic save.** Общий `win_file_commit_temp` с `WinFileCommitOps`:
+`ReplaceFileW` → `MoveFileExW(REPLACE_EXISTING|WRITE_THROUGH)` fallback; параметр
+`prefer_replace_err` сохраняет `ERROR_SHARING_VIOLATION` на atomic-пути и move-код
+на temp-commit. Используется `win_file_write_atomic` и `win_file_temp_commit`;
+тесты `CommitFallsBackToMove/ReplaceSuccessSkipsMove/NoTargetUsesMove/
+BothFail...` (26/26).
+
+**End-session.** `recovery_write_if_dirty` → bool; `WM_QUERYENDSESSION` при
+отказе создаёт `ShutdownBlockReasonCreate` и возвращает FALSE, при успехе
+разрушает reason; `WM_ENDSESSION` при отмене снимает reason; unblock
+централизован в `recovery_forget` (save/open/new/close) с `IsWindow(g_main)`.
+Логи `endsession: blocked/allowed/unblocked`.
+
+**Claims.** `REC_CLAIM_GRACE_SECS 300`: `.claim` сначала проверяет владельца;
+живой — keep; мёртвый и старше 5 мин — unclaim; молодой мёртвый — keep
+(handoff-окно). Тесты `CleanupKeepsYoungDeadClaim`,
+`CleanupReclaimsDeadClaimAfterGrace` (23/23).
+
+**Проверки.** `gate.bat`: Debug 75/75, no skipped, perf 6/6. VM на свежем клоне
+`bred4win32-20261214-220637-01`: S6+S7 PASS 14/14; S7 — dirty `*`,
+`WM_QUERYENDSESSION`=0, лог `endsession: blocked`, save (202), заголовок чист,
+повторный query=1, close exit 0, `flo exit: 0`, no LEAK; S6 toolbar
+HWND/984×36/16 кнопок стабилен. Артефакты:
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261214-220637-01\20261214-220721\`.
+VM оставлена запущенной.

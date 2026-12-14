@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <limits.h>
+#include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_snapshot.h"
 
@@ -285,6 +286,13 @@ uint32_t brd_snapshot_line_count(const uint8_t *buf, size_t len)
 
 BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
 {
+    return brd_doc_from_snapshot_ex(buf, len, pool, NULL);
+}
+
+BrdDoc *brd_doc_from_snapshot_ex(const uint8_t *buf, size_t len, FloPool *pool,
+                                 BrdDocLoadStatus *out_status)
+{
+    if (out_status) *out_status = BRD_DOC_LOAD_INVALID;
     if (!buf || !pool || len < SNAP_HEADER_SIZE_V1) return NULL;
     if (get_u32(buf) != BRD_SNAPSHOT_MAGIC) return NULL;
 
@@ -358,14 +366,15 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     size_t raw_len = (size_t)body_len + 2;
     if (raw_len < (size_t)body_len) return NULL;   /* size_t wrap */
 
-    BrdFile *file = (BrdFile *)calloc(1, sizeof(*file));
-    BrdFileLine *lines = (BrdFileLine *)malloc(
+    BrdFile *file = (BrdFile *)brd_calloc(1, sizeof(*file));
+    BrdFileLine *lines = (BrdFileLine *)brd_malloc(
         (size_t)line_count * sizeof(*lines));
-    uint8_t *raw = (uint8_t *)malloc(raw_len);
+    uint8_t *raw = (uint8_t *)brd_malloc(raw_len);
     if (!file || !lines || !raw) {
         free(file);
         free(lines);
         free(raw);
+        if (out_status) *out_status = BRD_DOC_LOAD_OOM;
         return NULL;
     }
 
@@ -394,12 +403,13 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     file->line_index  = lines;
     file->line_count = (int)line_count;
 
-    BrdDoc *doc = brd_doc_from_file(file, pool);
+    BrdDoc *doc = brd_doc_from_file_ex(file, pool, out_status);
     if (!doc) {
         brd_file_close(file);
         return NULL;
     }
     doc->paste_eol    = (BrdEol)paste;
     doc->is_mixed_eol = mixed != 0;
+    if (out_status) *out_status = BRD_DOC_LOAD_OK;
     return doc;
 }

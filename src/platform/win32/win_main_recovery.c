@@ -1,7 +1,15 @@
 #include "win_main_internal.h"
 
+void recovery_session_end_unblock(void)
+{
+    if (!g_main || !IsWindow(g_main)) return;
+    ShutdownBlockReasonDestroy(g_main);
+    win_log(WIN_LOG_INFO, "endsession: unblocked");
+}
+
 void recovery_forget(void)
 {
+    recovery_session_end_unblock();
     if (!g_recovery_file[0]) return;
     if (!win_recovery_delete(g_recovery_file)) {
         win_log(WIN_LOG_WARN, "recovery: delete failed, still tracking %ls",
@@ -96,6 +104,7 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
     BrdFile *file = NULL;
     FloPool *load_pool = win_pool_create();
     if (!load_pool) {
+        if (out_status) *out_status = WIN_RECOVERY_LOAD_NO_MEMORY;
         win_log(WIN_LOG_ERROR, "recovery: pool create failed: %ls", claim);
         win_toast_show(L"A recovered document could not be restored.");
         return false;
@@ -144,10 +153,10 @@ void recovery_quarantine_claim(const WCHAR *claim,
                                       WinRecoveryLoadStatus status)
 {
     WCHAR file[MAX_PATH];
-    if (status == WIN_RECOVERY_LOAD_NO_POOL) {
-        /* The pool was too small for this attempt, not the snapshot
-         * invalid: return it to the scan namespace instead of hiding it
-         * as .oversize. A later launch (or a closed document) retries. */
+    if (win_recovery_status_retryable(status)) {
+        /* A resource failure, not an invalid snapshot: return it to the
+         * scan namespace instead of hiding it as .bad or .oversize.
+         * A later launch (or a closed document) retries. */
         if (win_recovery_unclaim(claim, file))
             win_log(WIN_LOG_WARN, "recovery: kept for retry: %ls", file);
         else
@@ -161,11 +170,11 @@ void recovery_quarantine_claim(const WCHAR *claim,
     win_recovery_quarantine(file, L"bad", NULL);
 }
 
-void recovery_write_if_dirty(void)
+bool recovery_write_if_dirty(void)
 {
     if (!g_session.doc || !win_session_dirty(&g_session)) {
         recovery_forget();
-        return;
+        return true;
     }
 
     RecoveryInfo info;
@@ -193,8 +202,11 @@ void recovery_write_if_dirty(void)
                     GetLastError());
     }
 
-    if (!win_recovery_write(g_session.doc, &info, g_recovery_file))
+    if (!win_recovery_write(g_session.doc, &info, g_recovery_file)) {
         win_log(WIN_LOG_ERROR, "recovery: write failed");
+        return false;
+    }
+    return true;
 }
 
 /* Restore a minimized window and ask the shell for the foreground.

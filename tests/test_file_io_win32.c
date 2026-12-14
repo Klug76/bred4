@@ -317,6 +317,158 @@ UTEST_F(IoFixture, AtomicSaveFailureKeepsOriginal)
     ASSERT_TRUE(memcmp(buf, "new text", 8) == 0);
 }
 
+static int g_commit_replace_calls;
+static int g_commit_move_calls;
+static BOOL g_commit_replace_ok;
+static BOOL g_commit_move_ok;
+static DWORD g_commit_replace_err;
+static DWORD g_commit_move_err;
+
+static BOOL commit_fake_replace(const WCHAR *target, const WCHAR *temp,
+                                DWORD flags)
+{
+    (void)target;
+    (void)temp;
+    (void)flags;
+    g_commit_replace_calls++;
+    if (!g_commit_replace_ok) SetLastError(g_commit_replace_err);
+    return g_commit_replace_ok;
+}
+
+static BOOL commit_fake_move(const WCHAR *temp, const WCHAR *target,
+                             DWORD flags)
+{
+    (void)temp;
+    (void)target;
+    (void)flags;
+    g_commit_move_calls++;
+    if (!g_commit_move_ok) SetLastError(g_commit_move_err);
+    return g_commit_move_ok;
+}
+
+static const WinFileCommitOps k_commit_fake_ops = {
+    commit_fake_replace, commit_fake_move
+};
+
+static void commit_fake_reset(void)
+{
+    g_commit_replace_calls = 0;
+    g_commit_move_calls = 0;
+    g_commit_replace_ok = TRUE;
+    g_commit_move_ok = TRUE;
+    g_commit_replace_err = 0;
+    g_commit_move_err = 0;
+}
+
+UTEST_F(IoFixture, CommitFallsBackToMove)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    commit_fake_reset();
+    g_commit_replace_ok = FALSE;
+    g_commit_replace_err = ERROR_NOT_SUPPORTED;
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_commit_temp(t, p, &k_commit_fake_ops, true, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_EQ(1, g_commit_replace_calls);
+    ASSERT_EQ(1, g_commit_move_calls);
+
+    DeleteFileW(t);
+    DeleteFileW(p);
+}
+
+UTEST_F(IoFixture, CommitReplaceSuccessSkipsMove)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    commit_fake_reset();
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_commit_temp(t, p, &k_commit_fake_ops, true, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_EQ(1, g_commit_replace_calls);
+    ASSERT_EQ(0, g_commit_move_calls);
+
+    DeleteFileW(t);
+    DeleteFileW(p);
+}
+
+UTEST_F(IoFixture, CommitNoTargetUsesMove)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    commit_fake_reset();
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_commit_temp(t, p, &k_commit_fake_ops, true, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_EQ(0, g_commit_replace_calls);
+    ASSERT_EQ(1, g_commit_move_calls);
+
+    DeleteFileW(t);
+}
+
+UTEST_F(IoFixture, CommitBothFailKeepsTargetAndDropsTemp)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    commit_fake_reset();
+    g_commit_replace_ok = FALSE;
+    g_commit_replace_err = ERROR_NOT_SUPPORTED;
+    g_commit_move_ok = FALSE;
+    g_commit_move_err = ERROR_ACCESS_DENIED;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_commit_temp(t, p, &k_commit_fake_ops, true, &err));
+    ASSERT_EQ((DWORD)ERROR_NOT_SUPPORTED, err);
+    ASSERT_EQ(1, g_commit_replace_calls);
+    ASSERT_EQ(1, g_commit_move_calls);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "old", 3) == 0);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(t));
+
+    DeleteFileW(p);
+}
+
+UTEST_F(IoFixture, CommitBothFailTempPolicyUsesMove)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    commit_fake_reset();
+    g_commit_replace_ok = FALSE;
+    g_commit_replace_err = ERROR_NOT_SUPPORTED;
+    g_commit_move_ok = FALSE;
+    g_commit_move_err = ERROR_ACCESS_DENIED;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_commit_temp(t, p, &k_commit_fake_ops, false, &err));
+    ASSERT_EQ((DWORD)ERROR_ACCESS_DENIED, err);
+    ASSERT_EQ(1, g_commit_replace_calls);
+    ASSERT_EQ(1, g_commit_move_calls);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(t));
+
+    DeleteFileW(p);
+}
+
 UTEST_F(IoFixture, PathAbsoluteLexical)
 {
     (void)utest_fixture;

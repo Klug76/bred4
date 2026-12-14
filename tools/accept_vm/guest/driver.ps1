@@ -1,6 +1,6 @@
 # bred4 GUI acceptance driver (runs in the guest's interactive session).
 # Scenarios: S1 menus, S2 Replace All, S3 print window, S4 settings, S5 exit,
-# S6 live system theme switch + toolbar survival.
+# S6 live system theme switch + toolbar survival, S7 end-session block.
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -75,6 +75,9 @@ $Exe = Join-Path $AppDir 'bred4.exe'
 $Doc = Join-Path $AppDir 'doc.txt'
 $Log = Join-Path $AppDir 'bred4_dbg.log'
 $Ini = Join-Path $env:LOCALAPPDATA 'Bred4\settings.ini'
+$script:s7_ro = 'C:\testshare\ro-recovery'
+$script:s7_env = $env:BRED4_RECOVERY_DIR
+$script:s7_log_env = $env:BRED4_LOG
 $script:steps = @()
 $script:shots = @()
 $script:methods = @()
@@ -687,6 +690,61 @@ function Invoke-S6($app) {
          $light.height, $light.buttons)
 }
 
+# ---------------------------------------------------------------- S7
+function Invoke-S7($app) {
+    $hwnd = $app.hwnd
+    [void][Bred4Win]::SetForegroundWindow($hwnd)
+    $pane = @(Get-Descendants $hwnd | Where-Object {
+        $_.cls -eq 'Bred4EditCtrl' -and $_.visible }) |
+        Select-Object -First 1
+    Step 's7-pane' ($pane -ne $null) ("pane={0}" -f $(
+        if ($pane) { $pane.hwnd } else { 'none' }))
+    if (-not $pane) { return }
+
+    [void][Bred4Win]::PostMessageW($pane.hwnd, 0x0102, [IntPtr]0x78,
+                                   [IntPtr]1)
+    $w = $null
+    $dirty = $false
+    for ($i = 0; $i -lt 30 -and -not $dirty; $i++) {
+        Start-Sleep -Milliseconds 100
+        $w = @(Get-AppWindows $app.proc.Id 'Bred4MainWnd') |
+             Select-Object -First 1
+        if ($w) { $dirty = $w.title.Contains('*') }
+    }
+    Step 's7-dirty' $dirty ("title={0}" -f $(
+        if ($w) { $w.title } else { '' }))
+
+    $q1 = [int][Bred4Win]::SendMessageW($hwnd, 0x0011, [IntPtr]::Zero,
+                                        [IntPtr]::Zero)
+    Step 's7-query-blocked' ($q1 -eq 0) ("query={0}" -f $q1)
+
+    $blocked = $false
+    for ($i = 0; $i -lt 20 -and -not $blocked; $i++) {
+        Start-Sleep -Milliseconds 100
+        if (Test-Path $Log) {
+            $blocked = (Get-Content $Log -Raw) -match 'endsession: blocked'
+        }
+    }
+    Step 's7-log-blocked' $blocked 'endsession: blocked'
+
+    Post-Cmd $hwnd 202 | Out-Null
+    $w2 = $null
+    $clean = $false
+    for ($i = 0; $i -lt 30 -and -not $clean; $i++) {
+        Start-Sleep -Milliseconds 100
+        $w2 = @(Get-AppWindows $app.proc.Id 'Bred4MainWnd') |
+              Select-Object -First 1
+        if ($w2) { $clean = -not $w2.title.Contains('*') }
+    }
+    Step 's7-saved' $clean ("title={0}" -f $(
+        if ($w2) { $w2.title } else { '' }))
+
+    $q2 = [int][Bred4Win]::SendMessageW($hwnd, 0x0011, [IntPtr]::Zero,
+                                        [IntPtr]::Zero)
+    Step 's7-query-allowed' ($q2 -eq 1) ("query={0}" -f $q2)
+    Shot 's7-after-save'
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
@@ -696,6 +754,12 @@ try {
     if (Want 'S3') {
         $env:BRED4_PRINT_BACKEND = 'gdi'
         $script:methods += 's3: BRED4_PRINT_BACKEND=gdi for the process'
+    }
+    if (Want 'S7') {
+        New-Item -ItemType Directory -Path $script:s7_ro -Force | Out-Null
+        icacls $script:s7_ro /deny "$($env:USERNAME):(W)" | Out-Null
+        $env:BRED4_RECOVERY_DIR = $script:s7_ro
+        $env:BRED4_LOG = 'info'
     }
     Remove-Item $Log -Force -ErrorAction SilentlyContinue
     $app = Start-App
@@ -723,6 +787,7 @@ try {
         $app = Invoke-S4 $app
     }
     if (Want 'S6') { Invoke-S6 $app }
+    if (Want 'S7') { Invoke-S7 $app }
 
     $code = Close-App $app
     Step 'close' ($code -eq 0) ("exit={0}" -f $code)
@@ -747,6 +812,19 @@ try {
         }
         if (-not $app.proc.HasExited) {
             Stop-Process -Id $app.proc.Id -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if (Want 'S7') {
+        if ($script:s7_env) { $env:BRED4_RECOVERY_DIR = $script:s7_env }
+        else {
+            Remove-Item Env:\BRED4_RECOVERY_DIR -ErrorAction SilentlyContinue
+        }
+        if ($script:s7_log_env) { $env:BRED4_LOG = $script:s7_log_env }
+        else { Remove-Item Env:\BRED4_LOG -ErrorAction SilentlyContinue }
+        if (Test-Path $script:s7_ro) {
+            icacls $script:s7_ro /remove:d "$($env:USERNAME)" | Out-Null
+            Remove-Item $script:s7_ro -Recurse -Force `
+                -ErrorAction SilentlyContinue
         }
     }
 }

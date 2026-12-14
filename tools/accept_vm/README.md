@@ -24,9 +24,12 @@
 - **S5**: штатное закрытие WM_CLOSE, `flo exit: 0` в `bred4_dbg.log`, отсутствие `LEAK`.
 - **S6**: живая смена системной темы light → dark → light; toolbar (`ToolbarWindow32`)
   остаётся видимым, HWND/размер/число кнопок не меняются; скриншоты before/after.
+- **S7**: dirty-документ + read-only `BRED4_RECOVERY_DIR`; `WM_QUERYENDSESSION`
+  возвращает 0 и пишет `endsession: blocked`; после Save повторный query — 1;
+  штатное закрытие, `flo exit: 0`.
 
-Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S6 (S6 — тема/toolbar) на той же VM
-после зелёного smoke.
+Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S7 (S6 — тема/toolbar,
+S7 — end-session) на той же VM после зелёного smoke.
 
 ## Параллельные запуски
 

@@ -273,7 +273,16 @@ BrdDoc *brd_doc_new(FloPool *pool);
  * space is refused instead of letting the pool abort, so the caller can
  * report the refusal; the growth headroom is best-effort. The file must
  * carry a contiguous, in-bounds index ending with an unterminated line. */
+typedef enum {
+    BRD_DOC_LOAD_OK = 0,
+    BRD_DOC_LOAD_INVALID,   /* arguments or index invariants            */
+    BRD_DOC_LOAD_POOL,      /* line array over the current pool budget  */
+    BRD_DOC_LOAD_OOM,       /* allocation failed                        */
+} BrdDocLoadStatus;
+
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool);
+BrdDoc *brd_doc_from_file_ex(BrdFile *file, FloPool *pool,
+                             BrdDocLoadStatus *out_status);
 
 /* Bytes brd_doc_from_file requests from the pool for `line_count` lines:
  * the BrdLine array plus its growth headroom. */

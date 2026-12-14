@@ -38,6 +38,11 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len);
  * The caller owns the returned doc (and doc->file). */
 BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool);
 
+/* Same, with the failure reason: INVALID (shape/CRC/line audit), POOL
+ * (line array over budget) or OOM (allocation). */
+BrdDoc *brd_doc_from_snapshot_ex(const uint8_t *buf, size_t len, FloPool *pool,
+                                 BrdDocLoadStatus *out_status);
+
 /* Materializes the live document's internal text as a private clone with
  * clean lines: no blob and no whole-body audit (the source is trusted
  * internal bytes), one O(T) copy pass. escape_count is carried from the

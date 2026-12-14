@@ -58,7 +58,7 @@ static bool write_file_text(const WCHAR *path, const char *text)
     return write_bytes(path, text, (DWORD)strlen(text));
 }
 
-static bool set_file_time_old(const WCHAR *path)
+static bool set_file_time_age(const WCHAR *path, uint64_t seconds)
 {
     HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES,
                            FILE_SHARE_READ | FILE_SHARE_WRITE
@@ -70,13 +70,18 @@ static bool set_file_time_old(const WCHAR *path)
     ULARGE_INTEGER u;
     u.LowPart  = now.dwLowDateTime;
     u.HighPart = now.dwHighDateTime;
-    u.QuadPart -= 2ull * 86400ull * 10000000ull;
+    u.QuadPart -= seconds * 10000000ull;
     FILETIME old;
     old.dwLowDateTime  = u.LowPart;
     old.dwHighDateTime = u.HighPart;
     bool ok = SetFileTime(h, NULL, NULL, &old) != FALSE;
     CloseHandle(h);
     return ok;
+}
+
+static bool set_file_time_old(const WCHAR *path)
+{
+    return set_file_time_age(path, 2ull * 86400ull);
 }
 
 static void remove_tree(const WCHAR *dir)
@@ -505,6 +510,63 @@ UTEST_F(RecFixture, CleanupKeepsLiveClaimReclaimsDead)
     close_doc(doc);
 }
 
+UTEST_F(RecFixture, CleanupKeepsYoungDeadClaim)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(target, "disk"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, target));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR dead[MAX_PATH];
+    ASSERT_TRUE(swprintf(dead, MAX_PATH, L"%ls.%lu.claim", tracked,
+                         4294967294ul) > 0);
+    ASSERT_TRUE(MoveFileExW(tracked, dead, 0));
+
+    /* The parent->child handoff keeps the parent's pid for a moment;
+     * a young dead claim must survive the grace. */
+    win_recovery_cleanup();
+    ASSERT_TRUE(GetFileAttributesW(dead) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(tracked));
+
+    win_recovery_delete(dead);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, CleanupReclaimsDeadClaimAfterGrace)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(target, "disk"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, target));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR dead[MAX_PATH];
+    ASSERT_TRUE(swprintf(dead, MAX_PATH, L"%ls.%lu.claim", tracked,
+                         4294967294ul) > 0);
+    ASSERT_TRUE(MoveFileExW(tracked, dead, 0));
+    ASSERT_TRUE(set_file_time_age(dead, 600));
+
+    win_recovery_cleanup();
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(dead));
+    ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
+
+    win_recovery_delete(tracked);
+    close_doc(doc);
+}
+
 UTEST_F(RecFixture, QuarantineKeepsEveryCopy)
 {
     WCHAR snap[MAX_PATH];
@@ -796,6 +858,41 @@ UTEST(RestoreLoop, StopsWhenNoClaims)
     ASSERT_EQ(0, f.claims);
     ASSERT_EQ(0, f.installs);
     ASSERT_EQ(0, f.failures);
+}
+
+UTEST(RestoreLoop, StopsOnNoMemory)
+{
+    RestoreLoopFake f = { 0 };
+    f.claim_limit = 8;
+    f.status[0] = WIN_RECOVERY_LOAD_NO_MEMORY;
+    WinRecoveryRestoreOps ops = { restore_claim, restore_install,
+                                  restore_fail, &f };
+    ASSERT_EQ(0, win_recovery_restore_loop(&ops));
+    ASSERT_EQ(1, f.claims);
+    ASSERT_EQ(1, f.installs);
+    ASSERT_EQ(1, f.failures);
+}
+
+UTEST(RestoreLoop, StopsOnIo)
+{
+    RestoreLoopFake f = { 0 };
+    f.claim_limit = 8;
+    f.status[0] = WIN_RECOVERY_LOAD_IO;
+    WinRecoveryRestoreOps ops = { restore_claim, restore_install,
+                                  restore_fail, &f };
+    ASSERT_EQ(0, win_recovery_restore_loop(&ops));
+    ASSERT_EQ(1, f.claims);
+    ASSERT_EQ(1, f.installs);
+    ASSERT_EQ(1, f.failures);
+}
+
+UTEST(RecoveryStatus, Retryable)
+{
+    ASSERT_FALSE(win_recovery_status_retryable(WIN_RECOVERY_LOAD_OK));
+    ASSERT_FALSE(win_recovery_status_retryable(WIN_RECOVERY_LOAD_INVALID));
+    ASSERT_TRUE(win_recovery_status_retryable(WIN_RECOVERY_LOAD_NO_POOL));
+    ASSERT_TRUE(win_recovery_status_retryable(WIN_RECOVERY_LOAD_NO_MEMORY));
+    ASSERT_TRUE(win_recovery_status_retryable(WIN_RECOVERY_LOAD_IO));
 }
 
 UTEST_STATE();

@@ -1333,11 +1333,24 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         win_log(WIN_LOG_INFO, "endsession: query lParam=0x%08lx",
                 (unsigned long)lp);
         mru_capture_view();
-        recovery_write_if_dirty();
+        if (!recovery_write_if_dirty()) {
+            if (g_main && !ShutdownBlockReasonCreate(g_main,
+                    L"Bred4 could not save a recovery copy. Save your "
+                    L"changes before shutting down."))
+                win_log(WIN_LOG_WARN,
+                        "endsession: block reason failed (err %lu)",
+                        GetLastError());
+            win_log(WIN_LOG_INFO,
+                    "endsession: blocked (recovery write failed)");
+            return FALSE;
+        }
+        if (g_main) ShutdownBlockReasonDestroy(g_main);
+        win_log(WIN_LOG_INFO, "endsession: allowed");
         return TRUE;
 
     case WM_ENDSESSION:
         win_log(WIN_LOG_INFO, "endsession: wParam=%d", (int)wp);
+        if (!wp) recovery_session_end_unblock();
         return 0;
 
     case BRED4WM_CARET:

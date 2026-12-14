@@ -1093,12 +1093,22 @@ size_t brd_doc_line_array_bytes(int line_count)
 
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
 {
+    return brd_doc_from_file_ex(file, pool, NULL);
+}
+
+BrdDoc *brd_doc_from_file_ex(BrdFile *file, FloPool *pool,
+                             BrdDocLoadStatus *out_status)
+{
+    if (out_status) *out_status = BRD_DOC_LOAD_INVALID;
     if (!file || !pool || file->line_count < 1 || !file->line_index)
         return NULL;
     if (file->text_len > 0 && !file->text_buf) return NULL;
 
     BrdDoc *doc = (BrdDoc *)brd_calloc(1, sizeof(*doc));
-    if (!doc) return NULL;
+    if (!doc) {
+        if (out_status) *out_status = BRD_DOC_LOAD_OOM;
+        return NULL;
+    }
 
     /* text_len of a decoded file already includes the EOLs; a snapshot
      * rebuild does not, so the sum over the index is the one right
@@ -1165,12 +1175,14 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
         snprintf(detail, sizeof detail, "pool avail %zu need %zu",
                  avail, need);
         brd_oom_report("flo", "brd_doc.from_file.guard", need, detail);
+        if (out_status) *out_status = BRD_DOC_LOAD_POOL;
         free(doc);
         return NULL;
     }
     doc->lines_handle = flo_try_alloc_kind(pool, need, reserved,
                                            FLO_KIND_LINES);
     if (!doc->lines_handle) {
+        if (out_status) *out_status = BRD_DOC_LOAD_OOM;
         free(doc);
         return NULL;
     }
@@ -1186,6 +1198,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     }
     budget_init(doc);
     brd_doc_verify(doc, "load");
+    if (out_status) *out_status = BRD_DOC_LOAD_OK;
     return doc;
 }
 

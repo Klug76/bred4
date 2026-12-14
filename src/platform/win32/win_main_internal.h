@@ -171,7 +171,8 @@ void apply_pending_view(void);
 void recovery_unclaim_tracked(void);
 bool recovery_install(const WCHAR *claim, bool use_placement, WinRecoveryLoadStatus *out_status);
 void recovery_quarantine_claim(const WCHAR *claim, WinRecoveryLoadStatus status);
-void recovery_write_if_dirty(void);
+bool recovery_write_if_dirty(void);
+void recovery_session_end_unblock(void);
 bool doc_load_enc(const WCHAR *path, int enc);
 bool doc_load_enc_lang(const WCHAR *path, int enc, const char *lang);
 bool doc_open_with_recovery(const WCHAR *path, int enc, const char *lang,

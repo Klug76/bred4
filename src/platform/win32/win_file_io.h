@@ -62,6 +62,23 @@ bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
 bool win_file_temp_commit(const WCHAR *tmp, const WCHAR *path,
                           DWORD *out_err);
 
+/* Shared install path used by win_file_write_atomic() and
+ * win_file_temp_commit(): ReplaceFileW first, then a plain
+ * MoveFileExW(REPLACE_EXISTING|WRITE_THROUGH) fallback for shares and file
+ * systems that do not support ReplaceFileW (metadata is lost). Exposed for
+ * the fake-ops fallback test. */
+typedef struct {
+    BOOL (*replace)(const WCHAR *target, const WCHAR *temp, DWORD flags);
+    BOOL (*move)(const WCHAR *temp, const WCHAR *target, DWORD flags);
+} WinFileCommitOps;
+
+/* prefer_replace_err chooses the error reported when both steps fail: the
+ * atomic save keeps the ReplaceFileW code (sharing/access semantics), the
+ * temp-commit caller keeps the fallback move code. */
+bool win_file_commit_temp(const WCHAR *tmp, const WCHAR *path,
+                          const WinFileCommitOps *ops, bool prefer_replace_err,
+                          DWORD *out_err);
+
 /* Removes a temp file; a missing file is not an error. */
 void win_file_temp_discard(const WCHAR *tmp);
 

@@ -167,6 +167,66 @@ bool win_file_write_bytes_direct(const WCHAR *path, const uint8_t *bytes,
     return win_file_write_parts_direct(path, &part, 1, out_err);
 }
 
+static BOOL commit_replace(const WCHAR *target, const WCHAR *temp,
+                           DWORD flags)
+{
+    return ReplaceFileW(target, temp, NULL, flags, NULL, NULL);
+}
+
+static BOOL commit_move(const WCHAR *temp, const WCHAR *target, DWORD flags)
+{
+    return MoveFileExW(temp, target, flags);
+}
+
+static const WinFileCommitOps k_commit_ops = {
+    commit_replace,
+    commit_move,
+};
+
+bool win_file_commit_temp(const WCHAR *tmp, const WCHAR *path,
+                          const WinFileCommitOps *ops, bool prefer_replace_err,
+                          DWORD *out_err)
+{
+    if (out_err) *out_err = 0;
+    if (!tmp || !tmp[0] || !path || !path[0] || !ops
+        || !ops->replace || !ops->move) {
+        file_err_set(out_err, ERROR_INVALID_PARAMETER);
+        return false;
+    }
+    const DWORD attrs = GetFileAttributesW(path);
+    if (attrs != INVALID_FILE_ATTRIBUTES) {
+        if (ops->replace(path, tmp, REPLACEFILE_IGNORE_MERGE_ERRORS))
+            return true;
+        const DWORD replace_err = GetLastError();
+        if (ops->move(tmp, path, MOVEFILE_REPLACE_EXISTING
+                                   | MOVEFILE_WRITE_THROUGH)) {
+            win_log(WIN_LOG_WARN,
+                    "commit: replace unsupported, moved: %ls (err %lu)",
+                    path, (unsigned long)replace_err);
+            return true;
+        }
+        const DWORD move_err = GetLastError();
+        DeleteFileW(tmp);
+        file_err_set(out_err, prefer_replace_err && replace_err
+                                  ? replace_err
+                                  : (move_err ? move_err : replace_err));
+        win_log(WIN_LOG_ERROR,
+                "commit failed: %ls (replace %lu, move %lu)",
+                path, (unsigned long)replace_err, (unsigned long)move_err);
+        return false;
+    }
+    if (!ops->move(tmp, path, MOVEFILE_REPLACE_EXISTING
+                               | MOVEFILE_WRITE_THROUGH)) {
+        DWORD err = GetLastError();
+        DeleteFileW(tmp);
+        file_err_set(out_err, err);
+        win_log(WIN_LOG_ERROR, "commit move failed: %ls (err %lu)",
+                path, (unsigned long)err);
+        return false;
+    }
+    return true;
+}
+
 bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
                            size_t len, DWORD *out_err)
 {
@@ -250,32 +310,7 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
         return false;
     }
 
-    if (exists) {
-        /* metadata merge errors (ACLs, streams) must not fail the save;
-         * the data is already on disk and the old contents are gone only
-         * once the swap succeeds */
-        if (!ReplaceFileW(path, tmp, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS,
-                          NULL, NULL)) {
-            DWORD err = GetLastError();
-            DeleteFileW(tmp);
-            win_log(WIN_LOG_ERROR, "replace failed: %ls (err %lu)",
-                    path, (unsigned long)err);
-            file_err_set(out_err, err);
-            return false;
-        }
-        return true;
-    }
-
-    if (!MoveFileExW(tmp, path,
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DWORD err = GetLastError();
-        DeleteFileW(tmp);
-        win_log(WIN_LOG_ERROR, "write move failed: %ls (err %lu)",
-                path, (unsigned long)err);
-        file_err_set(out_err, err);
-        return false;
-    }
-    return true;
+    return win_file_commit_temp(tmp, path, &k_commit_ops, true, out_err);
 }
 
 bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
@@ -314,40 +349,7 @@ bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
 bool win_file_temp_commit(const WCHAR *tmp, const WCHAR *path,
                           DWORD *out_err)
 {
-    if (out_err) *out_err = 0;
-    if (!tmp || !tmp[0] || !path || !path[0]) {
-        file_err_set(out_err, ERROR_INVALID_PARAMETER);
-        return false;
-    }
-    const DWORD attrs = GetFileAttributesW(path);
-    if (attrs != INVALID_FILE_ATTRIBUTES) {
-        if (ReplaceFileW(path, tmp, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS,
-                         NULL, NULL))
-            return true;
-        const DWORD replace_err = GetLastError();
-        /* ReplaceFileW is unsupported on some shares and file systems; a
-         * plain swap keeps the output working there (metadata is lost). */
-        if (MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING
-                                   | MOVEFILE_WRITE_THROUGH))
-            return true;
-        const DWORD move_err = GetLastError();
-        DeleteFileW(tmp);
-        file_err_set(out_err, move_err ? move_err : replace_err);
-        win_log(WIN_LOG_ERROR,
-                "temp commit failed: %ls (replace %lu, move %lu)",
-                path, (unsigned long)replace_err, (unsigned long)move_err);
-        return false;
-    }
-    if (!MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING
-                               | MOVEFILE_WRITE_THROUGH)) {
-        DWORD err = GetLastError();
-        DeleteFileW(tmp);
-        file_err_set(out_err, err);
-        win_log(WIN_LOG_ERROR, "temp move failed: %ls (err %lu)",
-                path, (unsigned long)err);
-        return false;
-    }
-    return true;
+    return win_file_commit_temp(tmp, path, &k_commit_ops, false, out_err);
 }
 
 void win_file_temp_discard(const WCHAR *tmp)
