@@ -36,6 +36,7 @@ struct TestSessionMac {
         testMruStore(dir)
         testMruEncoding(dir)
         testDiskPolicy()
+        testFileDropPolicy(dir)
         testPathBrief()
         testSettingsStore(dir)
         testLanguagePolicy(dir)
@@ -88,6 +89,99 @@ struct TestSessionMac {
         /* tiny budgets fall back to the suffix */
         MacTest.expectEq(PathBrief.brief(long, maxChars: 3), "txt",
                          "tiny budget suffix")
+    }
+
+    private static func testFileDropPolicy(_ dir: URL) {
+        let file1 = url(dir, "drop-file-one.txt")
+        let file2 = url(dir, "drop file two ü.txt")
+        let folder = url(dir, "drop-folder")
+        try? FileManager.default.createDirectory(at: folder,
+                                                 withIntermediateDirectories: true)
+        MacTest.expect(write(Array("one".utf8), to: file1),
+                       "drop fixture file one")
+        MacTest.expect(write(Array("two".utf8), to: file2),
+                       "drop fixture file two")
+
+        MacTest.expect(FileDropPolicy.firstFileURL(from: []) == nil,
+                       "drop empty list rejected")
+        MacTest.expect(FileDropPolicy.firstFileURL(
+            from: [URL(string: "https://example.com/a.txt")!]) == nil,
+                       "drop non-file URL rejected")
+        MacTest.expect(FileDropPolicy.firstFileURL(
+            from: [URL(string: "file://server/share/x.txt")!]) == nil,
+                       "drop non-local file URL rejected")
+        MacTest.expect(FileDropPolicy.firstFileURL(from: [folder]) == nil,
+                       "drop folder rejected")
+        MacTest.expect(FileDropPolicy.firstFileURL(
+            from: [URL(string: folder.absoluteString + "/")!]) == nil,
+                       "drop folder trailing slash rejected")
+        MacTest.expectEq(
+            FileDropPolicy.firstFileURL(from: [folder, file1, file2])?.path ?? "",
+            file1.path, "drop skips folder and picks first file")
+        MacTest.expectEq(
+            FileDropPolicy.firstFileURL(from: [file1, folder])?.path ?? "",
+            file1.path, "drop keeps file before folder")
+        MacTest.expectEq(
+            FileDropPolicy.firstFileURL(from: [folder, file2])?.path ?? "",
+            file2.path, "drop picks file after folder")
+        MacTest.expectEq(
+            FileDropPolicy.firstDropURL(from: [folder, file1])?.path ?? "",
+            file1.path, "drop url prefers file after folder")
+        MacTest.expectEq(
+            FileDropPolicy.firstDropURL(from: [folder])?.path ?? "",
+            folder.path, "drop url keeps folder for error alert")
+        MacTest.expectEq(
+            FileDropPolicy.firstDropURL(from: [file1, file2])?.path ?? "",
+            file1.path, "drop url picks first file")
+        MacTest.expect(FileDropPolicy.firstDropURL(from: []) == nil,
+                       "drop url empty rejected")
+        MacTest.expect(FileDropPolicy.firstDropURL(
+            from: [URL(string: "https://example.com/a.txt")!]) == nil,
+                       "drop url non-file rejected")
+        MacTest.expect(FileDropPolicy.firstDropURL(
+            from: [URL(string: "file://server/share/x.txt")!]) == nil,
+                       "drop url non-local rejected")
+
+        let missing = url(dir, "drop-missing-ü.txt")
+        MacTest.expectEq(
+            FileDropPolicy.firstFileURL(from: [missing])?.path ?? "",
+            missing.path, "missing path reaches open error path")
+
+        let folderLink = url(dir, "drop-folder-link")
+        let fileLink = url(dir, "drop-file-link")
+        try? FileManager.default.createSymbolicLink(
+            atPath: folderLink.path, withDestinationPath: folder.path)
+        try? FileManager.default.createSymbolicLink(
+            atPath: fileLink.path, withDestinationPath: file1.path)
+        MacTest.expect(FileDropPolicy.firstFileURL(from: [folderLink]) == nil,
+                       "drop symlink to folder rejected")
+        MacTest.expectEq(
+            FileDropPolicy.firstFileURL(from: [fileLink])?.path ?? "",
+            fileLink.path, "drop symlink to file accepted")
+
+        let encoded = URL(fileURLWithPath: file2.path)
+        guard let reparsed = URL(string: encoded.absoluteString) else {
+            MacTest.expect(false, "drop percent URL parse")
+            return
+        }
+        MacTest.expectEq(reparsed.path, file2.path,
+                         "percent URL decodes to file path")
+        MacTest.expectEq(
+            FileDropPolicy.firstFileURL(from: [reparsed])?.path ?? "",
+            file2.path, "drop percent URL accepted")
+
+        MacTest.expect(!FileDropPolicy.targetsCurrent(path: file1.path,
+                                                      currentPath: nil),
+                       "same-target nil current is false")
+        MacTest.expect(FileDropPolicy.targetsCurrent(path: file1.path,
+                                                      currentPath: file1.path),
+                       "same-target exact path")
+        MacTest.expect(FileDropPolicy.targetsCurrent(path: fileLink.path,
+                                                      currentPath: file1.path),
+                       "same-target symlink")
+        MacTest.expect(!FileDropPolicy.targetsCurrent(path: file2.path,
+                                                       currentPath: file1.path),
+                       "same-target different file")
     }
 
     /* MARK: - Helpers */

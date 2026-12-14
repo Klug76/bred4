@@ -22,6 +22,7 @@ struct TestViewMac {
         testSplitPins()
         testClipboardCut()
         testPersistSource()
+        testFileDropView()
         MacTest.finish()
     }
 
@@ -594,5 +595,56 @@ struct TestViewMac {
             MacTest.expect(!view.debugView().has_selection,
                            "cut clears the selection")
         }
+    }
+
+    private static func testFileDropView() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4_drop_\(UUID().uuidString)",
+                                    isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file1 = dir.appendingPathComponent("a.txt")
+        let file2 = dir.appendingPathComponent("b.txt")
+        let folder = dir.appendingPathComponent("folder", isDirectory: true)
+        try? Data("a".utf8).write(to: file1)
+        try? Data("b".utf8).write(to: file2)
+        try? FileManager.default.createDirectory(at: folder,
+                                                 withIntermediateDirectories: true)
+
+        let view = FileDropView(
+            frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        MacTest.expect(view.registeredDraggedTypes.contains(.fileURL),
+                       "file drop view registers file URLs")
+        var dropped: URL? = nil
+        view.onDropFile = { dropped = $0 }
+        MacTest.expect(view.acceptDropURLs([folder, file1, file2]),
+                       "drop accepts first file after folder")
+        MacTest.expectEq(dropped?.path ?? "", file1.path,
+                         "drop delivers first file")
+        dropped = nil
+        MacTest.expect(view.acceptDropURLs([file1, file2]),
+                       "drop accepts multiple files")
+        MacTest.expectEq(dropped?.path ?? "", file1.path,
+                         "drop picks first of multiple")
+        dropped = nil
+        MacTest.expect(view.acceptDropURLs([folder]),
+                       "drop accepts folder for error alert")
+        MacTest.expectEq(dropped?.path ?? "", folder.path,
+                         "folder drop reaches open error path")
+        dropped = nil
+        MacTest.expect(!view.acceptDropURLs([]), "drop rejects empty list")
+        MacTest.expect(!view.acceptDropURLs(
+            [URL(string: "https://example.com/x")!]),
+                       "drop rejects non-file URL")
+        MacTest.expect(dropped == nil, "rejected drop has no callback")
+        view.canAcceptDrop = { false }
+        MacTest.expect(!view.acceptDropURLs([file1]),
+                       "drop blocked by predicate")
+        MacTest.expect(dropped == nil, "blocked drop has no callback")
+        view.canAcceptDrop = nil
+        view.onDropFile = nil
+        MacTest.expect(!view.acceptDropURLs([file1]),
+                       "drop without handler is rejected")
     }
 }

@@ -119,7 +119,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         split.translatesAutoresizingMaskIntoConstraints = false
         split.addArrangedSubview(view)
 
-        let container = NSView(frame: rect)
+        let container = FileDropView(frame: rect)
         status.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(split)
         container.addSubview(status)
@@ -144,6 +144,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                            styleMask: [.titled, .closable, .miniaturizable, .resizable],
                            backing: .buffered, defer: false)
         win.contentView = container
+        container.canAcceptDrop = { [weak self] in
+            guard let self = self else { return false }
+            return self.session != nil && self.window?.isVisible == true
+                && !self.printController.isActive && NSApp.modalWindow == nil
+        }
+        container.onDropFile = { [weak self] url in
+            DispatchQueue.main.async { [weak self] in
+                self?.openDroppedFile(url)
+            }
+        }
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.center()
@@ -623,17 +633,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        switch prepareOpen(path: url.path, encoding: nil,
-                           name: url.lastPathComponent) {
+        _ = openRequested(path: url.path, encoding: nil,
+                          name: url.lastPathComponent)
+    }
+
+    @discardableResult
+    private func openRequested(path: String, encoding: BrdEncoding?,
+                               name: String) -> Bool {
+        switch prepareOpen(path: path, encoding: encoding, name: name) {
         case .cancelled, .failed:
-            return
+            return false
         case .prepared(let opened, let deleteCandidate):
             guard confirmDestructiveAction() else {
                 opened.close()
-                return
+                return false
             }
             if let url = deleteCandidate { _ = recovery.delete(url) }
             install(opened)
+            return true
+        }
+    }
+
+    private func openDroppedFile(_ url: URL) {
+        guard session != nil, window?.isVisible == true,
+              !printController.isActive, NSApp.modalWindow == nil else {
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let path = url.path
+        if FileDropPolicy.targetsCurrent(path: path,
+                                         currentPath: session?.path) {
+            _ = reloadDocument(encoding: session?.encoding, confirmDirty: true)
+            return
+        }
+        let opened = openRequested(path: path, encoding: nil,
+                                   name: url.lastPathComponent)
+        if opened, let session = session {
+            MacLog.event("open dropped: \(PathBrief.brief(path, maxChars: 60))"
+                         + " enc \(String(cString: brd_enc_name(session.encoding)))")
         }
     }
 
@@ -1804,6 +1841,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func showError(_ message: String, _ informative: String) {
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = message

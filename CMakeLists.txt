@@ -432,6 +432,7 @@ if (BRED4_MAC_SWIFT)
   add_executable(bred4_mac MACOSX_BUNDLE
     src/platform/mac/app/main.swift
     src/platform/mac/app/AppController.swift
+    src/platform/mac/app/FileDropView.swift
     src/platform/mac/app/MacSession.swift
     src/platform/mac/app/MacLog.swift
     src/platform/mac/app/MruStore.swift
@@ -463,6 +464,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/print/PrintController.swift
     src/platform/mac/print/PrintAccessoryController.swift
     src/platform/mac/io/DocLoader.swift
+    src/platform/mac/io/FileDropPolicy.swift
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
@@ -503,6 +505,7 @@ if (BRED4_MAC_SWIFT)
   set(BRED4_MAC_TEST_SOURCES
     tests/mac_harness.swift
     tests/mac_perf.swift
+    src/platform/mac/app/FileDropView.swift
     src/platform/mac/app/MacSession.swift
     src/platform/mac/app/MacLog.swift
     src/platform/mac/app/MruStore.swift
@@ -512,6 +515,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/EditView+Debug.swift
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/io/DocLoader.swift
+    src/platform/mac/io/FileDropPolicy.swift
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
