@@ -355,7 +355,7 @@ void tty_session_apply_language(BrdTtyApp *a)
          row++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, row);
         size_t take = lb.len < sizeof head - n ? lb.len : sizeof head - n;
-        memcpy(head + n, lb.ptr, take);
+        if (take) memcpy(head + n, lb.ptr, take);
         n += take;
         if (n >= sizeof head || take < lb.len) break;
         head[n++] = '\n';

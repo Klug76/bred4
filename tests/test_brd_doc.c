@@ -1094,7 +1094,8 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
         /* the gap text equals the file's internal span... */
         const BrdFileLine *rl = &f->line_index[i];
         ASSERT_EQ((size_t)rl->len, lb.len);
-        ASSERT_EQ(0, memcmp(lb.ptr, f->text_buf + rl->off, lb.len));
+        if (lb.len)
+            ASSERT_EQ(0, memcmp(lb.ptr, f->text_buf + rl->off, lb.len));
         /* ...and re-encodes to the original raw bytes */
         static const uint8_t want[4][5] = {
             { 'a', 0x80, 0x80, 'b' },

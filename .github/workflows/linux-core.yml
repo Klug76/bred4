@@ -108,7 +108,9 @@ jobs:
           - name: ubsan
             cmake_opt: -DBRED4_UBSAN=ON
           - name: tsan
-            cmake_opt: -DBRED4_TSAN=ON
+            # GCC 13's libtsan dies with a SEGV in the threaded doc tests on
+            # the 24.04 image; LLVM's runtime is the one used on the mac gate.
+            cmake_opt: -DBRED4_TSAN=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
     name: sanitizer (${{ matrix.name }})
     steps:
       - name: Checkout
