@@ -293,6 +293,9 @@ ctest --test-dir build -LE perf --output-on-failure
   подчёркивание. Известное: отмена состава оставляет нетто-нулевую
   undo-запись; `replacementRange` вне состава игнорируется; клаузулы IME не
   подсвечиваются; wrap-нота composition/replace — `brd_edit_wrap_note`.
+  Живая приёмка 14.12 (Kotoeri Hiragana через TIS, восстановлено):
+  окно кандидатов после `firstRect` — у строки 1 под строкой, у строки 25
+  рядом с ней (вертикальное зеркалирование не воспроизводится).
 
 - **Язык и диагностика:** `MacSession` владеет политикой: `brd_lang_detect`
   (путь + 16 строк/4096 байт, binary→NONE), master
@@ -429,8 +432,13 @@ ctest --test-dir build -LE perf --output-on-failure
   сохраняется, после Cancel prompt повторяется; 11.12 shutdown — без диалога,
   лог session-ending; **macOS 27 очищает `/tmp` при загрузке** (стенд и
   контейнер исчезли), поэтому survival проверяется в persistent-каталоге;
-  restart — контейнер пережил reboot, Restore → Save. Реальный `kAEQuitAll` —
-  за автором.
+  restart — контейнер пережил reboot, Restore → Save. 14.12 (после E22-6):
+  Cancel/«Not now» на diverged prompt → `recovery: retired
+  rec-….brd.notnow`, дисковая копия открыта, следующий запуск без
+  stale-offer; шов `BRED4_QUIT_REASON=rlgo` и реальный logout из Apple-меню
+  — без диалога (`quit reason: none session-ending=true (workspace power
+  off)`), контейнер пережил logout, Restore → Save → маркер, контейнер
+  удалён, `flo exit: 0`. Реальный `kAEQuitAll` — за автором.
 
 - **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
   из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через
