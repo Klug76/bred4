@@ -96,3 +96,33 @@ attributed string → `CTLineCreateWithAttributedString` → `CTLineGetGlyphRuns
 - Экранный кэш `RowPainter`/`RowCache`, кросс-страничный кэш на
   `PrintJob`/`PrintView`, батчинг draw-вызовов, ASCII fast path.
 - Windows-печать, D2D/GDI, Release-гейт (по указанию).
+
+## Результат реализации (2026-12-14)
+
+- **Код:** `CoreTextGrid.UnitShape`/`makeShape`/`drawShape`/`ShapeKey`/
+  `UnitShapeCache` (internal, `capacity` 8192, закрывается при переполнении);
+  `drawClusters`/`drawUnit` получили `cache: UnitShapeCache? = nil`;
+  `PrintPainter.drawPage(ctx:context:)` создаёт page-local кэш, внутренний
+  overload принимает `cache: nil` для parity/A-B. Экранный `RowPainter`
+  остаётся на `nil`-пути.
+- **Fallback-кластеры не кэшируются:** `CTRun`-шрифт не равен базовому
+  (`CFEqual` false) — удержание тысяч per-line fallback `CTFont` дороже
+  повторного шейпинга; такие кластеры идут прежним путём.
+- **Замеры (Debug, эта машина):** `print_page` 5.14–5.20 мс против
+  13.56–13.79 без кэша — **2.6×**; `print_page_prose` 7.9 против 21.3–21.6
+  — **2.7×**; production PDF `testFullPDFBaseline` — 9.1 мс/страница
+  против 15.7 в базе аудита (~1.7×); CJK/all-unique — 10.5 против 10.2
+  (**0.97×**, нейтрально; без per-page warm-up первый рисунок страницы
+  платит разрешение fallback-шрифтов, 86 мс — это артефакт теста, не кэша).
+  Экран: `render_hscroll` 10.1–10.8 мс (база 10.45), `render_vscroll`
+  22.8–23.5 (база 22.4) — шум, `nil`-путь не сломан.
+- **Тесты:** `ShapeCacheHitsAndCap` (make-вызовы, cap, закрытие),
+  `ShapeCacheFallbackBypass` (CJK не кэшируется), `ShapeCacheIntegration`
+  (`drawPage` реально смотрит в кэш, `count == 1`), `PainterCacheParity`
+  (побайтовое совпадение unicode и styled страниц с `nil`-кэшем);
+  `test_perf_mac` — ratio-проверки `cached ≤ 0.75 × uncached` в strict,
+  бюджеты 12/30/100 мс, CJK — только baseline (ratio не проверяется).
+- **Гейт:** `./build.sh Debug`; `ctest -LE perf` **76/76**; strict perf
+  `ctest -L perf --repeat until-pass:3` — 2/2.
+- **Не проверено:** Release-замер (по указанию), реальная печать на
+  принтере, Windows/D2D/GDI; кросс-страничный кэш не делался.

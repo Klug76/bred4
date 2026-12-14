@@ -23,6 +23,12 @@ enum PrintPainter {
     }
 
     static func drawPage(ctx: CGContext, context: PageContext) {
+        drawPage(ctx: ctx, context: context,
+                 cache: CoreTextGrid.UnitShapeCache())
+    }
+
+    static func drawPage(ctx: CGContext, context: PageContext,
+                         cache: CoreTextGrid.UnitShapeCache?) {
         let g = context.geometry
         let theme = RowPainter.Theme()
 
@@ -103,6 +109,7 @@ enum PrintPainter {
                 originX: 0, baselineY: baseline,
                 cellBase: row.start_cell, hScroll: 0,
                 clipEndCell: row.end_cell,
+                cache: cache,
                 colorForStyle: { style in
                     context.style.syntax_colors
                         ? RowPainter.syntaxColor(style: style, theme: theme) : ink

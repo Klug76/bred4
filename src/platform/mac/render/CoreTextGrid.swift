@@ -8,6 +8,51 @@ import Foundation
  * chain draws per component inside the cluster box. The context is y-up;
  * the caller supplies the row base (`cellBase`) and horizontal offset. */
 enum CoreTextGrid {
+    /* Shaped cluster: glyphs, advances and fallback runs depend only on
+     * the font and the UTF-16 text; positions are computed per draw. */
+    struct UnitShape {
+        let glyphs: [CGGlyph]
+        let advances: [CGSize]
+        let runs: [(font: CTFont, start: Int, count: Int)]
+    }
+
+    struct ShapeKey: Hashable {
+        let font: ObjectIdentifier
+        let u16: [UniChar]
+    }
+
+    /* Page-local memo of UnitShape. The cache is closed once full so a
+     * page of unique clusters degrades to the uncached path. */
+    final class UnitShapeCache {
+        private var shapes: [ShapeKey: UnitShape] = [:]
+        private let capacity: Int
+        private var closed = false
+
+        init(capacity: Int = 8192) {
+            self.capacity = capacity
+        }
+
+        var count: Int { shapes.count }
+
+        func shape(for u16: [UniChar], font: CTFont,
+                   make: () -> UnitShape?) -> UnitShape? {
+            if closed { return make() }
+            let key = ShapeKey(font: ObjectIdentifier(font), u16: u16)
+            if let shape = shapes[key] { return shape }
+            guard shapes.count < capacity else {
+                closed = true
+                return make()
+            }
+            guard let shape = make() else { return nil }
+            /* Fallback runs carry per-line CTFont objects; retaining
+             * thousands of them costs more than re-shaping the cluster. */
+            if shape.runs.count == 1, CFEqual(shape.runs[0].font, font) {
+                shapes[key] = shape
+            }
+            return shape
+        }
+    }
+
     static func drawClusters(ctx: CGContext, metrics: GridMetrics,
                              u16: [UniChar],
                              clusters: [RowDisplayData.Cluster],
@@ -17,6 +62,7 @@ enum CoreTextGrid {
                              compCellOffset: UInt32 = 0,
                              hScroll: UInt32,
                              clipEndCell: UInt32,
+                             cache: UnitShapeCache? = nil,
                              colorForStyle: (Int) -> CGColor) {
         var lastStyle = -1
         for (index, c) in clusters.enumerated() {
@@ -40,7 +86,7 @@ enum CoreTextGrid {
                                  u16: Array(u16[u16Base..<u16Base + len]),
                                  x: clusterX + CGFloat(cell) * metrics.cellW,
                                  boxW: CGFloat(cells) * metrics.cellW,
-                                 baselineY: baselineY)
+                                 baselineY: baselineY, cache: cache)
                         u16Base += len
                     }
                     cell += cells
@@ -50,25 +96,41 @@ enum CoreTextGrid {
                          u16: Array(u16[Int(c.u16Off)..<Int(c.u16Off) + Int(c.u16Len)]),
                          x: clusterX,
                          boxW: CGFloat(c.cells) * metrics.cellW,
-                         baselineY: baselineY)
+                         baselineY: baselineY, cache: cache)
             }
         }
     }
 
     /* One cluster (or GB11 component): shape its UTF-16 as its own line
      * so font fallback picks one glyph set for the unit; the first glyph
-     * lands at x, trailing glyphs fill the box with suffix sums. Fallback
-     * may split the unit into several runs: glyphs are flattened across
-     * runs and positioned as one sequence, then drawn per run. */
+     * lands at x, trailing glyphs fill the box with suffix sums. */
     static func drawUnit(ctx: CGContext, metrics: GridMetrics,
                          u16: [UniChar], x: CGFloat, boxW: CGFloat,
-                         baselineY: CGFloat) {
+                         baselineY: CGFloat,
+                         cache: UnitShapeCache? = nil) {
         guard !u16.isEmpty else { return }
+        let shape: UnitShape?
+        if let cache = cache {
+            shape = cache.shape(for: u16, font: metrics.font) {
+                makeShape(u16, font: metrics.font)
+            }
+        } else {
+            shape = makeShape(u16, font: metrics.font)
+        }
+        guard let shape = shape else { return }
+        drawShape(ctx: ctx, shape: shape, x: x, boxW: boxW,
+                  baselineY: baselineY)
+    }
+
+    static func makeShape(_ u16: [UniChar], font: CTFont) -> UnitShape? {
+        guard !u16.isEmpty else { return nil }
         let cfStr = u16.withUnsafeBufferPointer { bp -> CFString in
             CFStringCreateWithCharacters(nil, bp.baseAddress, u16.count)
         }
-        let attrs = [kCTFontAttributeName: metrics.font] as CFDictionary
-        guard let attrStr = CFAttributedStringCreate(nil, cfStr, attrs) else { return }
+        let attrs = [kCTFontAttributeName: font] as CFDictionary
+        guard let attrStr = CFAttributedStringCreate(nil, cfStr, attrs) else {
+            return nil
+        }
         let line = CTLineCreateWithAttributedString(attrStr)
 
         var glyphs: [CGGlyph] = []
@@ -88,23 +150,28 @@ enum CoreTextGrid {
             glyphs.append(contentsOf: g)
             advances.append(contentsOf: a)
         }
-        let total = glyphs.count
-        guard total > 0 else { return }
+        guard !glyphs.isEmpty else { return nil }
+        return UnitShape(glyphs: glyphs, advances: advances, runs: runs)
+    }
 
+    private static func drawShape(ctx: CGContext, shape: UnitShape,
+                                  x: CGFloat, boxW: CGFloat,
+                                  baselineY: CGFloat) {
+        let total = shape.glyphs.count
         var positions = [CGPoint](repeating: .zero, count: total)
         positions[0] = CGPoint(x: x, y: baselineY)
         if total > 1 {
             var suffix: CGFloat = 0
             for i in (1..<total).reversed() {
-                suffix += advances[i].width
+                suffix += shape.advances[i].width
                 positions[i] = CGPoint(x: x + boxW - suffix, y: baselineY)
             }
         }
-        for run in runs {
+        for run in shape.runs {
             let slice = run.start..<(run.start + run.count)
             ctx.textMatrix = .identity
             ctx.textPosition = .zero
-            glyphs[slice].withUnsafeBufferPointer { gp in
+            shape.glyphs[slice].withUnsafeBufferPointer { gp in
                 positions[slice].withUnsafeBufferPointer { pp in
                     CTFontDrawGlyphs(run.font, gp.baseAddress!, pp.baseAddress!,
                                      run.count, ctx)

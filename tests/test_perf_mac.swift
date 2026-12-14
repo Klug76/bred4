@@ -23,6 +23,8 @@ struct TestPerfMac {
         testPasteUndo(lang)
         testLexScan(mega)
         testPrintPage(lang)
+        testPrintPageProse()
+        testPrintPageCJK()
         MacTest.finish()
     }
 
@@ -62,6 +64,34 @@ struct TestPerfMac {
                            count: data.count)
             guard let file = brd_file_from_mem(
                 buffer.assumingMemoryBound(to: UInt8.self), data.count) else {
+                return nil
+            }
+            guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+                brd_file_close(file)
+                return nil
+            }
+            guard let doc = brd_doc_from_file(file, pool) else {
+                brd_file_close(file)
+                flo_pool_destroy(pool)
+                return nil
+            }
+            brd_cells_max_prime(doc)
+            self.file = file
+            self.pool = pool
+            self.doc = doc
+        }
+
+        init?(text: String) {
+            let bytes = Array(text.utf8)
+            guard !bytes.isEmpty, let buffer = malloc(bytes.count) else {
+                return nil
+            }
+            bytes.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                memcpy(buffer, base, bytes.count)
+            }
+            guard let file = brd_file_from_mem(
+                buffer.assumingMemoryBound(to: UInt8.self), bytes.count) else {
                 return nil
             }
             guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
@@ -284,6 +314,46 @@ struct TestPerfMac {
             MacTest.expect(false, "perf print fixture")
             return
         }
+        measurePrintPage(fixture, "print_page")
+    }
+
+    private static func testPrintPageProse() {
+        var lines: [String] = []
+        for i in 0..<2000 {
+            lines.append("line \(i): the quick brown fox \(i % 89) jumps "
+                         + "over \(i % 7) lazy dogs, packet \(i * 37 % 1000).")
+        }
+        guard let fixture = DocFixture(text: lines.joined(separator: "\n"))
+        else {
+            MacTest.expect(false, "perf print prose fixture")
+            return
+        }
+        measurePrintPage(fixture, "print_page_prose")
+    }
+
+    private static func testPrintPageCJK() {
+        var lines: [String] = []
+        for i in 0..<2000 {
+            var line = ""
+            for j in 0..<40 {
+                let value = 0x4E00 + (i * 40 + j) % 20000
+                line.unicodeScalars.append(UnicodeScalar(value)!)
+            }
+            lines.append(line)
+        }
+        guard let fixture = DocFixture(text: lines.joined(separator: "\n"))
+        else {
+            MacTest.expect(false, "perf print cjk fixture")
+            return
+        }
+        measurePrintPage(fixture, "print_page_cjk",
+                         checkRatio: false, budget: 60)
+    }
+
+    private static func measurePrintPage(_ fixture: DocFixture,
+                                         _ label: String,
+                                         checkRatio: Bool = true,
+                                         budget: Double = 12) {
         let metrics = GridMetrics.make(fontName: "Menlo", size: 12,
                                        scale: PrintPageGeometry.units)
         let geometry = PrintPageGeometry(
@@ -311,19 +381,39 @@ struct TestPerfMac {
         }
         ctx.scaleBy(x: 1 / s, y: 1 / s)
         let style = BrdPrintStyle(syntax_colors: false, page_numbers: true)
-        var times: [Double] = []
-        for index in 0..<min(pages, 10) {
-            let (_, ms) = MacPerf.measure {
-                PrintPainter.drawPage(ctx: ctx, context: .init(
-                    layout: layout, page: index, totalPages: pages,
-                    geometry: geometry, style: style,
-                    fontName: "Menlo", fontPt: 12,
-                    spans: nil, spanCount: 0))
+        var cached: [Double] = []
+        var uncached: [Double] = []
+        for i in 0..<10 {
+            let page = UInt64(i % Int(pages))
+            let context = PrintPainter.PageContext(
+                layout: layout, page: page, totalPages: pages,
+                geometry: geometry, style: style,
+                fontName: "Menlo", fontPt: 12,
+                spans: nil, spanCount: 0)
+            /* Resolve fallback fonts for this page before either timing:
+             * the first draw otherwise pays a one-off font lookup. */
+            PrintPainter.drawPage(ctx: ctx, context: context, cache: nil)
+            let (_, on) = MacPerf.measure {
+                PrintPainter.drawPage(ctx: ctx, context: context)
             }
-            times.append(ms)
+            cached.append(on)
+            let (_, off) = MacPerf.measure {
+                PrintPainter.drawPage(ctx: ctx, context: context, cache: nil)
+            }
+            uncached.append(off)
         }
-        MacPerf.check("print_page median", MacPerf.median(times), under: 150)
-        MacPerf.check("print_page worst", times.max() ?? .infinity,
-                      under: 400)
+        let on = MacPerf.median(cached)
+        let off = MacPerf.median(uncached)
+        if off > 0 {
+            print(String(format: "perf %@ ratio: %.2fx (cached %.2f, "
+                         + "uncached %.2f)", label, off / on, on, off))
+        }
+        MacPerf.check("\(label) cached median", on, under: budget)
+        MacPerf.check("\(label) uncached median", off, under: 30)
+        MacPerf.check("\(label) cached worst",
+                      cached.max() ?? .infinity, under: 100)
+        if checkRatio && MacPerf.strict() {
+            MacTest.expect(on <= off * 0.75, "\(label) cache ratio")
+        }
     }
 }

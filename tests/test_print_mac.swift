@@ -15,6 +15,10 @@ struct TestPrintMac {
         testGeometryFallbacks()
         testPagination()
         testPainterPixels()
+        testShapeCacheHitsAndCap()
+        testShapeCacheFallbackBypass()
+        testShapeCacheIntegration()
+        testPainterCacheParity()
         testContinuationRow()
         testSyntaxColors()
         testWrappedRowSpans()
@@ -124,6 +128,44 @@ struct TestPrintMac {
             spans: spans, spanCount: spanCount))
         guard let image = ctx.makeImage() else { return nil }
         return NSBitmapImageRep(cgImage: image)
+    }
+
+    /* Raw page pixels with an injected shape cache (nil = uncached). */
+    static func rawPage(_ layout: OpaquePointer, page: UInt64, total: UInt64,
+                        geometry: PrintPageGeometry, syntaxColors: Bool,
+                        pageNumbers: Bool,
+                        cache: CoreTextGrid.UnitShapeCache?) -> [UInt8]? {
+        let s = PrintPageGeometry.units
+        let w = max(1, Int(geometry.imgW / s))
+        let h = max(1, Int(geometry.imgH / s))
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let style = BrdPrintStyle(syntax_colors: syntaxColors,
+                                  page_numbers: pageNumbers)
+        var spans: UnsafeMutablePointer<BrdPrintSpanStyle>? = nil
+        var spanCount: UInt32 = 0
+        if syntaxColors {
+            if brd_print_page_spans(layout, page, &spans, &spanCount)
+                != BRD_PRINT_SPANS_OK {
+                spanCount = 0
+            }
+        }
+        defer { free(spans) }
+        let ok = data.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(
+                data: raw.baseAddress, width: w, height: h,
+                bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            ctx.scaleBy(x: 1 / s, y: 1 / s)
+            PrintPainter.drawPage(ctx: ctx, context: .init(
+                layout: layout, page: page, totalPages: total,
+                geometry: geometry, style: style,
+                fontName: "Menlo", fontPt: 12,
+                spans: spans, spanCount: spanCount), cache: cache)
+            return true
+        }
+        return ok ? data : nil
     }
 
     struct Ink {
@@ -300,6 +342,95 @@ struct TestPrintMac {
                             y1: rep.pixelsHigh)
         MacTest.expectEq(footerOff.count, 0,
                          "footer band reserved but blank when off")
+    }
+
+    static func testShapeCacheHitsAndCap() {
+        let font = CTFontCreateWithName("Menlo" as CFString, 12, nil)
+        let cache = CoreTextGrid.UnitShapeCache(capacity: 2)
+        let dummy = CoreTextGrid.UnitShape(
+            glyphs: [0], advances: [.zero], runs: [(font, 0, 1)])
+        var made = 0
+        func shape(_ units: [UniChar]) -> CoreTextGrid.UnitShape? {
+            cache.shape(for: units, font: font) {
+                made += 1
+                return dummy
+            }
+        }
+        _ = shape([65])
+        _ = shape([65])
+        MacTest.expectEq(made, 1, "shape cache reuses a hit")
+        MacTest.expectEq(cache.count, 1, "shape cache holds one entry")
+        _ = shape([66])
+        _ = shape([67])
+        MacTest.expectEq(cache.count, 2, "shape cache stops at capacity")
+        _ = shape([68])
+        MacTest.expectEq(made, 4, "closed cache still shapes misses")
+        MacTest.expectEq(cache.count, 2, "closed cache does not grow")
+    }
+
+    static func testShapeCacheFallbackBypass() {
+        let font = CTFontCreateWithName("Menlo" as CFString, 12, nil)
+        guard let shape = CoreTextGrid.makeShape([0x4E2D], font: font) else {
+            MacTest.expect(false, "fallback shape")
+            return
+        }
+        let cache = CoreTextGrid.UnitShapeCache()
+        var made = 0
+        _ = cache.shape(for: [0x4E2D], font: font) {
+            made += 1
+            return shape
+        }
+        MacTest.expectEq(made, 1, "fallback shape shaped once")
+        MacTest.expectEq(cache.count, 0, "fallback shape is not cached")
+    }
+
+    static func testShapeCacheIntegration() {
+        guard let f = makeFixture("aaaaaaaa\n") else {
+            MacTest.expect(false, "cache integration fixture")
+            return
+        }
+        defer { close(f) }
+        let g = geometry()
+        guard let l = makeLayout(f, g.brdGeom(tabSize: 4)) else {
+            MacTest.expect(false, "cache integration layout")
+            return
+        }
+        defer { brd_print_layout_destroy(l) }
+        let cache = CoreTextGrid.UnitShapeCache()
+        MacTest.expect(rawPage(l, page: 1, total: 1, geometry: g,
+                               syntaxColors: false, pageNumbers: false,
+                               cache: cache) != nil,
+                       "cache integration render")
+        MacTest.expectEq(cache.count, 1, "drawPage consults the shape cache")
+    }
+
+    static func testPainterCacheParity() {
+        func parity(_ text: String, _ lang: BrdLang?, _ colors: Bool,
+                    _ name: String) {
+            guard let f = makeFixture(text) else {
+                MacTest.expect(false, "\(name) fixture")
+                return
+            }
+            defer { close(f) }
+            let g = geometry()
+            guard let l = makeLayout(f, g.brdGeom(tabSize: 4), lang: lang) else {
+                MacTest.expect(false, "\(name) layout")
+                return
+            }
+            defer { brd_print_layout_destroy(l) }
+            guard let off = rawPage(l, page: 1, total: 1, geometry: g,
+                                    syntaxColors: colors, pageNumbers: false,
+                                    cache: nil),
+                  let on = rawPage(l, page: 1, total: 1, geometry: g,
+                                   syntaxColors: colors, pageNumbers: false,
+                                   cache: CoreTextGrid.UnitShapeCache()) else {
+                MacTest.expect(false, "\(name) render")
+                return
+            }
+            MacTest.expect(off == on, "\(name) cache pixels identical")
+        }
+        parity("A а 中 e\u{301} 👍🏽 \u{7} A\n", nil, false, "unicode")
+        parity("int a = 42; // k\n", BRD_LANG_CS, true, "styled")
     }
 
     static func testContinuationRow() {
