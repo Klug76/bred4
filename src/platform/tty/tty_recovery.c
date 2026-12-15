@@ -618,6 +618,8 @@ bool tty_recovery_flush(BrdTtyApp *a, TtyRecFlushReason reason)
         if (reason == TTY_REC_FLUSH_PERIODIC) {
             rec_pause_notice(a);
             a->rec_due_us = 0;
+        } else if (reason == TTY_REC_FLUSH_SUSPEND) {
+            a->rec_suspend_failed = true;
         }
         return false;
     }

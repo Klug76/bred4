@@ -476,11 +476,17 @@ void tty_app_iterate(BrdTtyApp *a)
     }
 
     if (app_signal_quit()) {
-        a->quit = true;   /* terminal death: the leave path still runs */
+        /* terminal death: a synchronous snapshot without any prompt, then
+         * the normal leave path; the failure is reported by main after the
+         * alt screen is gone */
+        (void)tty_recovery_flush(a, TTY_REC_FLUSH_SIGNAL);
+        g_sig_quit = 0;
+        a->quit = true;
         return;
     }
     if (g_sig_stop) {
         g_sig_stop = 0;
+        (void)tty_recovery_flush(a, TTY_REC_FLUSH_SUSPEND);
         tty_app_suspend(a);
         signal(SIGTSTP, SIG_DFL);
         raise(SIGTSTP);
@@ -514,7 +520,10 @@ void tty_app_iterate(BrdTtyApp *a)
 
     int rc = a->ops.wait_ms ? a->ops.wait_ms(a->ops.ud, app_idle_ms(a)) : 0;
     if (rc < 0) {
-        a->quit = true;   /* EOF: nobody answers the save prompt */
+        /* EOF: nobody answers the save prompt, so the dirty buffer is
+         * snapshotted instead of prompting */
+        (void)tty_recovery_flush(a, TTY_REC_FLUSH_EOF);
+        a->quit = true;
         return;
     }
     if (rc == 0) {
