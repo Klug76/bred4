@@ -368,7 +368,7 @@ default `20/15`. Под полями — статическая строка-п�
 | `src/platform/win32/win_main.c` | сборка params, персист полей, case для `BAD_MARGIN` |
 | `res/bred4.rc`, `res/dlg_ids.h` | поля в `IDD_PRINT`, `IDD_SETTINGS_PRINT`, ID |
 | `README.md`, `README_RU.md` | поля в Settings и флаги CLI |
-| `tools/accept_print` | строка лога полей/inset'ов в чек-листе/smoke |
+| `tools/accept_vm` | S3: поля окна, commit/Enter, кламп, лог `margins` |
 | `tests/test_brd_print.c` | кламп/неперекрытие/вырожденные входы |
 | `tests/test_print_gdi_win32.c` | setup/changed/painter/футер-не-влезает/fallback-ячейка/парсер |
 | `tests/test_print_win32.c` | D2D-пейнтер с inset-прямоугольником (расширить существующий) |
@@ -459,11 +459,16 @@ default `20/15`, отсчёт от края печатной области (н�
 settings … не персистятся») — поля это prefs `[print]`, а не per-job
 принтер/бумага/копии; геометрия с inset'ами — в разделе печати. README/CLI:
 конкретно default `20/15` и семантика печатной области, плюс флаги.
-`tools/accept_print` (строка лога; напомнить ReleaseStatic и что запуск
+`tools/accept_vm` (S3: поля/лог/кламп; напомнить ReleaseStatic и что запуск
 `bred4.exe` требует явного разрешения). `gate.bat`. Физическая приёмка на
 Win7 — за тестером (закрывает Q10 «margins/origin»).
 Гейт: `gate.bat` — 76/76 блокирующих, 6/6 perf, скипов нет; физическая
 приёмка Win7 и локальная GUI-проверка — по разрешению/за тестером.
+**VM S3 (`tools/accept_vm`, ReleaseStatic, 15.12): PASS 16/16** — поля
+`20/15`, commit `40/30` по потере фокуса (focus LR→page, релэйаут, лог),
+Enter `35/25`, кламп `99 → 50` + `settings.ini`, page-keys в поле; артефакты
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261215-142940-01\20261215-150506`
+(`screens/s3-margins.png`).
 
 ## 6. Тесты (конкретика)
 
@@ -528,11 +533,11 @@ Win7 — за тестером (закрывает Q10 «margins/origin»).
 5. **Регрессия.** Полный Debug-набор и `gate.bat`; Asan — отдельным
    прогоном (`build.bat DebugAsan`, `test.bat full Asan`), известный флейк
    `sample_minified_h_scroll_frames` не считается регрессом.
-6. **Харнес.** `tools/accept_print`: чек-лист + smoke проверяют строку лога
-   с полями/inset'ами для GDI CLI direct; прогон с `settings.ini` без
-   ключей (default `20/15`) и с явными `0/0`. Запуск `bred4.exe` в песочнице
-   — только с разрешения автора (AGENTS.md), сборка для харнеса —
-   ReleaseStatic.
+6. **Харнес.** `tools/accept_vm` S3: поля существуют, commit по фокусу и
+   Enter, кламп `99 → 50`, ключи в settings.ini, строка `margins` в логе;
+   прогон с `settings.ini` без ключей (default `20/15`) и с явными `0/0`.
+   Запуск `bred4.exe` в VM — только с разрешения автора (AGENTS.md),
+   сборка для харнеса — ReleaseStatic.
 
 ## 8. Риски и ловушки
 
@@ -573,7 +578,7 @@ Win7 — за тестером (закрывает Q10 «margins/origin»).
 - **Снапшот-доки** — T16/ARCHITECTURE сейчас запрещают relayout при
   открытом окне; формулировка уточняется (контент заморожен, геометрия
   пересобирается), иначе документация противоречит продукту.
-- **Доки/харнес** — README описывает только Ctrl+P; accept_print требует
+- **Доки/харнес** — README описывает только Ctrl+P; accept_vm требует
   ReleaseStatic и разрешения на запуск exe.
 
 ## 9. Решения

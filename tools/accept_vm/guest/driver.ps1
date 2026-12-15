@@ -20,6 +20,12 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public struct Bred4Rect { public int Left, Top, Right, Bottom; }
+public struct Bred4GuiThread {
+    public int cbSize; public uint flags;
+    public IntPtr hwndActive, hwndFocus, hwndCapture;
+    public IntPtr hwndMenuOwner, hwndMoveSize, hwndCaret;
+    public Bred4Rect rcCaret;
+}
 public static class Bred4Win {
     public delegate bool EnumWindowsProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")]
@@ -28,6 +34,9 @@ public static class Bred4Win {
     public static extern bool EnumChildWindows(IntPtr h, EnumWindowsProc cb, IntPtr lp);
     [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")]
+    public static extern bool GetGUIThreadInfo(uint tid,
+        ref Bred4GuiThread info);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int GetClassNameW(IntPtr h, StringBuilder sb, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -222,6 +231,14 @@ function Set-CtlText([IntPtr]$hwnd, [string]$text) {
     [void][Bred4Win]::SendMessageW($hwnd, 0x000C, [IntPtr]::Zero, $text)
     Start-Sleep -Milliseconds 120
     return ((Get-CtlText $hwnd) -eq $text)
+}
+function Get-FocusOf([IntPtr]$hwnd) {
+    $ownerPid = [uint32]0
+    $tid = [Bred4Win]::GetWindowThreadProcessId($hwnd, [ref]$ownerPid)
+    $gi = New-Object Bred4GuiThread
+    $gi.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($gi)
+    if ([Bred4Win]::GetGUIThreadInfo($tid, [ref]$gi)) { return $gi.hwndFocus }
+    return [IntPtr]::Zero
 }
 function Get-MenuChecked([IntPtr]$main, [int]$id) {
     $menu = [Bred4Win]::GetMenu($main)
@@ -517,6 +534,100 @@ function Invoke-S3($app) {
     $previewOk = ($preview -ne [IntPtr]::Zero) -and ($total -ne '')
     $script:extra.print_total = $total
     Shot 's3-window'
+
+    # User margins: fields present, commit by focus, Enter, clamp, persist.
+    $lrCtl = Get-ChildById $dlg 2194
+    $tbCtl = Get-ChildById $dlg 2195
+    $pageCtl = Get-ChildById $dlg 2183
+    $defLr = Get-CtlText $lrCtl
+    $defTb = Get-CtlText $tbCtl
+    Step 's3-margins-fields' (($lrCtl -ne [IntPtr]::Zero) -and
+        ($tbCtl -ne [IntPtr]::Zero) -and ($defLr -match '^\d+$') -and
+        ($defTb -match '^\d+$')) ("L/R='{0}' T/B='{1}'" -f $defLr, $defTb)
+
+    # The first click in a headless session is consumed by activation and
+    # does not focus the edit: activate on the preview, then click the field.
+    [void][Bred4Win]::SetForegroundWindow($dlg)
+    [void](Click-Window (Get-ChildById $dlg 2181))
+    Start-Sleep -Milliseconds 200
+    [void](Click-Window $lrCtl)
+    Start-Sleep -Milliseconds 200
+    $focusLr = Get-FocusOf $dlg
+    $setLr = Set-CtlText $lrCtl '40'
+    $setTb = Set-CtlText $tbCtl '30'
+    $afterSet = Get-CtlText $lrCtl
+    [void](Click-Window $pageCtl)
+    Start-Sleep -Milliseconds 1200
+    $focusPage = Get-FocusOf $dlg
+    $afterLr = Get-CtlText $lrCtl
+    $afterTb = Get-CtlText $tbCtl
+    $logNow = ''
+    if (Test-Path $Log) { $logNow = Get-Content $Log -Raw }
+    $committed = ($afterLr -eq '40') -and ($afterTb -eq '30') -and
+                 ($setLr) -and ($setTb)
+    $marginRelayout = $logNow -match 'relayout for the chosen printer'
+    $marginLogged = $logNow -match 'margins x=40 y=30'
+    $commitDetail = ("set=$setLr/$setTb afterSet='$afterSet' " +
+        "now='$afterLr/$afterTb' relayout=$marginRelayout " +
+        "log=$marginLogged")
+    Step 's3-margins-commit' ($committed -and $marginLogged) $commitDetail
+    Shot 's3-margins'
+    Step 's3-margins-focus' (($focusLr -eq $lrCtl) -and
+        ($focusPage -eq $pageCtl)) ("focusLr=$($focusLr.ToString('X')) " +
+        "wantLr=$($lrCtl.ToString('X')) " +
+        "focusPage=$($focusPage.ToString('X')) " +
+        "wantPage=$($pageCtl.ToString('X'))")
+
+    $marginLog = $false
+    if (Test-Path $Log) {
+        $marginLog = [bool](Select-String -Path $Log `
+            -Pattern 'print: gdi: margins x=40 y=30' -Quiet)
+    }
+    Step 's3-margins-log' $marginLog 'margins line in bred4_dbg.log'
+
+    # Home/PgDn in a margin edit must keep the edit, not page the preview.
+    $pageBefore = Get-CtlText $pageCtl
+    [void](Click-Window $lrCtl)
+    Start-Sleep -Milliseconds 150
+    [void][Bred4Win]::PostMessageW($lrCtl, 0x0100, [IntPtr]0x22,
+                                   [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    Step 's3-margins-keys' ((Get-CtlText $pageCtl) -eq $pageBefore) `
+        ("page stayed '{0}'" -f $pageBefore)
+
+    # Enter commits instead of opening the classic print dialog.
+    [void](Click-Window $lrCtl)
+    Start-Sleep -Milliseconds 150
+    [void](Set-CtlText $lrCtl '35')
+    [void](Set-CtlText $tbCtl '25')
+    [void][Bred4Win]::PostMessageW($lrCtl, 0x0100, [IntPtr]0x0D,
+                                   [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 900
+    Step 's3-margins-enter' (((Get-CtlText $lrCtl) -eq '35') -and
+        ((Get-CtlText $tbCtl) -eq '25') -and ([Bred4Win]::IsWindow($dlg))) `
+        'Enter committed 35/25, print window alive'
+
+    # Out of range clamps to 50 and the value lands in settings.ini.
+    [void](Click-Window $lrCtl)
+    Start-Sleep -Milliseconds 150
+    [void](Set-CtlText $lrCtl '99')
+    [void](Click-Window $pageCtl)
+    Start-Sleep -Milliseconds 900
+    $clamped = (Get-CtlText $lrCtl) -eq '50'
+    $iniNow = ''
+    if (Test-Path $Ini) { $iniNow = Get-Content $Ini -Raw }
+    $persisted = ($iniNow -match 'print_margin_x_mm=50') -and
+                 ($iniNow -match 'print_margin_y_mm=25')
+    Step 's3-margins-clamp-persist' ($clamped -and $persisted) `
+        ("clamp={0} persisted={1}" -f $clamped, $persisted)
+
+    # Back to the defaults for the rest of the run.
+    [void](Click-Window $lrCtl)
+    Start-Sleep -Milliseconds 150
+    [void](Set-CtlText $lrCtl '20')
+    [void](Set-CtlText $tbCtl '15')
+    [void](Click-Window $pageCtl)
+    Start-Sleep -Milliseconds 700
     if ($printers.Count -eq 0) {
         $syntax = Get-ChildById $dlg 2186
         [void](Click-Window $syntax)
@@ -753,6 +864,7 @@ try {
 
     if (Want 'S3') {
         $env:BRED4_PRINT_BACKEND = 'gdi'
+        $env:BRED4_LOG = 'info'
         $script:methods += 's3: BRED4_PRINT_BACKEND=gdi for the process'
     }
     if (Want 'S7') {

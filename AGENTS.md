@@ -68,9 +68,9 @@ MSYS_NO_PATHCONV=1 cmd /c test.bat fast
 
 Полный набор и `gate.bat` — конец этапа или крупная переделка, не каждый цикл. Тесты не показывают окон и не активируются: родительские окна скрыты, popup поиска в headless-режиме не выводится. Фокус, клавиатурное состояние и пользовательские настройки тесты не читают напрямую — только через швы `win_edit_debug_focus`/`win_edit_debug_modifiers` и `win_find_set_headless`; автоскролл в тестах идёт по виртуальным часам (`win_edit_debug_advance_ms`), без `Sleep`. За этим следит `test_hermetic`. Новые тесты обязаны сохранять эти свойства.
 
-## Песочница Windows
+## GUI-прогоны
 
-Одна на машину: `sandbox_run.py` берёт общий лок (`%USERPROFILE%\.wsb\wsb_lock.py`, TTL 45 мин; exit 3 — занято, 4 — чужой процесс/teardown). Чужие процессы песочницы (`WindowsSandboxRemoteSession`/`vmmemWindowsSandbox` и старые имена) не убивать; `WindowsSandboxServer.exe` — долгоживущий broker, не признак занятой VM; подробности — `%USERPROFILE%\.wsb\sandbox-howto.md`.
+GUI-приёмка и любой прогон `bred4.exe` с UI — в чистой Hyper-V VM через skill `vm-ui-test` / `tools/accept_vm` (headless-клон, реальные клики, скриншоты изнутри гостя, клон удаляется после прогона). Запуск exe на рабочем столе хоста — по правилу «Отладка» ниже.
 
 ## Отладка
 

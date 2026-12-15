@@ -565,6 +565,7 @@ static void commit_margin_edits(PrintSession *s)
         show_margin_fields(s);
         return;
     }
+    win_gdi_page_log_setup(&s->setup, margins);
     if (s->changed)
         s->changed(s->ud, &s->style, &s->margins);
     update_ui(s);
