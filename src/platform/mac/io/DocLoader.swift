@@ -14,6 +14,9 @@ enum DocLoader {
         let file: UnsafeMutablePointer<BrdFile>?   /* nil for a new document */
         let doc: UnsafeMutablePointer<BrdDoc>
         var disk: MacFileStat = .inaccessible
+        /* false: the file kept changing while it was read, so `disk` may
+         * not describe the bytes in the buffer; the first save asks. */
+        var diskVerified = true
     }
 
     /* BRD_MAX_FILE_SIZE (brd_file.h) and BRD_DETECT_SLICE (brd_detect.h)
@@ -32,16 +35,20 @@ enum DocLoader {
      * same fixed wording. `encoding` nil means auto-detect. */
     static func load(path: String, encoding: BrdEncoding? = nil) throws -> Loaded {
         var snapshot = try readSnapshot(path)
-        if snapshot.before != snapshot.after {
-            /* The file moved under the reader once: retry from a fresh
-             * descriptor and take that pass as the baseline. */
+        var attempts = 0
+        while snapshot.before != snapshot.after && attempts < 3 {
             snapshot = try readSnapshot(path)
+            attempts += 1
+        }
+        let verified = snapshot.before == snapshot.after
+        if !verified {
+            MacLog.event("open: file kept changing; save will ask first")
         }
         let data = snapshot.data
         let disk = snapshot.after
 
         if data.isEmpty {
-            guard let empty = createEmpty(disk: disk) else {
+            guard let empty = createEmpty(disk: disk, verified: verified) else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))
             }
             return empty
@@ -83,18 +90,21 @@ enum DocLoader {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
         brd_cells_max_prime(doc)
-        return Loaded(pool: pool, file: file, doc: doc, disk: disk)
+        return Loaded(pool: pool, file: file, doc: doc, disk: disk,
+                      diskVerified: verified)
     }
 
     /* New, unsaved document: the pool exists so editing works from the
      * first keystroke; no BrdFile until the first save (M9.3). */
-    static func createEmpty(disk: MacFileStat = .inaccessible) -> Loaded? {
+    static func createEmpty(disk: MacFileStat = .inaccessible,
+                            verified: Bool = true) -> Loaded? {
         guard let pool = flo_pool_create(512, mac_vmem_ops()) else { return nil }
         guard let doc = brd_doc_new(pool) else {
             flo_pool_destroy(pool)
             return nil
         }
-        return Loaded(pool: pool, file: nil, doc: doc, disk: disk)
+        return Loaded(pool: pool, file: nil, doc: doc, disk: disk,
+                      diskVerified: verified)
     }
 
     private static func readSnapshot(_ path: String) throws -> Snapshot {

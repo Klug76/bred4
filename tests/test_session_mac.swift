@@ -38,6 +38,7 @@ struct TestSessionMac {
         testMruEncoding(dir)
         testDiskPolicy()
         testFileDropPolicy(dir)
+        testUnverifiedSave(dir)
         testDropBatchPolicy()
         testOpenRegistryPolicy()
         testPathBrief()
@@ -242,8 +243,32 @@ struct TestSessionMac {
                        "same-target different file")
     }
 
-    private static func testDropBatchPolicy() {
-        MacTest.expectEq(DropBatchPolicy.mode(files: 0), .none,
+    private static func testUnverifiedSave(_ dir: URL) {
+        let file = url(dir, "unverified.txt")
+        MacTest.expect(write(Array("abc".utf8), to: file),
+                       "unverified fixture")
+        let disk = MacFileStat.capture(file.path)
+        guard let loaded = DocLoader.createEmpty(disk: disk, verified: false),
+              let session = MacSession(loaded: loaded, path: file.path) else {
+            MacTest.expect(false, "unverified session")
+            return
+        }
+        defer { session.close() }
+        do {
+            _ = try session.saveChecked(to: file.path)
+            MacTest.expect(false, "unverified baseline must ask first")
+        } catch MacSaveConflict.unverified {
+            MacTest.expect(true, "unverified baseline asks first")
+        } catch {
+            MacTest.expect(false, "unverified save failed: \(error)")
+        }
+        let stats = try? session.saveChecked(to: file.path, overwrite: true)
+        MacTest.expect(stats != nil, "save over accepts the buffer")
+        MacTest.expect(session.diskVerified,
+                       "save over verifies the baseline")
+    }
+
+    private static func testDropBatchPolicy() {        MacTest.expectEq(DropBatchPolicy.mode(files: 0), .none,
                          "drop batch empty mode")
         MacTest.expectEq(DropBatchPolicy.mode(files: 1), .current,
                          "drop batch one replaces current")
@@ -339,6 +364,12 @@ struct TestSessionMac {
         MacTest.expect(OpenRegistryPolicy.owner(of: a.path, in: [a],
                                                 selfPid: 10) { $0 == $1 } == nil,
                        "registry owner excludes self")
+        MacTest.expect(OpenRegistryPolicy.isSameLexicalPath("/tmp/a",
+                                                            "/tmp/./a"),
+                       "registry lexical compare standardizes")
+        MacTest.expect(!OpenRegistryPolicy.isSameLexicalPath("/tmp/A.txt",
+                                                             "/tmp/a.txt"),
+                       "registry lexical compare keeps the case")
     }
 
     /* MARK: - Helpers */

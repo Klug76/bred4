@@ -117,9 +117,7 @@ final class OpenFileRegistry {
     }
 
     private func samePath(_ a: String, _ b: String) -> Bool {
-        let sa = (a as NSString).standardizingPath
-        let sb = (b as NSString).standardizingPath
-        if sa.caseInsensitiveCompare(sb) == .orderedSame { return true }
+        if OpenRegistryPolicy.isSameLexicalPath(a, b) { return true }
         return MacFileStat.sameFile(a, b)
     }
 }

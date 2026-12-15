@@ -120,4 +120,10 @@ enum OpenRegistryPolicy {
             $0.pid != selfPid && isSamePath($0.path, path)
         }
     }
+
+    /* Case-sensitive on purpose: only the inode fallback may fold case
+     * (a case-insensitive volume resolves both spellings to one file). */
+    static func isSameLexicalPath(_ a: String, _ b: String) -> Bool {
+        (a as NSString).standardizingPath == (b as NSString).standardizingPath
+    }
 }

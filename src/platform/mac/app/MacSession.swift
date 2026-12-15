@@ -18,6 +18,9 @@ final class MacSession {
     private(set) var state: EditState?
     private(set) var path: String?
     private(set) var disk: MacFileStat = .inaccessible
+    /* false when the file changed during the load: the baseline may not
+     * describe the buffer, so the first same-path save asks. */
+    private(set) var diskVerified = true
     /* A session restored from a recovery container stays dirty until the
      * first save, even though its history is empty. */
     private(set) var recovered = false
@@ -50,6 +53,7 @@ final class MacSession {
         file = loaded.file
         doc = loaded.doc
         disk = loaded.disk
+        diskVerified = loaded.diskVerified
         self.path = path
         if let file = file {
             encoding = file.pointee.encoding
@@ -332,6 +336,7 @@ final class MacSession {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
         if !overwrite, let path = path, MacFileStat.sameFile(path, target) {
+            guard diskVerified else { throw MacSaveConflict.unverified }
             switch disk.state {
             case .ok:
                 let current = MacFileStat.capture(target)
@@ -375,6 +380,7 @@ final class MacSession {
         encoding = targetEncoding
         bom = targetBom
         disk = MacFileStat.capture(target)
+        diskVerified = true
         lastDiskNotice = nil
         brd_doc_mark_saved(doc)
         pathDidChange()
