@@ -234,17 +234,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
-    /* The find panel or an alert can take key while an IME composition is
-     * live; the editor stays first responder of its own window, so the
-     * input context has to be told to drop the session. */
-    func windowDidResignKey(_ notification: Notification) {
-        guard let key = notification.object as? NSWindow, key === window
-        else { return }
-        discardComposition()
-    }
-
     func applicationDidBecomeActive(_ notification: Notification) {
         checkDiskOnActivate()
+    }
+
+    /* The find panel takes key while the editor stays first responder of its
+     * own window, so the composition must end there. An input-method
+     * candidate window is another process: NSApp.keyWindow is not our panel
+     * and the composition has to survive its key. */
+    func windowDidResignKey(_ notification: Notification) {
+        guard let key = notification.object as? NSWindow, key === window,
+              let panel = findPanel, NSApp.keyWindow === panel else { return }
+        discardComposition()
     }
 
     /* A quick snapshot whenever the app loses focus: the debounce timer may

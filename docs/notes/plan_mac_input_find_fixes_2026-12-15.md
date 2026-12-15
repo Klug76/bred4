@@ -185,3 +185,52 @@ Cmd+Tab — проверить живьём); `replacementRange` в байтов
 `\r\n` в контексте (при отторжении живьём вернуть нормализацию с
 сужением `actual`); `-3` при провале замены меняет контракт
 `replaceAll` (тест/комментарий).
+
+## Результат реализации (2026-12-15)
+
+- **Код.** `runFind`/`replaceAction`/`replaceAllAction` зовут
+  `commitComposition()`; `flushRecovery` коммитит состав только для
+  `.background`/`.sessionEnd`; `EditView.discardComposition` =
+  `inputContext.discardMarkedText` + unmark; `windowDidResignKey` зовёт
+  его **только когда key забрала наша панель Find**
+  (`let panel = findPanel, NSApp.keyWindow === panel`);
+  `workspaceSessionResigned`/`workspaceWillPowerOff` зовут discard после
+  recovery. `setMarkedText(_:replacing:)` удаляет диапазон внутри
+  группы со снапом концов к кластерам, пустой диапазон стартует состав
+  в своей позиции; `EditView.setMarkedText` передаёт `replacementRange`.
+  `substring` отдаёт EOL/частичные CRLF/пустые строки байт-в-байт,
+  `actual` = реально отданные байты. `FindController.setOptions` +
+  `collectCount`, `replaceAll` возвращает `-3` и при провале замены;
+  `matchRects` получил guard `first < last`; `reportReplaceFailure`
+  показывает `"Replace failed"`.
+- **Тесты.** `test_edit_mac`: `testMarkedReplacement` (replace/cancel/
+  commit/пустой диапазон/снап к флагу/игнор range при живом составе),
+  `testSubstringEOL` (CRLF/частичные EOL/CR/LF/пустая строка).
+  `test_view_mac`: `testMarkedTextReplacementRoute`. `test_find_mac`:
+  `testOptionsBatch` (1 collect против 2). Гейт: `./build.sh Debug`,
+  **76/76**, strict perf **2/2** (дважды: до и после live-правки хука).
+- **Живая IME-приёмка (Kotoeri Hiragana через TIS, стенд PID 41199,
+  изолированные `BRED4_RECOVERY_DIR`/`CFFIXED_USER_HOME`, CUA):**
+  - состав `にほん` пережил паузу 5 с (recovery-контейнер записан),
+    продолжился `ご` до `にほんご` без дублей — P2-2 закрыт;
+  - Space → окно кандидатов → Return зафиксировал кандидата без лишнего
+    перевода строки;
+  - Cmd+G во время состава зафиксировал его и открыл панель Find, без
+    дублей — P2-1 (find-путь) закрыт;
+  - панель Find забрала key при живом составе: состав зафиксирован
+    через `discardMarkedText`, текст цел; возврат в редактор и новая
+    кана не затёрли прежний текст;
+  - Quit → `flo exit: 0 live blocks, 0 bytes`, процессов не осталось,
+    input sources восстановлены побайтово (enabled/selected совпадают).
+- **Найдено живьём (исправлено до коммита).** Безусловный
+  `windowDidResignKey → discardComposition` ломал окно кандидатов IME:
+  оно принадлежит другому процессу, key уходит туда, `discardMarkedText`
+  закрывал кандидатов, а Return проваливался в редактор как перевод
+  строки. Хук сужен до «key у нашей панели Find»; попутно поймана
+  ловушка `nil === nil` (без `let panel = findPanel` условие срабатывало
+  при `findPanel == nil`). В логе quit видна строка AppKit
+  `error messaging the mach port for IMKCFRunLoopWakeUpReliable` —
+  teardown input context, краша нет.
+- **Остаток.** `selectedRange`/клаузулы IME не рендерятся (backlog);
+  `replacementRange` внутри живого состава игнорируется (закреплено
+  тестом); пакетная замена Replace All (кап/пик памяти) — backlog.

@@ -293,10 +293,15 @@ ctest --test-dir build -LE perf --output-on-failure
   подчёркивание. `replacementRange` применяется: вне состава —
   `replaceText`, при старте состава — `setMarkedText(_:replacing:)`
   (клампы, снап к границе кластера, удаление внутри группы); пустой
-  диапазон стартует состав в своей позиции. Потеря key окна —
-  `discardComposition()` (`inputContext.discardMarkedText` + unmark);
+  диапазон стартует состав в своей позиции. Потеря key окна редактора —
+  `discardComposition()` (`inputContext.discardMarkedText` + unmark), но
+  только когда key забрала наша панель Find (`NSApp.keyWindow ===
+  findPanel`); окно кандидатов IME — другой процесс, его key состав не
+  трогает (иначе кандидаты закрываются, Return уходит в редактор).
   periodic recovery снимает снапшот без commit'а состава, background/
-  sessionEnd коммитят и закрывают input-сессию. `substring` отдаёт EOL и
+  sessionEnd коммитят и закрывают input-сессию; find/replace-действия
+  (`runFind`/`replaceAction`/`replaceAllAction`) коммитят состав до
+  работы. `substring` отдаёт EOL и
   пустые строки байт-в-байт (частичные CRLF), escape-байты и UTF-16-
   координаты протокола остаются приближением. Известное: клаузулы IME не
   подсвечиваются; `selectedRange` внутри состава не рендерится;
