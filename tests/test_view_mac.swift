@@ -23,6 +23,7 @@ struct TestViewMac {
         testClipboardCut()
         testPersistSource()
         testEditNotice()
+        testDropSheetTable()
         testFileDropView()
         MacTest.finish()
     }
@@ -611,6 +612,27 @@ struct TestViewMac {
             MacTest.expectEq(status.pending, "folder skipped",
                              "a newer notice replaces the old text")
         }
+    }
+
+    /* The sheet table replaces NSTableView's row-select-all with the box
+     * check, and must keep the shared Edit menu item enabled. */
+    private static func testDropSheetTable() {
+        let table = DropSheetTable(frame: .zero)
+        var hits = 0
+        table.onSelectAll = { hits += 1 }
+        table.selectAll(nil)
+        MacTest.expectEq(hits, 1,
+                         "sheet table selectAll reaches the handler")
+        let item = NSMenuItem(
+            title: "Select All",
+            action: #selector(DropSheetTable.selectAll(_:)),
+            keyEquivalent: "a")
+        MacTest.expect(table.validateMenuItem(item),
+                       "sheet table validates Select All")
+        let plain = NSTableView(frame: .zero)
+        plain.allowsMultipleSelection = false
+        MacTest.expect(!plain.validateUserInterfaceItem(item),
+                       "single-selection table rejects Select All")
     }
 
     private static func testFileDropView() {

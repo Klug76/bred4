@@ -508,6 +508,7 @@ if (BRED4_MAC_SWIFT)
   set(BRED4_MAC_TEST_SOURCES
     tests/mac_harness.swift
     tests/mac_perf.swift
+    src/platform/mac/app/DropListSheet.swift
     src/platform/mac/app/FileDropView.swift
     src/platform/mac/app/MacSession.swift
     src/platform/mac/app/MacLog.swift

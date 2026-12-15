@@ -38,7 +38,6 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         self.completion = completion
         panel.isReleasedWhenClosed = false
         window.beginSheet(panel)
-        window.makeFirstResponder(table)
     }
 
     private func build() {
@@ -63,7 +62,7 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         table.delegate = self
         table.setAccessibilityLabel("Files to open")
         table.onSpace = { [weak self] in self?.toggleSelected() }
-        table.onSelectAll = { [weak self] in self?.selectAll() }
+        table.onSelectAll = { [weak self] in self?.selectAllItems() }
         table.onOpen = { [weak self] in self?.openTapped() }
         table.onCancel = { [weak self] in self?.cancelTapped() }
 
@@ -111,6 +110,8 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
             buttons.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
         panel.onCancel = { [weak self] in self?.cancelTapped() }
+        panel.onSelectAll = { [weak self] in self?.selectAllItems() }
+        panel.initialFirstResponder = table
     }
 
     private func refresh() {
@@ -135,7 +136,14 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         refresh()
     }
 
-    private func selectAll() {
+    /* The Edit menu keeps a single "Select All" item: check everything,
+     * idempotently. The bulk button below stays a Select/Clear toggle. */
+    private func selectAllItems() {
+        model.selectAll()
+        refresh()
+    }
+
+    private func toggleAll() {
         if model.allChecked { model.clearAll() } else { model.selectAll() }
         refresh()
     }
@@ -147,7 +155,7 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     }
 
     @objc private func bulkTapped() {
-        selectAll()
+        toggleAll()
     }
 
     @objc private func openTapped() {
@@ -224,20 +232,28 @@ private extension NSUserInterfaceItemIdentifier {
     static let folderColumn = NSUserInterfaceItemIdentifier("folder")
 }
 
-/* Sheet-local table: Space toggles, Cmd+A bulk-selects, Return opens,
- * Escape cancels; the panel repeats Escape for a focused control. */
-final class DropSheetTable: NSTableView {
+/* Sheet-local table: Space toggles, the Edit menu's Select All checks
+ * everything (menu key equivalents arrive here as a `selectAll:` action),
+ * Return opens, Escape cancels; the panel repeats both for a focused
+ * control outside the table. */
+final class DropSheetTable: NSTableView, NSMenuItemValidation {
     var onSpace: (() -> Void)?
     var onSelectAll: (() -> Void)?
     var onOpen: (() -> Void)?
     var onCancel: (() -> Void)?
 
+    /* NSTableView's own selectAll: validates false for single-selection
+     * tables, which disables the menu item; the action still consumes
+     * Cmd+A. Checking the boxes is this sheet's Select All. */
+    override func selectAll(_ sender: Any?) {
+        onSelectAll?()
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action == #selector(selectAll(_:))
+    }
+
     override func keyDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers?.lowercased() == "a" {
-            onSelectAll?()
-            return
-        }
         if event.charactersIgnoringModifiers == " " {
             onSpace?()
             return
@@ -259,6 +275,11 @@ final class DropSheetTable: NSTableView {
 
 final class DropSheetPanel: NSPanel {
     var onCancel: (() -> Void)?
+    var onSelectAll: (() -> Void)?
+
+    override func selectAll(_ sender: Any?) {
+        onSelectAll?()
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
