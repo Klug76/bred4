@@ -94,6 +94,50 @@ mac остаётся first-file (фаза 2).
 - same-file hardlink identity (уже есть), network/removable media policy,
   CLI multi-path, drop при печати (guard прежний), Windows-изменения.
 
-## Результат реализации
+## Результат реализации (2026-12-15)
 
-(заполняется после реализации)
+- **Код:** `FileDropPolicy.Selection` + `select` (сканирует весь список,
+  local-check до stat, первый не-каталог — файл, каталоги считаются) +
+  `hasLocalFileURL`; `firstFileURL`/`firstDropURL` удалены, `targetsCurrent`
+  без изменений. `FileDropView` — один `onDrop(Selection)`, stat-free
+  `prepare`, folder-only → true, guard `onDrop`. `EditView.showNotice` +
+  `noticeSeconds`, OOM-нотис через него. `MacDropSameFileAlert` (2×2).
+  `AppController`: `handleDrop`/`showDroppedFolders` (notice + активация),
+  `sameFileDrop` (literal stat parity `current == session.disk`,
+  `setDiskNotice` до UI), same-file разбор **до** `NSApp.activate`
+  (в приёмке выяснилось: активация перед разбором запускает
+  activation-перечитывание и drop теряет changed-состояние), safe
+  `runDiskPrompt` (Keep первым, `keyEquivalent` действия очищен) и для
+  drop-, и для activation-алертов; `recordRecent: false` в
+  `reloadDocument`/`install` пропускает оба `saveViewState`.
+- **Тесты:** `test_session_mac` — `select` (порядок/папки/non-local URL с
+  локальным путём/missing/symlink/percent/trailing slash),
+  `hasLocalFileURL`, 4 клетки `MacDropSameFileAlert`; `test_view_mac` —
+  folder-only/mixed/multi/отказы/`onDrop=nil`/повторные drop'ы,
+  `testEditNotice` через `withView` (7-секундный таймер не проверяется).
+  ctest-счётчик не изменился.
+- **Живая приёмка (автор, изолированные `CFFIXED_USER_HOME`/
+  `BRED4_RECOVERY_DIR`, `open -n`, PID 30096):** N=1 другой файл — open;
+  folder-only — notice `folder skipped`, alert/open нет; folder+file —
+  файл открылся, notice; folder+текущий файл — notice + same-file alert;
+  folder-only на dirty — только notice, без Save-промпта; N≥2
+  (`a.txt`+`b.txt`, `a` текущий) — обработан только первый, второй
+  проигнорирован. Same-file: clean/unchanged — info, без reload; dirty/
+  unchanged — info, правки/undo целы; clean/changed — Keep Current оставил
+  буфер, Reload перечитал (`drop: same file reloaded`, без
+  `reload on activate`); dirty/changed — Esc инертен, Keep Current сохранил
+  правки и `changed on disk`, второго disk-диалога нет, Reload and Discard
+  перечитал. MRU: после drop-перечитывания штамп не рос (14:11 — 15;
+  14:29 — без роста), рост 16/17 дал activation-перечитывание, 18 — quit.
+  `flo exit: 0 live blocks, 0 bytes`, оба Recovery-каталога пусты, стенд
+  `/tmp/bred4-dnd-accept` удалён.
+- **Находка:** на mac clean-файл при активации приложения перечитывается
+  молча (`reload on activate`, Windows AUTO parity); поэтому changed-clean
+  drop проверяется только когда диск изменился при уже активном окне, а
+  same-file разбор обязан идти до явной активации. Симптом «залипшего»
+  drag в Finder после info-алерта не воспроизвёлся после перестановки
+  same-file до activate и перезапуска Finder; однозначная причина не
+  установлена, повторные drag'и стабильны.
+- **Гейт:** `./build.sh Debug`; `ctest --test-dir build -LE perf` **76/76**;
+  strict perf `ctest --test-dir build -L perf --repeat until-pass:3` **2/2**.
+  Release — по указанию.
