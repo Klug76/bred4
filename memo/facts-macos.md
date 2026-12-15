@@ -74,7 +74,13 @@ ctest --test-dir build -LE perf --output-on-failure
   восстанавливает path/encoding/BOM/EOL; same-path Save As оверлей не
   показывает. Тесты `SaveAsOptionsEncodingBomEol` (UTF-16LE+BOM+LF,
   побайтово), `SaveAsOptionsCancelAndBomPolicy`, обновлённый
-  `SaveAsExistingTargetConfirms` (CP1251). План/аудит —
+  `SaveAsExistingTargetConfirms` (CP1251). **E4 (15.12):** Settings →
+  `Margin X`/`Margin Y` (мм, 0..50, шаг 1; Right/Space/Enter/клик +1,
+  Left −1, кламп без цикла) после Orientation; `SETTINGS_ITEMS` 12,
+  close-row 12 (строка 15, мышь-строка 16). Load/commit ключей
+  `print_margin_x_mm/y_mm` уже был, print берёт значения при вызове.
+  Тест `PrintMarginsSettingsAdjust` (49/1 → клампы 50/0 → Space 1,
+  commit сохраняет `theme` и остальные `[print]`). План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).

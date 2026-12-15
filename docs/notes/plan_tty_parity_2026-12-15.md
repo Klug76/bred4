@@ -153,13 +153,21 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
 - Гейт: `./build.sh Debug`, `ctest -L tty` 11/11; полный **76/76**,
   strict perf **2/2**; DebugAsan tty 11/11.
 
-### E4. Поля печати в Settings (быстрый выигрыш)
+### E4. Поля печати в Settings (быстрый выигрыш) — СДЕЛАНО 15.12
 
-- Две строки `Margin X`, `Margin Y` (0..50, шаг 1) в существующую
-  Print-секцию; `SETTINGS_ITEMS` + индексы; persist
-  `print_margin_x_mm/y_mm`; clamp; print читает их при вызове.
-- Тесты: clamp 0/50, round-trip, значения не сбрасывают остальные
-  `[print]`-ключи.
+- Две строки `Margin X`, `Margin Y` (`SETTINGS_MARGIN_X_ROW/Y_ROW`, 0..50,
+  шаг 1) после Orientation; значения `N mm`; Right/Space/Enter/клик — +1,
+  Left — −1, кламп по `TTY_PRINT_MARGIN_MAX_MM` (без цикла, в отличие от
+  Print Size). `SETTINGS_ITEMS` 12, close-row сдвинут.
+- Persist `print_margin_x_mm/y_mm` уже был в load/commit (E0-предшественник);
+  print забирает значения при вызове (`tty_prompt.c`), отдельных правок
+  печати не понадобилось.
+- Тест `PrintMarginsSettingsAdjust`: load 49/1, right ×2 → 50 (кламп),
+  left ×2 → 0, Space → 1, commit пишет 50/1, `theme`/`print_font_pt`
+  сохраняются. `SettingsCloseRowAndOutside` обновлён под close-row 12
+  (строка 15, мышь — 16).
+- Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
+  DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
 
 ### E5. Settings pages: diagnostics + per-type syntax/diag
 

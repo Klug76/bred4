@@ -16,15 +16,18 @@
  * invalidation key for it.
  */
 
-#define SETTINGS_ITEMS 10
+#define SETTINGS_ITEMS 12
 #define SETTINGS_SEL_COUNT (SETTINGS_ITEMS + 1)   /* the close row */
 #define SETTINGS_FONT_ROW 7
 #define SETTINGS_PAPER_ROW 8
 #define SETTINGS_ORIENT_ROW 9
+#define SETTINGS_MARGIN_X_ROW 10
+#define SETTINGS_MARGIN_Y_ROW 11
 
 static const char *const k_label[SETTINGS_ITEMS] = {
     "Word Wrap", "Show Invisibles", "Line Numbers", "Color", "Ambiwidth",
     "Syntax Colors", "Page Numbers", "Print Size", "Paper", "Orientation",
+    "Margin X", "Margin Y",
 };
 
 static bool item_on(BrdTtyApp *a, int i)
@@ -58,8 +61,31 @@ static const char *item_value(BrdTtyApp *a, int i)
             (TtyPrintPaper)a->settings_print_paper);
     case SETTINGS_ORIENT_ROW:
         return a->settings_print_landscape ? "landscape" : "portrait";
+    case SETTINGS_MARGIN_X_ROW:
+        snprintf(size, sizeof size, "%u mm",
+                 (unsigned)a->settings_print_margin_x_mm);
+        return size;
+    case SETTINGS_MARGIN_Y_ROW:
+        snprintf(size, sizeof size, "%u mm",
+                 (unsigned)a->settings_print_margin_y_mm);
+        return size;
     default: return a->settings_ambi_narrow ? "narrow" : "default";
     }
+}
+
+static void settings_margin_adjust(BrdTtyApp *a, int i, int delta)
+{
+    int v = i == SETTINGS_MARGIN_X_ROW
+                ? (int)a->settings_print_margin_x_mm
+                : (int)a->settings_print_margin_y_mm;
+    v += delta;
+    if (v < 0) v = 0;
+    if (v > TTY_PRINT_MARGIN_MAX_MM) v = TTY_PRINT_MARGIN_MAX_MM;
+    if (i == SETTINGS_MARGIN_X_ROW)
+        a->settings_print_margin_x_mm = (uint32_t)v;
+    else
+        a->settings_print_margin_y_mm = (uint32_t)v;
+    a->needs_paint = true;
 }
 
 static void settings_toggle(BrdTtyApp *a, int i)
@@ -106,6 +132,10 @@ static void settings_toggle(BrdTtyApp *a, int i)
         break;
     case SETTINGS_ORIENT_ROW:
         a->settings_print_landscape = !a->settings_print_landscape;
+        break;
+    case SETTINGS_MARGIN_X_ROW:
+    case SETTINGS_MARGIN_Y_ROW:
+        settings_margin_adjust(a, i, 1);
         break;
     default:
         a->settings_ambi_narrow = !a->settings_ambi_narrow;
@@ -163,6 +193,9 @@ void tty_settings_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             if (a->settings_sel == SETTINGS_ITEMS) settings_close(a);
             else if (a->settings_sel == SETTINGS_FONT_ROW)
                 settings_adjust(a, 1);
+            else if (a->settings_sel == SETTINGS_MARGIN_X_ROW
+                     || a->settings_sel == SETTINGS_MARGIN_Y_ROW)
+                settings_margin_adjust(a, a->settings_sel, 1);
             else settings_toggle(a, a->settings_sel);
         }
         return;
@@ -181,12 +214,18 @@ void tty_settings_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     case BRD_TTY_KEY_LEFT:
         if (a->settings_sel == SETTINGS_FONT_ROW) settings_adjust(a, -1);
+        else if (a->settings_sel == SETTINGS_MARGIN_X_ROW
+                 || a->settings_sel == SETTINGS_MARGIN_Y_ROW)
+            settings_margin_adjust(a, a->settings_sel, -1);
         else if (a->settings_sel != SETTINGS_ITEMS)
             settings_toggle(a, a->settings_sel);
         else settings_close(a);
         return;
     case BRD_TTY_KEY_RIGHT:
         if (a->settings_sel == SETTINGS_FONT_ROW) settings_adjust(a, 1);
+        else if (a->settings_sel == SETTINGS_MARGIN_X_ROW
+                 || a->settings_sel == SETTINGS_MARGIN_Y_ROW)
+            settings_margin_adjust(a, a->settings_sel, 1);
         else if (a->settings_sel != SETTINGS_ITEMS)
             settings_toggle(a, a->settings_sel);
         else settings_close(a);

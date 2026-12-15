@@ -91,3 +91,10 @@
 **Тесты.** `test_tty_app` +2: `SaveAsOptionsEncodingBomEol` (UTF-8 → UTF-16LE, BOM on, LF, побайтовая проверка `FF FE` + LE-текст + `0A 00`), `SaveAsOptionsCancelAndBomPolicy` (CP1251, BOM `n/a`, Esc не создаёт файл и не меняет сессию). `SaveAsExistingTargetConfirms` теперь после overwrite-`y` выбирает в оверлее CP1251 и проверяет байты. Десять существующих Save As-тестов переведены на хелпер `save_opts_accept` (3 Down + Enter). Гейт: `./build.sh Debug`, `ctest -L tty` 11/11, полный **76/76**, strict perf **2/2**, DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic` зелёные.
 
 **Заметка.** BOM у UTF-8 включается в оверлее независимо от `[encoding]`-настроек; запись в MRU — фактическая кодировка, как в E1. Следующий — E4 (поля печати в tty Settings).
+## 2026-12-15 — tty E4: поля печати в Settings
+
+**Код.** В Settings добавлены строки `Margin X`/`Margin Y` после Orientation (`SETTINGS_ITEMS` 12): значения `N mm`, Right/Space/Enter/клик — +1, Left — −1, кламп 0..`TTY_PRINT_MARGIN_MAX_MM` (без цикла, в отличие от Print Size). Load/commit `print_margin_x_mm/y_mm` уже существовали в `tty_session.c`, print берёт значения из `settings_print_margin_*` при вызове — правок печати не понадобилось. Close-row и его мышь-координата сдвинуты на 12/16.
+
+**Тесты.** Новый `PrintMarginsSettingsAdjust`: ini 49/1, right×2 → 50 (кламп), left×2 → 0, Space → 1, Esc-commit пишет 50/1 и сохраняет `theme`/`print_font_pt`. `SettingsCloseRowAndOutside` обновлён (close-строка 15, `settings_sel` 12, клик по строке 16). Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**, DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic` зелёные.
+
+**Заметка.** Печать в tty уже читала margins из настроек, поэтому E4 — только UI. Следующий — E5 (страницы Settings: global/current type, diagnostics, per-type syntax).

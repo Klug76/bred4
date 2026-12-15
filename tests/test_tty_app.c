@@ -14,6 +14,7 @@
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_keys.h"
+#include "platform/tty/tty_print.h"
 #include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
@@ -5577,12 +5578,12 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
     ASSERT_TRUE(row_has(&a, 2, "Settings"));
-    ASSERT_TRUE(row_has(&a, 13, "[ Close ]"));
+    ASSERT_TRUE(row_has(&a, 15, "[ Close ]"));
 
     /* keyboard: Up from the first item wraps onto Close; Enter closes */
     app_feed(&a, "\x1b[A");
     app_step(&a);
-    ASSERT_EQ(10, a.settings_sel);
+    ASSERT_EQ(12, a.settings_sel);
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -5592,7 +5593,7 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     int32_t bx = (a.cur.cols - 40) / 2;
     char seq[40];
-    snprintf(seq, sizeof seq, "\x1b[<0;%d;14M", bx + 31);
+    snprintf(seq, sizeof seq, "\x1b[<0;%d;16M", bx + 31);
     app_feed(&a, seq);
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -6426,6 +6427,69 @@ UTEST(TtyApp, PrintSettingsPersist)
     ASSERT_TRUE(strstr(buf, "print_orientation=landscape") != NULL);
     ASSERT_TRUE(strstr(buf, "print_margin_x_mm=20") != NULL);
     ASSERT_TRUE(strstr(buf, "print_margin_y_mm=15") != NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, PrintMarginsSettingsAdjust)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[settings]\ntheme=dark\n"
+             "[print]\nprint_font_pt=12\n"
+             "print_margin_x_mm=49\nprint_margin_y_mm=1\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(49u, a.settings_print_margin_x_mm);
+    ASSERT_EQ(1u, a.settings_print_margin_y_mm);
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+    ASSERT_TRUE(row_has(&a, 13, "Margin X"));
+    ASSERT_TRUE(row_has(&a, 13, "49 mm"));
+
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B"
+                 "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");   /* → Margin X */
+    app_step(&a);
+    app_feed(&a, "\x1b[C\x1b[C");                    /* 49 → 50, clamp */
+    app_step(&a);
+    ASSERT_EQ(TTY_PRINT_MARGIN_MAX_MM, a.settings_print_margin_x_mm);
+    app_feed(&a, "\x1b[B");                          /* → Margin Y */
+    app_step(&a);
+    app_feed(&a, "\x1b[D\x1b[D");                    /* 1 → 0, clamp */
+    app_step(&a);
+    ASSERT_EQ(0u, a.settings_print_margin_y_mm);
+    app_feed(&a, " ");                               /* Space increments */
+    app_step(&a);
+    ASSERT_EQ(1u, a.settings_print_margin_y_mm);
+    app_feed(&a, "\x1b");                            /* close + commit */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    char buf[768];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
+    ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_font_pt=12") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_margin_x_mm=50") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_margin_y_mm=1") != NULL);
 
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
