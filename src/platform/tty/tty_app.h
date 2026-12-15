@@ -11,6 +11,7 @@
 #include "platform/tty/tty_menu.h"
 #include "platform/tty/tty_paint.h"
 #include "platform/tty/tty_prompt.h"
+#include "platform/tty/tty_recovery.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
 #include "platform/tty/tty_theme.h"
@@ -87,6 +88,16 @@ typedef struct BrdTtyApp {
     BrdTtyPaintState paint;
     BrdTtyOut        out;
     TtySession       sess;
+    TtyRecoveryClaim rec;           /* the session's own container */
+    bool       rec_enabled;
+    bool       rec_dirty;           /* an edit since the last snapshot */
+    bool       rec_paused16;        /* the >16 MiB notice was shown */
+    bool       rec_write_failed;    /* the first write error was reported */
+    bool       rec_suspend_failed;  /* SIGTSTP flush failed: notice on resume */
+    bool       rec_signal_failed;   /* flush on a signal failed: stderr */
+    uint32_t   rec_signal_errno;
+    uint64_t   rec_due_us;          /* debounce deadline */
+    uint64_t   rec_deadline_us;     /* continuous-typing hard deadline */
     BrdEditState     edit[2];       /* panes on the shared doc */
     BrdEditViewport  vp[2];         /* text area per pane (chrome out) */
     BrdEditViewport  vp_reveal[2];  /* same, core reveal convention (+1) */

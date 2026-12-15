@@ -496,7 +496,7 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
     }
     char flag[32];
     flag[0] = 0;
-    if (brd_edit_dirty(a->sess.doc, a->sess.saved_once))
+    if (tty_session_dirty(a))
         strncat(flag, "M ", sizeof flag - strlen(flag) - 1);
     if (v->overwrite) strncat(flag, "OVR ", sizeof flag - strlen(flag) - 1);
     if (a->mark_latch) strncat(flag, "SEL ", sizeof flag - strlen(flag) - 1);

@@ -76,10 +76,11 @@ void tty_recovery_release(TtyRecoveryClaim *c);
 
 /* Snapshot `doc` into the claimed container (header fields come from `h`,
  * the timestamp from the caller). Writes atomically; false + *out_errno on
- * failure (the previous container stays intact). */
+ * failure (the previous container stays intact). out_len (may be NULL)
+ * receives the snapshot payload length. */
 bool tty_recovery_write(const TtyRecoveryClaim *c, BrdDoc *doc,
                         const TtyRecoveryHeader *h, uint64_t timestamp,
-                        uint32_t *out_errno);
+                        uint32_t *out_errno, size_t *out_len);
 
 /* Header-only validation; does not touch the payload. */
 TtyRecStatus tty_recovery_peek(const char *container, TtyRecoveryHeader *h);
@@ -109,3 +110,42 @@ void tty_recovery_cleanup(uint64_t now_unix);
  * False = a live process holds it. Always release with
  * tty_file_lock_release. */
 bool tty_recovery_claim_source(const char *container, TtyFileLock *lock);
+
+/* ── app layer (tty_recovery.c) ─────────────────────────────────────── */
+
+struct BrdTtyApp;
+
+typedef enum {
+    TTY_REC_FLUSH_PERIODIC = 0,  /* debounce/hard deadline, 16 MiB cap */
+    TTY_REC_FLUSH_SUSPEND,       /* SIGTSTP, 64 MiB cap, no blocking   */
+    TTY_REC_FLUSH_SIGNAL,        /* INT/TERM/HUP, unlimited            */
+    TTY_REC_FLUSH_EOF,           /* stdin closed, unlimited            */
+    TTY_REC_FLUSH_RESTORE        /* adopt a restored buffer, unlimited */
+} TtyRecFlushReason;
+
+/* ensure dir → cleanup → claim; false leaves recovery off for the session */
+bool tty_recovery_begin(struct BrdTtyApp *a);
+void tty_recovery_end(struct BrdTtyApp *a);
+
+/* An edit happened: arm the 3 s debounce and the 15 s continuous cap. */
+void tty_recovery_note_edit(struct BrdTtyApp *a);
+
+/* One loop tick: write a due periodic snapshot, drop a clean container. */
+void tty_recovery_tick(struct BrdTtyApp *a);
+
+/* Write now under the reason's size policy. False = not written (policy
+ * or error); the caller decides whether that blocks anything. */
+bool tty_recovery_flush(struct BrdTtyApp *a, TtyRecFlushReason reason);
+
+/* Delete the session's own container (save/discard/reload/new). */
+void tty_recovery_drop(struct BrdTtyApp *a);
+
+/* Tests: shrink the periodic/suspend write thresholds in bytes. */
+void tty_recovery_debug_set_limits(size_t periodic, size_t suspend);
+
+/* SIGTSTP flush outcome, shown once the terminal is back. */
+void tty_recovery_after_resume(struct BrdTtyApp *a);
+
+/* Signal-flush failure to stderr, called after the alt-screen is left. */
+void tty_recovery_print_signal_error(struct BrdTtyApp *a);
+

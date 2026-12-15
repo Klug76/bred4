@@ -28,8 +28,13 @@ typedef struct {
     BrdLang     auto_lang;    /* what the name/head detected before policies */
     bool        lang_manual;  /* the language came from the Syntax menu */
     bool        saved_once;
+    bool        recovered;    /* restored from a container: dirty until save */
     TtyFileStat disk;       /* the baseline of the bytes on disk */
 } TtySession;
+
+/* The dirty marker: a restored buffer stays modified until its first save
+ * (win/mac recovered parity). */
+bool tty_session_dirty(const struct BrdTtyApp *a);
 
 void tty_session_init(TtySession *s);
 void tty_session_close(TtySession *s);

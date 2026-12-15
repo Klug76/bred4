@@ -4,11 +4,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "core/brd_file.h"
+#include "core/brd_save.h"
 #include "core/brd_snapshot.h"
 #include "core/lex/brd_lang.h"
+#include "platform/tty/tty_app.h"
+#include "platform/tty/tty_file_error.h"
 
 /*
  * TCR4 v1: a fixed 132-byte header followed by the UTF-8 path, then the
@@ -244,9 +248,10 @@ void tty_recovery_release(TtyRecoveryClaim *c)
 
 bool tty_recovery_write(const TtyRecoveryClaim *c, BrdDoc *doc,
                         const TtyRecoveryHeader *h, uint64_t timestamp,
-                        uint32_t *out_errno)
+                        uint32_t *out_errno, size_t *out_len)
 {
     if (out_errno) *out_errno = 0;
+    if (out_len) *out_len = 0;
     if (!c || !c->have_lock || !doc || !h) {
         if (out_errno) *out_errno = (uint32_t)EINVAL;
         return false;
@@ -270,6 +275,7 @@ bool tty_recovery_write(const TtyRecoveryClaim *c, BrdDoc *doc,
         return false;
     }
     hh.snapshot_len = snap_len;
+    if (out_len) *out_len = snap_len;
 
     uint8_t hdr[TTY_REC_HEADER_MAX];
     size_t hdr_len = build_header(hdr, c, &hh, timestamp);
@@ -509,3 +515,189 @@ bool tty_recovery_claim_source(const char *container, TtyFileLock *lock)
     lock->fd = -1;
     return tty_file_lock_path(lock_path, lock, false, true, NULL);
 }
+
+/* ── app layer: scheduling, flush, drop ─────────────────────────────── */
+
+#define REC_PERIODIC_US   3000000ull
+#define REC_CONTINUOUS_US 15000000ull
+
+static size_t g_rec_periodic_max = 16u << 20;
+static size_t g_rec_suspend_max = 64u << 20;
+
+void tty_recovery_debug_set_limits(size_t periodic, size_t suspend)
+{
+    if (periodic) g_rec_periodic_max = periodic;
+    if (suspend) g_rec_suspend_max = suspend;
+}
+
+bool tty_recovery_begin(BrdTtyApp *a)
+{
+    if (!a) return false;
+    a->rec_enabled = false;
+    uint64_t now = (uint64_t)time(NULL);
+    char dir[1024];
+    if (!tty_file_state_dir(dir, sizeof dir)) return false;
+    if (!tty_file_make_dirs(dir, 0700)) return false;
+    /* cleanup before the claim: its orphan-lock rule must never see the
+     * lock of this very process (which has no container yet) */
+    tty_recovery_cleanup(now);
+    if (!tty_recovery_claim(&a->rec, now)) return false;
+    a->rec_enabled = true;
+    return true;
+}
+
+void tty_recovery_end(BrdTtyApp *a)
+{
+    if (!a) return;
+    if (a->rec_enabled) tty_recovery_release(&a->rec);
+    a->rec_enabled = false;
+    a->rec_dirty = false;
+    a->rec_due_us = 0;
+    a->rec_deadline_us = 0;
+}
+
+void tty_recovery_note_edit(BrdTtyApp *a)
+{
+    if (!a || !a->rec_enabled) return;
+    if (!a->rec_dirty) {
+        a->rec_dirty = true;
+        a->rec_deadline_us = a->now_us + REC_CONTINUOUS_US;
+    }
+    a->rec_due_us = a->now_us + REC_PERIODIC_US;
+}
+
+static void rec_fill_header(BrdTtyApp *a, TtyRecoveryHeader *h)
+{
+    memset(h, 0, sizeof *h);
+    brd_view_persist_init(&h->view);
+    TtySession *s = &a->sess;
+    h->has_path = s->has_path && s->path[0] == '/';
+    if (h->has_path) snprintf(h->path, sizeof h->path, "%s", s->path);
+    h->encoding = s->encoding;
+    h->bom = s->bom;
+    h->eol_policy = s->eol_policy;
+    h->lang = s->lang;
+    h->lang_manual = s->lang_manual;
+    h->baseline = s->disk;
+    BrdSaveOpts opts = { s->encoding, BRD_EOL_NONE, s->bom };
+    (void)brd_edit_capture_persist(&a->edit[a->pane], &opts, &h->view);
+}
+
+void tty_recovery_drop(BrdTtyApp *a)
+{
+    if (!a) return;
+    a->rec_dirty = false;
+    a->rec_due_us = 0;
+    a->rec_deadline_us = 0;
+    a->rec_paused16 = false;
+    a->rec_write_failed = false;
+    if (!a->rec_enabled || !a->rec.have_lock) return;
+    if (tty_file_remove(a->rec.path)) return;
+    (void)tty_recovery_retire(a->rec.path, "done");
+}
+
+static void rec_pause_notice(BrdTtyApp *a)
+{
+    if (a->rec_paused16) return;
+    a->rec_paused16 = true;
+    tty_app_notice(a, "recovery paused: document >16 MiB");
+}
+
+bool tty_recovery_flush(BrdTtyApp *a, TtyRecFlushReason reason)
+{
+    if (!a || !a->rec_enabled || !a->sess.doc) return false;
+    if (!tty_session_dirty(a)) {
+        tty_recovery_drop(a);
+        return true;
+    }
+
+    size_t cap = 0;
+    if (reason == TTY_REC_FLUSH_PERIODIC) cap = g_rec_periodic_max;
+    else if (reason == TTY_REC_FLUSH_SUSPEND) cap = g_rec_suspend_max;
+    if (cap && brd_doc_text_bytes(a->sess.doc) > (uint64_t)cap) {
+        if (reason == TTY_REC_FLUSH_PERIODIC) {
+            rec_pause_notice(a);
+            a->rec_due_us = 0;
+        }
+        return false;
+    }
+
+    TtyRecoveryHeader h;
+    rec_fill_header(a, &h);
+    uint32_t err = 0;
+    size_t payload = 0;
+    bool ok = tty_recovery_write(&a->rec, a->sess.doc, &h,
+                                 (uint64_t)time(NULL), &err, &payload);
+    if (cap && payload > cap) {
+        /* the line index can push the blob past the text pre-check: drop
+         * the oversized container and stay quiet until the next edit */
+        if (ok) (void)tty_file_remove(a->rec.path);
+        if (reason == TTY_REC_FLUSH_PERIODIC) {
+            rec_pause_notice(a);
+            a->rec_due_us = 0;
+        } else if (reason == TTY_REC_FLUSH_SUSPEND) {
+            a->rec_suspend_failed = true;
+        }
+        return false;
+    }
+    if (ok) {
+        a->rec_dirty = false;
+        a->rec_due_us = 0;
+        a->rec_deadline_us = 0;
+        a->rec_paused16 = false;
+        a->rec_write_failed = false;
+        return true;
+    }
+
+    a->rec_dirty = true;
+    if (a->rec_deadline_us == 0)
+        a->rec_deadline_us = a->now_us + REC_CONTINUOUS_US;
+    a->rec_due_us = a->now_us + REC_PERIODIC_US;
+    if (reason == TTY_REC_FLUSH_SIGNAL || reason == TTY_REC_FLUSH_EOF) {
+        a->rec_signal_failed = true;
+        a->rec_signal_errno = err;
+    } else if (reason == TTY_REC_FLUSH_SUSPEND) {
+        a->rec_suspend_failed = true;
+    } else if (!a->rec_write_failed) {
+        a->rec_write_failed = true;
+        tty_app_notice(a, "recovery: write failed");
+    }
+    return false;
+}
+
+void tty_recovery_tick(BrdTtyApp *a)
+{
+    if (!a || !a->rec_enabled || !a->sess.doc) return;
+    if (!tty_session_dirty(a)) {
+        if (a->rec_dirty || a->rec_due_us || a->rec_deadline_us)
+            tty_recovery_drop(a);
+        return;
+    }
+    if (!a->rec_dirty) return;
+    uint64_t due = a->rec_due_us;
+    if (a->rec_deadline_us && (!due || a->rec_deadline_us < due))
+        due = a->rec_deadline_us;
+    if (!due || a->now_us < due) return;
+    (void)tty_recovery_flush(a, TTY_REC_FLUSH_PERIODIC);
+}
+
+void tty_recovery_after_resume(BrdTtyApp *a)
+{
+    if (!a || !a->rec_suspend_failed) return;
+    a->rec_suspend_failed = false;
+    tty_app_notice(a, "recovery: write failed");
+}
+
+void tty_recovery_print_signal_error(BrdTtyApp *a)
+{
+    if (!a || !a->rec_signal_failed) return;
+    const char *text = tty_file_error_text(
+        tty_file_error_kind(a->rec_signal_errno, true));
+    if (text)
+        fprintf(stderr, "recovery: write failed (%s)\n", text);
+    else
+        fprintf(stderr, "recovery: write failed (system error %u)\n",
+                (unsigned)a->rec_signal_errno);
+    a->rec_signal_failed = false;
+}
+

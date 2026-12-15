@@ -7885,6 +7885,215 @@ UTEST(TtyApp, SettingsLockUnavailable)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, RecoveryDebounceWritesAndSaveDrops)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "hello"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", path, sizeof path)));
+
+    app_feed(&a, "x");
+    app_step(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+
+    f.now = 2000000;   /* 2 s: debounce not reached */
+    app_step(&a);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+
+    f.now = 3000000;   /* 3 s after the edit */
+    app_step(&a);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+
+    TtyRecoveryHeader h;
+    ASSERT_EQ(TTY_REC_OK, tty_recovery_peek(a.rec.path, &h));
+    ASSERT_TRUE(h.has_path);
+    ASSERT_EQ(0, strcmp(h.path, a.sess.path));
+    ASSERT_EQ(BRD_ENC_UTF8, h.encoding);
+    ASSERT_TRUE(h.view.flags & BRD_VIEW_HAS_CARET);
+
+    app_feed(&a, "\x13");   /* Ctrl+S */
+    app_step(&a);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryHardDeadlineWhileTyping)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", path, sizeof path)));
+
+    for (int i = 0; i < 8; i++) {
+        app_feed(&a, "x");
+        app_step(&a);
+        f.now += 2000000;   /* type every 2 s: debounce keeps moving */
+    }
+    app_step(&a);           /* t = 16 s: the 15 s cap is behind us */
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);   /* the 15 s cap fired before a 3 s pause */
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryDropsOnUndoToClean)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", path, sizeof path)));
+
+    app_feed(&a, "x");
+    app_step(&a);
+    f.now = 3000000;
+    app_step(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+
+    app_feed(&a, "\x1a");   /* Ctrl+Z back to the saved state */
+    app_step(&a);
+    app_step(&a);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryPausesAboveLimitAndResumes)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[101];
+    memset(big, 'a', 100);
+    big[100] = 0;
+    ASSERT_TRUE(td_write(&td, "big.txt", big));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "big.txt", path, sizeof path)));
+
+    tty_recovery_debug_set_limits(64, 128);
+    app_feed(&a, "x");
+    app_step(&a);
+    f.now = 3000000;
+    app_step(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(a.rec_paused16);
+    ASSERT_TRUE(row_has(&a, TTY_ROWS - 1, "recovery paused"));
+
+    app_feed(&a, "\x01");       /* Ctrl+A */
+    app_feed(&a, "\x1b[3~");    /* Delete: the text shrinks below the cap */
+    app_step(&a);
+    f.now = 6000000;
+    app_step(&a);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_FALSE(a.rec_paused16);
+    tty_recovery_debug_set_limits(16u << 20, 64u << 20);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryWriteFailureRetries)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", path, sizeof path)));
+
+    ASSERT_EQ(0, chmod(a.rec.dir, 0500));
+    app_feed(&a, "x");
+    app_step(&a);
+    f.now = 3000000;
+    app_step(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(a.rec_write_failed);
+    ASSERT_TRUE(row_has(&a, TTY_ROWS - 1, "recovery: write failed"));
+
+    ASSERT_EQ(0, chmod(a.rec.dir, 0700));
+    f.now = 6000000;   /* the retry deadline armed by the failed write */
+    app_step(&a);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_FALSE(a.rec_write_failed);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryDropsOnInstallAndKeepsFields)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "one\ntwo"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", path, sizeof path)));
+
+    a.sess.encoding = BRD_ENC_CP866;
+    a.sess.eol_policy = BRD_EOL_CRLF;
+    a.sess.lang = BRD_LANG_PYTHON;
+    a.sess.lang_manual = true;
+    app_feed(&a, "\x1b[B");   /* move to line 2: the view lands in the header */
+    app_feed(&a, "x");
+    app_step(&a);
+    f.now = 3000000;
+    app_step(&a);
+
+    TtyRecoveryHeader h;
+    ASSERT_EQ(TTY_REC_OK, tty_recovery_peek(a.rec.path, &h));
+    ASSERT_EQ(BRD_ENC_CP866, h.encoding);
+    ASSERT_EQ(BRD_EOL_CRLF, h.eol_policy);
+    ASSERT_EQ(BRD_LANG_PYTHON, h.lang);
+    ASSERT_TRUE(h.lang_manual);
+    ASSERT_EQ(1, h.view.caret_row);
+
+    tty_session_install_new(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, CloseOnZeroedApp)
 {
     BrdTtyApp a;
@@ -7900,6 +8109,9 @@ int main(int argc, const char *const argv[])
 {
     static char dir[] = "/tmp/bred4-test-cfg-XXXXXX";
     if (mkdtemp(dir)) setenv("XDG_CONFIG_HOME", dir, 1);
+    /* recovery must never touch the real ~/.local/state in tests */
+    static char rec_dir[] = "/tmp/bred4-test-rec-XXXXXX";
+    if (mkdtemp(rec_dir)) setenv("BRED4_RECOVERY_DIR", rec_dir, 1);
     /* the copy path publishes through pbcopy/xclip: keep the tests off
      * the real system clipboard */
     exec_stub_install();

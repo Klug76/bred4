@@ -125,7 +125,7 @@ void tty_minibuf_close(BrdTtyApp *a)
 void tty_minibuf_open_flow(BrdTtyApp *a)
 {
     a->confirm_goal = TTY_CONFIRM_OPEN;
-    if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+    if (tty_session_dirty(a)) {
         a->mode = TTY_MODE_CONFIRM;
         a->needs_paint = true;
         return;

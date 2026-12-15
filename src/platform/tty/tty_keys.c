@@ -393,7 +393,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         tty_session_save_flow(a);
         return;
     case TTY_ACT_QUIT:
-        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (tty_session_dirty(a)) {
             a->confirm_goal = TTY_CONFIRM_QUIT;
             a->mode = TTY_MODE_CONFIRM;
             return;
@@ -416,7 +416,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         tty_minibuf_open_flow(a);
         return;
     case TTY_ACT_NEW:
-        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (tty_session_dirty(a)) {
             a->confirm_goal = TTY_CONFIRM_NEW;
             a->mode = TTY_MODE_CONFIRM;
             a->needs_paint = true;
@@ -442,7 +442,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         a->pending_open_enc = enc;
         char path[sizeof a->sess.path];
         snprintf(path, sizeof path, "%s", a->pending_open_path);
-        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (tty_session_dirty(a)) {
             a->confirm_goal = TTY_CONFIRM_OPEN_RECENT;
             a->mode = TTY_MODE_CONFIRM;
             a->needs_paint = true;
@@ -461,7 +461,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
             snprintf(a->msg, sizeof a->msg, "reload: no file name");
             return;
         }
-        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (tty_session_dirty(a)) {
             a->confirm_goal = TTY_CONFIRM_RELOAD;
             a->pending_reload_enc = (int)a->sess.encoding;
             a->mode = TTY_MODE_CONFIRM;
@@ -477,7 +477,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         }
         int enc = arg;
         if (enc != BRD_ENC_AUTO && !brd_enc_is_valid(enc)) return;
-        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (tty_session_dirty(a)) {
             a->confirm_goal = TTY_CONFIRM_RELOAD;
             a->pending_reload_enc = enc;
             a->mode = TTY_MODE_CONFIRM;
@@ -579,6 +579,7 @@ void tty_keys_confirm_resume(BrdTtyApp *a)
         }
         break;
     case TTY_CONFIRM_QUIT:
+        tty_recovery_drop(a);
         a->quit = true;
         break;
     default:
@@ -1039,7 +1040,7 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             return;
         }
         a->esc_wait = false;
-        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (tty_session_dirty(a)) {
             a->confirm_goal = TTY_CONFIRM_QUIT;
             a->mode = TTY_MODE_CONFIRM;
         } else {

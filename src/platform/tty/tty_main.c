@@ -63,6 +63,7 @@ int main(int argc, char **argv)
     tty_session_commit_paths(&app);
     tty_session_commit_prefs(&app);
     tty_app_leave_screen(&app);
+    tty_recovery_print_signal_error(&app);
     bool failed = app.failed;
     tty_app_close(&app);
     return failed ? 1 : 0;

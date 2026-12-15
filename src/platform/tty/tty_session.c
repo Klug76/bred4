@@ -347,6 +347,13 @@ void tty_session_close(TtySession *s)
     memset(s, 0, sizeof *s);
 }
 
+bool tty_session_dirty(const struct BrdTtyApp *a)
+{
+    if (!a || !a->sess.doc) return false;
+    return brd_edit_dirty(a->sess.doc,
+                          a->sess.saved_once || a->sess.recovered);
+}
+
 /* A held message owns the status line for TTY_MSG_HOLD_US: a menu click
  * is followed by a mouse release that would wipe a plain message before
  * it can be read. */
@@ -565,6 +572,7 @@ bool tty_session_save(BrdTtyApp *a)
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
+    tty_recovery_drop(a);
     brd_mru_touch(&a->mru, s->path, NULL);
     mru_set_encoding(a, s->path, s->encoding);
     flo_squeeze(a->pool);

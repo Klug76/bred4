@@ -2,7 +2,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "core/brd_doc.h"
@@ -142,7 +141,7 @@ UTEST(TtyRecovery, HeaderAndPayloadRoundTrip)
     TtyRecoveryHeader h;
     fill_header(&h, "/tmp/note.txt");
     uint32_t err = 0;
-    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1100000, &err));
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1100000, &err, NULL));
     ASSERT_EQ(0u, err);
 
     TtyRecoveryHeader got;
@@ -185,7 +184,7 @@ UTEST(TtyRecovery, HeaderCorruptionAndVersion)
     ASSERT_TRUE(tty_recovery_claim(&claim, 1000000));
     TtyRecoveryHeader h;
     fill_header(&h, NULL);
-    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1100000, NULL));
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1100000, NULL, NULL));
 
     uint8_t *bytes = NULL;
     size_t len = 0;
@@ -236,9 +235,9 @@ UTEST(TtyRecovery, ScanSkipsLiveAndOrders)
     ASSERT_TRUE(strcmp(a.path, b.path) != 0);
     TtyRecoveryHeader h;
     fill_header(&h, "/tmp/a.txt");
-    ASSERT_TRUE(tty_recovery_write(&a, doc, &h, 3000, NULL));
+    ASSERT_TRUE(tty_recovery_write(&a, doc, &h, 3000, NULL, NULL));
     fill_header(&h, "/tmp/b.txt");
-    ASSERT_TRUE(tty_recovery_write(&b, doc, &h, 2000, NULL));
+    ASSERT_TRUE(tty_recovery_write(&b, doc, &h, 2000, NULL, NULL));
 
     int count = 0, seen = 0;
     ASSERT_TRUE(tty_recovery_scan(&count, &seen) == NULL);
@@ -295,7 +294,7 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
     ASSERT_TRUE(tty_recovery_claim(&claim, 1000));
     TtyRecoveryHeader h;
     fill_header(&h, "/tmp/keep.txt");
-    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1000, NULL));
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1000, NULL, NULL));
     tty_recovery_release(&claim);
 
     char p[400];
@@ -312,8 +311,12 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
                                               sizeof p),
                                       (const uint8_t *)"not a container", 15));
 
-    time_t now = time(NULL);
-    tty_recovery_cleanup((uint64_t)now + 25ull * 3600ull);
+    TtyFileStat tmp_st;
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "x.tcr.tmp.ABC", p, sizeof p),
+                                 &tmp_st));
+    ASSERT_TRUE(tmp_st.exists);
+    uint64_t base = tmp_st.mtime_ns / 1000000000ull;
+    tty_recovery_cleanup(base + 25ull * 3600ull);
 
     TtyFileStat st;
     ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "x.tcr.tmp.ABC", p, sizeof p),
@@ -339,7 +342,7 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
     ASSERT_EQ(0, strcmp(items[0].path, "/tmp/keep.txt"));
     tty_recovery_scan_free(items);
 
-    tty_recovery_cleanup((uint64_t)now + 31ull * 86400ull);
+    tty_recovery_cleanup(base + 31ull * 86400ull);
     ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "y.tcr.bad", p, sizeof p), &st));
     ASSERT_FALSE(st.exists);
 
@@ -390,7 +393,7 @@ UTEST(TtyRecovery, CleanupSweepsOrphanLocks)
     ASSERT_TRUE(tty_recovery_claim(&claim, 5000));
     TtyRecoveryHeader h;
     fill_header(&h, "/tmp/keep.txt");
-    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 5000, NULL));
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 5000, NULL, NULL));
     char container_lock[1300];
     snprintf(container_lock, sizeof container_lock, "%s.lock", claim.path);
     tty_recovery_release(&claim);

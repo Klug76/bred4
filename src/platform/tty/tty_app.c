@@ -76,6 +76,7 @@ static void env_on_doc_note(void *ud, const BrdEditNote *note)
 {
     BrdTtyApp *a = ((TtyPaneTag *)ud)->app;
     a->mark_latch = false;   /* an edit ends the Ctrl+T mark */
+    tty_recovery_note_edit(a);
     if (a->split)
         brd_edit_apply_foreign(&a->edit[((TtyPaneTag *)ud)->idx ^ 1], note,
                                &a->vp_reveal[((TtyPaneTag *)ud)->idx ^ 1]);
@@ -153,6 +154,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     a->settings_print_margin_x_mm = 20;
     a->settings_print_margin_y_mm = 15;
     app_install_signals();
+    (void)tty_recovery_begin(a);
     tty_session_install_new(a);
     tty_session_load_settings(a);
     return !a->failed;
@@ -160,6 +162,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
 
 void tty_app_close(BrdTtyApp *a)
 {
+    tty_recovery_end(a);
     tty_minibuf_close(a);
     brd_mru_free(&a->mru);
     tty_path_hist_free(&a->path_hist);
@@ -208,6 +211,8 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     BrdDoc *old_doc = s->doc;
     BrdFile *old_file = s->file;
 
+    tty_recovery_drop(a);
+    s->recovered = false;
     a->save_resume = false;
     a->confirm_target = false;
     a->confirm_path_is_pdf = false;
@@ -391,6 +396,7 @@ bool tty_app_resume(BrdTtyApp *a)
         a->quit = true;
         return false;
     }
+    tty_recovery_after_resume(a);
     a->needs_paint = true;
     return true;
 }
@@ -501,6 +507,7 @@ void tty_app_iterate(BrdTtyApp *a)
 
     tty_scan_tick(a);
     tty_find_live_tick(a);
+    tty_recovery_tick(a);
 
     if (a->needs_paint) tty_render_paint(a);
     if (a->quit || a->failed) return;
