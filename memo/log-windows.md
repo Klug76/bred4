@@ -97,3 +97,23 @@
 **Гейт.** `build.bat Debug`, `test.bat full` — 76/76, скипов нет, 111.7 с.
 
 **Статус.** P4 закрыт. Поля уже доходят до обеих веток из prefs/CLI (GDI-окно и WinRT). Следующий — P5 (поля в окне печати Win7: контролы, commit по подтверждению, клавиатурный шов, персист).
+## 2026-12-15 — Поля печати P5+P6: окно Win7 и Settings → Print
+
+**Окно Win7.** В `IDD_PRINT` добавлена полоса `Margins (mm): L/R [ ] T/B [ ]` (id 2194/2195, свободная полоса x 9..190, y 381..395, диалог не вырос). Инициализация — в `WM_INITDIALOG` под `ui_quiet`; `update_ui` только `EnableWindow` (значение не перезаписывает). Коммит — по `EN_KILLFOCUS` и Enter: `commit_margin_edits` парсит оба поля через `win_gdi_margin_mm_from_text` (пустое/мусор — прежнее значение, 51 → 50), пересобирает setup от уже измеренной страницы, `apply_setup` пересобирает layout из снапшота (страница → 1), персист через callback с `margins`, лог эффективных inset'ов. Клавиатура: хелпер `is_edit_control` исключает из page-keys все три edit'а (страница + два поля), `VK_RETURN` на поле полей перехватывается в `win_print_gdi_dialog_message` до `IsDialogMessageW` (иначе Enter уходил в IDOK). Во время job поля заблокированы; guard'ы `closing`/`in_dialog`.
+
+**Settings → Print.** Новая страница `IDD_SETTINGS_PRINT` (340×210, только поля + подсказка про отсчёт от печатной области), `WIN_SETTINGS_PAGE_PRINT = 3`; обвязка: `pages[4]`, циклы 0..3, вкладка «Print» после «Current type», создание/инициализация/сбор/позиционирование, clamp начальной страницы и диапазон TCN. Сбор через `collect_print_controls` (GetDlgItemInt, пустое/вне 0..50 — прежнее) + тестовый шов `win_dlg_settings_test_collect_print`; тест `DialogPrintControlsCollect` на ручных контролах (ресурсы в тест не линкуются). Apply включается, т.к. `win_prefs_effective_equal` уже видит поля.
+
+**Гейт.** `build.bat Debug`, `test.bat full` — 76/76, скипов нет.
+
+**Статус.** P5 и P6 закрыты. Осталось P7: доки (T16/ARCHITECTURE/PLAN/README), харнес `tools/accept_print`, `gate.bat`, затем физическая приёмка на Win7 и, по разрешению автора, локальная GUI-проверка окна.
+## 2026-12-15 — Поля печати P7: доки, харнес, гейт
+
+**Лог.** `win_gdi_page_log_setup` — одна INFO-строка на измерение setup: `print: gdi: margins x=.. y=.. mm, dpi .., hw l/t/r/b=.. mm, insets .. px, text area ..` (правый/нижний hw — из `phys - off - area`, синтезированный лист помечается). Зовётся из прямого CLI-пути и из `measure_setup` окна; WinRT пишет свою строку в `ensure_layout` ещё с P3.
+
+**Доки.** T16: поля вынесены из «не в v1», описаны default 20/15, семантика «аппаратное + заданное», кламп, окно Win7, Settings → Print, CLI; Page Setup остаётся вне продукта. ARCHITECTURE: убран пункт «пользовательские поля» из «не в v1», `Job settings` больше не противоречит персисту (поля — prefs), добавлен раздел «Поля печати» (кламп, inset в setup/PageDims, футер-не-влезает), снапшот-политика уточнена (контент заморожен, геометрия пересобирается из клона), окно Win7 упоминает поля. PLAN: строка «Поля печати (15.12)» с P1–P6/P7. README/README_RU: где задавать поля и что поле на бумаге = аппаратное + заданное.
+
+**Харнес.** `tools/accept_print/guest/run.ps1`: CLI direct теперь с `--margin-x-mm 20 --margin-y-mm 15` и проверкой `margins x=` в логе; checklist — поля окна (commit/Enter/page-keys/кламп/персист), Settings → Print, CLI-строка лога. Напоминание: запуск `bred4.exe` — только с разрешения автора, харнесу нужен ReleaseStatic.
+
+**Гейт.** `gate.bat`: Debug 76/76 блокирующих, скипов нет; perf 6/6.
+
+**Статус.** P1–P7 по коду/докам/харнесу закрыты. Осталось: физическая приёмка Win7 (тестер, Q10 margins/origin) и, по разрешению автора, локальная GUI-проверка окна печати/страницы Settings.

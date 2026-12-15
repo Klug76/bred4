@@ -68,7 +68,11 @@ Windows builds are published on the releases page as
 runtime is linked in, so it runs on **Windows 7 SP1 and later** without the
 Visual C++ Redistributable. Printing (Ctrl+P) uses the system print UI on
 Windows 10 version 1803 and later; on Windows 7 a built-in print window with the
-classic print dialog takes over (no color emoji there).
+classic print dialog takes over (no color emoji there). Print margins are set in
+Settings → Print, in the Windows 7 print window, or with
+`--margin-x-mm/--margin-y-mm` (0..50 mm, default 20/15); they are measured from
+the printable area, so the paper margin is the printer's hardware margin plus
+the setting.
 
 Linux builds are published as `bred4-<version>-linux-x86_64.tar.gz` with the
 `br4` terminal front-end. Requirements: x86_64, glibc 2.35 or later (Ubuntu

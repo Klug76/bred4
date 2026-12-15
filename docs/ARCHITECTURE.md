@@ -1251,16 +1251,29 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 - **UI**: `File → Print`; пункт `File → Print Preview` отсутствует (preview —
   часть системного flyout; удалён решением 01.12). Пустой документ — пункты
   серые. Job settings (бумага/копии/принтер) не персистятся; `BrdPrintStyle`
-  персистентен (`settings.ini [print]`); A4-default: сохранённый выбор >
+  и пользовательские поля (`print_margin_x_mm/print_margin_y_mm`, default
+  20/15, 0..50) — в `settings.ini [print]`; A4-default: сохранённый выбор >
   системный UI > A4.
+- **Поля печати (15.12)**: кламп — чистая `brd_print_margins_fit`: не более
+  `(area_w - cell_w)/2` по X и `(area_h - 2*line_h - footer_gap)/2` по Y,
+  чтобы строка тела и подвальная полоса не перекрывались. GDI хранит inset'ы
+  в `WinGdiPageSetup` (device px, `win_gdi_page_setup`), WinRT врезает их в
+  `PageDims` в `ensure_layout` до `quant_key`; отсчёт — от края печатной
+  области, на бумаге эффективное поле = аппаратное + заданное (`0` —
+  вплотную к аппаратному краю). Пейнтер GDI сдвигает тело и футер на inset;
+  футер шире текстовой области (и D2D-вариант — шире `img_r - img_l`) не
+  рисуется, WARN один раз на painter/machine. UI — поля L/R/T/B в
+  `IDD_PRINT` Win7 (пересборка layout из снапшота по kill focus/Enter) и
+  страница Print в Settings; CLI — `--margin-x-mm/--margin-y-mm`
+  (print-only, 0..50).
 - **WinRT preview target:** таргет не agile; `Paginate`/`MakePage` приходят
   с параллельных pool-потоков (`NA_ON_MTA`), `InvalidatePreview` — с UI
   (`MAINSTA`). `DrawPage` сериализуется блокирующим recursive-lock и
   доставляется всегда; `SetJobPageCount` — `try_lock`; `InvalidatePreview`
   — `try_lock` с отложенным повтором с session-таймера (UI не ждёт).
   Конкурентный или пропущенный `DrawPage` роняет/клинит host (проба 09.12).
-- Не в v1: печать выделения, номера строк, пользовательские поля/Page
-  Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь Win10+
+- Не в v1: печать выделения, номера строк, Page Setup как контрол/диалог,
+  свой PDF-writer/headless PDF, GDI/EMF как основной путь Win10+
   (GDI — только бэкенд Win7).
 - tty (СДЕЛАНО 09.12, T17; план — `plan_tty_print_2026-12-09.md`):
   свой PDF 1.4-writer (`tty_print_pdf.c`: Type0/Identity-H,
@@ -1301,8 +1314,10 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:
   правки во время открытого окна/листа не отменяют печать и не
-  переснимают layout (relayout идёт от клона) — печатается то, что было
-  при открытии.
+  переснимают контент; геометрические опции (принтер/бумага/поля)
+  пересобирают layout из того же клона по подтверждению (PrintDlgEx,
+  kill focus/Enter полей) — печатается контент, замороженный при
+  открытии, с текущей геометрией.
 - Win7 GDI-бэкенд (СДЕЛАНО 04.12, `handoff_print_win7_gdi_plan_2026-12-04.md`):
   диспетчер `win_print.c` за прежними `win_print_*` (выбор раз на процесс,
   `BRED4_PRINT_BACKEND` форсирует); `win_print.cpp` — `win_print_winrt_*`;
@@ -1311,7 +1326,8 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `win_file_temp_reserve`, `EndDoc` коммитится `ReplaceFileW`/
   `MoveFileExW`, ошибка — discard; пользовательский путь `StartDocW` не
   получает) и окно печати (немодальное
-  `IDD_PRINT`: превью страницы, навигация, флажки, `PrintDlgExW` владельцем
+  `IDD_PRINT`: превью страницы, навигация, флажки, поля L/R/T/B,
+  `PrintDlgExW` владельцем
   главного окна, задание в рабочем потоке, `SetAbortProc`, join на UI-потоке);
   `win_gdi_canvas`/`win_gdi_page` — `ExtTextOutW`+`lpDx` клеточная сетка,
   чистое GDI (policy-гейт `print_gdi_policy`).

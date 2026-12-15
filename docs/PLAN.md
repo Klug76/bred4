@@ -1014,6 +1014,16 @@ live-обновлением превью, A4 доезжает до PDF, прав
 (`NSPrintOperation`, симметричный painter; handoff mac без него не
 начинаем).
 
+**Поля печати (15.12).** План `docs/notes/plan_print_margins_2026-12-15.md`
+(v3; аудиты — `audit_plan_print_margins_2026-12-15.md` и `..._2.md`):
+пользовательские поля мм `0..50`, default `20/15`; отступ внутрь печатной
+области, эффективное поле на бумаге = аппаратное + заданное (`0` —
+вплотную к аппаратному краю). P1–P6 реализованы (ядро-кламп
+`brd_print_margins_fit`, GDI `WinGdiPageSetup.inset_*`, WinRT
+`ensure_layout`, prefs `PREF_PRINT_MARGIN` + API `WinPrintParams` + CLI,
+поля в окне Win7, Settings → Print). Осталось P7: доки/харнес/`gate.bat` и
+физическая приёмка Win7.
+
 ## Backlog (после v1)
 
 - ~~**Живая GUI-приёмка этапа памяти (20.11, Windows)**~~ — СДЕЛАНО 20.11

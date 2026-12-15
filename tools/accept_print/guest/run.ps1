@@ -191,7 +191,7 @@ function Run-Cli([string]$backend, [string]$name, [string]$pdfName) {
     $pdf = Join-Path $pdfs $pdfName
     Set-PrintEnv $backend
     $cliArgs = @('--print', $doc, '--printer', ('"' + $printer + '"'),
-                 '--out', $pdf)
+                 '--out', $pdf, '--margin-x-mm', '20', '--margin-y-mm', '15')
     W ('cli {0} printer={1} out={2}' -f $name, $printer, $pdf)
     $p = Start-Process -FilePath $exe -ArgumentList $cliArgs `
         -WorkingDirectory $stage -PassThru -Wait
@@ -204,6 +204,13 @@ function Run-Cli([string]$backend, [string]$name, [string]$pdfName) {
     } else {
         Write-Host ('CLI ok: ' + $pdf)
     }
+    $log = Join-Path $stage 'bred4_dbg.log'
+    $marginLine = $false
+    if (Test-Path $log) {
+        $marginLine = Select-String -Path $log -Pattern 'margins x=' -Quiet
+    }
+    W ('cli margins log={0}' -f $marginLine)
+    if (-not $marginLine) { Write-Host 'CLI check: no margins log line' }
     Collect $name
 }
 
