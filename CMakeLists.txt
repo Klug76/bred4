@@ -464,6 +464,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/print/PrintController.swift
     src/platform/mac/print/PrintAccessoryController.swift
     src/platform/mac/io/DocLoader.swift
+    src/platform/mac/io/DropBatchPolicy.swift
     src/platform/mac/io/FileDropPolicy.swift
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
@@ -515,6 +516,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/EditView+Debug.swift
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/io/DocLoader.swift
+    src/platform/mac/io/DropBatchPolicy.swift
     src/platform/mac/io/FileDropPolicy.swift
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift

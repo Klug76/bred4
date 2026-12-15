@@ -37,6 +37,8 @@ struct TestSessionMac {
         testMruEncoding(dir)
         testDiskPolicy()
         testFileDropPolicy(dir)
+        testDropBatchPolicy()
+        testOpenRegistryPolicy()
         testPathBrief()
         testSettingsStore(dir)
         testLanguagePolicy(dir)
@@ -237,8 +239,106 @@ struct TestSessionMac {
                        "same-target different file")
     }
 
-    /* MARK: - Helpers */
+    private static func testDropBatchPolicy() {
+        MacTest.expectEq(DropBatchPolicy.mode(files: 0), .none,
+                         "drop batch empty mode")
+        MacTest.expectEq(DropBatchPolicy.mode(files: 1), .current,
+                         "drop batch one replaces current")
+        MacTest.expectEq(DropBatchPolicy.mode(files: 2), .windows,
+                         "drop batch two windows")
+        MacTest.expectEq(DropBatchPolicy.mode(files: 3), .windows,
+                         "drop batch three windows")
+        MacTest.expectEq(DropBatchPolicy.mode(files: 4), .dialog,
+                         "drop batch four opens the sheet")
+        MacTest.expectEq(DropBatchPolicy.defaultChecked(0), 0,
+                         "drop checked empty")
+        MacTest.expectEq(DropBatchPolicy.defaultChecked(3), 3,
+                         "drop checked small batch")
+        MacTest.expectEq(DropBatchPolicy.defaultChecked(40), 32,
+                         "drop checked cap")
+        MacTest.expectEq(DropBatchPolicy.stampOrder(["a", "b", "c"]),
+                         ["c", "b", "a"], "drop stamp order reversed")
 
+        var model = DropSelectionModel(fileCount: 4)
+        MacTest.expectEq(model.openCount, 4, "sheet model starts checked")
+        MacTest.expectEq(model.selectAllTitle, "Clear All",
+                         "bulk action clears when all checked")
+        model.toggle(1)
+        MacTest.expectEq(model.openCount, 3, "sheet toggle off")
+        MacTest.expectEq(model.selectAllTitle, "Select All",
+                         "bulk action selects when some unchecked")
+        model.toggle(1)
+        MacTest.expectEq(model.openCount, 4, "sheet toggle on")
+        model.clearAll()
+        MacTest.expectEq(model.openCount, 0, "sheet clear all")
+        MacTest.expect(!model.canOpen, "sheet cannot open zero")
+        model.selectAll()
+        MacTest.expectEq(model.openCount, 4, "sheet select all")
+        MacTest.expectEq(model.paths, [0, 1, 2, 3], "sheet checked paths")
+
+        var capped = DropSelectionModel(fileCount: 40)
+        MacTest.expectEq(capped.openCount, 32, "sheet caps the default")
+        capped.toggle(35)
+        MacTest.expectEq(capped.openCount, 32, "sheet vetoes the 33rd check")
+        capped.selectAll()
+        MacTest.expectEq(capped.openCount, 32, "select all stays capped")
+        capped.toggle(0)
+        MacTest.expectEq(capped.openCount, 31, "sheet unchecks after cap")
+        capped.toggle(35)
+        MacTest.expectEq(capped.openCount, 32, "sheet allows back under cap")
+
+        let short = DropSelectionModel(fileCount: 15)
+        MacTest.expect(!short.warning, "sheet no warning below 16")
+        var warn = DropSelectionModel(fileCount: 16)
+        MacTest.expect(warn.warning, "sheet warns at 16")
+        warn.toggle(0)
+        MacTest.expect(!warn.warning,
+                       "sheet warning follows the checked count")
+    }
+
+    private static func testOpenRegistryPolicy() {
+        let a = OpenRegistryPolicy.Entry(pid: 10, bundle: "com.bred4.app",
+                                         path: "/tmp/bred4-a.txt")
+        let b = OpenRegistryPolicy.Entry(pid: 20, bundle: "com.bred4.app",
+                                         path: "/private/tmp/bred4-b.txt")
+        guard let data = OpenRegistryPolicy.encode([a, b]),
+              let decoded = OpenRegistryPolicy.decode(data) else {
+            MacTest.expect(false, "registry codec roundtrip")
+            return
+        }
+        MacTest.expectEq(decoded, [a, b], "registry codec roundtrip")
+        MacTest.expect(OpenRegistryPolicy.decode(Data("broken".utf8)) == nil,
+                       "registry rejects broken json")
+
+        let pruned = OpenRegistryPolicy.prune([a, b]) { $0.pid != 20 }
+        MacTest.expectEq(pruned, [a], "registry prunes dead pids")
+
+        let moved = OpenRegistryPolicy.Entry(pid: 10,
+                                             bundle: "com.bred4.app",
+                                             path: "/tmp/bred4-c.txt")
+        MacTest.expectEq(
+            OpenRegistryPolicy.replacingSelf([a, b], pid: 10,
+                                             bundle: "com.bred4.app",
+                                             path: moved.path),
+            [b, moved], "registry replaces the self entry")
+        MacTest.expectEq(
+            OpenRegistryPolicy.replacingSelf([a, b], pid: 10,
+                                             bundle: "com.bred4.app",
+                                             path: nil),
+            [b], "registry removes the self entry")
+
+        let own = OpenRegistryPolicy.owner(of: "/TMP/BRED4-A.TXT", in: [a, b],
+                                           selfPid: 99) {
+            $0.caseInsensitiveCompare($1) == .orderedSame
+        }
+        MacTest.expectEq(own, a,
+                         "registry owner matches case-insensitively")
+        MacTest.expect(OpenRegistryPolicy.owner(of: a.path, in: [a],
+                                                selfPid: 10) { $0 == $1 } == nil,
+                       "registry owner excludes self")
+    }
+
+    /* MARK: - Helpers */
     private static func url(_ dir: URL, _ name: String) -> URL {
         dir.appendingPathComponent(name)
     }
