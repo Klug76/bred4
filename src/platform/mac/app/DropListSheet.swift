@@ -151,6 +151,10 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     }
 
     @objc private func openTapped() {
+        guard model.canOpen else {
+            NSSound.beep()
+            return
+        }
         finish(model.paths.map { items[$0].url })
     }
 
