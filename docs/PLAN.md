@@ -18,7 +18,8 @@ M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
 04.12, tty 09.12). Открыты только живые приёмки: Win7 VM ×2, физические
 принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена, реальный
 logout/shutdown mac, CentOS `lp`, TUI-приёмка `br4` и tty-recovery
-(kill -KILL, Ctrl+Z, закрытие терминала, два инстанса); реальный запуск
+(SIGKILL/SIGTERM/SIGHUP, SIGTSTP+`fg`, закрытие окна Terminal, два инстанса;
+Terminal.app пройдена 16.12, WSL — за автором); реальный запуск
 release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».

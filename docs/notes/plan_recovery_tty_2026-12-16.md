@@ -8,8 +8,11 @@
 `tty_app/session/keys/menu/render/prompt`; тесты `test_tty_recovery` (8) и
 recovery-кейсы `test_tty_app`; REQUIREMENTS **T19**, ARCHITECTURE
 «tty-recovery», `docs/keys.md`. Гейт: Debug **77/77**, strict perf **2/2**,
-DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic` зелёные. Живая
-приёмка Terminal.app/WSL — за автором.
+DebugAsan tty **12/12**, `fs_policy_tty`/`test_hermetic` зелёные. Живая
+приёмка Terminal.app пройдена 16.12 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP через
+`kill -TSTP` + `fg`, закрытие окна Terminal, restore → Save, Not now,
+список/меню, два инстанса); WSL — за автором. Ctrl+Z в br4 — Undo (CUA),
+suspend только внешним SIGTSTP.
 
 ## Цель и приёмка
 
@@ -539,5 +542,7 @@ Quarantine/retire — `rename` с суффиксом; при занятом им
   зафиксировать.
 - TTY-UI списка — новый модальный режим; не ломать правило «menubar dim и
   клики игнорируются в модальных режимах».
-- Живая приёмка Terminal.app/WSL (SIGTERM из `kill`, Ctrl+Z, закрытие
-  терминала, два инстанса) — за автором.
+- Живая приёмка Terminal.app пройдена 16.12 (SIGKILL/SIGTERM/SIGHUP,
+  SIGTSTP через `kill -TSTP` + `fg`, закрытие окна Terminal, restore →
+  Save, Not now, список/меню, два инстанса); WSL — за автором. Ctrl+Z в
+  br4 — Undo, suspend только внешним SIGTSTP.

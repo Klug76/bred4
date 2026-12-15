@@ -174,8 +174,11 @@ ctest --test-dir build -LE perf --output-on-failure
   single/match/diverged/missing, list restore/delete, in-app open,
   encoding/lang/view, menu). Гейт 16.12: Debug **77/77**, strict perf
   **2/2**, DebugAsan tty **12/12** (вкл. test_tty_recovery),
-  `fs_policy_tty`/`test_hermetic` зелёные; живая приёмка Terminal.app/WSL
-  (kill -KILL, Ctrl+Z, закрытие терминала, два инстанса) — за автором.
+  `fs_policy_tty`/`test_hermetic` зелёные; живая приёмка Terminal.app
+  пройдена 16.12 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP через `kill -TSTP` +
+  `fg`, закрытие окна Terminal, restore → Save, Not now,
+  список/меню, два инстанса); WSL — за автором. В br4 Ctrl+Z — Undo
+  (CUA), suspend только внешним SIGTSTP.
   New-файлы recovery — LF; `tty_app.c/h` и `tty_session.c` в репо LF.
   Реализация внесла правки P1 аудита: cleanup→claim, source-claim
   restore/delete, `O_NOFOLLOW`, лимит чтения ≥ signal-снапшота, retry

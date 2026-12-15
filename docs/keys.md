@@ -223,7 +223,10 @@ Application — режим при изменении файла на диске 
   Restore (default), Esc — Cancel/Not now, `←/→`/Tab — выбор кнопки.
   Cancel/Not now оставляют контейнер; в приложении Cancel возвращает к
   текущему документу, на старте — пустой редактор. Восстановленный
-  буфер dirty до первого Save; `M` в статусной строке.
+  буфер dirty до первого Save; `M` в статусной строке. Suspend —
+  только внешний `SIGTSTP` (`kill -TSTP <pid>` или job control): br4
+  снимает снимок и уходит в stop, `fg` возвращает; `Ctrl+Z` в редакторе
+  — Undo (CUA), а не suspend.
 - **Печать**: File → Print... — два минибуфера: Printer [default]
   (префилл из `lpstat -d`, пусто — CUPS-принтер по умолчанию) и
   Pages [All] (`A`, `A-B`, `A-`; пусто — все страницы); File →
