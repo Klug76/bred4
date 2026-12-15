@@ -77,3 +77,12 @@
 **Гейт.** `build.bat Debug` (10 шагов), `test.bat win32` — 24/24, 16.4 с.
 
 **Статус.** P2 закрыт. Следующий — P3 (WinRT: margins в контексте, `ensure_layout` как единственный шов применения, футер-не-влезает в D2D).
+## 2026-12-15 — Поля печати P3: WinRT-шов и футер
+
+**Сделано.** `WinPrintMargins { x_mm, y_mm }` в `win_print.h`; `PrintJobContext` получил `margins{}`; `apply_margins` инсетит imageable rect через `brd_print_margins_fit` (DIP, footer gap 8), `log_margins` пишет `hw` всех четырёх сторон до inset и текстовую область. Применение — только в `ensure_layout` (до `quant_key`), начальная сборка (`win_print.cpp:1999`) и прямой путь (`:2243`) переведены с `build_and_publish` на `ensure_layout`; `dims_a4` остаётся сырым, `build_and_publish` — без полей. D2D: `footer_skip_logged` и ранний выход в `draw_footer`, если `n*cell_w > img_r - img_l` (WARN один раз на machine).
+
+**Тесты.** `print.footer_skipped_when_wider_than_the_sheet` (3 клетки, «1 / 1» из 5 — полоса подвала пуста); существующие `paint_page_smoke`/`footer_toggle` уже проверяют inset-прямоугольник и пустые поля снаружи. Wiring WinRT (четыре точки, кэш) — без юнит-теста: тестовая цель не линкует `win_print.cpp`, покрытие — ручная приёмка и строка лога (как записано в плане).
+
+**Гейт.** `build.bat Debug` (28 шагов), `test.bat win32` — 24/24, 16.2 с.
+
+**Статус.** P3 закрыт. Следующий — P4 (prefs-ключи и `PREF_PRINT_MARGIN`, API `WinPrintParams`, `win_main`, CLI-флаги).

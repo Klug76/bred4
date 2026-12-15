@@ -323,6 +323,29 @@ UTEST(print, paint_page_footer_toggle)
     POOL_LEAK_CHECK(pool, "paint_page_footer_toggle");
 }
 
+/* A footer wider than the imageable rect is skipped, not drawn into a
+ * margin. */
+UTEST(print, footer_skipped_when_wider_than_the_sheet)
+{
+    if (!ensure_machine()) return;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = doc_from_text(pool, "one\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintLayout *l = layout_of(doc, 3, 1);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)1, brd_print_page_count(l));
+
+    BrdPrintStyle on = { false, true };
+    BrdPrintPage p = make_page(3, 1, on, default_colors(), NULL, 0);
+    uint32_t ink = 123u;
+    ASSERT_TRUE(footer_ink(l, 1, &p, &ink));
+    ASSERT_EQ(0u, ink);   /* "1 / 1" needs five cells, three are there */
+
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+    POOL_LEAK_CHECK(pool, "footer_skipped_when_wider_than_the_sheet");
+}
+
 UTEST(print, paint_page_partial_last)
 {
     if (!ensure_machine()) return;

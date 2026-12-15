@@ -60,6 +60,7 @@ struct BrdPrintMachine {
     IPrintDocumentPackageTarget *pkg = nullptr;   /* cancel_mutex  */
     bool                        job_open = false; /* same guard    */
     ID2D1PrintControl           *ctl = nullptr;   /* `lock`        */
+    bool                        footer_skip_logged = false;
 
     /* Row scratch, reused across the page body. */
     std::vector<uint16_t>       u16;
@@ -283,6 +284,16 @@ static void draw_footer(BrdPrintMachine *m, BrdRenderTarget *rt,
     if (nw <= 0)
         return;
     const uint32_t n = (uint32_t)nw;
+    const float text_w = p->img_r - p->img_l;
+    if (m->cell_w > 0.0f && (float)n * m->cell_w > text_w) {
+        if (!m->footer_skip_logged) {
+            m->footer_skip_logged = true;
+            win_log(WIN_LOG_WARN,
+                    "print: footer needs %u cells, the sheet has %d", n,
+                    (int)(text_w / m->cell_w));
+        }
+        return;
+    }
     m->draw_cl.resize(n);
     for (uint32_t k = 0; k < n; k++) {
         m->draw_cl[k].text_pos   = k;

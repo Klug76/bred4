@@ -151,6 +151,7 @@ struct PrintJobContext {
     uint32_t               snapshot_version = 0;
     BrdPrintSnapshot      *frozen = NULL;   /* one clone for all layouts */
     uint32_t               tab_size = 4;
+    WinPrintMargins        margins{};        /* user margins, from prefs */
     float                  cell_w = 0, line_h = 0;
     BrdPrintColors         colors = {};      /* syntax → syntax_palette */
     std::vector<BrdColor>  syntax_palette;
@@ -430,6 +431,40 @@ bool key_eq(const float a[6], const float b[6])
     return memcmp(a, b, sizeof(float) * 6) == 0;
 }
 
+/* Insets the imageable rect by the user margins. The hardware margin
+ * stays where the driver reports it, so the paper margin is hardware +
+ * setting; the cell clamp keeps one body row and the footer band. */
+void apply_margins(PageDims *d, const WinPrintMargins &margins,
+                   double cell_w, double line_h)
+{
+    if (!d || (margins.x_mm <= 0 && margins.y_mm <= 0)) return;
+    const double img_w = (double)d->r - (double)d->l;
+    const double img_h = (double)d->b - (double)d->t;
+    if (!(img_w > 0.0) || !(img_h > 0.0)) return;
+    const double mx = margins.x_mm > 0
+        ? (double)margins.x_mm * 96.0 / 25.4 : 0.0;
+    const double my = margins.y_mm > 0
+        ? (double)margins.y_mm * 96.0 / 25.4 : 0.0;
+    const BrdPrintInsets in = brd_print_margins_fit(img_w, img_h, cell_w,
+                                                    line_h, 8.0, mx, my);
+    d->l += (float)in.x;
+    d->r -= (float)in.x;
+    d->t += (float)in.y;
+    d->b -= (float)in.y;
+}
+
+void log_margins(const PageDims &dims, const PageDims &inset,
+                 const WinPrintMargins &margins)
+{
+    win_log(WIN_LOG_INFO,
+            "print: margins x=%d y=%d mm, hw l=%.1f t=%.1f r=%.1f b=%.1f, "
+            "text %.1fx%.1f (DIP)",
+            (int)margins.x_mm, (int)margins.y_mm, (double)dims.l,
+            (double)dims.t, (double)(dims.w - dims.r),
+            (double)(dims.h - dims.b), (double)(inset.r - inset.l),
+            (double)(inset.b - inset.t));
+}
+
 /* Empty result means "all pages": either no range option (the printer
  * does not support custom ranges) or an empty custom set. An explicit
  * COM failure is reported through *failed instead of silently printing
@@ -633,8 +668,10 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
 {
     if (ctx->closed.load(std::memory_order_relaxed))
         return NULL;
+    PageDims inset = dims;
+    apply_margins(&inset, ctx->margins, ctx->cell_w, ctx->line_h);
     float key[6];
-    quant_key(dims, key);
+    quant_key(inset, key);
     {
         std::lock_guard<std::mutex> g(ctx->layout_mutex);
         std::shared_ptr<LayoutEntry> cur = std::atomic_load(&ctx->current);
@@ -650,8 +687,11 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
         }
     }
 
+    if (ctx->margins.x_mm > 0 || ctx->margins.y_mm > 0)
+        log_margins(dims, inset, ctx->margins);
+
     if (GetCurrentThreadId() == ctx->ui_tid) {
-        return build_and_publish(ctx, dims);
+        return build_and_publish(ctx, inset);
     }
     HWND wnd = ctx->msg_wnd.load(std::memory_order_relaxed);
     if (!wnd) {
@@ -666,7 +706,7 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
     std::weak_ptr<PrintJobContext> weak(ctx);
     try {
         std::lock_guard<std::mutex> g(ctx->queue_mutex);
-        ctx->queue.push_back([weak, dims, done]() {
+        ctx->queue.push_back([weak, inset, done]() {
             auto c = weak.lock();
             if (!c || c->closed.load(std::memory_order_relaxed)
                 || c->cancel.load(std::memory_order_relaxed)) {
@@ -675,7 +715,7 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
             }
             std::shared_ptr<LayoutEntry> entry;
             try {
-                entry = build_and_publish(c, dims);
+                entry = build_and_publish(c, inset);
             } catch (const std::bad_alloc &) {
                 win_log(WIN_LOG_ERROR, "print: relayout out of memory");
             } catch (...) {
@@ -1996,7 +2036,7 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         return false;
     }
 
-    std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());
+    std::shared_ptr<LayoutEntry> entry = ensure_layout(ctx, dims_a4());
     if (!entry) {
         win_toast_show(L"Print layout failed.");
         return false;   /* ctx dies here, destroying the machine */
@@ -2240,7 +2280,7 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
         win_log(WIN_LOG_WARN,
                 "print: printer geometry unavailable, using A4 (%ls)",
                 printer);
-    std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims);
+    std::shared_ptr<LayoutEntry> entry = ensure_layout(ctx, dims);
     if (!entry) {
         win_toast_show(L"Print layout failed.");
         return false;   /* ctx dies here, destroying the machine */

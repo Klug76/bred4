@@ -2,6 +2,14 @@
 #define WIN_PRINT_H
 
 #include <windows.h>
+#include <stdint.h>
+
+/* User margins in millimetres: left/right and top/bottom, 0..50. They
+ * inset the text area inside the printable area; the printer's hardware
+ * margin is added on top, never subtracted. */
+typedef struct {
+    int32_t x_mm, y_mm;
+} WinPrintMargins;
 
 #ifdef __cplusplus
 extern "C" {

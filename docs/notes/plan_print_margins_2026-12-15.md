@@ -403,7 +403,7 @@ fallback F17 — осознанные исключения), `KeyChangedByMargin
 футер-не-влезает, fallback.
 Гейт: `build.bat Debug`, `test.bat win32` — 24/24.
 
-### P3 — WinRT: единый шов полей
+### P3 — WinRT: единый шов полей — СДЕЛАНО 15.12
 
 Margins в контексте; применение в `ensure_layout` до `quant_key`;
 начальная (`:1999`) и прямая (`:2243`) сборки переводятся на
@@ -413,7 +413,7 @@ clamp — в P1; D2D-пейнтер с inset-прямоугольником (р�
 `paint_page_smoke`, он уже рисует с `img_l=img_t=10`); футер-не-влезает —
 в D2D. Wiring WinRT
 (четыре точки, кэш) — ручная приёмка + строка лога, явно отмечено в плане.
-Гейт: `build.bat Debug`, `test.bat win32`.
+Гейт: `build.bat Debug`, `test.bat win32` — 24/24.
 
 ### P4 — prefs, API, win_main, CLI
 
