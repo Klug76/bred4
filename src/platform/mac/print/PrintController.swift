@@ -97,9 +97,13 @@ final class PrintController: NSObject {
         operation.jobTitle = session.displayName
         operation.printPanel.options.remove(.showsPrintSelection)
 
-        let accessory = PrintAccessoryController(style: job.style)
-        accessory.onChange = { [weak self] style in
-            self?.apply(style: style, settings: settings)
+        let accessory = PrintAccessoryController(style: job.style,
+                                                 margins: job.margins)
+        accessory.onChange = { [weak self, weak operation] style, margins,
+                               redraw in
+            guard let self, let operation else { return }
+            self.apply(style: style, margins: margins, redraw: redraw,
+                       operation: operation, settings: settings)
         }
         operation.printPanel.addAccessoryController(accessory)
 
@@ -144,14 +148,32 @@ final class PrintController: NSObject {
         MacLog.event("print: done success=\(success)")
     }
 
-    private func apply(style: BrdPrintStyle, settings: SettingsStore?) {
+    private func apply(style: BrdPrintStyle, margins: PrintMargins,
+                       redraw: Bool, operation: NSPrintOperation,
+                       settings: SettingsStore?) {
         precondition(Thread.isMainThread, "PrintController is main-thread only")
-        guard let active = active else { return }
-        active.job.style = style
-        active.view.needsDisplay = true
-        settings?.update {
-            $0.printSyntaxColors = style.syntax_colors
-            $0.printPageNumbers = style.page_numbers
+        if let settings,
+           settings.values.printSyntaxColors != style.syntax_colors
+            || settings.values.printPageNumbers != style.page_numbers
+            || settings.values.printMarginXmm != margins.xMM
+            || settings.values.printMarginYmm != margins.yMM {
+            settings.update {
+                $0.printSyntaxColors = style.syntax_colors
+                $0.printPageNumbers = style.page_numbers
+                $0.printMarginXmm = margins.xMM
+                $0.printMarginYmm = margins.yMM
+            }
+        }
+        guard let session = active, session.operation === operation else {
+            return
+        }
+        session.job.style = style
+        session.job.margins = margins
+        if redraw {
+            if !session.view.sync() {
+                MacLog.event("print: relayout failed after a margin change")
+            }
+            session.view.needsDisplay = true
         }
     }
 
