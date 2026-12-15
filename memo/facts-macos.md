@@ -392,21 +392,25 @@ ctest --test-dir build -LE perf --output-on-failure
   `localizedDescription` не использовать (локализация ОС). Литерал 641
   вместо `NSFileWriteNoSuchFileError` — константа не импортируется в Swift.
 
-- **DnD файла в окно (15.12):** contentView окна — `FileDropView`
-  (`registerForDraggedTypes([.fileURL])`, `onDropFile`, `canAcceptDrop`);
-  drop идёт через `AppController.openDroppedFile` → общий
-  `prepareOpen`/`confirmDestructiveAction`/`install` (recovery, dirty-промпт,
-  MRU, заголовок, панели). `FileDropPolicy` выбирает первый локальный
-  не-каталог; каталог доходит до open-пути и даёт alert `Could not open …
-  / the path is a directory`; same-file drop (`MacFileStat.sameFile`,
-  case/симлинк/хардлинк) → `reloadDocument` (Save пишет, затем читается
-  свежий диск); мульти-drop — только первый файл (`numberOfValidItemsForDrop
-  = 1`, остальные в backlog); drop при печати/модалке/без сессии
-  игнорируется, `showError` активирует приложение перед alert. Лог `drop:`/
-  `open dropped:` (notice). Тесты `FileDropView`/`FileDropPolicy` в
-  `test_view_mac`/`test_session_mac`; CMake и `fs_policy_mac` owners
-  обновлены. Живая приёмка 15.12: b/тройной drop/a, dirty Cancel и
-  Don't Save, same-file reload, folder alert, same-file dirty Save → reload.
+- **DnD файла в окно (15.12, включая мульти-drop и P3-хвост):** contentView
+  окна — `FileDropView` (`registerForDraggedTypes([.fileURL])`, `onDrop`,
+  `canAcceptDrop`); drop идёт через `AppController.handleDrop`
+  (`install`/recovery/dirty-промпт/MRU/заголовок/панели). `FileDropPolicy`
+  классифицирует файлы и папки: папки пропускаются с notice («folder
+  skipped»), файлы — N=1 в текущем окне, N=2–3 в новых окнах (пустое
+  NoName забирает первый, MRU `touchBatch`), N≥4 — sheet `DropListSheet`
+  (чекбоксы, cap 32, warning при ≥16, Select All/Cmd+A), N>512 — отказ;
+  same-file (`MacFileStat.sameFile`) → алерт/`reloadDocument`; файл,
+  открытый в другом окне, активирует owner без дубля. Drop при
+  печати/модалке/без сессии игнорируется; `numberOfValidItemsForDrop`
+  ставится только для 1...512 (без «0 items»). Drop-дети спавнятся с
+  `activates=false` и `orderFront`; после Cmd+Tab клавиатура сразу в
+  редакторе (проверено 15.12). Лог `drop:`/`open dropped:` (notice).
+  Тесты `FileDropView`/`FileDropPolicy`/`DropBatchPolicy`/`DropListSheet`
+  в `test_view_mac`/`test_session_mac`; CMake и `fs_policy_mac` owners
+  обновлены. Живая приёмка 15.12: фаза 1 (same-file/folder), фаза 2
+  (N=2 окна, sheet, MRU, Cmd+A), P3-хвост (4 файла → sheet + Cmd+Tab в
+  drop-ребёнка).
 
 - **Recovery и неблокирующий end session (30.11).** `RecoveryStore.swift` —
   контейнер `rec-<pid>-<unix>.brd` в `Application Support/Bred4/Recovery`

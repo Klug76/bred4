@@ -174,3 +174,40 @@ M: 7 файлов кода/тестов + 2 документа. Риски: ре
 потребовать правки кода после живой проверки (тогда — отдельный маленький
 fix); fs-policy owner нового файла (гейт `fs_policy_mac` поймает);
 синхронный free в `destroy` — сверить порядок layouts→snapshot тестом.
+
+## Результат реализации (2026-12-15)
+
+- **Код:** `FileDropPolicy.badgeCount` (только `1...itemLimit`; `0` и
+  `>limit` свойство не трогают); `MruStore.commit` различает недоступный
+  лок (`nil`) и ошибку записи (`false`), память обновляют только
+  `touch`/`touchBatch`, `remove`/`clear` при недоступном локе пропускают
+  и память, и диск; `EditState.paste` читает clipboard один раз и зовёт
+  `brd_edit_paste_bytes` (guard `UInt32`, `column`/`plain` сохранены);
+  `StartupPathPolicy` (`--open-path` как есть, bare-аргумент — только
+  существующий путь через `MacFileStat.capture`); `DropListSheet.abandon`
+  + очистка `dropSheet` в `AppController.closeSession` (defensive,
+  `attachedSheet === panel`); `PrintJob.destroy` без main-precondition:
+  синхронное освобождение spans → layouts → snapshot на вызывающем
+  потоке, повторный вызов no-op. Пункт 4 (child key) — без правки кода:
+  живая проверка прошла. Пункт 8 закрыт как уже задокументированный.
+- **Тесты:** `testMruLockUnavailable` (каталог на месте lock-файла:
+  touch в памяти, без диска; затем запись обоих; remove/clear не трогают
+  память и диск), `testStartupPathPolicy` (флаги/bare/каталог/дефолтный
+  `MacFileStat`), `testPasteReadsClipboardOnce` (counting backend, column
+  через EOF), `testDestroyOffMain` (фоновая очередь + join, повторный
+  destroy), badge-инварианты в `testFileDropPolicy`. CMake-списки и
+  owner `MacFileStat.capture` обновлены; `fs_policy_mac` зелёный.
+- **Гейт:** `./build.sh Debug`; `ctest --test-dir build -LE perf`
+  **76/76**; strict perf **2/2**. Счётчик ctest не менялся.
+- **Живая приёмка (автор, стенд PID 38132, изолированные
+  `BRED4_RECOVERY_DIR=/tmp/bred4-p3/rec` и `CFFIXED_USER_HOME`):**
+  drop `a.txt`+`b.txt` в пустое окно — `a` занял текущее окно (пустой
+  NoName забирает первый), `b` — новый drop-ребёнок; **Cmd+Tab в
+  ребёнка `b.txt` и набор без клика — текст появился** (пункт 4 закрыт,
+  `orderFront` достаточно). Drop четырёх файлов (`b–e`) в окно `a.txt` —
+  sheet `Open Files` появился впереди, Cancel закрыл (пункт 9, путь
+  sheet). Все процессы закрыты Quit: родитель — `flo exit: 0`, ребёнок —
+  штатный `NSTerminateNow`, крашей нет, Recovery-каталог пуст, стенд
+  удалён. Примечание: первая проверка Cmd+Tab попала в исходное окно
+  (`a`), а не в ребёнка — проверка повторена на реальном drop-ребёнке.
+
