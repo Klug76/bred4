@@ -31,7 +31,9 @@ typedef enum {
     TTY_MODE_PROMPT,    /* minibuffer input (T4.3) */
     TTY_MODE_SAVE_OPTS, /* Save As encoding/BOM/EOL overlay */
     TTY_MODE_SETTINGS,  /* Tools → Settings overlay (T5.5) */
-    TTY_MODE_ABOUT      /* Help → About overlay */
+    TTY_MODE_ABOUT,     /* Help → About overlay */
+    TTY_MODE_REC_PROMPT, /* recovery: Restore / Discard / Cancel */
+    TTY_MODE_REC_LIST    /* recovery: the container list */
 } TtyMode;
 
 /* Rows reserved above the text area: the menu bar. */
@@ -79,6 +81,36 @@ typedef struct TtyPaneTag {
     int        idx;
 } TtyPaneTag;
 
+/* A recovery container offered for restore: one startup/open prompt or a
+ * row of the list. MATCH = the disk baseline still matches, DIVERGED = the
+ * file changed or vanished, SINGLE = the no-argument startup with exactly
+ * one container (Not now instead of Cancel). */
+typedef enum {
+    TTY_REC_PROMPT_MATCH = 0,
+    TTY_REC_PROMPT_DIVERGED,
+    TTY_REC_PROMPT_SINGLE
+} TtyRecPromptKind;
+
+typedef struct {
+    TtyRecoveryHeader hdr;
+    char       container[1200];
+    char       requested[4096];
+    int        encoding;
+    TtyRecPromptKind kind;
+    int        focus;
+    bool       active;
+    bool       from_startup;
+    bool       in_app;
+    bool       disk_exists;
+    int        button_count;
+} TtyRecoveryPrompt;
+
+typedef struct {
+    TtyRecoveryItem *items;
+    int count, sel, top;
+    bool from_startup;
+} TtyRecoveryList;
+
 typedef struct BrdTtyApp {
     FloPool         *pool;
     BrdTtyOps        ops;           /* copied in; ud stays the seam's own */
@@ -98,6 +130,8 @@ typedef struct BrdTtyApp {
     uint32_t   rec_signal_errno;
     uint64_t   rec_due_us;          /* debounce deadline */
     uint64_t   rec_deadline_us;     /* continuous-typing hard deadline */
+    TtyRecoveryPrompt rec_prompt;
+    TtyRecoveryList   rec_list;
     BrdEditState     edit[2];       /* panes on the shared doc */
     BrdEditViewport  vp[2];         /* text area per pane (chrome out) */
     BrdEditViewport  vp_reveal[2];  /* same, core reveal convention (+1) */

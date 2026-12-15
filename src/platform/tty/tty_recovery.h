@@ -5,6 +5,7 @@
 
 #include "core/brd_doc.h"
 #include "core/brd_view_persist.h"
+#include "platform/tty/tty_decode.h"
 #include "platform/tty/tty_file_io.h"
 
 /*
@@ -98,8 +99,13 @@ bool tty_recovery_retire(const char *container, const char *tag);
 /* Valid, unlocked containers of version 1, newest first by
  * (timestamp, session_start, name). A malloc'd array of at most
  * TTY_REC_MAX_LIST entries; *out_seen gets the total number found. */
-TtyRecoveryHeader *tty_recovery_scan(int *out_count, int *out_seen);
-void tty_recovery_scan_free(TtyRecoveryHeader *items);
+typedef struct {
+    TtyRecoveryHeader hdr;
+    char container[1200];
+} TtyRecoveryItem;
+
+TtyRecoveryItem *tty_recovery_scan(int *out_count, int *out_seen);
+void tty_recovery_scan_free(TtyRecoveryItem *items);
 
 /* Startup housekeeping: .done swept, .tmp older than 24 h and .bad older
  * than 30 days removed, orphan .lock files dropped, broken containers
@@ -142,10 +148,49 @@ void tty_recovery_drop(struct BrdTtyApp *a);
 
 /* Tests: shrink the periodic/suspend write thresholds in bytes. */
 void tty_recovery_debug_set_limits(size_t periodic, size_t suspend);
+/* Tests: a fixed container timestamp (0 = the wall clock). */
+void tty_recovery_debug_set_timestamp(uint64_t timestamp);
 
 /* SIGTSTP flush outcome, shown once the terminal is back. */
 void tty_recovery_after_resume(struct BrdTtyApp *a);
 
 /* Signal-flush failure to stderr, called after the alt-screen is left. */
 void tty_recovery_print_signal_error(struct BrdTtyApp *a);
+
+/* ── restore and its two overlays ───────────────────────────────────── */
+
+typedef enum {
+    TTY_REC_START_NONE = 0,   /* no prompt: load the disk path / empty doc */
+    TTY_REC_START_PROMPT,     /* one matching or single container */
+    TTY_REC_START_LIST        /* several containers, newest first */
+} TtyRecStartup;
+
+/* Before the alt-screen: scan, match the requested path (canonicalized)
+ * and record what the startup overlay must show. No UI, no disk open. */
+TtyRecStartup tty_recovery_startup_prepare(struct BrdTtyApp *a,
+                                           const char *requested);
+/* After enter_screen: switch to the recorded prompt/list mode. */
+void tty_recovery_startup_begin(struct BrdTtyApp *a);
+
+/* In-app Open/Open Recent: offer a matching container before reading the
+ * disk. Without a container it opens the file exactly as before. */
+void tty_recovery_open_request(struct BrdTtyApp *a, const char *path,
+                               int encoding);
+
+/* The 3-button prompt (TTY_MODE_REC_PROMPT). */
+void tty_recovery_prompt_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+void tty_recovery_prompt_click(struct BrdTtyApp *a, int32_t row,
+                               int32_t col);
+void tty_recovery_prompt_render(struct BrdTtyApp *a);
+
+/* The container list (TTY_MODE_REC_LIST). begin frees any previous list. */
+void tty_recovery_list_begin(struct BrdTtyApp *a, bool from_startup);
+void tty_recovery_list_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+void tty_recovery_list_click(struct BrdTtyApp *a, int32_t row, int32_t col);
+void tty_recovery_list_render(struct BrdTtyApp *a);
+void tty_recovery_list_free(struct BrdTtyApp *a);
+
+/* `d` in the list: arm/apply TTY_CONFIRM_RECOVERY_DELETE. */
+void tty_recovery_list_delete_begin(struct BrdTtyApp *a);
+void tty_recovery_list_delete_apply(struct BrdTtyApp *a);
 

@@ -1127,7 +1127,7 @@ static void mb_execute(BrdTtyApp *a)
         tty_path_hist_add(&a->path_hist, mb->buf);
         mb_expand(a, path, sizeof path);
         tty_minibuf_close(a);   /* the message survives the close */
-        (void)tty_session_open_file(a, path);
+        tty_recovery_open_request(a, path, BRD_ENC_AUTO);
         return;
     case TTY_MB_SAVE_AS: {
         if (!mb->len) return;

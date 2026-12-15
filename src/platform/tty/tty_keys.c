@@ -449,7 +449,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
             return;
         }
         a->pending_open_path[0] = 0;
-        (void)tty_session_open_file_enc(a, path, enc);
+        tty_recovery_open_request(a, path, enc);
         return;
     }
     case TTY_ACT_SAVE_AS:
@@ -575,7 +575,7 @@ void tty_keys_confirm_resume(BrdTtyApp *a)
             snprintf(path, sizeof path, "%s", a->pending_open_path);
             int enc = a->pending_open_enc;
             a->pending_open_path[0] = 0;
-            (void)tty_session_open_file_enc(a, path, enc);
+            tty_recovery_open_request(a, path, enc);
         }
         break;
     case TTY_CONFIRM_QUIT:
@@ -648,6 +648,15 @@ static void confirm_answer(BrdTtyApp *a, char ch)
         }
         return;
     }
+    if (a->confirm_goal == TTY_CONFIRM_RECOVERY_DELETE) {
+        if (ch == 'y' || ch == 'Y') {
+            tty_recovery_list_delete_apply(a);
+        } else if (ch == 'n' || ch == 'N') {
+            a->mode = TTY_MODE_REC_LIST;
+            a->needs_paint = true;
+        }
+        return;
+    }
     if (ch == 'y' || ch == 'Y') {
         if (!a->sess.has_path) {
             /* win opens Save As from the same prompt; the goal is
@@ -674,6 +683,9 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
         if (ev->key == BRD_TTY_KEY_ESC) {
             if (a->confirm_goal == TTY_CONFIRM_REPLACE_ALL) {
                 a->mode = TTY_MODE_PROMPT;
+                a->needs_paint = true;
+            } else if (a->confirm_goal == TTY_CONFIRM_RECOVERY_DELETE) {
+                a->mode = TTY_MODE_REC_LIST;
                 a->needs_paint = true;
             } else if (a->confirm_target) {
                 confirm_target_clear(a);
@@ -715,6 +727,12 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     case TTY_MODE_ABOUT:
         tty_about_key(a, ev);
+        return;
+    case TTY_MODE_REC_PROMPT:
+        tty_recovery_prompt_key(a, ev);
+        return;
+    case TTY_MODE_REC_LIST:
+        tty_recovery_list_key(a, ev);
         return;
     default:
         return;
@@ -897,6 +915,25 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     }
     if (a->mode == TTY_MODE_ABOUT) {
         if (ev->mouse_act == BRD_TTY_MOUSE_PRESS) tty_about_click(a);
+        return;
+    }
+    if (a->mode == TTY_MODE_REC_PROMPT) {
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
+            tty_recovery_prompt_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    }
+    if (a->mode == TTY_MODE_REC_LIST) {
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
+            tty_recovery_list_click(a, ev->mouse_row, ev->mouse_col);
+        else if (ev->mouse_act == BRD_TTY_MOUSE_WHEEL_UP
+                 || ev->mouse_act == BRD_TTY_MOUSE_WHEEL_DOWN) {
+            int delta = ev->mouse_act == BRD_TTY_MOUSE_WHEEL_UP ? -3 : 3;
+            a->rec_list.sel += delta;
+            if (a->rec_list.sel < 0) a->rec_list.sel = 0;
+            if (a->rec_list.sel >= a->rec_list.count)
+                a->rec_list.sel = a->rec_list.count - 1;
+            a->needs_paint = true;
+        }
         return;
     }
     if (ev->mouse_act == BRD_TTY_MOUSE_PRESS

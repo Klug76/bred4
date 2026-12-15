@@ -162,6 +162,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
 
 void tty_app_close(BrdTtyApp *a)
 {
+    tty_recovery_list_free(a);
     tty_recovery_end(a);
     tty_minibuf_close(a);
     brd_mru_free(&a->mru);

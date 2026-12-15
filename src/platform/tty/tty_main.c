@@ -35,7 +35,13 @@ int main(int argc, char **argv)
         tty_app_close(&app);
         return 1;
     }
-    if (argv[1] && !tty_app_load(&app, argv[1])) {
+    /* the recovery decision is taken before the alt screen: an ordinary
+     * missing CLI file keeps its stderr message and exit 1, while a
+     * matching container defers the open to the prompt */
+    TtyRecStartup startup =
+        tty_recovery_startup_prepare(&app, argc > 1 ? argv[1] : NULL);
+    if (startup == TTY_REC_START_NONE && argv[1]
+        && !tty_app_load(&app, argv[1])) {
         fprintf(stderr, "br4: %s\n", app.msg);
         tty_app_close(&app);
         return 1;
@@ -45,6 +51,7 @@ int main(int argc, char **argv)
         tty_app_close(&app);
         return 1;
     }
+    if (startup != TTY_REC_START_NONE) tty_recovery_startup_begin(&app);
 
 #if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
     /* debug parity with the GUI: invisibles on unless settings.ini says

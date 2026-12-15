@@ -472,6 +472,18 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
             snprintf(qbuf, sizeof qbuf, "Replace %d occurrences? (y/n/Esc)",
                      a->confirm_count);
             q = qbuf;
+        } else if (a->confirm_goal == TTY_CONFIRM_RECOVERY_DELETE) {
+            const char *path = "container";
+            if (a->rec_list.items && a->rec_list.sel >= 0
+                && a->rec_list.sel < a->rec_list.count)
+                path = a->rec_list.items[a->rec_list.sel].hdr.has_path
+                           ? a->rec_list.items[a->rec_list.sel].hdr.path
+                           : "untitled";
+            char brief[128];
+            tty_render_path_brief(path, 60, brief, sizeof brief);
+            snprintf(qbuf, sizeof qbuf, "Discard recovery for %s? (y/n/Esc)",
+                     brief);
+            q = qbuf;
         }
         if (a->msg[0]) snprintf(out, cap, "%s  %s", q, a->msg);
         else snprintf(out, cap, "%s", q);
@@ -899,6 +911,8 @@ void tty_render_paint(BrdTtyApp *a)
     if (a->mode == TTY_MODE_SETTINGS) tty_settings_render(a);
     if (a->mode == TTY_MODE_SAVE_OPTS) tty_save_opts_render(a);
     if (a->mode == TTY_MODE_ABOUT) tty_about_render(a);
+    if (a->mode == TTY_MODE_REC_PROMPT) tty_recovery_prompt_render(a);
+    if (a->mode == TTY_MODE_REC_LIST) tty_recovery_list_render(a);
 
     tty_paint_diff(&a->cur, &a->prev, &a->paint, &a->out);
     if (a->out.len

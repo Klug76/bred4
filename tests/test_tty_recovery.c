@@ -245,13 +245,13 @@ UTEST(TtyRecovery, ScanSkipsLiveAndOrders)
 
     tty_recovery_release(&a);
     tty_recovery_release(&b);
-    TtyRecoveryHeader *items = tty_recovery_scan(&count, &seen);
+    TtyRecoveryItem *items = tty_recovery_scan(&count, &seen);
     ASSERT_TRUE(items != NULL);
     ASSERT_EQ(2, count);
     ASSERT_EQ(2, seen);
-    ASSERT_EQ(3000ull, items[0].timestamp);   /* newest first */
-    ASSERT_EQ(2000ull, items[1].timestamp);
-    ASSERT_EQ(0, strcmp(items[0].path, "/tmp/a.txt"));
+    ASSERT_EQ(3000ull, items[0].hdr.timestamp);   /* newest first */
+    ASSERT_EQ(2000ull, items[1].hdr.timestamp);
+    ASSERT_EQ(0, strcmp(items[0].hdr.path, "/tmp/a.txt"));
     tty_recovery_scan_free(items);
 
     close_doc(doc);
@@ -336,10 +336,10 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
 
     /* the valid container survived both sweeps */
     int count = 0;
-    TtyRecoveryHeader *items = tty_recovery_scan(&count, NULL);
+    TtyRecoveryItem *items = tty_recovery_scan(&count, NULL);
     ASSERT_TRUE(items != NULL);
     ASSERT_EQ(1, count);
-    ASSERT_EQ(0, strcmp(items[0].path, "/tmp/keep.txt"));
+    ASSERT_EQ(0, strcmp(items[0].hdr.path, "/tmp/keep.txt"));
     tty_recovery_scan_free(items);
 
     tty_recovery_cleanup(base + 31ull * 86400ull);

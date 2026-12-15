@@ -7886,6 +7886,45 @@ UTEST(TtyApp, SettingsLockUnavailable)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+typedef struct {
+    char container[1200];
+} DeadContainer;
+
+/* One dirty buffer snapshotted by a short-lived instance: the container
+ * is left on disk unlocked, exactly like a crash. */
+static bool make_dead_container(TempDir *td, const char *name,
+                                const char *content, const char *edit,
+                                uint64_t stamp, DeadContainer *out)
+{
+    /* isolate the store per test: the shared test dir would accumulate
+     * containers and turn a single-container startup into a list */
+    setenv("BRED4_RECOVERY_DIR", td->dir, 1);
+    if (!td_write(td, name, content)) return false;
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp b;
+    if (!tty_app_init(&b, &ops)) return false;
+    char path[300];
+    if (!tty_app_load(&b, td_path(td, name, path, sizeof path))) {
+        tty_app_close(&b);
+        return false;
+    }
+    tty_recovery_debug_set_timestamp(stamp);
+    app_feed(&b, "\x1b[F");   /* End: the edit goes to the line end */
+    app_feed(&b, edit);
+    app_step(&b);
+    f.now = 3000000;
+    app_step(&b);
+    tty_recovery_debug_set_timestamp(0);
+    TtyFileStat st;
+    bool ok = tty_file_stat_ex(b.rec.path, &st) && st.exists;
+    if (out) snprintf(out->container, sizeof out->container, "%s",
+                      b.rec.path);
+    tty_app_close(&b);
+    return ok;
+}
+
 UTEST(TtyApp, RecoveryDebounceWritesAndSaveDrops)
 {
     TempDir td;
@@ -8177,6 +8216,330 @@ UTEST(TtyApp, RecoverySuspendLimitReportsAfterResume)
     app_step(&a);
     ASSERT_TRUE(row_has(&a, TTY_ROWS - 1, "recovery: write failed"));
     tty_recovery_debug_set_limits(16u << 20, 64u << 20);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryStartupSingleRestores)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "doc.txt", "hello", "!", 1000, &dc));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, NULL));
+    ASSERT_TRUE(a.rec_prompt.active);
+    ASSERT_EQ(TTY_REC_PROMPT_SINGLE, a.rec_prompt.kind);
+    ASSERT_EQ(3, a.rec_prompt.button_count);
+    tty_recovery_startup_begin(&a);
+    ASSERT_EQ(TTY_MODE_REC_PROMPT, a.mode);
+
+    app_feed(&a, "\r");   /* the default button is Restore */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.sess.has_path);
+    char path[300], canon[300];
+    ASSERT_TRUE(tty_file_canonical(td_path(&td, "doc.txt", path, sizeof path),
+                                   canon, sizeof canon));
+    ASSERT_EQ(0, strcmp(a.sess.path, canon));
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(6u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "hello!", 6));
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_FALSE(a.rec_paused16);
+
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(dc.container, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryStartupNotNowKeepsContainer)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "doc.txt", "hello", "!", 1000, &dc));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, NULL));
+    tty_recovery_startup_begin(&a);
+    app_feed(&a, "\x1b");   /* Esc = Not now */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.sess.has_path);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(dc.container, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryStartupDiscardDeletesContainer)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "doc.txt", "hello", "!", 1000, &dc));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, NULL));
+    tty_recovery_startup_begin(&a);
+    app_feed(&a, "\x1b[C");   /* Right: Discard */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(dc.container, &st));
+    ASSERT_FALSE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryRequestedPathMatchAndDiverged)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "doc.txt", "hello", "!", 5000, &dc));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, path));
+    ASSERT_TRUE(a.rec_prompt.active);
+    ASSERT_EQ(TTY_REC_PROMPT_MATCH, a.rec_prompt.kind);
+    ASSERT_TRUE(a.rec_prompt.disk_exists);
+    ASSERT_EQ(3, a.rec_prompt.button_count);
+    tty_recovery_startup_begin(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.sess.has_path);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(dc.container, &st));
+    ASSERT_FALSE(st.exists);
+    tty_recovery_drop(&a);   /* the test's restored buffer is not kept */
+    tty_app_close(&a);
+
+    /* the file changed after the snapshot: Open from Disk wins */
+    DeadContainer dc2;
+    ASSERT_TRUE(make_dead_container(&td, "doc.txt", "hello", "?", 6000,
+                                    &dc2));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "different"));
+    FakeOps f2;
+    fake_init(&f2);
+    BrdTtyOps ops2 = fake_ops(&f2);
+    BrdTtyApp b;
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&b, path));
+    ASSERT_EQ(TTY_REC_PROMPT_DIVERGED, b.rec_prompt.kind);
+    ASSERT_TRUE(b.rec_prompt.disk_exists);
+    ASSERT_EQ(3, b.rec_prompt.button_count);
+    tty_recovery_startup_begin(&b);
+    app_feed(&b, "\x1b[C");   /* Open from Disk */
+    app_feed(&b, "\r");
+    app_step(&b);
+    ASSERT_EQ(TTY_MODE_NONE, b.mode);
+    BrdLineBytes lb = brd_doc_line_bytes(b.sess.doc, 0);
+    ASSERT_EQ(9u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "different", 9));
+    ASSERT_TRUE(tty_file_stat_ex(dc2.container, &st));
+    ASSERT_FALSE(st.exists);
+    tty_app_close(&b);
+}
+
+UTEST(TtyApp, RecoveryRequestedPathMissingHidesDisk)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char path[300];
+    td_path(&td, "gone.txt", path, sizeof path);
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "gone.txt", "hello", "!", 7000,
+                                    &dc));
+    ASSERT_TRUE(tty_file_remove(path));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, path));
+    ASSERT_EQ(TTY_REC_PROMPT_DIVERGED, a.rec_prompt.kind);
+    ASSERT_FALSE(a.rec_prompt.disk_exists);
+    ASSERT_EQ(2, a.rec_prompt.button_count);
+    tty_recovery_startup_begin(&a);
+    app_feed(&a, "\x1b");   /* Esc = Cancel */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(dc.container, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryListRestoresNewestAndDeletes)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    DeadContainer older, newer;
+    ASSERT_TRUE(make_dead_container(&td, "a.txt", "aaa", "1", 1000, &older));
+    ASSERT_TRUE(make_dead_container(&td, "b.txt", "bbb", "2", 2000, &newer));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_LIST, tty_recovery_startup_prepare(&a, NULL));
+    ASSERT_EQ(2, a.rec_list.count);
+    ASSERT_EQ(0, a.rec_list.sel);
+    ASSERT_EQ(2000ull, a.rec_list.items[0].hdr.timestamp);
+    tty_recovery_startup_begin(&a);
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, 2, "Recovery"));
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(4u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "bbb2", 4));
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(newer.container, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(older.container, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryListDeleteNeedsConfirm)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    DeadContainer older, newer;
+    ASSERT_TRUE(make_dead_container(&td, "a.txt", "aaa", "1", 1000, &older));
+    ASSERT_TRUE(make_dead_container(&td, "b.txt", "bbb", "2", 2000, &newer));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_LIST, tty_recovery_startup_prepare(&a, NULL));
+    tty_recovery_startup_begin(&a);
+
+    app_feed(&a, "d");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ(TTY_CONFIRM_RECOVERY_DELETE, a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    ASSERT_EQ(1, a.rec_list.count);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(newer.container, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(older.container, &st));
+    ASSERT_TRUE(st.exists);
+
+    app_feed(&a, "\x1b");   /* Not now: the second container stays */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(tty_file_stat_ex(older.container, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryInAppOpenOffersContainer)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "current.txt", "current"));
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "other.txt", "other", "!", 9000,
+                                    &dc));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char current[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "current.txt", current,
+                                         sizeof current)));
+    char other[300];
+    td_path(&td, "other.txt", other, sizeof other);
+    tty_recovery_open_request(&a, other, BRD_ENC_AUTO);
+    ASSERT_EQ(TTY_MODE_REC_PROMPT, a.mode);
+    ASSERT_TRUE(a.rec_prompt.in_app);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(6u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "other!", 6));
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(dc.container, &st));
+    ASSERT_FALSE(st.exists);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryRestoresEncodingLanguageView)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("BRED4_RECOVERY_DIR", td.dir, 1);
+    ASSERT_TRUE(td_write(&td, "doc.txt", "one\ntwo"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp b;
+    ASSERT_TRUE(tty_app_init(&b, &ops));
+    char path[300];
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "doc.txt", path, sizeof path)));
+    b.sess.encoding = BRD_ENC_CP866;
+    b.sess.eol_policy = BRD_EOL_CRLF;
+    b.sess.lang = BRD_LANG_PYTHON;
+    b.sess.lang_manual = true;
+    tty_recovery_debug_set_timestamp(4242);
+    app_feed(&b, "\x1b[B");   /* line 2 */
+    app_feed(&b, "x");
+    app_step(&b);
+    f.now = 3000000;
+    app_step(&b);
+    tty_recovery_debug_set_timestamp(0);
+    tty_app_close(&b);
+
+    FakeOps f2;
+    fake_init(&f2);
+    BrdTtyOps ops2 = fake_ops(&f2);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops2));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, NULL));
+    tty_recovery_startup_begin(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(BRD_ENC_CP866, a.sess.encoding);
+    ASSERT_EQ(BRD_EOL_CRLF, a.sess.eol_policy);
+    ASSERT_EQ(BRD_LANG_PYTHON, a.sess.lang);
+    ASSERT_TRUE(a.sess.lang_manual);
+    ASSERT_EQ(1, a.edit[0].view.caret_row);
     tty_app_close(&a);
 }
 

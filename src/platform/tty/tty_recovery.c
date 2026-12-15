@@ -13,6 +13,8 @@
 #include "core/lex/brd_lang.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_file_error.h"
+#include "platform/tty/tty_render.h"
+#include "platform/tty/tty_scan.h"
 
 /*
  * TCR4 v1: a fixed 132-byte header followed by the UTF-8 path, then the
@@ -377,8 +379,10 @@ static bool container_is_live(const char *container)
 
 static int header_cmp(const void *a, const void *b)
 {
-    const TtyRecoveryHeader *x = (const TtyRecoveryHeader *)a;
-    const TtyRecoveryHeader *y = (const TtyRecoveryHeader *)b;
+    const TtyRecoveryItem *xi = (const TtyRecoveryItem *)a;
+    const TtyRecoveryItem *yi = (const TtyRecoveryItem *)b;
+    const TtyRecoveryHeader *x = &xi->hdr;
+    const TtyRecoveryHeader *y = &yi->hdr;
     if (x->timestamp != y->timestamp)
         return x->timestamp > y->timestamp ? -1 : 1;
     if (x->session_start != y->session_start)
@@ -386,7 +390,7 @@ static int header_cmp(const void *a, const void *b)
     return strcmp(y->path, x->path);
 }
 
-TtyRecoveryHeader *tty_recovery_scan(int *out_count, int *out_seen)
+TtyRecoveryItem *tty_recovery_scan(int *out_count, int *out_seen)
 {
     if (out_count) *out_count = 0;
     if (out_seen) *out_seen = 0;
@@ -397,7 +401,7 @@ TtyRecoveryHeader *tty_recovery_scan(int *out_count, int *out_seen)
     int count = 0;
     if (!tty_file_list_dir(dir, &names, &count)) return NULL;
 
-    TtyRecoveryHeader *items = NULL;
+    TtyRecoveryItem *items = NULL;
     int used = 0, cap = 0, seen = 0;
     for (int i = 0; i < count; i++) {
         if (!name_has_suffix(names[i], ".tcr")) continue;
@@ -413,13 +417,16 @@ TtyRecoveryHeader *tty_recovery_scan(int *out_count, int *out_seen)
         if (used == cap) {
             int ncap = cap ? cap * 2 : 8;
             if (ncap > TTY_REC_MAX_LIST) ncap = TTY_REC_MAX_LIST;
-            TtyRecoveryHeader *grown = (TtyRecoveryHeader *)realloc(
+            TtyRecoveryItem *grown = (TtyRecoveryItem *)realloc(
                 items, (size_t)ncap * sizeof *grown);
             if (!grown) break;
             items = grown;
             cap = ncap;
         }
-        items[used++] = h;
+        items[used].hdr = h;
+        snprintf(items[used].container, sizeof items[used].container, "%s",
+                 path);
+        used++;
     }
     tty_file_list_free(names, count);
     if (used > 1) qsort(items, (size_t)used, sizeof *items, header_cmp);
@@ -432,7 +439,7 @@ TtyRecoveryHeader *tty_recovery_scan(int *out_count, int *out_seen)
     return items;
 }
 
-void tty_recovery_scan_free(TtyRecoveryHeader *items)
+void tty_recovery_scan_free(TtyRecoveryItem *items)
 {
     free(items);
 }
@@ -483,8 +490,15 @@ void tty_recovery_cleanup(uint64_t now_unix)
             n = snprintf(base_path, sizeof base_path, "%s/%s", dir, base);
             if (n <= 0 || (size_t)n >= sizeof base_path) continue;
             TtyFileStat st;
-            if (tty_file_stat_ex(base_path, &st) && !st.exists)
+            if (!tty_file_stat_ex(base_path, &st) || st.exists) continue;
+            /* a lock held by a live instance (which may not have written
+             * its container yet) is not an orphan */
+            TtyFileLock lock;
+            lock.fd = -1;
+            if (tty_file_lock_path(path, &lock, false, false, NULL)) {
+                tty_file_lock_release(&lock);
                 tty_file_remove(path);
+            }
             continue;
         }
         if (strstr(name, ".tcr.tmp.")) {
@@ -523,11 +537,17 @@ bool tty_recovery_claim_source(const char *container, TtyFileLock *lock)
 
 static size_t g_rec_periodic_max = 16u << 20;
 static size_t g_rec_suspend_max = 64u << 20;
+static uint64_t g_rec_timestamp;
 
 void tty_recovery_debug_set_limits(size_t periodic, size_t suspend)
 {
     if (periodic) g_rec_periodic_max = periodic;
     if (suspend) g_rec_suspend_max = suspend;
+}
+
+void tty_recovery_debug_set_timestamp(uint64_t timestamp)
+{
+    g_rec_timestamp = timestamp;
 }
 
 bool tty_recovery_begin(BrdTtyApp *a)
@@ -628,8 +648,9 @@ bool tty_recovery_flush(BrdTtyApp *a, TtyRecFlushReason reason)
     rec_fill_header(a, &h);
     uint32_t err = 0;
     size_t payload = 0;
-    bool ok = tty_recovery_write(&a->rec, a->sess.doc, &h,
-                                 (uint64_t)time(NULL), &err, &payload);
+    uint64_t stamp = g_rec_timestamp ? g_rec_timestamp : (uint64_t)time(NULL);
+    bool ok = tty_recovery_write(&a->rec, a->sess.doc, &h, stamp, &err,
+                                 &payload);
     if (cap && payload > cap) {
         /* the line index can push the blob past the text pre-check: drop
          * the oversized container and stay quiet until the next edit */
@@ -702,4 +723,714 @@ void tty_recovery_print_signal_error(BrdTtyApp *a)
                 (unsigned)a->rec_signal_errno);
     a->rec_signal_failed = false;
 }
+
+/* ── restore ────────────────────────────────────────────────────────── */
+
+/* Canonical form of a requested path even when the file is already gone:
+ * realpath of the file first, then of its directory plus the leaf. Header
+ * paths are always canonical; a missing file must still match. */
+static bool rec_request_canon(const char *requested, char *out, size_t cap)
+{
+    if (tty_file_canonical(requested, out, cap)) return true;
+    const char *slash = strrchr(requested, '/');
+    if (!slash || slash == requested) return false;
+    char dir[4096];
+    size_t dlen = (size_t)(slash - requested);
+    if (dlen >= sizeof dir) return false;
+    memcpy(dir, requested, dlen);
+    dir[dlen] = 0;
+    char canon_dir[4096];
+    if (!tty_file_canonical(dir, canon_dir, sizeof canon_dir)) return false;
+    int n = snprintf(out, cap, "%s/%s", canon_dir, slash + 1);
+    return n > 0 && (size_t)n < cap;
+}
+
+static bool rec_path_matches(const char *requested,
+                             const TtyRecoveryHeader *h)
+{
+    if (!h->has_path || !requested || !requested[0]) return false;
+    char canon[4096];
+    if (rec_request_canon(requested, canon, sizeof canon))
+        return strcmp(canon, h->path) == 0;
+    return strcmp(requested, h->path) == 0;
+}
+
+static void rec_time_str(uint64_t ts, char *out, size_t cap)
+{
+    time_t t = (time_t)ts;
+    struct tm tm;
+    if (localtime_r(&t, &tm))
+        strftime(out, cap, "%Y-%m-%d %H:%M:%S", &tm);
+    else
+        snprintf(out, cap, "%llu", (unsigned long long)ts);
+}
+
+static void rec_size_str(uint64_t n, char *out, size_t cap)
+{
+    if (n >= (1u << 20))
+        snprintf(out, cap, "%.1f MiB", (double)n / 1048576.0);
+    else if (n >= 1024)
+        snprintf(out, cap, "%.1f KiB", (double)n / 1024.0);
+    else
+        snprintf(out, cap, "%llu B", (unsigned long long)n);
+}
+
+static void rec_apply_language(BrdTtyApp *a, const TtyRecoveryHeader *h)
+{
+    BrdDoc *doc = a->sess.doc;
+    uint8_t head[BRD_LANG_HEAD_BYTES];
+    size_t n = 0;
+    for (int row = 0; row < 8 && row < doc->line_count && n < sizeof head;
+         row++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        size_t take = lb.len < sizeof head - n ? lb.len : sizeof head - n;
+        if (take) memcpy(head + n, lb.ptr, take);
+        n += take;
+        if (n >= sizeof head || take < lb.len) break;
+        head[n++] = '\n';
+    }
+    BrdLang auto_lang = a->sess.file && a->sess.file->is_binary
+                            ? BRD_LANG_NONE
+                            : brd_lang_detect(a->sess.has_path ? a->sess.path
+                                                              : NULL,
+                                              (const char *)head, n);
+    a->sess.auto_lang = auto_lang;
+    if (h->lang_manual && h->lang < BRD_LANG_COUNT) {
+        a->sess.lang = (BrdLang)h->lang;
+        a->sess.lang_manual = true;
+    } else {
+        a->sess.lang = auto_lang;
+        a->sess.lang_manual = false;
+    }
+    tty_session_apply_policy(a);
+}
+
+static bool rec_restore(BrdTtyApp *a, const TtyRecoveryHeader *want,
+                        const char *container)
+{
+    TtyFileLock src;
+    src.fd = -1;
+    if (!tty_recovery_claim_source(container, &src)) {
+        tty_app_notice(a, "recovery: container is in use");
+        return false;
+    }
+
+    TtyRecoveryHeader h;
+    BrdDoc *doc = NULL;
+    TtyRecStatus st = tty_recovery_load(container, a->pool, &h, &doc);
+    if (st != TTY_REC_OK) {
+        if (st == TTY_REC_INVALID) tty_recovery_retire(container, "bad");
+        else if (st == TTY_REC_UNSUPPORTED)
+            tty_recovery_retire(container, "unsupported");
+        else
+            tty_app_notice(a, "recovery: cannot load the snapshot");
+        tty_file_lock_release(&src);
+        return false;
+    }
+    (void)want;
+    brd_cells_max_prime(doc);
+    tty_app_install(a, doc->file, doc, h.has_path ? h.path : NULL);
+
+    TtySession *s = &a->sess;
+    s->encoding = brd_enc_is_valid((int)h.encoding)
+                      ? (BrdEncoding)h.encoding
+                      : (s->file ? s->file->encoding : BRD_ENC_UTF8);
+    s->bom = h.bom;
+    s->eol_policy = h.eol_policy <= BRD_EOL_CRLF ? (BrdEol)h.eol_policy
+                                                 : BRD_EOL_NONE;
+    if (s->eol_policy != BRD_EOL_NONE && s->doc)
+        (void)brd_doc_set_paste_eol(s->doc, s->eol_policy);
+    s->disk = h.baseline;
+    s->saved_once = false;
+    s->recovered = true;
+    rec_apply_language(a, &h);
+    brd_edit_restore_persist(&a->edit[a->pane], &h.view,
+                             &a->vp_reveal[a->pane]);
+    tty_scan_prime(a);
+
+    a->rec_dirty = true;
+    bool adopted = tty_recovery_flush(a, TTY_REC_FLUSH_RESTORE);
+    if (adopted) {
+        if (strcmp(container, a->rec.path) != 0) {
+            if (!tty_recovery_delete(container))
+                tty_recovery_retire(container, "done");
+        }
+    } else {
+        tty_app_notice(a, "recovery: restored buffer is not snapshotted");
+    }
+    tty_file_lock_release(&src);
+    a->needs_paint = true;
+    return true;
+}
+
+/* Open the requested file from disk; the recovery container is deleted
+ * only after the read succeeded (a failed open never loses the buffer). */
+static void rec_open_disk(BrdTtyApp *a, const char *path, int encoding,
+                          const char *container)
+{
+    TtyFileLock src;
+    src.fd = -1;
+    bool have_src = false;
+    if (container && container[0]) {
+        have_src = tty_recovery_claim_source(container, &src);
+        if (!have_src) {
+            tty_app_notice(a, "recovery: container is in use");
+            return;
+        }
+    }
+    bool ok = tty_session_open_file_enc(a, path, encoding);
+    if (ok && have_src && strcmp(container, a->rec.path) != 0) {
+        if (!tty_recovery_delete(container))
+            tty_recovery_retire(container, "done");
+    }
+    if (have_src) tty_file_lock_release(&src);
+}
+
+static bool rec_delete_container(const char *container)
+{
+    TtyFileLock src;
+    src.fd = -1;
+    if (!tty_recovery_claim_source(container, &src)) return false;
+    bool ok = tty_recovery_delete(container);
+    if (!ok) ok = tty_recovery_retire(container, "done");
+    tty_file_lock_release(&src);
+    return ok;
+}
+
+static void rec_prompt_fill(BrdTtyApp *a, const TtyRecoveryItem *item,
+                            const char *requested, int encoding,
+                            bool from_startup)
+{
+    TtyRecoveryPrompt *p = &a->rec_prompt;
+    memset(p, 0, sizeof *p);
+    p->active = true;
+    p->hdr = item->hdr;
+    snprintf(p->container, sizeof p->container, "%s", item->container);
+    if (requested) snprintf(p->requested, sizeof p->requested, "%s",
+                            requested);
+    p->encoding = encoding;
+    p->from_startup = from_startup;
+    p->in_app = !from_startup;
+
+    TtyFileStat cur;
+    bool stat_ok = requested && requested[0]
+                && tty_file_stat_ex(requested, &cur);
+    p->disk_exists = stat_ok && cur.exists;
+    bool same = stat_ok && tty_file_stat_equal(&item->hdr.baseline, &cur);
+    if (from_startup && !(requested && requested[0]))
+        p->kind = TTY_REC_PROMPT_SINGLE;
+    else
+        p->kind = same ? TTY_REC_PROMPT_MATCH : TTY_REC_PROMPT_DIVERGED;
+    p->button_count =
+        (p->kind == TTY_REC_PROMPT_DIVERGED && !p->disk_exists) ? 2 : 3;
+    p->focus = 0;
+}
+
+static TtyRecoveryItem *rec_find_match(TtyRecoveryItem *items, int count,
+                                       const char *path)
+{
+    for (int i = 0; i < count; i++)
+        if (rec_path_matches(path, &items[i].hdr)) return &items[i];
+    return NULL;
+}
+
+TtyRecStartup tty_recovery_startup_prepare(BrdTtyApp *a, const char *requested)
+{
+    if (!a) return TTY_REC_START_NONE;
+    memset(&a->rec_prompt, 0, sizeof a->rec_prompt);
+    tty_recovery_list_free(a);
+    if (!a->rec_enabled) return TTY_REC_START_NONE;
+
+    int count = 0, seen = 0;
+    TtyRecoveryItem *items = tty_recovery_scan(&count, &seen);
+    if (!items) return TTY_REC_START_NONE;
+
+    if (requested && requested[0]) {
+        TtyRecoveryItem *hit = rec_find_match(items, count, requested);
+        if (!hit) {
+            tty_recovery_scan_free(items);
+            return TTY_REC_START_NONE;
+        }
+        rec_prompt_fill(a, hit, requested, BRD_ENC_AUTO, true);
+        tty_recovery_scan_free(items);
+        return TTY_REC_START_PROMPT;
+    }
+    if (count == 1) {
+        rec_prompt_fill(a, &items[0], NULL, BRD_ENC_AUTO, true);
+        tty_recovery_scan_free(items);
+        return TTY_REC_START_PROMPT;
+    }
+    a->rec_list.items = items;
+    a->rec_list.count = count;
+    a->rec_list.sel = 0;
+    a->rec_list.top = 0;
+    a->rec_list.from_startup = true;
+    return TTY_REC_START_LIST;
+}
+
+void tty_recovery_startup_begin(BrdTtyApp *a)
+{
+    if (!a) return;
+    if (a->rec_prompt.active) {
+        a->mode = TTY_MODE_REC_PROMPT;
+        a->needs_paint = true;
+    } else if (a->rec_list.items) {
+        a->mode = TTY_MODE_REC_LIST;
+        a->needs_paint = true;
+    }
+}
+
+void tty_recovery_open_request(BrdTtyApp *a, const char *path, int encoding)
+{
+    if (!a || !path) return;
+    if (a->rec_enabled) {
+        int count = 0, seen = 0;
+        TtyRecoveryItem *items = tty_recovery_scan(&count, &seen);
+        TtyRecoveryItem *hit = items ? rec_find_match(items, count, path)
+                                     : NULL;
+        if (hit) {
+            rec_prompt_fill(a, hit, path, encoding, false);
+            tty_recovery_scan_free(items);
+            a->mode = TTY_MODE_REC_PROMPT;
+            a->needs_paint = true;
+            return;
+        }
+        tty_recovery_scan_free(items);
+    }
+    (void)tty_session_open_file_enc(a, path, encoding);
+}
+
+/* ── the 3-button prompt ────────────────────────────────────────────── */
+
+static void rec_prompt_geom(BrdTtyApp *a, int32_t *x, int32_t *y,
+                            int32_t *w, int32_t *h)
+{
+    *w = a->cur.cols - 4;
+    if (*w > 64) *w = 64;
+    if (*w < 20) *w = a->cur.cols < 4 ? 4 : a->cur.cols;
+    *h = 9;
+    *x = (a->cur.cols - *w) / 2;
+    if (*x < 0) *x = 0;
+    *y = 2;
+    if (*y + *h > a->cur.rows) *y = a->cur.rows - *h;
+    if (*y < 1) *y = 1;
+}
+
+static int rec_prompt_labels(const TtyRecoveryPrompt *p, const char *out[3])
+{
+    if (p->kind == TTY_REC_PROMPT_SINGLE) {
+        out[0] = "Restore";
+        out[1] = "Discard";
+        out[2] = "Not now";
+        return 3;
+    }
+    if (p->kind == TTY_REC_PROMPT_MATCH) {
+        out[0] = "Restore";
+        out[1] = "Discard";
+        out[2] = "Cancel";
+        return 3;
+    }
+    out[0] = "Restore Buffer";
+    out[1] = "Open from Disk";
+    out[2] = "Cancel";
+    if (!p->disk_exists) {
+        out[1] = "Cancel";
+        return 2;
+    }
+    return 3;
+}
+
+static void rec_prompt_activate(BrdTtyApp *a, int idx)
+{
+    TtyRecoveryPrompt *p = &a->rec_prompt;
+    if (!p->active) return;
+    int last = p->button_count - 1;
+    if (idx < 0 || idx > last) idx = last;
+
+    if (idx == 0) {
+        if (rec_restore(a, &p->hdr, p->container)) {
+            p->active = false;
+            a->mode = TTY_MODE_NONE;
+            a->needs_paint = true;
+        }
+        return;
+    }
+
+    bool open_disk = p->kind == TTY_REC_PROMPT_MATCH
+                  || (p->kind == TTY_REC_PROMPT_DIVERGED && p->disk_exists);
+    char requested[sizeof p->requested];
+    char container[sizeof p->container];
+    int encoding = p->encoding;
+    snprintf(requested, sizeof requested, "%s", p->requested);
+    snprintf(container, sizeof container, "%s", p->container);
+
+    if (open_disk && idx == 1) {
+        p->active = false;
+        a->mode = TTY_MODE_NONE;
+        rec_open_disk(a, requested, encoding, container);
+        a->needs_paint = true;
+        return;
+    }
+    if (p->kind == TTY_REC_PROMPT_SINGLE && idx == 1) {
+        if (!rec_delete_container(container))
+            tty_app_notice(a, "recovery: container is in use");
+        p->active = false;
+        a->mode = TTY_MODE_NONE;
+        a->needs_paint = true;
+        return;
+    }
+    /* Cancel / Not now: the container stays for a later run */
+    p->active = false;
+    a->mode = TTY_MODE_NONE;
+    a->needs_paint = true;
+}
+
+void tty_recovery_prompt_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    if (!a->rec_prompt.active) return;
+    if (ev->kind == BRD_TTY_EV_TEXT) {
+        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ')
+            rec_prompt_activate(a, a->rec_prompt.focus);
+        return;
+    }
+    if (ev->kind != BRD_TTY_EV_KEY) return;
+    switch (ev->key) {
+    case BRD_TTY_KEY_ESC:
+        rec_prompt_activate(a, -1);
+        return;
+    case BRD_TTY_KEY_LEFT:
+        a->rec_prompt.focus =
+            (a->rec_prompt.focus + a->rec_prompt.button_count - 1)
+            % a->rec_prompt.button_count;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_RIGHT:
+        a->rec_prompt.focus =
+            (a->rec_prompt.focus + 1) % a->rec_prompt.button_count;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_TAB:
+        if (ev->mods & ~BRD_TTY_MOD_SHIFT) return;
+        a->rec_prompt.focus =
+            (a->rec_prompt.focus
+             + (ev->mods & BRD_TTY_MOD_SHIFT
+                    ? a->rec_prompt.button_count - 1
+                    : 1))
+            % a->rec_prompt.button_count;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_ENTER:
+        rec_prompt_activate(a, a->rec_prompt.focus);
+        return;
+    default:
+        return;
+    }
+}
+
+void tty_recovery_prompt_click(BrdTtyApp *a, int32_t row, int32_t col)
+{
+    if (!a->rec_prompt.active) return;
+    int32_t x, y, w, h;
+    rec_prompt_geom(a, &x, &y, &w, &h);
+    if (row != y + 6) {
+        rec_prompt_activate(a, -1);
+        return;
+    }
+    const char *labels[3];
+    int count = rec_prompt_labels(&a->rec_prompt, labels);
+    int32_t at = x + 2;
+    for (int i = 0; i < count; i++) {
+        int32_t bw = (int32_t)strlen(labels[i]) + 4;
+        if (col >= at && col < at + bw) {
+            rec_prompt_activate(a, i);
+            return;
+        }
+        at += bw + 1;
+    }
+    rec_prompt_activate(a, -1);
+}
+
+void tty_recovery_prompt_render(BrdTtyApp *a)
+{
+    TtyRecoveryPrompt *p = &a->rec_prompt;
+    int32_t x, y, w, h;
+    rec_prompt_geom(a, &x, &y, &w, &h);
+    tty_render_fill_rect(a, y, x, h, w, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    tty_render_text_out(a, y, x + 2, "Recovery", BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_BOLD));
+
+    char text[256];
+    const char *path = p->hdr.has_path ? p->hdr.path : "untitled";
+    char brief[256];
+    tty_render_path_brief(path, w - 4, brief, sizeof brief);
+    tty_render_text_utf8(a, y + 2, x + 2, brief, (uint32_t)strlen(brief),
+                         BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+
+    char when[32], size[32];
+    rec_time_str(p->hdr.timestamp, when, sizeof when);
+    rec_size_str(p->hdr.snapshot_len, size, sizeof size);
+    snprintf(text, sizeof text, "%s   %s   %s", when, size,
+             brd_enc_name((BrdEncoding)p->hdr.encoding));
+    tty_render_text_out(a, y + 3, x + 2, text, BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
+
+    const char *disk = p->kind == TTY_REC_PROMPT_SINGLE
+                           ? "Startup: one recovery container"
+                       : p->disk_exists
+                           ? (p->kind == TTY_REC_PROMPT_MATCH
+                                  ? "Disk: unchanged since the snapshot"
+                                  : "Disk: changed since the snapshot")
+                           : "Disk: file is gone";
+    tty_render_text_out(a, y + 4, x + 2, disk, BRD_TTY_COLOR_DEFAULT,
+                        BRD_TTY_CF_REVERSE);
+
+    const char *labels[3];
+    int count = rec_prompt_labels(p, labels);
+    int32_t at = x + 2;
+    for (int i = 0; i < count; i++) {
+        char label[96];
+        snprintf(label, sizeof label, "[ %s ]", labels[i]);
+        uint8_t flags = (uint8_t)(BRD_TTY_CF_REVERSE
+                                  | (i == p->focus
+                                         ? (BRD_TTY_CF_BOLD
+                                            | BRD_TTY_CF_UNDERLINE)
+                                         : 0));
+        tty_render_text_out(a, y + 6, at, label, BRD_TTY_COLOR_DEFAULT,
+                            flags);
+        at += (int32_t)strlen(label) + 1;
+    }
+    const char *hint = p->kind == TTY_REC_PROMPT_SINGLE
+                           ? "Enter: restore   Esc: not now"
+                           : "Enter: restore   Esc: cancel   Tab: choose";
+    tty_render_text_out(a, y + h - 1, x + 2, hint, BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
+}
+
+/* ── the container list ─────────────────────────────────────────────── */
+
+static void rec_list_geom(BrdTtyApp *a, int32_t *x, int32_t *y, int32_t *w,
+                          int32_t *h)
+{
+    *w = a->cur.cols - 4;
+    if (*w > 78) *w = 78;
+    if (*w < 20) *w = a->cur.cols < 4 ? 4 : a->cur.cols;
+    *h = a->rec_list.count + 4;
+    if (*h > a->cur.rows - 4) *h = a->cur.rows - 4;
+    if (*h < 6) *h = 6;
+    *x = (a->cur.cols - *w) / 2;
+    if (*x < 0) *x = 0;
+    *y = 2;
+    if (*y + *h > a->cur.rows) *y = a->cur.rows - *h;
+    if (*y < 1) *y = 1;
+}
+
+void tty_recovery_list_free(BrdTtyApp *a)
+{
+    if (!a) return;
+    tty_recovery_scan_free(a->rec_list.items);
+    a->rec_list.items = NULL;
+    a->rec_list.count = 0;
+    a->rec_list.sel = 0;
+    a->rec_list.top = 0;
+    a->rec_list.from_startup = false;
+}
+
+void tty_recovery_list_begin(BrdTtyApp *a, bool from_startup)
+{
+    if (!a) return;
+    tty_recovery_list_free(a);
+    int count = 0, seen = 0;
+    a->rec_list.items = tty_recovery_scan(&count, &seen);
+    a->rec_list.count = count;
+    a->rec_list.sel = 0;
+    a->rec_list.top = 0;
+    a->rec_list.from_startup = from_startup;
+    if (!count) {
+        tty_app_notice(a, "recovery: no recovery files");
+        a->mode = TTY_MODE_NONE;
+        a->needs_paint = true;
+        return;
+    }
+    a->mode = TTY_MODE_REC_LIST;
+    a->needs_paint = true;
+}
+
+static void rec_list_close(BrdTtyApp *a)
+{
+    tty_recovery_list_free(a);
+    a->mode = TTY_MODE_NONE;
+    a->needs_paint = true;
+}
+
+static void rec_list_restore_selected(BrdTtyApp *a)
+{
+    TtyRecoveryList *l = &a->rec_list;
+    if (!l->items || l->sel < 0 || l->sel >= l->count) return;
+    TtyRecoveryItem item = l->items[l->sel];
+    if (rec_restore(a, &item.hdr, item.container)) {
+        tty_recovery_list_free(a);
+        a->mode = TTY_MODE_NONE;
+        a->needs_paint = true;
+    }
+}
+
+void tty_recovery_list_delete_begin(BrdTtyApp *a)
+{
+    if (!a->rec_list.items || a->rec_list.count <= 0) return;
+    a->confirm_goal = TTY_CONFIRM_RECOVERY_DELETE;
+    a->mode = TTY_MODE_CONFIRM;
+    a->needs_paint = true;
+}
+
+void tty_recovery_list_delete_apply(BrdTtyApp *a)
+{
+    TtyRecoveryList *l = &a->rec_list;
+    if (!l->items || l->sel < 0 || l->sel >= l->count) {
+        a->mode = TTY_MODE_NONE;
+        return;
+    }
+    if (!rec_delete_container(l->items[l->sel].container)) {
+        tty_app_notice(a, "recovery: container is in use");
+        a->mode = TTY_MODE_REC_LIST;
+        a->needs_paint = true;
+        return;
+    }
+    for (int i = l->sel; i + 1 < l->count; i++)
+        l->items[i] = l->items[i + 1];
+    l->count--;
+    if (l->sel >= l->count) l->sel = l->count > 0 ? l->count - 1 : 0;
+    if (!l->count) {
+        tty_recovery_list_free(a);
+        a->mode = TTY_MODE_NONE;
+    } else {
+        a->mode = TTY_MODE_REC_LIST;
+    }
+    a->needs_paint = true;
+}
+
+void tty_recovery_list_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    TtyRecoveryList *l = &a->rec_list;
+    if (!l->items || !l->count) return;
+
+    if (ev->kind == BRD_TTY_EV_TEXT) {
+        if (!ev->mods && ev->len == 1 && ev->bytes[0] == 'd') {
+            tty_recovery_list_delete_begin(a);
+        }
+        return;
+    }
+    if (ev->kind != BRD_TTY_EV_KEY) return;
+
+    int32_t x, y, w, h;
+    rec_list_geom(a, &x, &y, &w, &h);
+    int visible = h - 3;
+    switch (ev->key) {
+    case BRD_TTY_KEY_ESC:
+        rec_list_close(a);
+        return;
+    case BRD_TTY_KEY_UP:
+        l->sel = (l->sel + l->count - 1) % l->count;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_DOWN:
+        l->sel = (l->sel + 1) % l->count;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_PAGE_UP:
+        l->sel -= visible;
+        if (l->sel < 0) l->sel = 0;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_PAGE_DOWN:
+        l->sel += visible;
+        if (l->sel >= l->count) l->sel = l->count - 1;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_HOME:
+        l->sel = 0;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_END:
+        l->sel = l->count - 1;
+        a->needs_paint = true;
+        return;
+    case BRD_TTY_KEY_ENTER:
+        rec_list_restore_selected(a);
+        return;
+    default:
+        return;
+    }
+}
+
+void tty_recovery_list_click(BrdTtyApp *a, int32_t row, int32_t col)
+{
+    TtyRecoveryList *l = &a->rec_list;
+    if (!l->items || !l->count) return;
+    int32_t x, y, w, h;
+    rec_list_geom(a, &x, &y, &w, &h);
+    if (col < x || col >= x + w || row < y || row >= y + h) {
+        rec_list_close(a);
+        return;
+    }
+    int idx = l->top + (row - (y + 2));
+    if (row < y + 2 || idx < 0 || idx >= l->count) return;
+    l->sel = idx;
+    rec_list_restore_selected(a);
+}
+
+void tty_recovery_list_render(BrdTtyApp *a)
+{
+    TtyRecoveryList *l = &a->rec_list;
+    int32_t x, y, w, h;
+    rec_list_geom(a, &x, &y, &w, &h);
+    tty_render_fill_rect(a, y, x, h, w, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    tty_render_text_out(a, y, x + 2, "Recovery", BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_BOLD));
+
+    const char *right_head = "Modified             Size";
+    tty_render_text_out(a, y + 1, x + 2, "Path", BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
+    tty_render_text_out(a, y + 1,
+                        x + w - 2 - (int32_t)strlen(right_head), right_head,
+                        BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
+
+    int visible = h - 3;
+    if (l->sel < l->top) l->top = l->sel;
+    if (l->sel >= l->top + visible) l->top = l->sel - visible + 1;
+    if (l->top < 0) l->top = 0;
+
+    for (int i = l->top; i < l->count && i < l->top + visible; i++) {
+        const TtyRecoveryItem *it = &l->items[i];
+        int32_t row = y + 2 + (i - l->top);
+        bool sel = i == l->sel;
+        uint8_t flags = (uint8_t)(BRD_TTY_CF_REVERSE
+                                  | (sel ? (BRD_TTY_CF_BOLD
+                                            | BRD_TTY_CF_UNDERLINE)
+                                         : 0));
+        char when[32], size[32];
+        rec_time_str(it->hdr.timestamp, when, sizeof when);
+        rec_size_str(it->hdr.snapshot_len, size, sizeof size);
+        char right[64];
+        snprintf(right, sizeof right, "%s  %s", when, size);
+        int32_t right_cells = (int32_t)strlen(right);
+        int32_t room = w - 4 - right_cells - 2;
+        if (room < 8) room = 8;
+        char brief[256];
+        tty_render_path_brief(it->hdr.has_path ? it->hdr.path : "untitled",
+                              room, brief, sizeof brief);
+        tty_render_text_utf8(a, row, x + 2, brief,
+                             (uint32_t)strlen(brief), BRD_TTY_COLOR_DEFAULT,
+                             flags);
+        tty_render_text_out(a, row, x + w - 2 - right_cells, right,
+                            BRD_TTY_COLOR_DEFAULT, flags);
+    }
+
+    const char *hint = "Enter: restore   d: discard   Esc: not now   Up/Down: select";
+    tty_render_text_out(a, y + h - 1, x + 2, hint, BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
+}
+
 
