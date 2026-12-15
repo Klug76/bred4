@@ -733,15 +733,21 @@ static bool rec_request_canon(const char *requested, char *out, size_t cap)
 {
     if (tty_file_canonical(requested, out, cap)) return true;
     const char *slash = strrchr(requested, '/');
-    if (!slash || slash == requested) return false;
+    const char *leaf = slash ? slash + 1 : requested;
+    if (!leaf[0]) return false;
     char dir[4096];
-    size_t dlen = (size_t)(slash - requested);
-    if (dlen >= sizeof dir) return false;
-    memcpy(dir, requested, dlen);
-    dir[dlen] = 0;
+    if (slash) {
+        size_t dlen = (size_t)(slash - requested);
+        if (dlen >= sizeof dir) return false;
+        memcpy(dir, requested, dlen);
+        dir[dlen] = 0;
+        if (!dlen) snprintf(dir, sizeof dir, "/");
+    } else {
+        snprintf(dir, sizeof dir, ".");
+    }
     char canon_dir[4096];
     if (!tty_file_canonical(dir, canon_dir, sizeof canon_dir)) return false;
-    int n = snprintf(out, cap, "%s/%s", canon_dir, slash + 1);
+    int n = snprintf(out, cap, "%s/%s", canon_dir, leaf);
     return n > 0 && (size_t)n < cap;
 }
 
@@ -805,8 +811,18 @@ static void rec_apply_language(BrdTtyApp *a, const TtyRecoveryHeader *h)
     tty_session_apply_policy(a);
 }
 
-static bool rec_restore(BrdTtyApp *a, const TtyRecoveryHeader *want,
-                        const char *container)
+/* A temporary claim on a foreign container: drop it (and its now orphan
+ * lock file) once the load/delete decision is made. */
+static void rec_source_release(const char *container, TtyFileLock *lock)
+{
+    tty_file_lock_release(lock);
+    if (!container || !container[0]) return;
+    char lock_path[1400];
+    int n = snprintf(lock_path, sizeof lock_path, "%s.lock", container);
+    if (n > 0 && (size_t)n < sizeof lock_path) tty_file_remove(lock_path);
+}
+
+static bool rec_restore(BrdTtyApp *a, const char *container)
 {
     TtyFileLock src;
     src.fd = -1;
@@ -824,10 +840,9 @@ static bool rec_restore(BrdTtyApp *a, const TtyRecoveryHeader *want,
             tty_recovery_retire(container, "unsupported");
         else
             tty_app_notice(a, "recovery: cannot load the snapshot");
-        tty_file_lock_release(&src);
+        rec_source_release(container, &src);
         return false;
     }
-    (void)want;
     brd_cells_max_prime(doc);
     tty_app_install(a, doc->file, doc, h.has_path ? h.path : NULL);
 
@@ -858,7 +873,7 @@ static bool rec_restore(BrdTtyApp *a, const TtyRecoveryHeader *want,
     } else {
         tty_app_notice(a, "recovery: restored buffer is not snapshotted");
     }
-    tty_file_lock_release(&src);
+    rec_source_release(container, &src);
     a->needs_paint = true;
     return true;
 }
@@ -883,7 +898,7 @@ static void rec_open_disk(BrdTtyApp *a, const char *path, int encoding,
         if (!tty_recovery_delete(container))
             tty_recovery_retire(container, "done");
     }
-    if (have_src) tty_file_lock_release(&src);
+    if (have_src) rec_source_release(container, &src);
 }
 
 static bool rec_delete_container(const char *container)
@@ -893,7 +908,7 @@ static bool rec_delete_container(const char *container)
     if (!tty_recovery_claim_source(container, &src)) return false;
     bool ok = tty_recovery_delete(container);
     if (!ok) ok = tty_recovery_retire(container, "done");
-    tty_file_lock_release(&src);
+    rec_source_release(container, &src);
     return ok;
 }
 
@@ -1048,7 +1063,7 @@ static void rec_prompt_activate(BrdTtyApp *a, int idx)
     if (idx < 0 || idx > last) idx = last;
 
     if (idx == 0) {
-        if (rec_restore(a, &p->hdr, p->container)) {
+        if (rec_restore(a, p->container)) {
             p->active = false;
             a->mode = TTY_MODE_NONE;
             a->needs_paint = true;
@@ -1279,7 +1294,7 @@ static void rec_list_restore_selected(BrdTtyApp *a)
     TtyRecoveryList *l = &a->rec_list;
     if (!l->items || l->sel < 0 || l->sel >= l->count) return;
     TtyRecoveryItem item = l->items[l->sel];
-    if (rec_restore(a, &item.hdr, item.container)) {
+    if (rec_restore(a, item.container)) {
         tty_recovery_list_free(a);
         a->mode = TTY_MODE_NONE;
         a->needs_paint = true;

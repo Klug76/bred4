@@ -124,6 +124,66 @@ ctest --test-dir build -LE perf --output-on-failure
   Живая приёмка Terminal.app/WSL — за автором. План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
+- **TTY recovery — TCR4 v1 (16.12, T19):** app-модуль
+  `src/platform/tty/tty_recovery.{c,h}` (store + scheduling + два
+  оверлея). Формат: 132-байтный заголовок (magic `TCR4`, version 1,
+  header_size, CRC32 по заголовку с обнулённым полем, timestamp, pid,
+  flags, session_start, encoding, lang, eol_policy, path_len,
+  `BrdViewPersist`, disk baseline, snapshot_len) + UTF-8 path (≤4095) +
+  `BDR4` v2 из `brd_doc_snapshot`; читатель — `brd_doc_from_snapshot_ex`.
+  Пороги записи 16 MiB periodic / 64 MiB suspend — **не** предел
+  формата: reader принимает до `TTY_REC_MAX_CONTAINER` =
+  2×`BRD_MAX_FILE_SIZE`+64 KiB. Каталог
+  `${XDG_STATE_HOME:-~/.local/state}/bred4/recovery` 0700 (файлы 0600),
+  `BRED4_RECOVERY_DIR` заменяет его целиком; имя
+  `rec-<pid>-<start>.tcr`, занятое → `-2`, `-3`…; claim — `flock` на
+  `<container>.lock` на всё время жизни, scanner делает `LOCK_NB` и
+  пропускает залоченные; cleanup идёт **до** claim и orphan-lock снимает
+  только если `LOCK_NB` удался (lock живого инстанса не трогает).
+  Запись атомарная: `mkstemp` + `fchmod 0600` + header/payload двумя
+  записями + `rename` поверх имени; приватный reader — `O_NOFOLLOW` +
+  `S_ISREG`, симлинк-контейнер не пишется/не читается (P1.3 аудита).
+  Планировщик: `note_edit` → `due=now+3s`, `deadline=now+15s` (первая
+  правка серии), `tty_recovery_tick` в конце iterate; periodic ≤16 MiB
+  (`recovery paused: document >16 MiB` один раз), suspend ≤64 MiB,
+  SIGINT/SIGTERM/SIGHUP/EOF — без лимита; ошибка записи оставляет dirty,
+  `due=now+3s`, notice один раз, выход не блокирует (stderr после
+  alt-screen через `tty_recovery_print_signal_error`, suspend — notice
+  после resume). Save/диск-открытие/New/Reload/discard-quit и undo к
+  clean удаляют контейнер (при неудаче `retire .done`); `tty_app_install`
+  дропает старый контейнер и сбрасывает `recovered`, restore ставит его
+  после install; `tty_session_dirty(a)` = `brd_edit_dirty(doc,
+  saved_once || recovered)` — восстановленный буфер dirty до Save.
+  Restore: source-claim `LOCK_NB`, load, `brd_cells_max_prime`,
+  install, encoding/BOM/eol (и `brd_doc_set_paste_eol`), язык контейнера
+  > MRU через `tty_session_apply_policy`, view, baseline,
+  `tty_scan_prime`, затем flush в свой контейнер и только после успеха
+  удаление источника. UI: `TTY_MODE_REC_PROMPT` (3 кнопки; Esc =
+  Cancel/Not now, Enter = Restore; DIVERGED без файла — 2 кнопки) и
+  `TTY_MODE_REC_LIST` (Enter/d/Esc, мышь/колесо, `d` →
+  `TTY_CONFIRM_RECOVERY_DELETE`); `File → Recovery...` после Open
+  Recent, `en_recovery` = `rec_avail`, probe при открытии меню; dirty —
+  `TTY_CONFIRM_RECOVERY_OPEN`. Startup: `main` вызывает
+  `tty_recovery_startup_prepare` до enter_screen (ошибка CLI без
+  контейнера по-прежнему в stderr/exit 1), `startup_begin` после
+  enter_screen. Cleanup: `.done` сразу, `.tmp` >24 ч, `.bad` >30 дней,
+  version ≠ 1 → `.unsupported`, битое → `.bad`; валидные не удаляются.
+  Тесты: `test_tty_recovery` 7 (roundtrip/CRC/version/lock/order/
+  cleanup/symlink), recovery-кейсы `test_tty_app` (debounce, 15 с cap,
+  undo-clean, paused/resume, write retry, signals/EOF/suspend, startup
+  single/match/diverged/missing, list restore/delete, in-app open,
+  encoding/lang/view, menu). Гейт 16.12: Debug **77/77**, strict perf
+  **2/2**, DebugAsan tty **12/12** (вкл. test_tty_recovery),
+  `fs_policy_tty`/`test_hermetic` зелёные; живая приёмка Terminal.app/WSL
+  (kill -KILL, Ctrl+Z, закрытие терминала, два инстанса) — за автором.
+  New-файлы recovery — LF; `tty_app.c/h` и `tty_session.c` в репо LF.
+  Реализация внесла правки P1 аудита: cleanup→claim, source-claim
+  restore/delete, `O_NOFOLLOW`, лимит чтения ≥ signal-снапшота, retry
+  после ошибки, `recovered`-хелпер, `eol_policy`/`apply_policy` на
+  restore. Остаток: `File → Recovery...` доступен только при открытом
+  меню probe (вне меню `rec_avail` может быть устаревшим — не
+  используется).
+
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).
 - **Dirty при открытии бинарника — закрыто, причина найдена (24.11):** терминал автора — **PuTTY**, он отвечает на `ENQ` (0x05) своей строкой answerback — `PuTTY`. Старый painter отдавал `ENQ` из файла терминалу; ответ приходил на stdin и вставлялся в документ, а каждая перерисовка снова отправляла ещё видимые `ENQ` — лавина: 243 ответа/1215 байт за 0.44 с (трейс `br4-read.txt` на шаре). `BEL` из файла давал бипы. С фиксом контролов `ENQ` рисуется `^E` и до терминала не доходит; регресс держит фикстура `ControlUnitsNeverReachTheTerminal`. **Живая приёмка CentOS (24.11, автор): писков нет, dirty нет.** **Бипы при открытии бинарника = `BEL` из файла ⇒ запущена сборка до фикса** (пересобрать и `./install.sh`, иначе в PATH остаётся старый `~/.local/bin/br4`); диагностика stdin — `strace_br4.sh` на шаре; полный снимок — `docs/notes/handoff_mac_tty_2026-11-24b.md`.
 - **Esc-выход — двойной (mcedit parity, 24.11):** в NONE первый Esc снимает выделение или показывает `press Esc again to quit`; выход/dirty-confirm — второй Esc в течение `TTY_ESC_QUIT_US` (1.5 с). Пара сбрасывается любым другим событием; «пара открыта» — отдельный `esc_wait`, а не `esc_us != 0` (время 0 валидно). Тесты, ждущие выхода, кормят два Esc.

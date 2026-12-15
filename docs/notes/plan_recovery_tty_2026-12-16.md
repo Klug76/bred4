@@ -1,8 +1,15 @@
 # TTY: recovery (TCR4 v1)
 
 Дата: 2026-12-16. База: `main` после E9/handoff `handoff-2026-12-16-001333.md`.
-Статус: план, реализация не начата. Решения автора по объёму и поведению —
-из handoff 2026-12-16; здесь они переведены в архитектуру, формат и этапы.
+Статус: **РЕАЛИЗОВАНО 16.12** (R1–R6). Решения автора по объёму и
+поведению — из handoff 2026-12-16; аудит плана —
+`audit_plan_recovery_tty_2026-12-16.md` (P1/P2 внесены в план до кода).
+Код: `src/platform/tty/tty_recovery.{c,h}`, обёртки `tty_file_io`, интеграция
+`tty_app/session/keys/menu/render/prompt`; тесты `test_tty_recovery` (7) и
+recovery-кейсы `test_tty_app`; REQUIREMENTS **T19**, ARCHITECTURE
+«tty-recovery», `docs/keys.md`. Гейт: Debug **77/77**, strict perf **2/2**,
+DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic` зелёные. Живая
+приёмка Terminal.app/WSL — за автором.
 
 ## Цель и приёмка
 

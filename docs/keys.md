@@ -124,7 +124,8 @@
 
 ## Меню и контекстное меню
 
-Главное меню: File (New/Open/Open Recent, Reload, Save/Save As, Exit), Edit
+Главное меню: File (New/Open/Open Recent, Recovery..., Reload, Save/Save As,
+Exit), Edit
 (Undo/Redo, Cut/Copy/Paste/Delete, Select All, Convert Indentation → To Spaces /
 To Tabs, Trim Trailing Whitespace), Search (Find/Replace, Find Next/Previous,
 Go to Line..., Next/Previous Undecodable Byte, Next/Previous Error), View
@@ -208,6 +209,21 @@ Application — режим при изменении файла на диске 
   бюджета, лист всегда целиком; не влезает лист — корень и конец листа,
   расширение сохраняется); последний пункт подменю —
   `Clear List` (чистит MRU и mru.ini).
+- **Recovery**: File → Recovery... (menu-only, после Open Recent; без
+  контейнеров пункт серый) открывает список незалоченных контейнеров;
+  при dirty — обычный Save/Discard/Cancel. Список: `↑/↓` (PgUp/PgDn,
+  Home/End), Enter — Restore, `d` — Discard с подтверждением `y/n/Esc`,
+  Esc — Not now (контейнеры остаются), клик по строке — restore, клик
+  вне — Not now, колесо — прокрутка. Старт без аргумента: один
+  контейнер — prompt `Restore / Discard / Not now`, несколько — тот же
+  список, выделен самый новый. Запрошенный путь (`br4 FILE`, Open,
+  Open Recent) при совпавшем baseline — `Restore / Discard / Cancel`,
+  при изменившемся/исчезнувшем файле — `Restore Buffer / Open from
+  Disk / Cancel` (Open from Disk скрыт, если файла нет); Enter —
+  Restore (default), Esc — Cancel/Not now, `←/→`/Tab — выбор кнопки.
+  Cancel/Not now оставляют контейнер; в приложении Cancel возвращает к
+  текущему документу, на старте — пустой редактор. Восстановленный
+  буфер dirty до первого Save; `M` в статусной строке.
 - **Печать**: File → Print... — два минибуфера: Printer [default]
   (префилл из `lpstat -d`, пусто — CUPS-принтер по умолчанию) и
   Pages [All] (`A`, `A-B`, `A-`; пусто — все страницы); File →

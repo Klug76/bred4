@@ -5,7 +5,7 @@
 рендера доказан экспериментом `d2d_two_lines1`. Требования — `docs/REQUIREMENTS.md`,
 архитектура — `docs/ARCHITECTURE.md`.
 
-**Статус на 2026-12-11.** Аудит-этапы 1–6 закрыты: tty safety, recovery
+**Статус на 2026-12-16.** Аудит-этапы 1–6 закрыты: tty safety, recovery
 snapshot v2, тест-инфраструктура/Release mac, Win32, документация/провенанс
 (10.12) и гигиена/прунинг истории (11.12). Windows-прогон этапов 5–6
 зелёный (`test.bat fast` 70/70, `gate.bat` 73/73 + 4/4 perf,
@@ -13,10 +13,12 @@ snapshot v2, тест-инфраструктура/Release mac, Win32, доку�
 (Ubuntu 24.04 и 22.04 — по 63/63), релизный workflow публикует вторым
 ассетом Linux-сборку `br4` (ubuntu-22.04, glibc 2.35+).
 Реализованы и сданы: Win32 GUI (M0–M8, D3D-бэкенд 19.11), mac GUI (M9),
-TTY `br4` (T1–T6), печать M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
+TTY `br4` (T1–T6, паритетные хвосты Т18 15.12, recovery Т19 16.12), печать
+M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
 04.12, tty 09.12). Открыты только живые приёмки: Win7 VM ×2, физические
 принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена, реальный
-logout/shutdown mac, CentOS `lp`, TUI-приёмка `br4`; реальный запуск
+logout/shutdown mac, CentOS `lp`, TUI-приёмка `br4` и tty-recovery
+(kill -KILL, Ctrl+Z, закрытие терминала, два инстанса); реальный запуск
 release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».
@@ -1555,10 +1557,12 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   затем при потребности `longPathAware`/динамические буферы). TTY-хвосты
   (encoding/Reload As, per-type settings, поля печати в Settings,
   Find/Replace) — **СДЕЛАНО 15.12**,
-  `docs/notes/plan_tty_parity_2026-12-15.md`; tty recovery — отдельный
-  этап (решение 16.12): полный recovery с периодическими снапшотами,
-  claim/session-end и restore-промптом, дизайн-решения — в handoff
-  2026-12-16, формальный план/аудит — перед реализацией.
+  `docs/notes/plan_tty_parity_2026-12-15.md`; tty recovery —
+  **СДЕЛАНО 16.12** (`docs/notes/plan_recovery_tty_2026-12-16.md`,
+  `audit_plan_recovery_tty_2026-12-16.md`): полный recovery с
+  периодическими снапшотами (3/15 с, 16/64 MiB), claim на flock,
+  startup/Open restore-промптом, списком `File → Recovery...`, cleanup и
+  `.done/.bad/.unsupported`; открыта живая приёмка.
 
 ### Инженерный долг (после B3, 07.12)
 

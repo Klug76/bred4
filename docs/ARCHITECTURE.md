@@ -1348,8 +1348,45 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   панельная конвенция `\n`/`\\` (`brd_sesc_unescape_ui`), multi-line
   find ставит каретку по `end_row/end_col`, Find in Selection (Alt+S,
   STREAM, `BrdFindRange` + content_version), Replace All — confirm при
-  ≥16, multi-line matches — search only. Recovery в tty не входит:
-  отдельный этап (решение 16.12), дизайн — в handoff.
+  ≥16, multi-line matches — search only.
+- tty recovery (СДЕЛАНО 16.12, T19; план и аудит —
+  `docs/notes/plan_recovery_tty_2026-12-16.md`,
+  `audit_plan_recovery_tty_2026-12-16.md`): новый app-модуль
+  `tty_recovery.{c,h}`; контейнер `TCR4` v1 — фиксированный 132-байтный
+  заголовок + UTF-8 path + общий core snapshot `BDR4` v2, CRC32
+  заголовка, timestamp/pid/session_start, path, encoding/BOM/
+  `eol_policy`, `lang`/`lang_manual`, `BrdViewPersist`, disk baseline.
+  Каталог `${XDG_STATE_HOME:-$HOME/.local/state}/bred4/recovery` (0700,
+  файлы 0600; `BRED4_RECOVERY_DIR` — override), имя
+  `rec-<pid>-<start>.tcr`, claim — `flock` на `<container>.lock` на всю
+  жизнь процесса (scanner: `LOCK_NB`, залоченные пропускаются;
+  source-claim на время restore/delete). Порядок старта — ensure dir →
+  cleanup → claim: cleanup не может снять lock живого процесса. Запись
+  атомарная (`mkstemp` + `fchmod 0600` + две записи header/payload +
+  `rename` поверх имени, без резолва симлинков; reader — `O_NOFOLLOW` +
+  `S_ISREG`), синхронная в главном цикле. Планировщик: note_edit →
+  debounce 3 с, hard deadline 15 с, periodic ≤16 MiB (один раз
+  `recovery paused: document >16 MiB`), suspend ≤64 MiB, сигналы/EOF
+  без лимита; ошибка записи оставляет dirty, повторяет по дебаунсу,
+  выход не блокирует. Штатные save/discard/reload/New/quit и undo к
+  clean удаляют контейнер (`.done` при неудаче); `tty_app_install`
+  всегда дропает старый контейнер и сбрасывает `recovered`, restore
+  ставит его после install. Restore восстанавливает text/EOL,
+  encoding/BOM/policy, язык (контейнер > MRU), view, baseline; буфер
+  dirty до первого Save (`tty_session_dirty` = `saved_once ||
+  recovered`); источник удаляется только после успешной записи
+  собственного контейнера. UI — `TTY_MODE_REC_PROMPT` (3 кнопки:
+  Restore/Discard/Cancel или Restore Buffer/Open from Disk/Cancel, Esc =
+  Cancel/Not now, Enter = Restore) и `TTY_MODE_REC_LIST` (валидные
+  незалоченные контейнеры, новейший сверху, Enter restore, `d` с
+  `TTY_CONFIRM_RECOVERY_DELETE`, Esc Not now, мышь/колесо);
+  `File → Recovery...` после Open Recent, menu-only, `rec_avail`
+  обновляется probe при открытии меню; при dirty — обычный
+  `Save/Discard/Cancel`. Cleanup: `.done` подметается, `.tmp` >24 ч,
+  `.bad` >30 дней, неизвестная версия → `.unsupported`, битое →
+  `.bad`, валидные не удаляются; `BRED4_RECOVERY_DIR` и герметичные
+  тесты — `test_tty_recovery`, `test_tty_app`. Win/mac recovery и core
+  snapshot не менялись.
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:
