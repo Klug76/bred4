@@ -18,6 +18,8 @@ struct MacSettings {
     var diagTips = true
     var printSyntaxColors = false
     var printPageNumbers = true
+    var printMarginXmm: Int32 = PrintMargins.standard.xMM
+    var printMarginYmm: Int32 = PrintMargins.standard.yMM
     /* Extension -> BrdLang raw value; 0 disables, absent means auto. */
     var syntaxOverrides: [String: Int32] = [:]
     /* Extension -> 0 default, 1 on, 2 off. */
@@ -156,6 +158,8 @@ final class SettingsStore {
     private func clamp() {
         values.fontPt = min(max(values.fontPt, 6), 72)
         values.theme = min(max(values.theme, 0), 2)
+        values.printMarginXmm = PrintMargins.clamp(values.printMarginXmm)
+        values.printMarginYmm = PrintMargins.clamp(values.printMarginYmm)
         let langMax = Int32(BRD_LANG_COUNT.rawValue)
         values.vspaceOverrides = values.vspaceOverrides.filter {
             Self.storedExtension($0.key) != nil
@@ -217,6 +221,14 @@ final class SettingsStore {
             case "diag_tips": values.diagTips = value != 0
             case "print_syntax_colors": values.printSyntaxColors = value != 0
             case "print_page_numbers": values.printPageNumbers = value != 0
+            case "print_margin_x_mm":
+                if value >= 0 && value <= PrintMargins.maxMM {
+                    values.printMarginXmm = value
+                }
+            case "print_margin_y_mm":
+                if value >= 0 && value <= PrintMargins.maxMM {
+                    values.printMarginYmm = value
+                }
             default: break
             }
         }
@@ -267,6 +279,8 @@ final class SettingsStore {
                           values.printSyntaxColors ? 1 : 0)
         brd_ini_w_key_i32(&writer, "print_page_numbers",
                           values.printPageNumbers ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "print_margin_x_mm", values.printMarginXmm)
+        brd_ini_w_key_i32(&writer, "print_margin_y_mm", values.printMarginYmm)
         var len = 0
         guard let raw = brd_ini_w_finish(&writer, &len) else {
             brd_ini_w_free(&writer)

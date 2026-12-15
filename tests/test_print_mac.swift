@@ -13,6 +13,7 @@ struct TestPrintMac {
     static func main() {
         testGeometry()
         testGeometryFallbacks()
+        testMarginsParse()
         testPagination()
         testPainterPixels()
         testShapeCacheHitsAndCap()
@@ -246,6 +247,41 @@ struct TestPrintMac {
         MacTest.expectEq(brd.rows_per_page, wantRows, "brd geom rows")
         MacTest.expect(g.columns > 0 && g.rowsPerPage > 0,
                        "printable geometry non-empty")
+    }
+
+    static func testMarginsParse() {
+        MacTest.expectEq(PrintMargins.standard.xMM, Int32(20),
+                         "standard x margin")
+        MacTest.expectEq(PrintMargins.standard.yMM, Int32(15),
+                         "standard y margin")
+        MacTest.expectEq(PrintMargins.zero.xMM, Int32(0), "zero x margin")
+        MacTest.expectEq(PrintMargins.zero.yMM, Int32(0), "zero y margin")
+        MacTest.expectEq(PrintMargins(xMM: -1, yMM: 99).xMM, Int32(0),
+                         "negative margin clamps to zero")
+        MacTest.expectEq(PrintMargins(xMM: -1, yMM: 99).yMM, Int32(50),
+                         "large margin clamps to the maximum")
+
+        MacTest.expectEq(PrintMargins.parseMM("20", fallback: 7), Int32(20),
+                         "plain digits parse")
+        MacTest.expectEq(PrintMargins.parseMM(" 20 ", fallback: 7), Int32(20),
+                         "blanks are ignored")
+        MacTest.expectEq(PrintMargins.parseMM("0", fallback: 7), Int32(0),
+                         "zero parses")
+        MacTest.expectEq(PrintMargins.parseMM("50", fallback: 7), Int32(50),
+                         "maximum parses")
+        MacTest.expectEq(PrintMargins.parseMM("51", fallback: 7), Int32(50),
+                         "above maximum clamps")
+        MacTest.expectEq(PrintMargins.parseMM("999999999999999999",
+                                              fallback: 7), Int32(50),
+                         "huge digits clamp without overflow")
+        MacTest.expectEq(PrintMargins.parseMM("", fallback: 7), Int32(7),
+                         "empty text keeps the fallback")
+        MacTest.expectEq(PrintMargins.parseMM("   ", fallback: 7), Int32(7),
+                         "blank text keeps the fallback")
+        MacTest.expectEq(PrintMargins.parseMM("20x", fallback: 7), Int32(7),
+                         "trailing garbage keeps the fallback")
+        MacTest.expectEq(PrintMargins.parseMM("-1", fallback: 7), Int32(7),
+                         "negative text keeps the fallback")
     }
 
     static func testGeometryFallbacks() {
@@ -1136,15 +1172,72 @@ struct TestPrintMac {
         }
         MacTest.expect(!store.values.printSyntaxColors, "print syntax colors default off")
         MacTest.expect(store.values.printPageNumbers, "print footer default on")
+        MacTest.expectEq(store.values.printMarginXmm, PrintMargins.standard.xMM,
+                         "print margin x default")
+        MacTest.expectEq(store.values.printMarginYmm, PrintMargins.standard.yMM,
+                         "print margin y default")
         store.update {
             $0.printSyntaxColors = true
             $0.printPageNumbers = false
+            $0.printMarginXmm = 33
+            $0.printMarginYmm = 12
         }
         guard let reloaded = SettingsStore(fileURL: file) else {
             MacTest.expect(false, "print settings reload"); return
         }
         MacTest.expect(reloaded.values.printSyntaxColors, "print syntax colors persisted")
         MacTest.expect(!reloaded.values.printPageNumbers, "print footer persisted")
+        MacTest.expectEq(reloaded.values.printMarginXmm, Int32(33),
+                         "print margin x persisted")
+        MacTest.expectEq(reloaded.values.printMarginYmm, Int32(12),
+                         "print margin y persisted")
+
+        let raw = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        let printSection = raw.components(separatedBy: "[print]\n").last ?? ""
+        MacTest.expect(printSection.contains("print_margin_x_mm=33"),
+                       "print margin x is written under [print]")
+        MacTest.expect(printSection.contains("print_margin_y_mm=12"),
+                       "print margin y is written under [print]")
+
+        store.update {
+            $0.printMarginXmm = 51
+            $0.printMarginYmm = -1
+        }
+        guard let clamped = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "print margin clamp reload"); return
+        }
+        MacTest.expectEq(clamped.values.printMarginXmm, Int32(50),
+                         "programmatic margin clamps high")
+        MacTest.expectEq(clamped.values.printMarginYmm, Int32(0),
+                         "programmatic margin clamps low")
+
+        let invalid = dir.appendingPathComponent("invalid-margins.ini")
+        let invalidText = "version=1\n[print]\n"
+            + "print_margin_x_mm=51\nprint_margin_y_mm=-1\n"
+        try? Data(invalidText.utf8).write(to: invalid)
+        guard let invalidStore = SettingsStore(fileURL: invalid) else {
+            MacTest.expect(false, "invalid margins store"); return
+        }
+        MacTest.expectEq(invalidStore.values.printMarginXmm,
+                         PrintMargins.standard.xMM,
+                         "out-of-range margin keeps the default")
+        MacTest.expectEq(invalidStore.values.printMarginYmm,
+                         PrintMargins.standard.yMM,
+                         "negative margin keeps the default")
+
+        let garbage = dir.appendingPathComponent("garbage-margins.ini")
+        let garbageText = "version=1\n[print]\n"
+            + "print_margin_x_mm=abc\nprint_margin_y_mm=999999999999999999\n"
+        try? Data(garbageText.utf8).write(to: garbage)
+        guard let garbageStore = SettingsStore(fileURL: garbage) else {
+            MacTest.expect(false, "garbage margins store"); return
+        }
+        MacTest.expectEq(garbageStore.values.printMarginXmm,
+                         PrintMargins.standard.xMM,
+                         "garbage margin keeps the default")
+        MacTest.expectEq(garbageStore.values.printMarginYmm,
+                         PrintMargins.standard.yMM,
+                         "overflow margin keeps the default")
     }
 
     static func runPDF(text: String, url: URL, first: Int? = nil,

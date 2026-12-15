@@ -2,6 +2,42 @@ import Bred4Core
 import CoreGraphics
 import Foundation
 
+/* User print margins in millimetres: left/right and top/bottom, 0..50.
+ * They inset the text area inside the imageable rect, so the paper margin
+ * is the printer's hardware margin plus the setting. */
+struct PrintMargins: Equatable {
+    static let maxMM: Int32 = 50
+    static let standard = PrintMargins(xMM: 20, yMM: 15)
+    static let zero = PrintMargins(xMM: 0, yMM: 0)
+
+    var xMM, yMM: Int32
+
+    init(xMM: Int32, yMM: Int32) {
+        self.xMM = Self.clamp(xMM)
+        self.yMM = Self.clamp(yMM)
+    }
+
+    static func clamp(_ value: Int32) -> Int32 {
+        min(max(value, 0), maxMM)
+    }
+
+    /* Field text to millimetres: blanks are ignored, digits clamp to
+     * 0..maxMM, empty or unparsable text keeps `fallback`. */
+    static func parseMM(_ text: String, fallback: Int32) -> Int32 {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return fallback }
+        var value: Int64 = 0
+        for scalar in trimmed.unicodeScalars {
+            guard scalar.value >= 0x30, scalar.value <= 0x39 else {
+                return fallback
+            }
+            value = min((value * 10) + Int64(scalar.value - 0x30),
+                        Int64(maxMM))
+        }
+        return Int32(value)
+    }
+}
+
 /* Printable page geometry in imageable-local units. AppKit places the
  * page view at the imageable top-left, so the origin here is the
  * imageable bottom-left and paper coordinates never enter pagination.
