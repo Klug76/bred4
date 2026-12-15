@@ -55,6 +55,18 @@ typedef struct {
     int        row;      /* 0 encoding, 1 BOM, 2 EOL, 3 Save */
 } TtySaveOptions;
 
+#define TTY_TYPE_EXT_MAX 16
+#define TTY_TYPE_PREFS_MAX 32
+
+/* A per-file-type override from [syntax]: syntax is -1 for auto (no
+ * entry), 0 for off, otherwise a BrdLang; diag is 0 default, 1 on, 2 off.
+ * `ext` is a lowercase extension without the dot, or "untitled". */
+typedef struct {
+    char ext[TTY_TYPE_EXT_MAX];
+    int  syntax;
+    int  diag;
+} TtyTypePref;
+
 /* The edit-state seam's ud: the pane that owns the callback. */
 typedef struct TtyPaneTag {
     BrdTtyApp *app;
@@ -83,6 +95,10 @@ typedef struct BrdTtyApp {
     bool       settings_invis_set, settings_invis_on;
     bool       settings_wrap_set, settings_wrap_on;
     bool       settings_ambi_narrow;
+    bool       settings_syntax;       /* [syntax] syntax: auto attach on */
+    bool       settings_diag;         /* [syntax] diagnostics: master on */
+    TtyTypePref type_prefs[TTY_TYPE_PREFS_MAX];
+    int        type_pref_count;
     bool       settings_print_syntax; /* print: syntax colors */
     bool       settings_print_pn;     /* print: page numbers  */
     uint32_t   settings_print_pt;     /* print: font size, pt */
@@ -91,6 +107,7 @@ typedef struct BrdTtyApp {
     uint32_t   settings_print_margin_x_mm;
     uint32_t   settings_print_margin_y_mm;
     char       print_printer[128];    /* the Printer prompt's answer */
+    int        settings_page;         /* Settings dialog page */
     int        settings_sel;          /* Settings dialog row */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     bool       suspended;             /* stopped; resume must re-enter */

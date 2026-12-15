@@ -145,10 +145,9 @@ static bool chk_invis(BrdTtyApp *a, const TtyMenuItem *it)
 
 static bool chk_lang(BrdTtyApp *a, const TtyMenuItem *it)
 {
-    if (it->arg < 0) return !a->sess.lang_manual;
-    if (it->arg == 0)
-        return a->sess.lang_manual && a->sess.lang == BRD_LANG_NONE;
-    return a->sess.lang_manual && (int)a->sess.lang == it->arg;
+    int choice = tty_session_syntax_choice(a);
+    if (it->arg < 0) return choice < 0;
+    return choice == it->arg;
 }
 
 static int encoding_items(TtyMenuItem *out, int cap)
@@ -174,7 +173,8 @@ static int encoding_items(TtyMenuItem *out, int cap)
 static int syntax_items(TtyMenuItem *out, int cap)
 {
     int n = 0;
-    if (cap < 3) return 0;    out[n++] = (TtyMenuItem){
+    if (cap < 3) return 0;
+    out[n++] = (TtyMenuItem){
         .label = "Auto", .enabled = en_always, .checked = chk_lang,
         .act = TTY_ACT_SYNTAX, .arg = -1,
     };

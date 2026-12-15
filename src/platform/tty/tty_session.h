@@ -24,6 +24,7 @@ typedef struct {
     bool        bom;
     BrdEol      eol_policy;
     BrdLang     lang;
+    BrdLang     auto_lang;    /* what the name/head detected before policies */
     bool        lang_manual;  /* the language came from the Syntax menu */
     bool        saved_once;
     TtyFileStat disk;       /* the baseline of the bytes on disk */
@@ -69,6 +70,25 @@ void tty_session_apply_language(struct BrdTtyApp *a);
 /* View → Syntax: -1 = auto (re-detect), 0 = off, else a BrdLang. The
  * choice is persisted in the MRU entry of the current path. */
 void tty_session_set_language(struct BrdTtyApp *a, int lang);
+
+/* The current file's [syntax] key: a lowercase extension without the dot,
+ * "untitled" when there is no path. */
+void tty_session_type_key(const struct BrdTtyApp *a, char *out, size_t cap);
+
+/* Per-type overrides of the current file: syntax is -1 auto, 0 off, else a
+ * BrdLang; diag is 0 default, 1 on, 2 off. */
+int tty_session_type_syntax(const struct BrdTtyApp *a);
+int tty_session_type_diag(const struct BrdTtyApp *a);
+void tty_session_set_type_syntax(struct BrdTtyApp *a, int syntax);
+void tty_session_set_type_diag(struct BrdTtyApp *a, int diag);
+
+/* The effective menu choice: per-file manual, then the per-type override,
+ * then -1 for auto. */
+int tty_session_syntax_choice(const struct BrdTtyApp *a);
+
+/* Reattach syntax and diagnostics under the global switches, the per-type
+ * override and the manual per-file language. */
+void tty_session_apply_policy(struct BrdTtyApp *a);
 
 /* ${config}/bred4/mru.ini → a->mru (a missing file leaves it empty). */
 void tty_session_load_mru(struct BrdTtyApp *a);

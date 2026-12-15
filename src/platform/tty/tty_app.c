@@ -143,6 +143,8 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     brd_oom_set_hook(app_oom_report);
     tty_theme_dark(&a->theme);
     a->gutter = true;   /* win parity: Show Line Numbers on */
+    a->settings_syntax = true;
+    a->settings_diag = true;
     a->settings_print_syntax = false;
     a->settings_print_pn = true;
     a->settings_print_pt = 10;

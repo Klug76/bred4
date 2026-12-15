@@ -10,6 +10,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_sesc.h"
 #include "core/brd_width.h"
+#include "core/diag/brd_diag.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
@@ -5578,12 +5579,12 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
     ASSERT_TRUE(row_has(&a, 2, "Settings"));
-    ASSERT_TRUE(row_has(&a, 15, "[ Close ]"));
+    ASSERT_TRUE(row_has(&a, 10, "[ Close ]"));
 
     /* keyboard: Up from the first item wraps onto Close; Enter closes */
     app_feed(&a, "\x1b[A");
     app_step(&a);
-    ASSERT_EQ(12, a.settings_sel);
+    ASSERT_EQ(7, a.settings_sel);
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -5593,7 +5594,7 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     app_step(&a);
     int32_t bx = (a.cur.cols - 40) / 2;
     char seq[40];
-    snprintf(seq, sizeof seq, "\x1b[<0;%d;16M", bx + 31);
+    snprintf(seq, sizeof seq, "\x1b[<0;%d;11M", bx + 31);
     app_feed(&a, seq);
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -6396,7 +6397,8 @@ UTEST(TtyApp, PrintSettingsPersist)
     ASSERT_EQ(14u, a.settings_print_pt);
 
     tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
-    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r");  /* Syntax Colors on */
+    app_feed(&a, "\t\t");                             /* → Print page */
+    app_feed(&a, "\r");                              /* Syntax Colors on */
     app_step(&a);
     ASSERT_TRUE(a.settings_print_syntax);
     app_feed(&a, "\x1b[B\r");                          /* Page numbers on */
@@ -6420,13 +6422,16 @@ UTEST(TtyApp, PrintSettingsPersist)
     ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
     ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
     ASSERT_TRUE(strstr(buf, "[print]") != NULL);
-    ASSERT_TRUE(strstr(buf, "print_syntax_colors=on") != NULL);
-    ASSERT_TRUE(strstr(buf, "print_page_numbers=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_syntax_colors=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "print_page_numbers=1") != NULL);
     ASSERT_TRUE(strstr(buf, "print_font_pt=15") != NULL);
     ASSERT_TRUE(strstr(buf, "print_paper=Letter") != NULL);
     ASSERT_TRUE(strstr(buf, "print_orientation=landscape") != NULL);
     ASSERT_TRUE(strstr(buf, "print_margin_x_mm=20") != NULL);
     ASSERT_TRUE(strstr(buf, "print_margin_y_mm=15") != NULL);
+    ASSERT_TRUE(strstr(buf, "[syntax]") != NULL);
+    ASSERT_TRUE(strstr(buf, "syntax=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "diagnostics=1") != NULL);
 
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
@@ -6460,13 +6465,13 @@ UTEST(TtyApp, PrintMarginsSettingsAdjust)
     app_step(&a);
 
     tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_feed(&a, "\t\t");                             /* → Print page */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
-    ASSERT_TRUE(row_has(&a, 13, "Margin X"));
-    ASSERT_TRUE(row_has(&a, 13, "49 mm"));
+    ASSERT_TRUE(row_has(&a, 8, "Margin X"));
+    ASSERT_TRUE(row_has(&a, 8, "49 mm"));
 
-    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B"
-                 "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");   /* → Margin X */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");   /* → Margin X */
     app_step(&a);
     app_feed(&a, "\x1b[C\x1b[C");                    /* 49 → 50, clamp */
     app_step(&a);
@@ -6490,6 +6495,250 @@ UTEST(TtyApp, PrintMarginsSettingsAdjust)
     ASSERT_TRUE(strstr(buf, "print_font_pt=12") != NULL);
     ASSERT_TRUE(strstr(buf, "print_margin_x_mm=50") != NULL);
     ASSERT_TRUE(strstr(buf, "print_margin_y_mm=1") != NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SettingsTypePageOverrides)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&td, "bad.txt", "{\"a\": }\n");
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[syntax]\nsyntax=1\ndiagnostics=1\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "bad.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);   /* the head sniffs as JSON */
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_step(&a);
+    ASSERT_EQ(0, a.settings_page);
+    app_feed(&a, "\t");
+    app_step(&a);
+    ASSERT_EQ(1, a.settings_page);
+    ASSERT_TRUE(row_has(&a, 2, "Settings: Current type"));
+    ASSERT_TRUE(row_has(&a, 3, "File type"));
+    ASSERT_TRUE(row_has(&a, 3, "txt"));
+    ASSERT_TRUE(row_has(&a, 4, "Syntax"));
+    ASSERT_TRUE(row_has(&a, 4, "Auto"));
+    ASSERT_TRUE(row_has(&a, 5, "Diagnostics"));
+    ASSERT_TRUE(row_has(&a, 5, "Default"));
+
+    app_feed(&a, "\x1b[B");                     /* → Syntax */
+    app_step(&a);
+    app_feed(&a, "\x1b[C");                     /* Auto → Off */
+    app_step(&a);
+    ASSERT_EQ(0, tty_session_type_syntax(&a));
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+    app_feed(&a, "\x1b[C");                     /* Off → JSON */
+    app_step(&a);
+    ASSERT_EQ(BRD_LANG_JSON, tty_session_type_syntax(&a));
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);
+    ASSERT_EQ(BRD_LANG_JSON, brd_lex_lang(a.sess.doc));
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+
+    app_feed(&a, "\x1b[B");                     /* → Diagnostics */
+    app_step(&a);
+    app_feed(&a, "\x1b[C");                     /* Default → On */
+    app_step(&a);
+    ASSERT_EQ(1, tty_session_type_diag(&a));
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+    app_feed(&a, "\x1b[C");                     /* On → Off */
+    app_step(&a);
+    ASSERT_EQ(2, tty_session_type_diag(&a));
+    ASSERT_EQ(0u, brd_diag_count(a.sess.doc));
+
+    app_feed(&a, "\x1b");                       /* close + commit */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    char buf[768];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "[syntax]") != NULL);
+    ASSERT_TRUE(strstr(buf, "syntax=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "diagnostics=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "syntax.txt=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "diag.txt=2") != NULL);
+
+    BrdTtyApp b;
+    BrdTtyOps opsb = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &opsb));
+    b.gutter = false;
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "bad.txt", (char[300]){0},
+                                          300)));
+    app_step(&b);
+    ASSERT_EQ(1, tty_session_type_syntax(&b));
+    ASSERT_EQ(2, tty_session_type_diag(&b));
+    ASSERT_EQ(BRD_LANG_JSON, b.sess.lang);
+    ASSERT_EQ(0u, brd_diag_count(b.sess.doc));
+    tty_app_close(&b);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SettingsPreserveForeignSyntaxKeys)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&td, "readme.md", "# title\n");
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[settings]\ntheme=dark\n"
+             "[syntax]\nsyntax=0\ndiagnostics=0\ndiag_tips=0\n"
+             "syntax.md=5\ndiag.md=2\nsyntax.=9\ndiag.bad=9\n"
+             "[diagnostics]\ndiagnostics=0\ntype.txt=off\n"
+             "[print]\nprint_syntax_colors=1\nprint_page_numbers=0\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_FALSE(a.settings_syntax);
+    ASSERT_FALSE(a.settings_diag);
+    ASSERT_TRUE(a.settings_print_syntax);
+    ASSERT_FALSE(a.settings_print_pn);
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "readme.md", (char[300]){0},
+                                         300)));
+    ASSERT_EQ(BRD_LANG_MD, a.sess.lang);   /* the type entry beats master */
+
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B\r"); /* Syntax on */
+    app_feed(&a, "\x1b[B\r");                          /* Diagnostics on */
+    app_step(&a);
+    ASSERT_TRUE(a.settings_syntax);
+    ASSERT_TRUE(a.settings_diag);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    char buf[1024];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
+    ASSERT_TRUE(strstr(buf, "diag_tips=0") != NULL);
+    ASSERT_TRUE(strstr(buf, "syntax=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "diagnostics=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "syntax.md=5") != NULL);
+    ASSERT_TRUE(strstr(buf, "diag.md=2") != NULL);
+    ASSERT_TRUE(strstr(buf, "syntax.=") == NULL);
+    ASSERT_TRUE(strstr(buf, "diag.bad=") == NULL);
+    ASSERT_TRUE(strstr(buf, "type.txt=off") != NULL);   /* win keeps its key */
+    ASSERT_TRUE(strstr(buf, "diagnostics=0") == NULL);
+    int diag_keys = 0;
+    for (const char *p = buf; (p = strstr(p, "diagnostics=")) != NULL; p++)
+        diag_keys++;
+    ASSERT_EQ(1, diag_keys);
+    int headers = 0;
+    for (const char *p = buf; (p = strstr(p, "[syntax]")) != NULL; p++)
+        headers++;
+    ASSERT_EQ(1, headers);
+
+    BrdTtyApp b;
+    BrdTtyOps opsb = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &opsb));
+    ASSERT_TRUE(b.settings_syntax);
+    ASSERT_TRUE(b.settings_diag);
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "readme.md", (char[300]){0},
+                                          300)));
+    ASSERT_EQ(BRD_LANG_MD, b.sess.lang);
+    ASSERT_EQ(2, tty_session_type_diag(&b));
+    tty_app_close(&b);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, LanguageAndDiagPolicyPrecedence)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    td_write(&td, "bad.json", "{\"a\": }\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "bad.json", (char[300]){0},
+                                         300)));
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+
+    a.settings_syntax = false;                 /* master beats auto */
+    tty_session_apply_policy(&a);
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);   /* diag follows auto */
+
+    tty_session_set_type_syntax(&a, 0);        /* type Off beats master */
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+    tty_session_set_type_syntax(&a, BRD_LANG_JSON);  /* type beats master */
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);
+
+    tty_session_set_language(&a, 0);           /* per-file beats per-type */
+    ASSERT_TRUE(a.sess.lang_manual);
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+    tty_session_set_language(&a, -1);          /* Auto falls back to type */
+    ASSERT_FALSE(a.sess.lang_manual);
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);
+
+    tty_session_set_type_syntax(&a, -1);       /* no type: master off */
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+    a.settings_syntax = true;
+    tty_session_apply_policy(&a);
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);
+
+    a.settings_diag = false;                   /* master off */
+    tty_session_apply_policy(&a);
+    ASSERT_EQ(0u, brd_diag_count(a.sess.doc));
+    tty_session_set_type_diag(&a, 1);           /* type On beats master */
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+    tty_session_set_type_diag(&a, 0);           /* Default follows master */
+    ASSERT_EQ(0u, brd_diag_count(a.sess.doc));
+    a.settings_diag = true;
+    tty_session_apply_policy(&a);
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+    tty_session_set_type_diag(&a, 2);           /* type Off beats master */
+    ASSERT_EQ(0u, brd_diag_count(a.sess.doc));
 
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);

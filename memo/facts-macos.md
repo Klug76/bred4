@@ -76,11 +76,24 @@ ctest --test-dir build -LE perf --output-on-failure
   побайтово), `SaveAsOptionsCancelAndBomPolicy`, обновлённый
   `SaveAsExistingTargetConfirms` (CP1251). **E4 (15.12):** Settings →
   `Margin X`/`Margin Y` (мм, 0..50, шаг 1; Right/Space/Enter/клик +1,
-  Left −1, кламп без цикла) после Orientation; `SETTINGS_ITEMS` 12,
-  close-row 12 (строка 15, мышь-строка 16). Load/commit ключей
+  Left −1, кламп без цикла) на странице Print; load/commit ключей
   `print_margin_x_mm/y_mm` уже был, print берёт значения при вызове.
-  Тест `PrintMarginsSettingsAdjust` (49/1 → клампы 50/0 → Space 1,
-  commit сохраняет `theme` и остальные `[print]`). План/аудит —
+  **E5 (15.12):** Settings — страницы Global/Current type/Print (Tab и
+  Shift+Tab, рамка 40×10, close-row по текущей странице); Global
+  получил мастеров `Syntax`/`Diagnostics`, Current type — `File type`
+  (extension или `untitled`), `Syntax` (Auto/Off/язык), `Diagnostics`
+  (Default/On/Off). Модель — `settings_syntax`/`settings_diag` +
+  `TtyTypePref type_prefs[32]`; `tty_session_apply_policy`: per-file MRU
+  > per-type > master/auto (diag: per-type > master; язык diagnostics —
+  per-file > per-type > auto). Persist — mac-совместимый `[syntax]`
+  (`syntax`/`diagnostics` = 0|1, `syntax.<ext>`, `diag.<ext>`) с
+  read-merge-write: чужие `diag_tips` и win `[diagnostics] type.*`
+  сохраняются, устаревший `[diagnostics] diagnostics=` чистится;
+  `[print]`-булевы теперь `0|1`, on/off по-прежнему читается. View →
+  Syntax checkmarks — `tty_session_syntax_choice` (per-file, затем
+  per-type). Тесты `PrintMarginsSettingsAdjust`,
+  `SettingsTypePageOverrides`, `LanguageAndDiagPolicyPrecedence`,
+  `SettingsPreserveForeignSyntaxKeys`. План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).

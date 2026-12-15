@@ -54,12 +54,13 @@ wrap, диагностика и печать общие с win/mac. По тек�
   — аудит P1.1).
 - **MRU commit**: при недоступном `state.lock` диск не писать (win-
   поведение), память оставить; иначе два инстанса могут потерять записи.
-- **Ключи**: `[print]` — те же имена, что win/mac. Новые секции tty:
-  `[syntax] syntax=1|0`, `syntax.<ext>=0|<lang>`;
-  `[diagnostics] diagnostics=1|0`, `diag.<ext>=0|1|2`;
-  `[indent] tab.<ext>=1..16`, `indent.<ext>=auto|spaces|tabs`,
-  `vspace.<ext>=on|off`. Чужие секции/ключи не трогаются; запись —
-  read-merge-write под существующим `state.lock`.
+- **Ключи**: `[print]` — те же имена, что win/mac, булевы как `0|1`.
+  Per-type — mac-совместимый блок `[syntax]`: `syntax=1|0`,
+  `diagnostics=1|0`, `syntax.<ext>=0|<lang>`, `diag.<ext>=0|1|2`;
+  `[diagnostics]` win (`type.*`) не трогается. Чужие секции/ключи не
+  трогаются; запись — read-merge-write под существующим `state.lock`.
+  E6 добавит `[indent] tab.<ext>=1..16`, `indent.<ext>=auto|spaces|tabs`,
+  `vspace.<ext>=on|off`.
 - **Find/Replace**: Find in Selection — только STREAM (BLOCK
   отказывается, как win/mac); шаблоны `\n`/`\\` в find и replace;
   многолетний матч (end_row != row) в Replace All не заменяется, как
@@ -169,19 +170,38 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
 - Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
   DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
 
-### E5. Settings pages: diagnostics + per-type syntax/diag
+### E5. Settings pages: diagnostics + per-type syntax/diag — СДЕЛАНО 15.12
 
-- Разбить Settings на страницы `Global`, `Current type`, `Print`
-  (Tab/←→), сохранив текущие строки.
-- Global: `Diagnostics` on/off (`[diagnostics] diagnostics`), плюс
-  существующие wrap/invisibles/gutter/color/ambiwidth.
-- Current type: расширение активного файла (`untitled` для без пути),
-  `Syntax` (Auto/Off/язык) и `Diagnostics` (Default/On/Off); запись
-  `syntax.<ext>`/`diag.<ext>`; live-применение к обеим панелям.
-- Приоритет: per-file язык из MRU (View → Syntax) > per-type syntax >
-  auto; per-type diag > global master > default on.
-- Тесты: INI round-trip/санитизация ext, precedence, live attach/detach
-  diagnostics, master off очищает счётчики.
+- Settings разбит на страницы `Global` / `Current type` / `Print` (Tab и
+  Shift+Tab; `settings_page`, `settings_sel` — строка в странице; рамка
+  фиксированной высоты 10, close-row считается по текущей странице).
+  Global: wrap/invisibles/gutter/color/ambiwidth + `Syntax` и
+  `Diagnostics` (мастера); Current type: `File type` (extension или
+  `untitled`), `Syntax` (Auto → Off → языки → Auto), `Diagnostics`
+  (Default/On/Off); Print: прежние строки + margins.
+- Модель: `settings_syntax`/`settings_diag` (default on) и
+  `TtyTypePref type_prefs[32]` (`ext`, `syntax` −1/0/lang, `diag`
+  0/1/2). Ключ — нижний регистр расширения, `=`/control → `_`,
+  без расширения — `untitled` (mac parity). Политика в
+  `tty_session_apply_policy`: per-file MRU > per-type syntax > master
+  syntax/auto; diagnostics: per-type diag > master, язык — per-file
+  manual, иначе per-type, иначе auto (даже при syntax Off — mac
+  parity). View → Syntax checkmarks читают `tty_session_syntax_choice`
+  (per-file, затем per-type).
+- Persist — mac-совместимый `[syntax]` (`syntax=0|1`,
+  `diagnostics=0|1`, `syntax.<ext>=0|lang`, `diag.<ext>=0|1|2`):
+  read-merge-write вставляет ключи после заголовка, удаляет только
+  свои строки, чужие (`diag_tips`, комментарии) и `[diagnostics]`-ключи
+  win (`type.*`) сохраняет; устаревший `[diagnostics] diagnostics=`
+  вычищается, новый блок не дублируется. `[print]`-булевы теперь
+  пишутся как `0|1` (win/mac формат), on/off по-прежнему читается.
+- Тесты: `SettingsTypePageOverrides` (страницы, клики/клампы цикла,
+  live attach/detach diagnostics, round-trip `syntax.txt`/`diag.txt`),
+  `LanguageAndDiagPolicyPrecedence` (master/type/per-file/manual для
+  syntax и diag), `SettingsPreserveForeignSyntaxKeys` (`diag_tips=0`,
+  win `type.txt=off`, numeric `[print]`, нет дублей и мусорных ключей).
+- Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
+  DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
 
 ### E6. Tab size / indent / vspace per type
 

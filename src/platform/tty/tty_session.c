@@ -86,15 +86,160 @@ static uint32_t diag_mode_for(BrdLang lang, BrdDiagLang dlang,
     return 0;
 }
 
-static void diag_attach(BrdTtyApp *a, BrdLang lang, const char *path)
+/* The [syntax] key of a path: a lowercase extension without the dot, or
+ * "untitled" when the name carries none. Characters that would split an
+ * INI line fold to '_', the rule the GUI applies when it writes a key. */
+static void type_key_from_path(const char *path, char *out, size_t cap)
+{
+    out[0] = 0;
+    if (!path || !path[0]) {
+        snprintf(out, cap, "untitled");
+        return;
+    }
+    const char *base = utf8_basename(path);
+    const char *dot = strrchr(base, '.');
+    if (!dot || dot == base || !dot[1]) {
+        snprintf(out, cap, "untitled");
+        return;
+    }
+    size_t n = 0;
+    for (const char *p = dot + 1; *p && n + 1 < cap; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        if (c == '=' || c < 0x20 || c == 0x7f) c = '_';
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    if (!n) snprintf(out, cap, "untitled");
+}
+
+static TtyTypePref *type_pref_find(BrdTtyApp *a, const char *ext, bool create)
+{
+    for (int i = 0; i < a->type_pref_count; i++)
+        if (strcmp(a->type_prefs[i].ext, ext) == 0)
+            return &a->type_prefs[i];
+    if (!create || a->type_pref_count >= TTY_TYPE_PREFS_MAX) return NULL;
+    TtyTypePref *p = &a->type_prefs[a->type_pref_count++];
+    memset(p, 0, sizeof *p);
+    snprintf(p->ext, sizeof p->ext, "%s", ext);
+    p->syntax = -1;
+    return p;
+}
+
+static const TtyTypePref *type_pref_get(const BrdTtyApp *a, const char *ext)
+{
+    for (int i = 0; i < a->type_pref_count; i++)
+        if (strcmp(a->type_prefs[i].ext, ext) == 0)
+            return &a->type_prefs[i];
+    return NULL;
+}
+
+/* Store one field of an entry, creating it as needed; an entry with both
+ * fields back at their defaults is dropped. */
+static void type_pref_put(BrdTtyApp *a, const char *ext, int syntax,
+                          bool set_syntax, int diag, bool set_diag)
+{
+    TtyTypePref *p = type_pref_find(a, ext, true);
+    if (!p) return;
+    if (set_syntax) p->syntax = syntax;
+    if (set_diag) p->diag = diag;
+    if (p->syntax >= 0 || p->diag != 0) return;
+    int idx = (int)(p - a->type_prefs);
+    memmove(&a->type_prefs[idx], &a->type_prefs[idx + 1],
+            (size_t)(a->type_pref_count - idx - 1) * sizeof a->type_prefs[0]);
+    a->type_pref_count--;
+}
+
+static void diag_apply(BrdTtyApp *a, BrdLang lang, bool on)
 {
     BrdDiagLang dlang = brd_diag_lang_for(lang);
-    uint32_t mode = diag_mode_for(lang, dlang, path);
-    if (brd_diag_supports(dlang))
-        brd_diag_attach_limit(a->sess.doc, dlang, mode,
+    if (on && brd_diag_supports(dlang))
+        brd_diag_attach_limit(a->sess.doc, dlang,
+                              diag_mode_for(lang, dlang, a->sess.path),
                               BRD_DIAG_MAX_SPANS_DEFAULT);
     else
         brd_diag_detach(a->sess.doc);
+}
+
+void tty_session_type_key(const BrdTtyApp *a, char *out, size_t cap)
+{
+    type_key_from_path(a->sess.path, out, cap);
+}
+
+int tty_session_type_syntax(const BrdTtyApp *a)
+{
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    const TtyTypePref *p = type_pref_get(a, key);
+    return p ? p->syntax : -1;
+}
+
+int tty_session_type_diag(const BrdTtyApp *a)
+{
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    const TtyTypePref *p = type_pref_get(a, key);
+    return p ? p->diag : 0;
+}
+
+int tty_session_syntax_choice(const BrdTtyApp *a)
+{
+    if (a->sess.lang_manual) return (int)a->sess.lang;
+    return tty_session_type_syntax(a);
+}
+
+void tty_session_set_type_syntax(BrdTtyApp *a, int syntax)
+{
+    if (syntax < -1 || syntax >= BRD_LANG_COUNT) return;
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    const TtyTypePref *p = type_pref_get(a, key);
+    type_pref_put(a, key, syntax, true, p ? p->diag : 0, false);
+    tty_session_apply_policy(a);
+}
+
+void tty_session_set_type_diag(BrdTtyApp *a, int diag)
+{
+    if (diag < 0 || diag > 2) return;
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    const TtyTypePref *p = type_pref_get(a, key);
+    type_pref_put(a, key, p ? p->syntax : -1, false, diag, true);
+    tty_session_apply_policy(a);
+}
+
+void tty_session_apply_policy(BrdTtyApp *a)
+{
+    BrdDoc *doc = a->sess.doc;
+    if (!doc) return;
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    const TtyTypePref *p = type_pref_get(a, key);
+
+    BrdLang lang;
+    if (a->sess.lang_manual)
+        lang = a->sess.lang;
+    else if (p && p->syntax >= 0)
+        lang = p->syntax == 0 ? BRD_LANG_NONE : (BrdLang)p->syntax;
+    else
+        lang = a->settings_syntax ? a->sess.auto_lang : BRD_LANG_NONE;
+    if (brd_lex_lang(doc) != lang) brd_lex_attach(doc, lang);
+    a->sess.lang = lang;
+
+    /* Diagnostics follow the language that would highlight the file, not
+     * the highlight switch itself: a per-type Off still leaves them on. */
+    BrdLang dlang;
+    if (a->sess.lang_manual && a->sess.lang != BRD_LANG_NONE)
+        dlang = a->sess.lang;
+    else if (p && p->syntax > 0)
+        dlang = (BrdLang)p->syntax;
+    else
+        dlang = a->sess.auto_lang;
+    bool on = p && p->diag == 2 ? false
+            : p && p->diag == 1 ? true : a->settings_diag;
+    diag_apply(a, dlang, on);
+    tty_scan_prime(a);
+    a->needs_paint = true;
 }
 
 static void attach_language(BrdTtyApp *a, const char *path,
@@ -102,10 +247,10 @@ static void attach_language(BrdTtyApp *a, const char *path,
 {
     BrdLang lang = binary ? BRD_LANG_NONE
                           : brd_lang_detect(path, head, head_len);
+    a->sess.auto_lang = lang;
     a->sess.lang = lang;
     a->sess.lang_manual = false;
-    brd_lex_attach(a->sess.doc, lang);
-    diag_attach(a, lang, path);
+    tty_session_apply_policy(a);
 }
 
 void tty_session_init(TtySession *s)
@@ -276,15 +421,18 @@ bool tty_session_open_file_enc(BrdTtyApp *a, const char *path, int encoding)
     size_t head_len = file->text_len < BRD_LANG_HEAD_BYTES
                           ? file->text_len
                           : BRD_LANG_HEAD_BYTES;
+    s->auto_lang = file->is_binary
+                       ? BRD_LANG_NONE
+                       : brd_lang_detect(path, (const char *)file->text_buf,
+                                         head_len);
     if (has_manual && !file->is_binary) {
         s->lang = manual;
         s->lang_manual = true;
-        brd_lex_attach(s->doc, manual);
-        diag_attach(a, manual, path);
     } else {
-        attach_language(a, path, (const char *)file->text_buf, head_len,
-                        file->is_binary);
+        s->lang = s->auto_lang;
+        s->lang_manual = false;
     }
+    tty_session_apply_policy(a);
     tty_scan_prime(a);
     s->disk = st;
     flo_squeeze(a->pool);
@@ -405,8 +553,7 @@ void tty_session_set_language(BrdTtyApp *a, int lang)
     if (lang >= BRD_LANG_COUNT) return;
     a->sess.lang = (BrdLang)lang;
     a->sess.lang_manual = true;
-    brd_lex_attach(a->sess.doc, a->sess.lang);
-    diag_attach(a, a->sess.lang, a->sess.path);
+    tty_session_apply_policy(a);
     if (a->sess.has_path)
         (void)brd_mru_set_lang(&a->mru, a->sess.path,
                                brd_lang_name(a->sess.lang));
@@ -674,6 +821,38 @@ void tty_settings_apply(BrdTtyApp *a)
         if (a->settings_wrap_set)
             brd_edit_set_wrap(&a->edit[i], a->settings_wrap_on, &a->vp[i]);
     }
+    tty_session_apply_policy(a);
+}
+
+static bool ini_value_u32(const BrdIniLine *l, uint32_t max, uint32_t *out)
+{
+    uint32_t v = 0;
+    if (!l->value_len) return false;
+    for (uint32_t i = 0; i < l->value_len; i++) {
+        char c = l->value[i];
+        if (c < '0' || c > '9' || v > 1000) return false;
+        v = v * 10 + (uint32_t)(c - '0');
+    }
+    if (v > max) return false;
+    *out = v;
+    return true;
+}
+
+/* A [syntax] suffix is used as a key, so the same rule as the GUI: an
+ * empty suffix and one carrying '=' or a control character are dropped. */
+static bool type_ext_from_key(const char *key, size_t len, char *out,
+                              size_t cap)
+{
+    if (!len || len >= cap) return false;
+    size_t n = 0;
+    for (; n < len; n++) {
+        unsigned char c = (unsigned char)key[n];
+        if (c == '=' || c < 0x20 || c == 0x7f) return false;
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + 32);
+        out[n] = (char)c;
+    }
+    out[n] = 0;
+    return true;
 }
 
 void tty_session_load_settings(BrdTtyApp *a)
@@ -693,15 +872,49 @@ void tty_session_load_settings(BrdTtyApp *a)
                           && strncmp(l.value, "on", 2) == 0;
                 bool off = l.value_len == 3
                            && strncmp(l.value, "off", 3) == 0;
+                bool one = l.value_len == 1 && l.value[0] == '1';
+                bool zero = l.value_len == 1 && l.value[0] == '0';
+                bool yes = on || one;
+                bool no = off || zero;
+                if (strcmp(r.section, "syntax") == 0
+                    || strcmp(r.section, "diagnostics") == 0) {
+                    if (l.key_len == 6
+                        && strncmp(l.key, "syntax", 6) == 0
+                        && (yes || no)) {
+                        a->settings_syntax = yes;
+                    } else if (l.key_len == 11
+                               && strncmp(l.key, "diagnostics", 11) == 0
+                               && (yes || no)) {
+                        a->settings_diag = yes;
+                    } else if (l.key_len > 7
+                               && strncmp(l.key, "syntax.", 7) == 0) {
+                        char ext[TTY_TYPE_EXT_MAX];
+                        uint32_t v = 0;
+                        if (type_ext_from_key(l.key + 7, l.key_len - 7, ext,
+                                              sizeof ext)
+                            && ini_value_u32(&l,
+                                             (uint32_t)BRD_LANG_COUNT - 1, &v))
+                            type_pref_put(a, ext, (int)v, true, 0, false);
+                    } else if (l.key_len > 5
+                               && strncmp(l.key, "diag.", 5) == 0) {
+                        char ext[TTY_TYPE_EXT_MAX];
+                        uint32_t v = 0;
+                        if (type_ext_from_key(l.key + 5, l.key_len - 5, ext,
+                                              sizeof ext)
+                            && ini_value_u32(&l, 2, &v))
+                            type_pref_put(a, ext, -1, false, (int)v, true);
+                    }
+                    continue;
+                }
                 if (strcmp(r.section, "print") == 0) {
                     if (l.key_len == 19
                         && strncmp(l.key, "print_syntax_colors", 19) == 0
-                        && (on || off))
-                        a->settings_print_syntax = on;
+                        && (yes || no))
+                        a->settings_print_syntax = yes;
                     else if (l.key_len == 18
                              && strncmp(l.key, "print_page_numbers", 18) == 0
-                             && (on || off))
-                        a->settings_print_pn = on;
+                             && (yes || no))
+                        a->settings_print_pn = yes;
                     else if (l.key_len == 13
                              && strncmp(l.key, "print_font_pt", 13) == 0) {
                         uint32_t v = 0;
@@ -817,10 +1030,72 @@ static bool buf_add(char **out, size_t *n, size_t *cap, const char *s,
     return true;
 }
 
+static bool buf_addf(char **out, size_t *n, size_t *cap, const char *fmt, ...)
+{
+    char line[96];
+    va_list ap;
+    va_start(ap, fmt);
+    int k = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (k <= 0 || (size_t)k >= sizeof line) return false;
+    return buf_add(out, n, cap, line, (size_t)k);
+}
+
+/* The [syntax] keys owned by tty: the two masters plus the per-type
+ * overrides. A foreign line (diag_tips, a comment, an unknown key) stays
+ * where it is. */
+static bool syntax_owned_line(const uint8_t *p, size_t len)
+{
+    size_t k = 0;
+    while (k < len && (p[k] == ' ' || p[k] == '\t')) k++;
+    const uint8_t *s = p + k;
+    size_t m = len - k;
+    while (m && s[m - 1] == '\r') m--;
+    if (m > 6 && memcmp(s, "syntax", 6) == 0
+        && (s[6] == '=' || s[6] == '.'))
+        return true;
+    if (m >= 11 && memcmp(s, "diagnostics", 11) == 0
+        && (m == 11 || s[11] == '='))
+        return true;
+    return m >= 5 && memcmp(s, "diag.", 5) == 0;
+}
+
+static bool syntax_block(BrdTtyApp *a, char **out, size_t *n, size_t *cap,
+                          bool header)
+{
+    bool ok = !header || buf_add(out, n, cap, "[syntax]\n", 9);
+    ok = buf_addf(out, n, cap, "syntax=%d\n",
+                  a->settings_syntax ? 1 : 0) && ok;
+    ok = buf_addf(out, n, cap, "diagnostics=%d\n",
+                  a->settings_diag ? 1 : 0) && ok;
+    const TtyTypePref *order[TTY_TYPE_PREFS_MAX];
+    int oc = 0;
+    for (int i = 0; i < a->type_pref_count; i++)
+        order[oc++] = &a->type_prefs[i];
+    for (int i = 1; i < oc; i++) {
+        const TtyTypePref *cur = order[i];
+        int j = i - 1;
+        while (j >= 0 && strcmp(order[j]->ext, cur->ext) > 0) {
+            order[j + 1] = order[j];
+            j--;
+        }
+        order[j + 1] = cur;
+    }
+    for (int i = 0; i < oc && ok; i++)
+        if (order[i]->syntax >= 0)
+            ok = buf_addf(out, n, cap, "syntax.%s=%d\n", order[i]->ext,
+                          order[i]->syntax);
+    for (int i = 0; i < oc && ok; i++)
+        if (order[i]->diag != 0)
+            ok = buf_addf(out, n, cap, "diag.%s=%d\n", order[i]->ext,
+                          order[i]->diag);
+    return ok;
+}
+
 /* settings.ini is shared with the GUI: keep every section except [tty]
- * and append the current tty block. A read that fails for anything but
- * "missing" leaves the file alone: rewriting it would drop the other
- * sections. */
+ * and [print] (rewritten below), keep foreign [syntax] keys, and append
+ * the current tty blocks. A read that fails for anything but "missing"
+ * leaves the file alone: rewriting it would drop the other sections. */
 void tty_session_commit_settings(BrdTtyApp *a)
 {
     char dir[1024], path[1200];
@@ -845,7 +1120,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
     size_t n = 0, cap = 0;
     bool build_ok = true;
     bool have_header = false;
-    bool in_tty = false, in_print = false;
+    bool in_tty = false, in_print = false, in_syntax = false;
+    bool in_diag = false, have_syntax = false;
     size_t i = 0;
     while (i < len) {
         size_t j = i;
@@ -853,22 +1129,38 @@ void tty_session_commit_settings(BrdTtyApp *a)
         size_t next = j < len ? j + 1 : j;
         size_t k = i;
         while (k < j && (bytes[k] == ' ' || bytes[k] == '\t')) k++;
+        bool syn_header = false;
         if (!in_tty && !in_print && j - k >= 8
             && memcmp(bytes + k, "version=", 8) == 0)
             have_header = true;
         if (k < j && bytes[k] == '[') {
             in_tty = j - k >= 5 && memcmp(bytes + k, "[tty]", 5) == 0;
             in_print = j - k >= 7 && memcmp(bytes + k, "[print]", 7) == 0;
-            size_t t = k + (in_tty ? 5 : 7);
+            in_syntax = j - k >= 8 && memcmp(bytes + k, "[syntax]", 8) == 0;
+            in_diag = j - k >= 13
+                      && memcmp(bytes + k, "[diagnostics]", 13) == 0;
+            size_t t = k + (in_tty ? 5 : in_print ? 7 : in_syntax ? 8 : 13);
             while (t < j && (bytes[t] == ' ' || bytes[t] == '\t'
                              || bytes[t] == '\r'))
                 t++;
             if (in_tty && t != j) in_tty = false;     /* [tty-extra] */
             if (in_print && t != j) in_print = false; /* [print-extra] */
+            if (in_syntax && t != j) in_syntax = false;
+            if (in_diag && t != j) in_diag = false;
+            if (in_syntax) {
+                have_syntax = true;
+                syn_header = true;
+            }
+        }
+        if ((in_syntax || in_diag) && syntax_owned_line(bytes + i, j - i)) {
+            i = next;
+            continue;
         }
         if (!in_tty && !in_print)
             build_ok = buf_add(&out, &n, &cap, (const char *)bytes + i,
                                next - i) && build_ok;
+        if (syn_header)
+            build_ok = syntax_block(a, &out, &n, &cap, false) && build_ok;
         i = next;
     }
     free(bytes);
@@ -877,6 +1169,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
         build_ok = buf_add(&out, &n, &cap, "version=1\n", 10) && build_ok;
     if (n > 0 && out[n - 1] != '\n')
         build_ok = buf_add(&out, &n, &cap, "\n", 1) && build_ok;
+    if (!have_syntax)
+        build_ok = syntax_block(a, &out, &n, &cap, true) && build_ok;
     char sect[160];
     int sn = snprintf(sect, sizeof sect,
                       "[tty]\ncolor=%s\ninvisibles=%s\nwrap=%s\n"
@@ -890,12 +1184,12 @@ void tty_session_commit_settings(BrdTtyApp *a)
         build_ok = buf_add(&out, &n, &cap, sect, (size_t)sn) && build_ok;
     char psect[256];
     int ps = snprintf(psect, sizeof psect,
-                      "[print]\nprint_syntax_colors=%s\n"
-                      "print_page_numbers=%s\nprint_font_pt=%u\n"
+                      "[print]\nprint_syntax_colors=%d\n"
+                      "print_page_numbers=%d\nprint_font_pt=%u\n"
                       "print_paper=%s\nprint_orientation=%s\n"
                       "print_margin_x_mm=%u\nprint_margin_y_mm=%u\n",
-                      a->settings_print_syntax ? "on" : "off",
-                      a->settings_print_pn ? "on" : "off",
+                      a->settings_print_syntax ? 1 : 0,
+                      a->settings_print_pn ? 1 : 0,
                       (unsigned)a->settings_print_pt,
                       tty_print_paper_name(
                           (TtyPrintPaper)a->settings_print_paper),

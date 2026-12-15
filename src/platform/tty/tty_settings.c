@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/lex/brd_lang.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_render.h"
@@ -13,63 +14,115 @@
  * (a toggle applies to both panes), gutter/color from the app, ambiwidth
  * from the persisted target. Ambiwidth is written but not applied now —
  * the core width table feeds every deriv and wrap cache, and there is no
- * invalidation key for it.
+ * invalidation key for it. The type page edits [syntax] overrides for the
+ * active file's extension; the policy itself lives in tty_session.c.
  */
 
-#define SETTINGS_ITEMS 12
-#define SETTINGS_SEL_COUNT (SETTINGS_ITEMS + 1)   /* the close row */
-#define SETTINGS_FONT_ROW 7
-#define SETTINGS_PAPER_ROW 8
-#define SETTINGS_ORIENT_ROW 9
-#define SETTINGS_MARGIN_X_ROW 10
-#define SETTINGS_MARGIN_Y_ROW 11
+enum {
+    SETTINGS_PAGE_GLOBAL = 0,
+    SETTINGS_PAGE_TYPE,
+    SETTINGS_PAGE_PRINT,
+    SETTINGS_PAGE_COUNT
+};
 
-static const char *const k_label[SETTINGS_ITEMS] = {
+#define SETTINGS_GLOBAL_ITEMS 7
+#define SETTINGS_TYPE_ITEMS 3
+#define SETTINGS_PRINT_ITEMS 7
+#define SETTINGS_ITEMS_MAX SETTINGS_PRINT_ITEMS
+#define SETTINGS_BOX_W 40
+#define SETTINGS_BOX_H (SETTINGS_ITEMS_MAX + 3)   /* title, rows, close, hint */
+
+#define SETTINGS_FONT_ROW 2
+#define SETTINGS_MARGIN_X_ROW 5
+#define SETTINGS_MARGIN_Y_ROW 6
+
+static const char *const k_global_label[SETTINGS_GLOBAL_ITEMS] = {
     "Word Wrap", "Show Invisibles", "Line Numbers", "Color", "Ambiwidth",
+    "Syntax", "Diagnostics",
+};
+
+static const char *const k_type_label[SETTINGS_TYPE_ITEMS] = {
+    "File type", "Syntax", "Diagnostics",
+};
+
+static const char *const k_print_label[SETTINGS_PRINT_ITEMS] = {
     "Syntax Colors", "Page Numbers", "Print Size", "Paper", "Orientation",
     "Margin X", "Margin Y",
 };
 
-static bool item_on(BrdTtyApp *a, int i)
+static const char *const k_page_name[SETTINGS_PAGE_COUNT] = {
+    "Global", "Current type", "Print",
+};
+
+static int page_items(int page)
 {
-    switch (i) {
-    case 0: return a->edit[a->pane].view.wrap;
-    case 1: return a->edit[a->pane].view.show_invisibles;
-    case 2: return a->gutter;
-    case 3: return a->color256;
-    case 5: return a->settings_print_syntax;
-    case 6: return a->settings_print_pn;
-    default: return a->settings_ambi_narrow;
-    }
+    if (page == SETTINGS_PAGE_TYPE) return SETTINGS_TYPE_ITEMS;
+    if (page == SETTINGS_PAGE_PRINT) return SETTINGS_PRINT_ITEMS;
+    return SETTINGS_GLOBAL_ITEMS;
 }
 
-static const char *item_value(BrdTtyApp *a, int i)
+static const char *page_label(int page, int i)
 {
-    static char size[16];
+    if (page == SETTINGS_PAGE_TYPE) return k_type_label[i];
+    if (page == SETTINGS_PAGE_PRINT) return k_print_label[i];
+    return k_global_label[i];
+}
+
+static const char *syntax_choice_name(int v)
+{
+    if (v < 0) return "Auto";
+    if (v == 0) return "Off";
+    return brd_lang_display_name((BrdLang)v);
+}
+
+static const char *diag_choice_name(int v)
+{
+    if (v == 1) return "On";
+    if (v == 2) return "Off";
+    return "Default";
+}
+
+static const char *item_value(BrdTtyApp *a, int page, int i)
+{
+    static char buf[24];
+    if (page == SETTINGS_PAGE_GLOBAL) {
+        switch (i) {
+        case 0: return a->edit[a->pane].view.wrap ? "on" : "off";
+        case 1: return a->edit[a->pane].view.show_invisibles ? "on" : "off";
+        case 2: return a->gutter ? "on" : "off";
+        case 3: return a->color256 ? "256" : "truecolor";
+        case 4: return a->settings_ambi_narrow ? "narrow" : "default";
+        case 5: return a->settings_syntax ? "on" : "off";
+        default: return a->settings_diag ? "on" : "off";
+        }
+    }
+    if (page == SETTINGS_PAGE_TYPE) {
+        if (i == 0) {
+            tty_session_type_key(a, buf, sizeof buf);
+            return buf;
+        }
+        if (i == 1)
+            return syntax_choice_name(tty_session_type_syntax(a));
+        return diag_choice_name(tty_session_type_diag(a));
+    }
     switch (i) {
-    case 0:
-    case 1:
-    case 2:
-    case 5:
-    case 6: return item_on(a, i) ? "on" : "off";
-    case 3: return a->color256 ? "256" : "truecolor";
+    case 0: return a->settings_print_syntax ? "on" : "off";
+    case 1: return a->settings_print_pn ? "on" : "off";
     case SETTINGS_FONT_ROW:
-        snprintf(size, sizeof size, "%u pt", (unsigned)a->settings_print_pt);
-        return size;
-    case SETTINGS_PAPER_ROW:
+        snprintf(buf, sizeof buf, "%u pt", (unsigned)a->settings_print_pt);
+        return buf;
+    case 3:
         return tty_print_paper_name(
             (TtyPrintPaper)a->settings_print_paper);
-    case SETTINGS_ORIENT_ROW:
-        return a->settings_print_landscape ? "landscape" : "portrait";
+    case 4: return a->settings_print_landscape ? "landscape" : "portrait";
     case SETTINGS_MARGIN_X_ROW:
-        snprintf(size, sizeof size, "%u mm",
+        snprintf(buf, sizeof buf, "%u mm",
                  (unsigned)a->settings_print_margin_x_mm);
-        return size;
-    case SETTINGS_MARGIN_Y_ROW:
-        snprintf(size, sizeof size, "%u mm",
+        return buf;
+    default:
+        snprintf(buf, sizeof buf, "%u mm",
                  (unsigned)a->settings_print_margin_y_mm);
-        return size;
-    default: return a->settings_ambi_narrow ? "narrow" : "default";
+        return buf;
     }
 }
 
@@ -88,8 +141,56 @@ static void settings_margin_adjust(BrdTtyApp *a, int i, int delta)
     a->needs_paint = true;
 }
 
-static void settings_toggle(BrdTtyApp *a, int i)
+static void settings_type_step(BrdTtyApp *a, int i, int delta)
 {
+    if (i == 1) {
+        int v = tty_session_type_syntax(a);
+        if (delta < 0)
+            v = v < 0 ? BRD_LANG_COUNT - 1 : v - 1;
+        else
+            v = v < 0 ? 0 : (v + 1 >= BRD_LANG_COUNT ? -1 : v + 1);
+        tty_session_set_type_syntax(a, v);
+    } else if (i == 2) {
+        int v = tty_session_type_diag(a);
+        v = (v + (delta < 0 ? 2 : 1)) % 3;
+        tty_session_set_type_diag(a, v);
+    }
+    a->needs_paint = true;
+}
+
+static void settings_toggle(BrdTtyApp *a, int page, int i)
+{
+    if (page == SETTINGS_PAGE_TYPE) {
+        settings_type_step(a, i, 1);
+        return;
+    }
+    if (page == SETTINGS_PAGE_PRINT) {
+        switch (i) {
+        case 0:
+            a->settings_print_syntax = !a->settings_print_syntax;
+            break;
+        case 1:
+            a->settings_print_pn = !a->settings_print_pn;
+            break;
+        case SETTINGS_FONT_ROW: {
+            int v = (int)a->settings_print_pt + 1;
+            a->settings_print_pt = (uint32_t)(v > 24 ? 6 : v);
+            break;
+        }
+        case 3:
+            a->settings_print_paper =
+                (a->settings_print_paper + 1) % TTY_PAPER_COUNT;
+            break;
+        case 4:
+            a->settings_print_landscape = !a->settings_print_landscape;
+            break;
+        default:
+            settings_margin_adjust(a, i, 1);
+            break;
+        }
+        a->needs_paint = true;
+        return;
+    }
     switch (i) {
     case 0: {
         bool on = !a->edit[a->pane].view.wrap;
@@ -115,42 +216,39 @@ static void settings_toggle(BrdTtyApp *a, int i)
         tty_screen_close(&a->prev);
         tty_screen_init(&a->prev);
         break;
+    case 4:
+        a->settings_ambi_narrow = !a->settings_ambi_narrow;
+        break;
     case 5:
-        a->settings_print_syntax = !a->settings_print_syntax;
-        break;
-    case 6:
-        a->settings_print_pn = !a->settings_print_pn;
-        break;
-    case SETTINGS_FONT_ROW: {
-        int v = (int)a->settings_print_pt + 1;
-        a->settings_print_pt = (uint32_t)(v > 24 ? 6 : v);
-        break;
-    }
-    case SETTINGS_PAPER_ROW:
-        a->settings_print_paper =
-            (a->settings_print_paper + 1) % TTY_PAPER_COUNT;
-        break;
-    case SETTINGS_ORIENT_ROW:
-        a->settings_print_landscape = !a->settings_print_landscape;
-        break;
-    case SETTINGS_MARGIN_X_ROW:
-    case SETTINGS_MARGIN_Y_ROW:
-        settings_margin_adjust(a, i, 1);
+        a->settings_syntax = !a->settings_syntax;
+        tty_session_apply_policy(a);
         break;
     default:
-        a->settings_ambi_narrow = !a->settings_ambi_narrow;
+        a->settings_diag = !a->settings_diag;
+        tty_session_apply_policy(a);
         break;
     }
     a->needs_paint = true;
 }
 
-static void settings_adjust(BrdTtyApp *a, int delta)
+static void settings_step(BrdTtyApp *a, int delta)
 {
-    int v = (int)a->settings_print_pt + delta;
-    if (v < 6) v = 6;
-    if (v > 24) v = 24;
-    a->settings_print_pt = (uint32_t)v;
-    a->needs_paint = true;
+    int page = a->settings_page;
+    int i = a->settings_sel;
+    if (page == SETTINGS_PAGE_TYPE) settings_type_step(a, i, delta);
+    else if (page == SETTINGS_PAGE_PRINT && i == SETTINGS_FONT_ROW) {
+        int v = (int)a->settings_print_pt + delta;
+        if (v < 6) v = 6;
+        if (v > 24) v = 24;
+        a->settings_print_pt = (uint32_t)v;
+        a->needs_paint = true;
+    } else if (page == SETTINGS_PAGE_PRINT
+               && (i == SETTINGS_MARGIN_X_ROW
+                   || i == SETTINGS_MARGIN_Y_ROW)) {
+        settings_margin_adjust(a, i, delta);
+    } else {
+        settings_toggle(a, page, i);
+    }
 }
 
 static void box_at(BrdTtyApp *a, int32_t bw, int32_t bh, int32_t *x,
@@ -166,8 +264,8 @@ static void box_at(BrdTtyApp *a, int32_t bw, int32_t bh, int32_t *x,
 static void dialog_box(BrdTtyApp *a, int32_t *x, int32_t *y, int32_t *w,
                        int32_t *h)
 {
-    *w = 40;
-    *h = SETTINGS_ITEMS + 3;   /* title, items, [ Close ], hint */
+    *w = SETTINGS_BOX_W;
+    *h = SETTINGS_BOX_H;
     box_at(a, *w, *h, x, y);
 }
 
@@ -180,59 +278,58 @@ static void settings_close(BrdTtyApp *a)
 
 void tty_settings_begin(BrdTtyApp *a)
 {
+    a->settings_page = SETTINGS_PAGE_GLOBAL;
     a->settings_sel = 0;
     a->mode = TTY_MODE_SETTINGS;
+    a->needs_paint = true;
+}
+
+static void settings_page_step(BrdTtyApp *a, int delta)
+{
+    a->settings_page =
+        (a->settings_page + SETTINGS_PAGE_COUNT + delta) % SETTINGS_PAGE_COUNT;
+    a->settings_sel = 0;
     a->needs_paint = true;
 }
 
 void tty_settings_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     a->needs_paint = true;
+    int items = page_items(a->settings_page);
     if (ev->kind == BRD_TTY_EV_TEXT) {
         if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ') {
-            if (a->settings_sel == SETTINGS_ITEMS) settings_close(a);
-            else if (a->settings_sel == SETTINGS_FONT_ROW)
-                settings_adjust(a, 1);
-            else if (a->settings_sel == SETTINGS_MARGIN_X_ROW
-                     || a->settings_sel == SETTINGS_MARGIN_Y_ROW)
-                settings_margin_adjust(a, a->settings_sel, 1);
-            else settings_toggle(a, a->settings_sel);
+            if (a->settings_sel == items) settings_close(a);
+            else settings_toggle(a, a->settings_page, a->settings_sel);
         }
         return;
     }
     if (ev->kind != BRD_TTY_EV_KEY) return;
+    if (ev->key == BRD_TTY_KEY_TAB) {
+        if (!(ev->mods & ~BRD_TTY_MOD_SHIFT))
+            settings_page_step(a, ev->mods & BRD_TTY_MOD_SHIFT ? -1 : 1);
+        return;
+    }
     switch (ev->key) {
     case BRD_TTY_KEY_ESC:
         settings_close(a);
         return;
     case BRD_TTY_KEY_UP:
-        a->settings_sel =
-            (a->settings_sel + SETTINGS_SEL_COUNT - 1) % SETTINGS_SEL_COUNT;
+        a->settings_sel = (a->settings_sel + items) % (items + 1);
         return;
     case BRD_TTY_KEY_DOWN:
-        a->settings_sel = (a->settings_sel + 1) % SETTINGS_SEL_COUNT;
+        a->settings_sel = (a->settings_sel + 1) % (items + 1);
         return;
     case BRD_TTY_KEY_LEFT:
-        if (a->settings_sel == SETTINGS_FONT_ROW) settings_adjust(a, -1);
-        else if (a->settings_sel == SETTINGS_MARGIN_X_ROW
-                 || a->settings_sel == SETTINGS_MARGIN_Y_ROW)
-            settings_margin_adjust(a, a->settings_sel, -1);
-        else if (a->settings_sel != SETTINGS_ITEMS)
-            settings_toggle(a, a->settings_sel);
-        else settings_close(a);
+        if (a->settings_sel == items) settings_close(a);
+        else settings_step(a, -1);
         return;
     case BRD_TTY_KEY_RIGHT:
-        if (a->settings_sel == SETTINGS_FONT_ROW) settings_adjust(a, 1);
-        else if (a->settings_sel == SETTINGS_MARGIN_X_ROW
-                 || a->settings_sel == SETTINGS_MARGIN_Y_ROW)
-            settings_margin_adjust(a, a->settings_sel, 1);
-        else if (a->settings_sel != SETTINGS_ITEMS)
-            settings_toggle(a, a->settings_sel);
-        else settings_close(a);
+        if (a->settings_sel == items) settings_close(a);
+        else settings_step(a, 1);
         return;
     case BRD_TTY_KEY_ENTER:
-        if (a->settings_sel == SETTINGS_ITEMS) settings_close(a);
-        else settings_toggle(a, a->settings_sel);
+        if (a->settings_sel == items) settings_close(a);
+        else settings_toggle(a, a->settings_page, a->settings_sel);
         return;
     default:
         return;
@@ -248,14 +345,15 @@ void tty_settings_click(BrdTtyApp *a, int32_t row, int32_t col)
         settings_close(a);
         return;
     }
+    int items = page_items(a->settings_page);
     int i = row - (y + 1);
-    if (i == SETTINGS_ITEMS) {
+    if (i == items) {
         settings_close(a);
         return;
     }
-    if (i < 0 || i >= SETTINGS_ITEMS) return;
+    if (i < 0 || i >= items) return;
     a->settings_sel = i;
-    settings_toggle(a, i);
+    settings_toggle(a, a->settings_page, i);
 }
 
 /* ── About overlay ──────────────────────────────────────────────────── */
@@ -308,30 +406,37 @@ void tty_settings_render(BrdTtyApp *a)
     dialog_box(a, &x, &y, &w, &h);
     tty_render_fill_rect(a, y, x, h, w, BRD_TTY_COLOR_DEFAULT,
                          BRD_TTY_CF_REVERSE);
-    tty_render_text_out(a, y, x + 2, "Settings", BRD_TTY_COLOR_DEFAULT,
+    char title[48];
+    snprintf(title, sizeof title, "Settings: %s",
+             k_page_name[a->settings_page]);
+    tty_render_text_out(a, y, x + 2, title, BRD_TTY_COLOR_DEFAULT,
                         (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_BOLD));
-    for (int i = 0; i < SETTINGS_ITEMS; i++) {
+    int items = page_items(a->settings_page);
+    for (int i = 0; i < items; i++) {
         int32_t r = y + 1 + i;
         bool sel = i == a->settings_sel;
         uint8_t flags = (uint8_t)(BRD_TTY_CF_REVERSE
                                   | (sel ? (BRD_TTY_CF_BOLD
                                             | BRD_TTY_CF_UNDERLINE)
                                          : 0));
-        tty_render_text_out(a, r, x + 2, k_label[i],
+        tty_render_text_out(a, r, x + 2, page_label(a->settings_page, i),
                             BRD_TTY_COLOR_DEFAULT, flags);
-        const char *v = item_value(a, i);
+        const char *v = item_value(a, a->settings_page, i);
         tty_render_text_out(a, r, x + w - 2 - (int32_t)strlen(v), v,
                             BRD_TTY_COLOR_DEFAULT, flags);
     }
-    bool close_sel = a->settings_sel == SETTINGS_ITEMS;
-    tty_render_text_out(a, y + 1 + SETTINGS_ITEMS, x + w - 11, "[ Close ]",
+    bool close_sel = a->settings_sel == items;
+    tty_render_text_out(a, y + 1 + items, x + w - 11, "[ Close ]",
                         BRD_TTY_COLOR_DEFAULT,
                         (uint8_t)(BRD_TTY_CF_REVERSE
                                   | (close_sel ? (BRD_TTY_CF_BOLD
                                                   | BRD_TTY_CF_UNDERLINE)
                                                : 0)));
-    tty_render_text_out(a, y + h - 1, x + 2,
-                        "ambiwidth applies on restart",
-                        BRD_TTY_COLOR_DEFAULT,
+    const char *hint =
+        a->settings_page == SETTINGS_PAGE_GLOBAL
+                && a->settings_sel == 4
+            ? "ambiwidth applies on restart"
+            : "Tab: pages   Esc: close";
+    tty_render_text_out(a, y + h - 1, x + 2, hint, BRD_TTY_COLOR_DEFAULT,
                         (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
 }
