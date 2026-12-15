@@ -121,6 +121,7 @@ typedef struct BrdTtyApp {
     TtyMinibuf   mb;
     TtySaveOptions save_opts;
     TtyConfirmGoal confirm_goal;
+    int        confirm_count;         /* REPLACE_ALL: matches awaiting y/n */
     bool       confirm_save_as;       /* the confirm's y opened Save As */
     bool       confirm_target;        /* a Save As/PDF target awaits y/n */
     char       confirm_path[4096];
@@ -141,6 +142,8 @@ typedef struct BrdTtyApp {
     int32_t  find_hl_count, find_hl_current;
     uint64_t find_hl_sig, find_hl_due_us;
     bool     find_hl_pending;
+    BrdFindRange find_range;       /* Find in Selection snapshot */
+    uint64_t find_range_ver;       /* doc content_version at capture */
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
     uint64_t   click_us;              /* the last press in the chain */

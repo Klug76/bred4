@@ -232,17 +232,32 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
   только известные поля) и может их потерять; `vspace.*` в формате
   1/0 mac сохраняет.
 
-### E7. Find/Replace parity
+### E7. Find/Replace parity — СДЕЛАНО 15.12
 
-- `\n`/`\\` в find и replace (чистый парсер, тесты); многолетний матч в
-  Replace All не заменяется (сообщение как win/mac).
-- Find in Selection: переключатель `Sel` в промпте, только STREAM;
-  снимок `BrdFindRange`; правка сбрасывает снимок; BLOCK/без выделения —
-  отказ/beep.
-- Replace All: при `count >= 16` — confirm с числом, y/n/Esc; на n
-  документ не меняется.
-- Тесты: parser, range/snapshot invalidation, block refusal, threshold
-  15/16, cancel, multi-line match refusal.
+- `\n`/`\\` в find и replace: `find_query_build` декодирует поле через
+  `brd_sesc_unescape_ui` (панельная конвенция win/mac) на каждом
+  поиске/F3/live/replace-all; замена тоже декодируется, а при наличии
+  LF идёт через `brd_doc_replace_block` (replace_matches LF не
+  принимает). Многострочный поиск показывает хит по `end_row/end_col`
+  (был баг: каретка оставалась в строке начала).
+- Replace All: многострочные совпадения не заменяются (сообщение
+  `multi-line matches: search only`, как win/mac); при count ≥ 16 —
+  `TTY_CONFIRM_REPLACE_ALL` с числом, n/Esc возвращают в phase2 без
+  правок, y пересобирает и применяет. При успехе range сбрасывается.
+- Find in Selection: `BrdFindRange find_range` + версия контента на
+  момент снимка; Alt+S в find/replace — capture STREAM-выделения или
+  отказ (BLOCK/пусто), повторный Alt+S — off, маркер ` Sel` в
+  статусной строке. Снимок валиден только при том же
+  `content_version`; правка/смена документа/панели его сбрасывают.
+- Тесты: `FindPatternNewlineAndReplacement` (multi-line find + LF в
+  замене через replace_block), `FindInSelectionScopesAndToggles`
+  (1 из 1 в диапазоне, off → 2 из 2), `FindRangeInvalidatedByEdit`
+  (правка снимает снимок, F3 идёт по всему документу),
+  `ReplaceAllConfirmsLargeRuns` (16: n → без правок, y → replaced 16),
+  `ReplaceAllSmallRunAndMultiLineRefusal` (15 без подтверждения;
+  multi-line отказ).
+- Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
+  DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
 
 ### E8. Recovery/session (отдельно, решение автора)
 

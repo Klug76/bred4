@@ -628,6 +628,16 @@ static void confirm_answer(BrdTtyApp *a, char ch)
         }
         return;
     }
+    if (a->confirm_goal == TTY_CONFIRM_REPLACE_ALL) {
+        if (ch == 'y' || ch == 'Y') {
+            a->mode = TTY_MODE_PROMPT;
+            tty_minibuf_replace_all_run(a);
+        } else if (ch == 'n' || ch == 'N') {
+            a->mode = TTY_MODE_PROMPT;
+            a->needs_paint = true;
+        }
+        return;
+    }
     if (a->confirm_goal == TTY_CONFIRM_RELOAD) {
         if (ch == 'y' || ch == 'Y') {
             a->mode = TTY_MODE_NONE;
@@ -661,7 +671,10 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (ev->kind == BRD_TTY_EV_KEY) {
         if (ev->key == BRD_TTY_KEY_ESC) {
-            if (a->confirm_target) {
+            if (a->confirm_goal == TTY_CONFIRM_REPLACE_ALL) {
+                a->mode = TTY_MODE_PROMPT;
+                a->needs_paint = true;
+            } else if (a->confirm_target) {
                 confirm_target_clear(a);
                 a->mode = TTY_MODE_PROMPT;
                 a->needs_paint = true;

@@ -105,6 +105,17 @@ ctest --test-dir build -LE perf --output-on-failure
   commit сохраняет win-ключи `@syntax`, mac GUI при save может потерять
   `tab.*`/`indent.*` (пишет только известные поля). Тесты
   `IndentOverridesApplyAndPersist`, `TabSizeRewrapsAndKeepsCaret`.
+  **E7 (15.12):** find/replace декодируют `\n`/`\\`
+  (`brd_sesc_unescape_ui`) в запросе, live-подсветке и замене; замена с
+  LF идёт через `brd_doc_replace_block` (не replace_matches). Replace
+  All: многострочные совпадения — search only, при ≥16 —
+  `TTY_CONFIRM_REPLACE_ALL` (n/Esc → phase2 без правок). Find in
+  Selection: `find_range` + `find_range_ver`, Alt+S capture STREAM
+  (BLOCK/пусто — отказ), повторный — off, маркер ` Sel`; снимок
+  сбрасывается по `content_version`, смене документа/панели. Тесты
+  `FindPatternNewlineAndReplacement`, `FindInSelectionScopesAndToggles`,
+  `FindRangeInvalidatedByEdit`, `ReplaceAllConfirmsLargeRuns`,
+  `ReplaceAllSmallRunAndMultiLineRefusal`; keys.md обновлён.
   План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 

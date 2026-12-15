@@ -225,6 +225,8 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     s->saved_once = false;
     s->lang       = BRD_LANG_NONE;
     a->find_info[0] = 0;
+    memset(&a->find_range, 0, sizeof a->find_range);
+    a->find_range_ver = 0;
     memset(&s->disk, 0, sizeof s->disk);
     /* paste_eol: CRLF for a fresh document (win parity); a loaded doc
      * keeps the first EOL brd_doc_from_file detected. */
@@ -255,6 +257,10 @@ void tty_app_focus_pane(BrdTtyApp *a, int pane)
 {
     if (!a) return;
     if (pane != 1) pane = 0;
+    if (a->pane != pane) {
+        memset(&a->find_range, 0, sizeof a->find_range);
+        a->find_range_ver = 0;
+    }
     a->pane = pane;
     brd_edit_set_focus(&a->edit[0], pane == 0);
     brd_edit_set_focus(&a->edit[1], pane == 1);

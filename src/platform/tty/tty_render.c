@@ -468,6 +468,10 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
             q = "Discard changes and reload? (y/n/Esc)";
         } else if (a->confirm_goal == TTY_CONFIRM_NEW) {
             q = "Discard changes and create a new document? (y/n/Esc)";
+        } else if (a->confirm_goal == TTY_CONFIRM_REPLACE_ALL) {
+            snprintf(qbuf, sizeof qbuf, "Replace %d occurrences? (y/n/Esc)",
+                     a->confirm_count);
+            q = qbuf;
         }
         if (a->msg[0]) snprintf(out, cap, "%s  %s", q, a->msg);
         else snprintf(out, cap, "%s", q);

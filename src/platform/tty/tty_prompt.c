@@ -456,6 +456,68 @@ static void find_push_history(BrdTtyApp *a, const char *text, uint32_t len)
     hist_push(a->prefs.find, &a->prefs.find_count, text, len);
 }
 
+static void find_range_clear(BrdTtyApp *a)
+{
+    memset(&a->find_range, 0, sizeof a->find_range);
+    a->find_range_ver = 0;
+}
+
+/* A snapshot is invalid as soon as the document changes: byte columns no
+ * longer anchor after an edit or a doc swap. */
+static bool find_range_valid(BrdTtyApp *a)
+{
+    if (!a->find_range.active) return false;
+    if (a->find_range_ver == a->sess.doc->content_version) return true;
+    find_range_clear(a);
+    return false;
+}
+
+static bool find_range_capture(BrdTtyApp *a)
+{
+    BrdView *v = &a->edit[a->pane].view;
+    if (!v->has_selection) {
+        snprintf(a->msg, sizeof a->msg, "no selection to search in");
+        return false;
+    }
+    if (v->sel_mode != BRD_SEL_STREAM) {
+        snprintf(a->msg, sizeof a->msg, "block selection: search all");
+        return false;
+    }
+    if (v->sel_row0 > v->sel_row1
+        || (v->sel_row0 == v->sel_row1 && v->sel_col0 >= v->sel_col1)) {
+        snprintf(a->msg, sizeof a->msg, "empty selection");
+        return false;
+    }
+    a->find_range.active = true;
+    a->find_range.row0 = v->sel_row0;
+    a->find_range.col0 = (uint32_t)v->sel_col0;
+    a->find_range.row1 = v->sel_row1;
+    a->find_range.col1 = (uint32_t)v->sel_col1;
+    a->find_range_ver = a->sess.doc->content_version;
+    return true;
+}
+
+/* The prompt holds the panel convention ("\n", "\\"); the core wants the
+ * decoded pattern. The caller frees the returned buffer. */
+static uint8_t *find_query_build(BrdTtyApp *a, BrdFindQuery *q)
+{
+    memset(q, 0, sizeof *q);
+    q->flags = a->prefs.flags
+               & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    size_t n = 0;
+    uint8_t *p = brd_sesc_unescape_ui((const uint8_t *)a->find_query,
+                                      a->find_len, &n);
+    if (!p) {
+        snprintf(a->msg, sizeof a->msg, "invalid search pattern");
+        a->needs_paint = true;
+        return NULL;
+    }
+    q->bytes = p;
+    q->len = (uint32_t)n;
+    if (find_range_valid(a)) q->range = a->find_range;
+    return p;
+}
+
 void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
 {
     BrdDoc *doc = a->sess.doc;
@@ -464,11 +526,9 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
         a->needs_paint = true;
         return;
     }
-    BrdFindQuery q = { 0 };
-    q.flags = a->prefs.flags
-              & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
-    q.bytes = (const uint8_t *)a->find_query;
-    q.len   = a->find_len;
+    BrdFindQuery q;
+    uint8_t *pat = find_query_build(a, &q);
+    if (!pat) return;
     BrdFindMatch hit;
     BrdFindStats stats;
     int from_row = a->edit[a->pane].view.caret_row;
@@ -487,6 +547,7 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
                               brd_doc_line_len(doc, doc->line_count - 1),
                               true, &hit, &stats)
             : brd_find_search(doc, &q, 0, 0, false, &hit, &stats);
+    free(pat);
     if (!ok) {
         snprintf(a->msg, sizeof a->msg, "not found: %.*s",
                  (int)a->find_len, a->find_query);
@@ -499,7 +560,7 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
     a->edit[a->pane].banchor_row  = hit.row;
     a->edit[a->pane].banchor_cell = (int32_t)brd_grid_cell_of_col(doc, hit.row,
                                                          hit.col);
-    brd_edit_set_caret(&a->edit[a->pane], hit.row, (int)(hit.col + hit.len), true);
+    brd_edit_set_caret(&a->edit[a->pane], hit.end_row, (int)hit.end_col, true);
     brd_view_set_stream(&a->edit[a->pane].view, hit.row, (int)hit.col,
                         a->edit[a->pane].view.caret_row, a->edit[a->pane].view.caret_col);
     brd_edit_finish_caret(&a->edit[a->pane], &a->vp_reveal[a->pane],
@@ -569,8 +630,8 @@ void tty_find_live_tick(BrdTtyApp *a)
     a->find_hl_pending = false;
 
     size_t qlen = 0;
-    uint8_t *qbytes = brd_sesc_sanitize_external(
-        (const uint8_t *)a->mb.buf, a->mb.len, &qlen);
+    uint8_t *qbytes = brd_sesc_unescape_ui((const uint8_t *)a->mb.buf,
+                                           a->mb.len, &qlen);
     if (!qbytes) {
         live_clear(a);
         return;
@@ -579,6 +640,7 @@ void tty_find_live_tick(BrdTtyApp *a)
     q.flags = flags;
     q.bytes = qbytes;
     q.len   = (uint32_t)qlen;
+    if (find_range_valid(a)) q.range = a->find_range;
     BrdFindMatch *all = NULL;
     int32_t count = 0, total = 0;
     bool ok = qlen > 0
@@ -623,51 +685,49 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
     uint8_t *rp = NULL;
     size_t rlen_sz = 0;
     if (a->mb.rlen > 0) {
-        rp = brd_sesc_sanitize_external((const uint8_t *)a->mb.rbuf,
-                                        a->mb.rlen, &rlen_sz);
-        if (!rp) return false;
+        rp = brd_sesc_unescape_ui((const uint8_t *)a->mb.rbuf,
+                                  a->mb.rlen, &rlen_sz);
+        if (!rp) {
+            snprintf(a->msg, sizeof a->msg, "invalid replacement");
+            return false;
+        }
     }
     BrdDoc *doc = a->sess.doc;
     BrdEditInfo ei;
     uint64_t mark = brd_oom_mark();
-    bool done = brd_doc_replace_matches(doc, spans, count, rp,
-                                        (uint32_t)rlen_sz,
-                                        a->edit[a->pane].view.caret_row,
-                                        a->edit[a->pane].view.caret_col, &ei);
+    bool multiline = rp && memchr(rp, '\n', rlen_sz) != NULL;
+    bool done = multiline
+        ? brd_doc_replace_block(doc, spans, count, rp, (uint32_t)rlen_sz,
+                                a->edit[a->pane].view.caret_row,
+                                a->edit[a->pane].view.caret_col, &ei)
+        : brd_doc_replace_matches(doc, spans, count, rp, (uint32_t)rlen_sz,
+                                  a->edit[a->pane].view.caret_row,
+                                  a->edit[a->pane].view.caret_col, &ei);
     tty_app_note_edit_failure(a, mark);
     free(rp);
     if (!done) return false;
     brd_view_clear_selection(&a->edit[a->pane].view);
-    if (a->edit[a->pane].view.wrap)   /* same line count: re-derive the rows */
+    if (a->edit[a->pane].view.wrap && !multiline)
         brd_edit_set_wrap(&a->edit[a->pane], true, &a->vp[a->pane]);
     int cr = a->edit[a->pane].view.caret_row, cc = a->edit[a->pane].view.caret_col;
     brd_view_apply_edit_point(&a->edit[a->pane].view, &ei, &cr, &cc);
     brd_edit_set_caret(&a->edit[a->pane], cr, cc, true);
+    if (multiline) tty_app_relayout(a);   /* the line count moved */
     brd_edit_finish_caret(&a->edit[a->pane], &a->vp_reveal[a->pane],
                           a->now_us);
     a->needs_paint = true;
     return true;
 }
 
-static void mb_replace_all(BrdTtyApp *a)
+/* Small replace-all runs apply silently; a confirmation is only useful
+ * when a mis-typed pattern would rewrite a large part of the file. */
+#define REPLACE_ALL_CONFIRM_MIN 16
+
+static void replace_all_finish(BrdTtyApp *a, BrdFindMatch *all,
+                               int32_t count)
 {
-    if (!a->find_len) return;
-    BrdFindQuery q = { 0 };
-    q.flags = a->prefs.flags
-              & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
-    q.bytes = (const uint8_t *)a->find_query;
-    q.len   = a->find_len;
-    BrdFindMatch *all = NULL;
-    int32_t count = 0;
-    bool ok = brd_find_collect(a->sess.doc, &q, &all, &count);
-    if (!ok || count <= 0) {
-        free(all);
-        snprintf(a->msg, sizeof a->msg, "not found: %.*s",
-                 (int)a->find_len, a->find_query);
-        tty_minibuf_close(a);
-        return;
-    }
     if (mb_replace_spans(a, all, count)) {
+        find_range_clear(a);
         if (a->mb.rlen)
             hist_push(a->prefs.replace, &a->prefs.replace_count,
                       a->mb.rbuf, a->mb.rlen);
@@ -675,6 +735,52 @@ static void mb_replace_all(BrdTtyApp *a)
     }
     free(all);
     tty_minibuf_close(a);
+}
+
+static void replace_all_start(BrdTtyApp *a, bool confirmed)
+{
+    if (!a->find_len) return;
+    BrdFindQuery q;
+    uint8_t *pat = find_query_build(a, &q);
+    if (!pat) return;
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    bool ok = brd_find_collect(a->sess.doc, &q, &all, &count);
+    free(pat);
+    if (!ok || count <= 0) {
+        free(all);
+        snprintf(a->msg, sizeof a->msg, "not found: %.*s",
+                 (int)a->find_len, a->find_query);
+        tty_minibuf_close(a);
+        return;
+    }
+    for (int32_t i = 0; i < count; i++) {
+        if (all[i].end_row != all[i].row) {
+            free(all);
+            snprintf(a->msg, sizeof a->msg,
+                     "multi-line matches: search only");
+            return;
+        }
+    }
+    if (!confirmed && count >= REPLACE_ALL_CONFIRM_MIN) {
+        a->confirm_goal = TTY_CONFIRM_REPLACE_ALL;
+        a->confirm_count = (int)count;
+        a->mode = TTY_MODE_CONFIRM;
+        a->needs_paint = true;
+        free(all);
+        return;
+    }
+    replace_all_finish(a, all, count);
+}
+
+static void mb_replace_all(BrdTtyApp *a)
+{
+    replace_all_start(a, false);
+}
+
+void tty_minibuf_replace_all_run(BrdTtyApp *a)
+{
+    replace_all_start(a, true);
 }
 
 /* ── execution ──────────────────────────────────────────────────────── */
@@ -1112,6 +1218,13 @@ static void mb_execute(BrdTtyApp *a)
             tty_minibuf_find_again(a, false);
             return;
         }
+        if (a->edit[a->pane].view.sel_row0
+            != a->edit[a->pane].view.sel_row1) {
+            snprintf(a->msg, sizeof a->msg,
+                     "multi-line matches: search only");
+            a->needs_paint = true;
+            return;
+        }
         BrdFindMatch one;
         one.row = a->edit[a->pane].view.sel_row0;
         one.col = (uint32_t)a->edit[a->pane].view.sel_col0;
@@ -1120,6 +1233,7 @@ static void mb_execute(BrdTtyApp *a)
         one.end_row = one.row;
         one.end_col = one.col + one.len;
         if (!mb_replace_spans(a, &one, 1)) return;
+        find_range_clear(a);
         if (mb->rlen)
             hist_push(a->prefs.replace, &a->prefs.replace_count,
                       mb->rbuf, mb->rlen);
@@ -1359,6 +1473,15 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             mb_toggle_flag(a, BRD_FIND_WHOLE_WORD, "whole word");
         if (search_prompt && ch == 'o')
             mb_toggle_flag(a, BRD_FIND_PREF_WRAP, "wrap");
+        if (search_prompt && ch == 's') {
+            if (find_range_valid(a)) {
+                find_range_clear(a);
+                snprintf(a->msg, sizeof a->msg, "selection off");
+            } else if (find_range_capture(a)) {
+                snprintf(a->msg, sizeof a->msg, "selection on");
+            }
+            a->needs_paint = true;
+        }
         if (ch == 'a' && a->mb.kind == TTY_MB_REPLACE && a->mb.phase2)
             mb_replace_all(a);
         return;
@@ -1514,5 +1637,9 @@ void tty_minibuf_render(BrdTtyApp *a)
                                                   : (BRD_TTY_CF_DIM
                                                      | BRD_TTY_CF_REVERSE)));
         }
+        if (find_range_valid(a) && x + 1 < cols)
+            x += tty_render_text_out(a, row, x, " Sel",
+                                     a->theme.menu_hot_fg,
+                                     (uint8_t)BRD_TTY_CF_REVERSE);
     }
 }

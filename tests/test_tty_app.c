@@ -4488,6 +4488,240 @@ UTEST(TtyApp, ReplaceAllAltA)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, FindPatternNewlineAndReplacement)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "a\nb\nc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");        /* Ctrl+F */
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "a\\nb");       /* the panel's "\n" convention */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(1, a.edit[0].view.caret_row);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+    ASSERT_TRUE(strstr(a.find_info, "match 1 of 1") != NULL);
+
+    app_feed(&a, "\x12");        /* Ctrl+R */
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "a");
+    app_feed(&a, "\r");
+    app_step(&a);
+    app_feed(&a, "x\\ny");       /* the replacement breaks the line */
+    app_feed(&a, "\x1b" "a");     /* Alt+A */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    BrdLineBytes l0 = brd_doc_line_bytes(a.sess.doc, 0);
+    BrdLineBytes l1 = brd_doc_line_bytes(a.sess.doc, 1);
+    BrdLineBytes l2 = brd_doc_line_bytes(a.sess.doc, 2);
+    BrdLineBytes l3 = brd_doc_line_bytes(a.sess.doc, 3);
+    ASSERT_EQ(1u, (size_t)l0.len);
+    ASSERT_EQ(1u, (size_t)l1.len);
+    ASSERT_EQ(1u, (size_t)l2.len);
+    ASSERT_EQ(1u, (size_t)l3.len);
+    ASSERT_EQ('x', l0.ptr[0]);
+    ASSERT_EQ('y', l1.ptr[0]);
+    ASSERT_EQ('b', l2.ptr[0]);
+    ASSERT_EQ('c', l3.ptr[0]);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindInSelectionScopesAndToggles)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "one two one\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;1;2M");    /* select "one two" */
+    app_feed(&a, "\x1b[<32;8;2M");
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(7, a.edit[0].view.sel_col1);
+
+    app_feed(&a, "\x06");        /* Ctrl+F, prefilled from the selection */
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "one");
+    app_feed(&a, "\x1bs");       /* Alt+S: Find in Selection on */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.find_range.active);
+    ASSERT_TRUE(strstr(a.find_info, "match 1 of 1") != NULL);
+
+    app_feed(&a, "\x06");        /* prefill is the selected match */
+    app_step(&a);
+    app_feed(&a, "\x1bs");       /* Alt+S: off */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_FALSE(a.find_range.active);
+    ASSERT_TRUE(strstr(a.find_info, "match 2 of 2") != NULL);
+    ASSERT_EQ(8, a.edit[0].view.sel_col0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindRangeInvalidatedByEdit)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "one two one\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;1;2M");
+    app_feed(&a, "\x1b[<32;8;2M");
+    app_step(&a);
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "one");
+    app_feed(&a, "\x1bs");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.find_range.active);
+
+    app_feed(&a, "X");          /* an edit invalidates the snapshot */
+    app_step(&a);
+    app_feed(&a, "\x1b[13~");   /* F3 now searches the whole document */
+    app_step(&a);
+    ASSERT_FALSE(a.find_range.active);
+    ASSERT_EQ(6, a.edit[0].view.sel_col0);
+    ASSERT_TRUE(strstr(a.find_info, "match 1 of 1") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReplaceAllConfirmsLargeRuns)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt",
+             "a a a a a a a a a a a a a a a a\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x12");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "a");
+    app_feed(&a, "\r");
+    app_step(&a);
+    app_feed(&a, "b");
+    app_feed(&a, "\x1b" "a");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ(TTY_CONFIRM_REPLACE_ALL, a.confirm_goal);
+    ASSERT_EQ(16, a.confirm_count);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Replace 16 occurrences?"));
+
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_TRUE(a.mb.phase2);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(31u, (size_t)lb.len);   /* the document is untouched */
+
+    app_feed(&a, "\x1b" "a");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(31u, (size_t)lb.len);
+    for (uint32_t i = 0; i < lb.len; i += 2) ASSERT_EQ('b', lb.ptr[i]);
+    ASSERT_TRUE(strstr(a.msg, "replaced 16") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReplaceAllSmallRunAndMultiLineRefusal)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "small.txt",
+             "a a a a a a a a a a a a a a a\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "small.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x12");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "a");
+    app_feed(&a, "\r");
+    app_feed(&a, "b");
+    app_feed(&a, "\x1b" "a");    /* 15 matches: no confirmation */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "replaced 15") != NULL);
+
+    td_write(&td, "multi.txt", "a\nb\n");
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "multi.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "\x12");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "a\\nb");
+    app_feed(&a, "\r");
+    app_feed(&a, "x");
+    app_feed(&a, "\x1b" "a");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_TRUE(a.mb.phase2);
+    ASSERT_TRUE(strstr(a.msg, "multi-line") != NULL);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(1u, (size_t)lb.len);
+    ASSERT_EQ('a', lb.ptr[0]);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ReplaceNotFoundAndMenu)
 {
     FakeOps f;

@@ -33,7 +33,8 @@ typedef enum {
     TTY_CONFIRM_OPEN_RECENT,
     TTY_CONFIRM_OVERWRITE,   /* disk changed: y=save over, n=reload */
     TTY_CONFIRM_RELOAD,      /* Reload with local edits: y=discard */
-    TTY_CONFIRM_NEW          /* New with local edits: y=discard */
+    TTY_CONFIRM_NEW,         /* New with local edits: y=discard */
+    TTY_CONFIRM_REPLACE_ALL  /* a large Replace All: y=run */
 } TtyConfirmGoal;
 
 typedef struct {
@@ -77,6 +78,8 @@ void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
 void tty_minibuf_find_again(struct BrdTtyApp *a, bool backward);
 /* Apply the Save As / Print to PDF target after the overwrite confirm. */
 void tty_minibuf_confirm_apply(struct BrdTtyApp *a);
+/* Continue the Replace All that queued TTY_CONFIRM_REPLACE_ALL. */
+void tty_minibuf_replace_all_run(struct BrdTtyApp *a);
 
 /* Save As options overlay: encoding, BOM, EOL, then Save. */
 void tty_save_opts_begin(struct BrdTtyApp *a, const char *path, bool resume);
