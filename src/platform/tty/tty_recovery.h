@@ -1,0 +1,111 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "core/brd_doc.h"
+#include "core/brd_view_persist.h"
+#include "platform/tty/tty_file_io.h"
+
+/*
+ * tty_recovery.h — the TTY recovery store: a TCR4 container wraps the
+ * core document snapshot (BDR4 v2) with the session metadata (path,
+ * encoding/BOM/EOL policy, language, pane view, disk baseline). Every
+ * container is claimed by <container>.lock, a flock held for the whole
+ * life of the owning process; a scanner skips live ones with LOCK_NB.
+ * The store owns no BrdTtyApp state — scheduling and the restore UI live
+ * in the app layer of the same module.
+ */
+
+#define TTY_REC_MAGIC        0x34524354u   /* 'TCR4' */
+#define TTY_REC_VERSION      1u
+#define TTY_REC_HEADER_MAX   8192u
+#define TTY_REC_MAX_LIST     256
+
+/* The largest payload a reader accepts: a document up to BRD_MAX_FILE_SIZE
+ * plus the snapshot's per-line index. The 16/64 MiB thresholds only limit
+ * *when* a periodic/suspend snapshot is taken, never what can be read. */
+#define TTY_REC_MAX_CONTAINER (2ull * (uint64_t)BRD_MAX_FILE_SIZE + 64ull * 1024ull)
+
+#define TTY_REC_FLAG_PATH_ABS     0x1u
+#define TTY_REC_FLAG_BOM          0x2u
+#define TTY_REC_FLAG_LANG_MANUAL  0x4u
+#define TTY_REC_FLAG_BASELINE     0x8u
+
+typedef struct {
+    uint64_t timestamp;      /* unix seconds of the snapshot */
+    uint64_t session_start;  /* unix seconds when the owner started */
+    uint32_t pid;
+    uint32_t flags;
+    uint32_t encoding;
+    uint32_t lang;
+    uint8_t  eol_policy;
+    BrdViewPersist view;
+    TtyFileStat baseline;
+    char     path[4096];     /* absolute UTF-8, or empty for untitled */
+    bool     has_path;
+    bool     bom;
+    bool     lang_manual;
+    uint64_t snapshot_len;
+} TtyRecoveryHeader;
+
+typedef enum {
+    TTY_REC_OK = 0,
+    TTY_REC_INVALID,       /* magic/CRC/shape — quarantine as .bad */
+    TTY_REC_UNSUPPORTED,   /* TCR4 with another version — .unsupported */
+    TTY_REC_IO,            /* open/read failed — keep and retry */
+    TTY_REC_NO_POOL,       /* line index over the pool budget — keep */
+    TTY_REC_OOM            /* allocation failed — keep */
+} TtyRecStatus;
+
+/* One recovery container owned by this process for its whole life. */
+typedef struct {
+    char        dir[1024];
+    char        path[1200];
+    char        lock_path[1210];
+    TtyFileLock lock;
+    bool        have_lock;
+    uint64_t    session_start;
+} TtyRecoveryClaim;
+
+/* Ensures the store directory and claims a fresh container name; the lock
+ * is held until tty_recovery_release. False = recovery is unavailable for
+ * this session (no HOME/XDG, mkdir or lock failure). */
+bool tty_recovery_claim(TtyRecoveryClaim *c, uint64_t now_unix);
+void tty_recovery_release(TtyRecoveryClaim *c);
+
+/* Snapshot `doc` into the claimed container (header fields come from `h`,
+ * the timestamp from the caller). Writes atomically; false + *out_errno on
+ * failure (the previous container stays intact). */
+bool tty_recovery_write(const TtyRecoveryClaim *c, BrdDoc *doc,
+                        const TtyRecoveryHeader *h, uint64_t timestamp,
+                        uint32_t *out_errno);
+
+/* Header-only validation; does not touch the payload. */
+TtyRecStatus tty_recovery_peek(const char *container, TtyRecoveryHeader *h);
+
+/* Full load: the returned document and its file belong to the caller. */
+TtyRecStatus tty_recovery_load(const char *container, FloPool *pool,
+                               TtyRecoveryHeader *h, BrdDoc **out_doc);
+
+bool tty_recovery_delete(const char *container);
+
+/* Renames the container to <container>.<tag> (or .<tag>.<n> when taken);
+ * never deletes, so unreadable data stays on disk. */
+bool tty_recovery_retire(const char *container, const char *tag);
+
+/* Valid, unlocked containers of version 1, newest first by
+ * (timestamp, session_start, name). A malloc'd array of at most
+ * TTY_REC_MAX_LIST entries; *out_seen gets the total number found. */
+TtyRecoveryHeader *tty_recovery_scan(int *out_count, int *out_seen);
+void tty_recovery_scan_free(TtyRecoveryHeader *items);
+
+/* Startup housekeeping: .done swept, .tmp older than 24 h and .bad older
+ * than 30 days removed, orphan .lock files dropped, broken containers
+ * quarantined (.bad/.unsupported). Valid containers are never removed. */
+void tty_recovery_cleanup(uint64_t now_unix);
+
+/* Temporary LOCK_NB claim on a foreign container before restore/delete.
+ * False = a live process holds it. Always release with
+ * tty_file_lock_release. */
+bool tty_recovery_claim_source(const char *container, TtyFileLock *lock);

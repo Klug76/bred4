@@ -384,6 +384,7 @@ if (NOT WIN32)
       src/platform/tty/tty_app.c
       src/platform/tty/tty_menu.c
       src/platform/tty/tty_prompt.c
+      src/platform/tty/tty_recovery.c
       src/platform/tty/tty_settings.c
       src/platform/tty/tty_session.c
       src/platform/tty/tty_render.c
@@ -907,6 +908,7 @@ if (NOT WIN32)
 
   bred4_add_tty_app_test(test_tty_app)
   bred4_add_tty_app_test(test_tty_prompt)
+  bred4_add_tty_app_test(test_tty_recovery)
   bred4_add_tty_app_test(test_tty_scan)
 endif()
 

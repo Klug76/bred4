@@ -77,6 +77,40 @@ void tty_file_list_free(char **names, int count);
  * variable is set. */
 bool tty_file_config_dir(char *out, uint32_t cap);
 
+/* Recovery store directory: BRED4_RECOVERY_DIR when set and non-empty,
+ * otherwise ${XDG_STATE_HOME:-$HOME/.local/state}/bred4/recovery. */
+bool tty_file_state_dir(char *out, uint32_t cap);
+
+/* mkdir -p: missing parents 0755, the final component with final_mode.
+ * true also when the whole path already exists. */
+bool tty_file_make_dirs(const char *path, uint32_t final_mode);
+
+/* Private two-part atomic write for the recovery store: a temp file
+ * beside the target (mkstemp, mode 0600 via fchmod), header then payload,
+ * fsync, and rename(2) over the name. A symlink at the target is replaced
+ * as a link, never followed; the target's old mode is not preserved. */
+bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
+                                   size_t hdr_len, const uint8_t *body,
+                                   size_t body_len, uint32_t *out_errno);
+
+/* Whole-file read for the recovery store: refuses non-regular files and
+ * symlinks (O_NOFOLLOW), and any file above max bytes (EFBIG) before
+ * allocating. Same 2-NUL padding as tty_file_read_bytes. */
+bool tty_file_read_limited(const char *path, size_t max, uint8_t **out,
+                           size_t *out_len, TtyFileStat *out_stat,
+                           uint32_t *out_errno);
+
+/* First min(size, cap) bytes into a caller buffer, for recovery headers.
+ * Same non-regular/symlink refusal as tty_file_read_limited. */
+bool tty_file_read_prefix(const char *path, size_t cap, uint8_t *out,
+                          size_t *out_len, TtyFileStat *out_stat);
+
+/* unlink(2); a missing file counts as success. */
+bool tty_file_remove(const char *path);
+
+/* rename(2); an existing target is replaced, the error is left in errno. */
+bool tty_file_move(const char *from, const char *to);
+
 /* mkdir(0755); true also when it already exists. */
 bool tty_file_make_dir(const char *path);
 
@@ -91,6 +125,12 @@ bool tty_file_lock_acquire(const char *dir, TtyFileLock *lock);
 /* Non-blocking variant for contention tests; false when already held. */
 bool tty_file_lock_try_acquire(const char *dir, TtyFileLock *lock);
 void tty_file_lock_release(TtyFileLock *lock);
+
+/* flock(2) on an arbitrary file (the recovery claim). create=false only
+ * probes an existing lock file. out_exists (may be NULL) tells a missing
+ * lock file apart from one that is present but held/not openable. */
+bool tty_file_lock_path(const char *path, TtyFileLock *lock, bool wait,
+                        bool create, bool *out_exists);
 
 /* "~" and "~/..." expand from $HOME; other input copies verbatim
  * (false = the "~user" form or a too-small buffer). */

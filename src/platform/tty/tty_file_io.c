@@ -245,6 +245,178 @@ bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
     return err == 0;
 }
 
+bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
+                                   size_t hdr_len, const uint8_t *body,
+                                   size_t body_len, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    size_t plen = strlen(path);
+    char *tmp = (char *)malloc(plen + 16);
+    if (!tmp) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        return false;
+    }
+    snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", path);
+
+    int err = 0;
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        err = errno;
+    } else {
+        if (fchmod(fd, 0600) != 0) err = errno;
+        size_t put = 0;
+        while (!err && put < hdr_len) {
+            ssize_t n = write(fd, hdr + put, hdr_len - put);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                err = errno;
+                break;
+            }
+            put += (size_t)n;
+        }
+        put = 0;
+        while (!err && put < body_len) {
+            ssize_t n = write(fd, body + put, body_len - put);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                err = errno;
+                break;
+            }
+            put += (size_t)n;
+        }
+        if (!err && fsync(fd) != 0) err = errno;
+        if (close(fd) != 0 && !err) err = errno;
+        /* rename replaces a symlink at the target instead of following
+         * it: the recovery store must never write through a planted link */
+        if (!err && rename(tmp, path) != 0) err = errno;
+    }
+    if (err) unlink(tmp);
+    else fsync_parent_dir(path);
+    free(tmp);
+    if (out_errno) *out_errno = (uint32_t)err;
+    return err == 0;
+}
+
+static bool read_open_regular(const char *path, int *out_fd,
+                              struct stat *out_st, uint32_t *out_errno)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        close(fd);
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        if (out_errno) *out_errno = (uint32_t)EINVAL;
+        close(fd);
+        return false;
+    }
+    *out_fd = fd;
+    if (out_st) *out_st = st;
+    return true;
+}
+
+bool tty_file_read_limited(const char *path, size_t max, uint8_t **out,
+                           size_t *out_len, TtyFileStat *out_stat,
+                           uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (out_stat) *out_stat = (TtyFileStat){ 0 };
+    *out = NULL;
+    *out_len = 0;
+
+    int fd = -1;
+    struct stat st;
+    if (!read_open_regular(path, &fd, &st, out_errno)) return false;
+    if (out_stat) {
+        out_stat->exists   = true;
+        out_stat->size     = (uint64_t)st.st_size;
+        out_stat->mtime_ns = stat_mtime_ns(&st);
+    }
+    if ((uint64_t)st.st_size > (uint64_t)max) {
+        if (out_errno) *out_errno = (uint32_t)EFBIG;
+        close(fd);
+        return false;
+    }
+
+    size_t len = (size_t)st.st_size;
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        close(fd);
+        return false;
+    }
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, buf + got, len - got);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (out_errno) *out_errno = (uint32_t)errno;
+            free(buf);
+            close(fd);
+            return false;
+        }
+        if (n == 0) {
+            len = got;
+            break;
+        }
+        got += (size_t)n;
+    }
+    close(fd);
+    buf[got] = 0;
+    buf[got + 1] = 0;
+    *out = buf;
+    *out_len = got;
+    return true;
+}
+
+bool tty_file_read_prefix(const char *path, size_t cap, uint8_t *out,
+                          size_t *out_len, TtyFileStat *out_stat)
+{
+    if (out_stat) *out_stat = (TtyFileStat){ 0 };
+    *out_len = 0;
+    int fd = -1;
+    struct stat st;
+    if (!read_open_regular(path, &fd, &st, NULL)) return false;
+    if (out_stat) {
+        out_stat->exists   = true;
+        out_stat->size     = (uint64_t)st.st_size;
+        out_stat->mtime_ns = stat_mtime_ns(&st);
+    }
+    size_t want = (uint64_t)st.st_size < (uint64_t)cap ? (size_t)st.st_size
+                                                       : cap;
+    size_t got = 0;
+    while (got < want) {
+        ssize_t n = read(fd, out + got, want - got);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            close(fd);
+            return false;
+        }
+        if (n == 0) break;
+        got += (size_t)n;
+    }
+    close(fd);
+    *out_len = got;
+    return true;
+}
+
+bool tty_file_remove(const char *path)
+{
+    if (unlink(path) == 0) return true;
+    return errno == ENOENT;
+}
+
+bool tty_file_move(const char *from, const char *to)
+{
+    return rename(from, to) == 0;
+}
+
 bool tty_file_write_direct(const char *path, const uint8_t *bytes,
                            size_t len)
 {
@@ -412,6 +584,43 @@ bool tty_file_config_dir(char *out, uint32_t cap)
     return n > 0 && (uint32_t)n < cap;
 }
 
+bool tty_file_state_dir(char *out, uint32_t cap)
+{
+    const char *env = getenv("BRED4_RECOVERY_DIR");
+    if (env && env[0]) {
+        int n = snprintf(out, cap, "%s", env);
+        return n > 0 && (uint32_t)n < cap;
+    }
+    const char *xdg = getenv("XDG_STATE_HOME");
+    const char *home = getenv("HOME");
+    int n;
+    if (xdg && xdg[0])
+        n = snprintf(out, cap, "%s/bred4/recovery", xdg);
+    else if (home && home[0])
+        n = snprintf(out, cap, "%s/.local/state/bred4/recovery", home);
+    else
+        return false;
+    return n > 0 && (uint32_t)n < cap;
+}
+
+bool tty_file_make_dirs(const char *path, uint32_t final_mode)
+{
+    if (!path || !path[0]) return false;
+    char tmp[1200];
+    size_t len = strlen(path);
+    if (len >= sizeof tmp) return false;
+    memcpy(tmp, path, len + 1);
+    if (tmp[len - 1] == '/') tmp[len - 1] = 0;
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return false;
+        *p = '/';
+    }
+    if (mkdir(tmp, (mode_t)final_mode) != 0 && errno != EEXIST) return false;
+    return true;
+}
+
 bool tty_file_make_dir(const char *path)
 {
     if (mkdir(path, 0755) == 0) return true;
@@ -461,6 +670,41 @@ void tty_file_lock_release(TtyFileLock *lock)
     (void)flock(lock->fd, LOCK_UN);
     close(lock->fd);
     lock->fd = -1;
+}
+
+bool tty_file_lock_path(const char *path, TtyFileLock *lock, bool wait,
+                        bool create, bool *out_exists)
+{
+    lock->fd = -1;
+    if (out_exists) *out_exists = false;
+    if (!path || !path[0]) return false;
+
+    int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW;
+    if (create) flags |= O_CREAT;
+    int fd = -1;
+    do {
+        fd = open(path, flags, 0600);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        if (out_exists) {
+            struct stat st;
+            *out_exists = lstat(path, &st) == 0;
+        }
+        return false;
+    }
+    if (out_exists) *out_exists = true;
+
+    int rc;
+    int op = LOCK_EX | (wait ? 0 : LOCK_NB);
+    do {
+        rc = flock(fd, op);
+    } while (rc != 0 && errno == EINTR);
+    if (rc != 0) {
+        close(fd);
+        return false;
+    }
+    lock->fd = fd;
+    return true;
 }
 
 bool tty_file_expand_path(const char *in, char *out, uint32_t cap)
