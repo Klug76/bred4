@@ -424,8 +424,11 @@ TtyRecoveryItem *tty_recovery_scan(int *out_count, int *out_seen)
             cap = ncap;
         }
         items[used].hdr = h;
-        snprintf(items[used].container, sizeof items[used].container, "%s",
-                 path);
+        size_t plen = strlen(path);
+        if (plen >= sizeof items[used].container)
+            plen = sizeof items[used].container - 1;
+        memcpy(items[used].container, path, plen);
+        items[used].container[plen] = '\0';
         used++;
     }
     tty_file_list_free(names, count);
@@ -1439,7 +1442,7 @@ void tty_recovery_list_render(BrdTtyApp *a)
         char when[32], size[32];
         rec_time_str(it->hdr.timestamp, when, sizeof when);
         rec_size_str(it->hdr.snapshot_len, size, sizeof size);
-        char right[64];
+        char right[80];
         snprintf(right, sizeof right, "%s  %s", when, size);
         int32_t right_cells = (int32_t)strlen(right);
         int32_t room = w - 4 - right_cells - 2;
