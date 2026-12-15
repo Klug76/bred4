@@ -29,9 +29,8 @@ final class PrintView: NSView {
     func sync() -> Bool {
         precondition(Thread.isMainThread, "PrintView is main-thread only")
         let info = NSPrintOperation.current?.printInfo ?? fallbackInfo
-        let g = PrintPageGeometry(paper: info.paperSize,
-                                  imageable: info.imageablePageBounds,
-                                  metrics: metrics)
+        let g = PrintPageGeometry.make(info: info, metrics: metrics,
+                                      margins: job.margins)
         guard job.update(geometry: g) else { return false }
         pageGeometry = g
         let size = NSSize(width: g.imgW / PrintPageGeometry.units,
@@ -39,6 +38,13 @@ final class PrintView: NSView {
                               * CGFloat(max(1, job.pageCount)))
         if frame.size != size {
             setFrameSize(size)
+        }
+        if job.pageCount > 0, !job.footerSkipLogged,
+           PrintPainter.footerWidth(fontName: job.fontName, fontPt: job.fontPt,
+                                    page: job.pageCount,
+                                    totalPages: job.pageCount) > g.textW {
+            job.footerSkipLogged = true
+            MacLog.event("print: footer wider than the text area, skipped")
         }
         return job.pageCount > 0
     }

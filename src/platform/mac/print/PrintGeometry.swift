@@ -1,3 +1,4 @@
+import AppKit
 import Bred4Core
 import CoreGraphics
 import Foundation
@@ -47,13 +48,18 @@ struct PrintMargins: Equatable {
 struct PrintPageGeometry {
     static let units: CGFloat = 4
     static let footerGapPoints: CGFloat = 6
+    static let pointsPerMM: CGFloat = 72 / 25.4
 
     let paperW, paperH: CGFloat          /* points, log/fallback only */
     let imgW, imgH: CGFloat              /* imageable size, units     */
+    let textW, textH: CGFloat            /* imageable minus margins   */
+    let insetX, insetY: CGFloat          /* user margins, units       */
     let cellW, lineH, ascent, descent: CGFloat  /* units             */
     let footerGap: CGFloat               /* units                     */
+    let margins: PrintMargins
 
-    init(paper: CGSize, imageable: CGRect, metrics: GridMetrics) {
+    init(paper: CGSize, imageable: CGRect, metrics: GridMetrics,
+         margins: PrintMargins = .zero) {
         let s = Self.units
         paperW = paper.width
         paperH = paper.height
@@ -62,6 +68,7 @@ struct PrintPageGeometry {
         ascent = metrics.ascent
         descent = metrics.descent
         footerGap = Self.footerGapPoints * s
+        self.margins = margins
 
         var w = imageable.width
         var h = imageable.height
@@ -80,8 +87,26 @@ struct PrintPageGeometry {
                 h = paper.height
             }
         }
+
+        let insets = brd_print_margins_fit(
+            Double(w), Double(h), Double(metrics.cellW / s),
+            Double(metrics.lineH / s), Double(Self.footerGapPoints),
+            Double(CGFloat(margins.xMM) * Self.pointsPerMM),
+            Double(CGFloat(margins.yMM) * Self.pointsPerMM))
+        insetX = CGFloat(insets.x) * s
+        insetY = CGFloat(insets.y) * s
         imgW = w * s
         imgH = h * s
+        textW = imgW - 2 * insetX
+        textH = imgH - 2 * insetY
+    }
+
+    /* Single construction point from the AppKit print info. */
+    static func make(info: NSPrintInfo, metrics: GridMetrics,
+                     margins: PrintMargins) -> PrintPageGeometry {
+        PrintPageGeometry(paper: info.paperSize,
+                          imageable: info.imageablePageBounds,
+                          metrics: metrics, margins: margins)
     }
 
     var columns: UInt32 { brdGeom(tabSize: 1).columns }
@@ -91,7 +116,7 @@ struct PrintPageGeometry {
     /* brd_print_geom_fit floors in double and keeps the corrupt-printInfo
      * clamp (at least one cell, BRD_PRINT_FIT_MAX at most). */
     func brdGeom(tabSize: UInt32) -> BrdPrintGeom {
-        brd_print_geom_fit(Double(imgW), Double(imgH), Double(cellW),
+        brd_print_geom_fit(Double(textW), Double(textH), Double(cellW),
                            Double(lineH), Double(footerGap),
                            max(1, tabSize))
     }
@@ -100,9 +125,14 @@ struct PrintPageGeometry {
      * with, so the logged columns/rows match the real layout. */
     func description(tabSize: UInt32) -> String {
         let g = brdGeom(tabSize: tabSize)
-        return String(format: "img %.1fx%.1fpt paper %.0fx%.0fpt "
-                      + "columns %u rows %u tab %u",
-                      imgW / Self.units, imgH / Self.units, paperW, paperH,
+        return String(format: "margins %d/%dmm img %.1fx%.1fpt "
+                      + "inset %.1f/%.1fpt text %.1fx%.1fpt "
+                      + "paper %.0fx%.0fpt columns %u rows %u tab %u",
+                      margins.xMM, margins.yMM,
+                      imgW / Self.units, imgH / Self.units,
+                      insetX / Self.units, insetY / Self.units,
+                      textW / Self.units, textH / Self.units,
+                      paperW, paperH,
                       g.columns, g.rows_per_page, g.tab_size)
     }
 }

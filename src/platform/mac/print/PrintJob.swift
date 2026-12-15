@@ -34,6 +34,8 @@ final class PrintJob {
     let fontName: String
     let fontPt: CGFloat
     var style: BrdPrintStyle
+    var margins: PrintMargins
+    var footerSkipLogged = false
     var onRelayout: ((BrdPrintGeom, Double) -> Void)?
     private(set) var geometry: PrintPageGeometry?
     private(set) var pageCount: UInt64 = 0
@@ -46,12 +48,13 @@ final class PrintJob {
     private var spansCount: UInt32 = 0
 
     init(doc: UnsafeMutablePointer<BrdDoc>, fontName: String, fontPt: CGFloat,
-         style: BrdPrintStyle) {
+         style: BrdPrintStyle, margins: PrintMargins = .zero) {
         sourceDoc = doc
         tabSize = UInt32(max(1, doc.pointee.tab_size))
         self.fontName = fontName
         self.fontPt = fontPt
         self.style = style
+        self.margins = margins
     }
 
     deinit { destroy() }

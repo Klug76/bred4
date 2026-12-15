@@ -42,11 +42,15 @@ final class PrintController: NSObject {
         let values = settings?.values ?? MacSettings()
         let style = BrdPrintStyle(syntax_colors: values.printSyntaxColors,
                                   page_numbers: values.printPageNumbers)
+        let margins = PrintMargins(xMM: values.printMarginXmm,
+                                   yMM: values.printMarginYmm)
         let job = PrintJob(doc: doc, fontName: "Menlo",
-                           fontPt: CGFloat(values.fontPt), style: style)
-        job.onRelayout = { geom, ms in
-            MacLog.event("print: relayout \(geom.columns)x\(geom.rows_per_page) "
-                         + "tab=\(geom.tab_size) "
+                           fontPt: CGFloat(values.fontPt), style: style,
+                           margins: margins)
+        job.onRelayout = { [weak job] geom, ms in
+            let geometry = job?.geometry?.description(tabSize: geom.tab_size)
+                ?? "columns \(geom.columns)x\(geom.rows_per_page)"
+            MacLog.event("print: relayout \(geometry) "
                          + "ms=\(String(format: "%.1f", ms))")
         }
         let info = (pageSetupInfo.copy() as? NSPrintInfo) ?? pageSetupInfo
@@ -156,9 +160,8 @@ final class PrintController: NSObject {
         let metrics = GridMetrics.make(fontName: job.fontName,
                                        size: job.fontPt,
                                        scale: PrintPageGeometry.units)
-        return PrintPageGeometry(paper: info.paperSize,
-                                 imageable: info.imageablePageBounds,
-                                 metrics: metrics)
+        return PrintPageGeometry.make(info: info, metrics: metrics,
+                                      margins: job.margins)
     }
 
     private func presentError(_ message: String) {

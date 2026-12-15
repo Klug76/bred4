@@ -14,6 +14,12 @@ struct TestPrintMac {
         testGeometry()
         testGeometryFallbacks()
         testMarginsParse()
+        testGeometryWithMargins()
+        testMarginsClamp()
+        testJobLRUInsets()
+        testPageCountGrowsWithMargins()
+        testPainterMargins()
+        testFooterSkip()
         testPagination()
         testPainterPixels()
         testShapeCacheHitsAndCap()
@@ -35,6 +41,7 @@ struct TestPrintMac {
         testSpansCache()
         testJobVersion()
         testViewContract()
+        testViewContractMargins()
         testSettingsPrint()
         testE2EPDF()
         testE2ERange()
@@ -235,6 +242,11 @@ struct TestPrintMac {
         let s = PrintPageGeometry.units
         MacTest.expectEq(g.imgW, 559 * s, "imageable width in units")
         MacTest.expectEq(g.imgH, 783 * s, "imageable height in units")
+        MacTest.expectEq(g.margins, .zero, "default geometry has no margins")
+        MacTest.expectEq(g.insetX, 0, "zero margins inset nothing horizontally")
+        MacTest.expectEq(g.insetY, 0, "zero margins inset nothing vertically")
+        MacTest.expectEq(g.textW, g.imgW, "zero margins keep the full text width")
+        MacTest.expectEq(g.textH, g.imgH, "zero margins keep the full text height")
         let wantCols = UInt32((559 * s / metrics.cellW).rounded(.down))
         let wantRows = UInt32(((783 * s - metrics.lineH
                                 - PrintPageGeometry.footerGapPoints * s)
@@ -284,6 +296,73 @@ struct TestPrintMac {
                          "negative text keeps the fallback")
     }
 
+    static func testGeometryWithMargins() {
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let s = PrintPageGeometry.units
+        let zero = PrintPageGeometry(paper: paper, imageable: imageable,
+                                     metrics: metrics)
+        let g = PrintPageGeometry(paper: paper, imageable: imageable,
+                                  metrics: metrics, margins: .standard)
+        let cellWpt = metrics.cellW / s
+        let lineHpt = metrics.lineH / s
+        let wantX = min(CGFloat(20) * PrintPageGeometry.pointsPerMM,
+                        (559 - cellWpt) / 2)
+        let wantY = min(CGFloat(15) * PrintPageGeometry.pointsPerMM,
+                        (783 - 2 * lineHpt
+                         - PrintPageGeometry.footerGapPoints) / 2)
+        MacTest.expect(abs(g.insetX / s - wantX) < 0.001,
+                       "20 mm inset the text area horizontally")
+        MacTest.expect(abs(g.insetY / s - wantY) < 0.001,
+                       "15 mm inset the text area vertically")
+        MacTest.expectEq(g.imgW, zero.imgW, "margins keep the imageable width")
+        MacTest.expectEq(g.imgH, zero.imgH, "margins keep the imageable height")
+        MacTest.expect(abs(g.textW - (g.imgW - 2 * g.insetX)) < 0.001,
+                       "text width is the imageable width minus both insets")
+        MacTest.expect(abs(g.textH - (g.imgH - 2 * g.insetY)) < 0.001,
+                       "text height is the imageable height minus both insets")
+        let wantCols = UInt32((g.textW / metrics.cellW).rounded(.down))
+        let wantRows = UInt32(((g.textH - metrics.lineH - g.footerGap)
+                               / metrics.lineH).rounded(.down))
+        MacTest.expectEq(g.columns, wantCols, "columns from the text width")
+        MacTest.expectEq(g.rowsPerPage, wantRows, "rows from the text height")
+        MacTest.expect(g.columns < zero.columns, "margins reduce columns")
+        MacTest.expect(g.rowsPerPage < zero.rowsPerPage, "margins reduce rows")
+    }
+
+    static func testMarginsClamp() {
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let s = PrintPageGeometry.units
+        let cellWpt = metrics.cellW / s
+        let lineHpt = metrics.lineH / s
+        let small = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let g = PrintPageGeometry(paper: paper, imageable: small,
+                                  metrics: metrics,
+                                  margins: PrintMargins(xMM: 50, yMM: 50))
+        MacTest.expect(abs(g.insetX - ((100 - cellWpt) / 2) * s) < 0.001,
+                       "x margin clamps to one cell")
+        MacTest.expect(abs(g.textW - cellWpt * s) < 0.001,
+                       "clamped x leaves one cell")
+        let band = (2 * lineHpt + PrintPageGeometry.footerGapPoints) * s
+        MacTest.expect(abs(g.textH - band) < 0.001,
+                       "clamped y leaves a body row and the footer band")
+        MacTest.expectEq(g.columns, 1, "small page keeps one column")
+        MacTest.expectEq(g.rowsPerPage, 1, "small page keeps one row")
+        MacTest.expect(g.textH >= 2 * metrics.lineH + g.footerGap - 0.001,
+                       "one body row and the footer band fit")
+
+        let degenerate = PrintPageGeometry(
+            paper: paper, imageable: CGRect(x: 0, y: 0, width: 20, height: 20),
+            metrics: metrics, margins: .standard)
+        MacTest.expect(abs(degenerate.textW - metrics.cellW) < 0.001,
+                       "degenerate imageable clamps x to one cell")
+        MacTest.expectEq(degenerate.insetY, 0,
+                         "degenerate imageable cannot hold y margins")
+        MacTest.expectEq(degenerate.textH, degenerate.imgH,
+                         "degenerate imageable keeps the full height")
+        MacTest.expect(degenerate.rowsPerPage >= 1,
+                       "degenerate print still holds one row")
+    }
+
     static func testGeometryFallbacks() {
         let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
         let s = PrintPageGeometry.units
@@ -319,6 +398,65 @@ struct TestPrintMac {
             metrics: metrics)
         MacTest.expect(tiny.columns >= 1 && tiny.rowsPerPage >= 1,
                        "tiny imageable keeps one cell/row")
+    }
+
+    static func testJobLRUInsets() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 30)) else {
+            MacTest.expect(false, "inset LRU fixture"); return
+        }
+        defer { close(f) }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let s = PrintPageGeometry.units
+        let cellWpt = metrics.cellW / s
+        let lineHpt = metrics.lineH / s
+        let marginPt = CGFloat(1) * PrintPageGeometry.pointsPerMM
+        let slackX = (cellWpt + 2 * marginPt) / 2
+        let slackY = (lineHpt + 2 * marginPt) / 2
+        let w = 40 * cellWpt + slackX
+        let h = 20 * lineHpt + lineHpt
+            + PrintPageGeometry.footerGapPoints + slackY
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        let g0 = PrintPageGeometry(paper: paper, imageable: rect,
+                                   metrics: metrics)
+        let g1 = PrintPageGeometry(paper: paper, imageable: rect,
+                                   metrics: metrics,
+                                   margins: PrintMargins(xMM: 1, yMM: 1))
+        let a = g0.brdGeom(tabSize: 4)
+        let b = g1.brdGeom(tabSize: 4)
+        MacTest.expectEq(a.columns, b.columns, "small margin keeps columns")
+        MacTest.expectEq(a.rows_per_page, b.rows_per_page,
+                         "small margin keeps rows")
+        MacTest.expect(g1.insetX > 0 && g1.insetY > 0,
+                       "small margin is applied")
+
+        let job = makeJob(f)
+        defer { job.destroy() }
+        MacTest.expect(job.update(geometry: g0), "job zero-margin layout")
+        let first = job.layout
+        MacTest.expect(job.update(geometry: g1), "job margin layout")
+        MacTest.expect(job.layout == first, "same grid shares the layout")
+        MacTest.expect((job.geometry?.insetX ?? 0) > 0,
+                       "job keeps the margin geometry")
+    }
+
+    static func testPageCountGrowsWithMargins() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 200)) else {
+            MacTest.expect(false, "page count fixture"); return
+        }
+        defer { close(f) }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let g0 = PrintPageGeometry(paper: paper, imageable: imageable,
+                                   metrics: metrics)
+        let g1 = PrintPageGeometry(paper: paper, imageable: imageable,
+                                   metrics: metrics,
+                                   margins: PrintMargins(xMM: 50, yMM: 50))
+        let job = makeJob(f)
+        defer { job.destroy() }
+        MacTest.expect(job.update(geometry: g0), "page count base layout")
+        let base = job.pageCount
+        MacTest.expect(job.update(geometry: g1), "page count margin layout")
+        MacTest.expect(job.pageCount > base,
+                       "larger margins increase the page count")
     }
 
     // MARK: - Pagination
@@ -403,6 +541,106 @@ struct TestPrintMac {
                             y1: rep.pixelsHigh)
         MacTest.expectEq(footerOff.count, 0,
                          "footer band reserved but blank when off")
+    }
+
+    static func testPainterMargins() {
+        guard let f = makeFixture("A\nB") else {
+            MacTest.expect(false, "margin painter fixture"); return
+        }
+        defer { close(f) }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let g = PrintPageGeometry(paper: paper, imageable: imageable,
+                                  metrics: metrics, margins: .standard)
+        guard let l = makeLayout(f, g.brdGeom(tabSize: 4)) else {
+            MacTest.expect(false, "margin painter layout"); return
+        }
+        defer { brd_print_layout_destroy(l) }
+        guard let rep = render(l, page: 1, total: 1, geometry: g,
+                               syntaxColors: false) else {
+            MacTest.expect(false, "margin painter render"); return
+        }
+        let s = PrintPageGeometry.units
+        let height = rep.pixelsHigh
+        let width = rep.pixelsWide
+        let left = Int((g.insetX / s).rounded(.down))
+        let insetY = Int((g.insetY / s).rounded(.down))
+        let textRight = Int(((g.imgW - g.insetX) / s).rounded(.up))
+        MacTest.expectEq(ink(rep, x0: 0, y0: 0,
+                             x1: max(0, left - 1), y1: height).count, 0,
+                         "left margin stays white")
+        MacTest.expectEq(ink(rep, x0: 0, y0: 0, x1: width,
+                             y1: max(0, insetY - 1)).count, 0,
+                         "top margin stays white")
+        MacTest.expectEq(ink(rep, x0: 0, y0: height - max(0, insetY - 1),
+                             x1: width, y1: height).count, 0,
+                         "bottom margin stays white")
+        MacTest.expectEq(ink(rep, x0: textRight + 1, y0: 0,
+                             x1: width, y1: height).count, 0,
+                         "right margin stays white")
+
+        let textTop = Int(((g.textH + g.insetY) / s).rounded(.up))
+        let rowBottom = Int(((g.textH + g.insetY - g.lineH) / s)
+            .rounded(.down))
+        let firstRow = ink(rep, x0: left, y0: height - textTop,
+                           x1: left + Int((2 * g.cellW / s).rounded(.up)),
+                           y1: height - rowBottom)
+        MacTest.expect(firstRow.count > 4,
+                       "first row starts at the x inset")
+
+        let footerY1 = height - insetY
+        let footerY0 = height
+            - Int(((g.insetY + g.footerGap + g.lineH) / s).rounded(.up))
+        let footerX0 = textRight - Int((8 * g.cellW / s).rounded(.up))
+        MacTest.expect(ink(rep, x0: footerX0, y0: footerY0,
+                           x1: textRight, y1: footerY1).count > 2,
+                       "footer sits inside the text area")
+        MacTest.expectEq(ink(rep, x0: textRight + 1, y0: footerY0,
+                             x1: width, y1: footerY1).count, 0,
+                         "footer stays left of the right margin")
+    }
+
+    static func testFooterSkip() {
+        guard let f = makeFixture("A") else {
+            MacTest.expect(false, "footer skip fixture"); return
+        }
+        defer { close(f) }
+        let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
+        let narrow = CGRect(x: 0, y: 0, width: 200, height: 783)
+        let g = PrintPageGeometry(paper: paper, imageable: narrow,
+                                  metrics: metrics,
+                                  margins: PrintMargins(xMM: 50, yMM: 0))
+        MacTest.expect(g.textW < 3 * g.cellW,
+                       "clamped margin leaves one narrow column")
+        guard let l = makeLayout(f, g.brdGeom(tabSize: 4)) else {
+            MacTest.expect(false, "footer skip layout"); return
+        }
+        defer { brd_print_layout_destroy(l) }
+        guard let rep = render(l, page: 1, total: 12, geometry: g,
+                               syntaxColors: false) else {
+            MacTest.expect(false, "footer skip render"); return
+        }
+        let s = PrintPageGeometry.units
+        let height = rep.pixelsHigh
+        let y0 = height - Int(((g.footerGap + g.lineH) / s).rounded(.up))
+        MacTest.expectEq(ink(rep, x0: 0, y0: y0,
+                             x1: rep.pixelsWide, y1: height).count, 0,
+                         "too-wide footer is not drawn")
+
+        let g0 = PrintPageGeometry(paper: paper, imageable: narrow,
+                                   metrics: metrics)
+        guard let l0 = makeLayout(f, g0.brdGeom(tabSize: 4)) else {
+            MacTest.expect(false, "footer control layout"); return
+        }
+        defer { brd_print_layout_destroy(l0) }
+        guard let rep0 = render(l0, page: 1, total: 12, geometry: g0,
+                                syntaxColors: false) else {
+            MacTest.expect(false, "footer control render"); return
+        }
+        let h0 = rep0.pixelsHigh
+        let c0 = h0 - Int(((g0.footerGap + g0.lineH) / s).rounded(.up))
+        MacTest.expect(ink(rep0, x0: 0, y0: c0,
+                           x1: rep0.pixelsWide, y1: h0).count > 0,
+                       "control footer draws on a wide page")
     }
 
     static func testShapeCacheHitsAndCap() {
@@ -943,11 +1181,11 @@ struct TestPrintMac {
         return info
     }
 
-    static func geometry(for info: NSPrintInfo) -> PrintPageGeometry {
+    static func geometry(for info: NSPrintInfo,
+                         margins: PrintMargins = .zero) -> PrintPageGeometry {
         let metrics = GridMetrics.make(size: 12, scale: PrintPageGeometry.units)
-        return PrintPageGeometry(paper: info.paperSize,
-                                 imageable: info.imageablePageBounds,
-                                 metrics: metrics)
+        return PrintPageGeometry.make(info: info, metrics: metrics,
+                                      margins: margins)
     }
 
     static func testJobLRU() {
@@ -1158,6 +1396,40 @@ struct TestPrintMac {
         MacTest.expectEq(view.rectForPage(1).height, pageH, "stripe height")
         MacTest.expectEq(view.frame.height, pageH * CGFloat(job.pageCount),
                          "frame height covers every page")
+    }
+
+    static func testViewContractMargins() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 120)) else {
+            MacTest.expect(false, "margin view fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        defer { job.destroy() }
+        job.margins = .standard
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-print-contract-margins.pdf")
+        let info = pdfInfo(url)
+        let view = PrintView(frame: .zero, job: job, printInfo: info)
+
+        var range = NSRange()
+        MacTest.expect(view.knowsPageRange(&range),
+                       "margin view knows its page range")
+        MacTest.expect(job.pageCount >= 2, "margin view needs two pages")
+        let g = geometry(for: info, margins: .standard)
+        MacTest.expect(g.insetX > 0 && g.insetY > 0,
+                       "margin view geometry has insets")
+        let s = PrintPageGeometry.units
+        let pageH = g.imgH / s
+        MacTest.expectEq(view.rectForPage(1).minY, 0,
+                         "margin page 1 starts at the bottom")
+        MacTest.expectEq(view.rectForPage(2).minY, pageH,
+                         "margin page 2 is the next stripe")
+        MacTest.expectEq(view.rectForPage(1).height, pageH,
+                         "margin stripe height stays the imageable height")
+        MacTest.expectEq(view.rectForPage(1).width, g.imgW / s,
+                         "margin stripe width stays the imageable width")
+        MacTest.expectEq(view.frame.height, pageH * CGFloat(job.pageCount),
+                         "margin frame covers every page")
     }
 
     static func testSettingsPrint() {

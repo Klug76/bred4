@@ -68,7 +68,7 @@ enum PrintPainter {
                 ? row.end_byte - row.start_byte : 0
             if sliceLen == 0 { continue }
 
-            let rowBottom = g.imgH - CGFloat(index + 1) * g.lineH
+            let rowBottom = g.textH + g.insetY - CGFloat(index + 1) * g.lineH
             let baseline = rowBottom + g.descent
 
             let u16Need = Int(sliceLen) * 2 + 8
@@ -114,7 +114,7 @@ enum PrintPainter {
             CoreTextGrid.drawClusters(
                 ctx: ctx, metrics: metrics,
                 u16: out16, clusters: clusters, styles: styles,
-                originX: 0, baselineY: baseline,
+                originX: g.insetX, baselineY: baseline,
                 cellBase: row.start_cell, hScroll: 0,
                 clipEndCell: row.end_cell,
                 cache: cache, batch: batch,
@@ -130,21 +130,40 @@ enum PrintPainter {
         }
     }
 
+    static func footerWidth(fontName: String, fontPt: CGFloat,
+                            page: UInt64, totalPages: UInt64) -> CGFloat {
+        guard let line = footerLine(fontName: fontName, fontPt: fontPt,
+                                    page: page, totalPages: totalPages)
+        else { return 0 }
+        return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+    }
+
+    private static func footerLine(fontName: String, fontPt: CGFloat,
+                                   page: UInt64,
+                                   totalPages: UInt64) -> CTLine? {
+        let font = CTFontCreateWithName(fontName as CFString,
+                                        fontPt * PrintPageGeometry.units,
+                                        nil)
+        let text = "\(page) / \(totalPages)"
+        let attrs = [kCTFontAttributeName: font] as CFDictionary
+        guard let attr = CFAttributedStringCreate(nil, text as CFString, attrs)
+        else { return nil }
+        return CTLineCreateWithAttributedString(attr)
+    }
+
     private static func drawFooter(ctx: CGContext, context: PageContext,
                                    color: CGColor) {
         let g = context.geometry
-        let font = CTFontCreateWithName(context.fontName as CFString,
-                                        context.fontPt * PrintPageGeometry.units,
-                                        nil)
-        let text = "\(context.page) / \(context.totalPages)"
-        let attrs = [kCTFontAttributeName: font] as CFDictionary
-        let s = text as CFString
-        guard let attr = CFAttributedStringCreate(nil, s, attrs) else { return }
-        let line = CTLineCreateWithAttributedString(attr)
+        guard let line = footerLine(fontName: context.fontName,
+                                    fontPt: context.fontPt,
+                                    page: context.page,
+                                    totalPages: context.totalPages)
+        else { return }
         let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        guard width <= g.textW else { return }
         ctx.textMatrix = .identity
-        ctx.textPosition = CGPoint(x: g.imgW - width,
-                                   y: g.footerGap + g.descent)
+        ctx.textPosition = CGPoint(x: g.imgW - g.insetX - width,
+                                   y: g.insetY + g.footerGap + g.descent)
         ctx.setFillColor(color)
         CTLineDraw(line, ctx)
     }
