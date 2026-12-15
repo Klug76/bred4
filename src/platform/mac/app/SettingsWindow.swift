@@ -5,7 +5,7 @@ import AppKit
  * diagnostics policy for one file type. Every change is written through
  * SettingsStore immediately and the controller reapplies it to the open
  * session. */
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let settings: SettingsStore
     var onChange: (() -> Void)?
     /* Fired after the font size field is committed (Enter): the store has
@@ -20,6 +20,8 @@ final class SettingsWindowController: NSWindowController {
         checkboxWithTitle: "Error tooltips", target: nil, action: nil)
     private let extField = NSTextField(string: "")
     private let fontField = NSTextField(string: "")
+    private let marginXField = NSTextField(string: "")
+    private let marginYField = NSTextField(string: "")
     private let syntaxPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let diagPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private var ext = "txt"
@@ -27,7 +29,7 @@ final class SettingsWindowController: NSWindowController {
     init(settings: SettingsStore) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 280),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Settings"
         window.isReleasedWhenClosed = false
@@ -44,6 +46,8 @@ final class SettingsWindowController: NSWindowController {
         diagBox.state = values.diagnosticsEnabled ? .on : .off
         tipsBox.state = values.diagTips ? .on : .off
         fontField.stringValue = String(values.fontPt)
+        marginXField.stringValue = String(values.printMarginXmm)
+        marginYField.stringValue = String(values.printMarginYmm)
         loadOverrides()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -89,6 +93,30 @@ final class SettingsWindowController: NSWindowController {
         fontField.action = #selector(fontChanged)
         fontField.widthAnchor.constraint(equalToConstant: 48).isActive = true
 
+        for field in [marginXField, marginYField] {
+            field.delegate = self
+            field.target = self
+            field.action = #selector(marginChanged)
+            field.alignment = .right
+            field.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        }
+
+        let marginRow = NSStackView(views: [
+            NSTextField(labelWithString: "Print margins (mm):"),
+            NSTextField(labelWithString: "L/R"), marginXField,
+            NSTextField(labelWithString: "T/B"), marginYField,
+        ])
+        marginRow.orientation = .horizontal
+        marginRow.spacing = 6
+        marginRow.alignment = .centerY
+
+        let marginHint = NSTextField(labelWithString:
+            "Margins count from the printable area; the paper margin is the "
+            + "printer's hardware margin plus this value.")
+        marginHint.lineBreakMode = .byWordWrapping
+        marginHint.maximumNumberOfLines = 0
+        marginHint.preferredMaxLayoutWidth = 480
+
         let apply = NSButton(title: "Apply", target: self,
                              action: #selector(applyOverride))
         let remove = NSButton(title: "Remove", target: self,
@@ -116,6 +144,8 @@ final class SettingsWindowController: NSWindowController {
             NSStackView(views: [tipsBox]),
             NSBox.separator(),
             fontRow,
+            marginRow,
+            marginHint,
             columns,
             NSTextField(labelWithString:
                 "The overrides apply to files with the extension above; "
@@ -144,6 +174,25 @@ final class SettingsWindowController: NSWindowController {
         settings.update { $0.fontPt = Int32(clamping: size) }
         fontField.stringValue = String(settings.values.fontPt)
         onFontSizeChange?(settings.values.fontPt)
+    }
+
+    @objc private func marginChanged() {
+        let x = PrintMargins.parseMM(marginXField.stringValue,
+                                     fallback: settings.values.printMarginXmm)
+        let y = PrintMargins.parseMM(marginYField.stringValue,
+                                     fallback: settings.values.printMarginYmm)
+        settings.update {
+            $0.printMarginXmm = x
+            $0.printMarginYmm = y
+        }
+        marginXField.stringValue = String(settings.values.printMarginXmm)
+        marginYField.stringValue = String(settings.values.printMarginYmm)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField,
+              field === marginXField || field === marginYField else { return }
+        marginChanged()
     }
 
     @objc private func masterChanged() {
