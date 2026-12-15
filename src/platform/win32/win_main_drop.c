@@ -34,20 +34,6 @@ bool win_drop_child_mode(void)
     return n > 0 && n < ARRAYSIZE(buf) && buf[0] == L'1';
 }
 
-DWORD win_drop_child_parent(void)
-{
-    WCHAR buf[32];
-    DWORD n = GetEnvironmentVariableW(BRED4_DROP_PARENT_ENV, buf,
-                                      ARRAYSIZE(buf));
-    SetEnvironmentVariableW(BRED4_DROP_PARENT_ENV, NULL);
-    if (n == 0 || n >= ARRAYSIZE(buf)) return 0;
-
-    WCHAR *end = NULL;
-    unsigned long pid = wcstoul(buf, &end, 10);
-    if (!end || *end || pid == 0) return 0;
-    return (DWORD)pid;
-}
-
 void win_drop_begin(HDROP hdrop)
 {
     if (!hdrop) return;
@@ -279,11 +265,7 @@ static void spawn_all(const WCHAR *const *paths, int n)
 {
     if (n <= 0) return;
 
-    WCHAR pid[32];
-    swprintf(pid, ARRAYSIZE(pid), L"%lu",
-             (unsigned long)GetCurrentProcessId());
-    if (!SetEnvironmentVariableW(BRED4_DROP_CHILD_ENV, L"1")
-        || !SetEnvironmentVariableW(BRED4_DROP_PARENT_ENV, pid))
+    if (!SetEnvironmentVariableW(BRED4_DROP_CHILD_ENV, L"1"))
         win_log(WIN_LOG_WARN, "drop: child env failed (err %lu)",
                 GetLastError());
 
@@ -291,7 +273,6 @@ static void spawn_all(const WCHAR *const *paths, int n)
     for (int i = 0; i < n; i++)
         if (!spawn_one(paths[i])) failed++;
     SetEnvironmentVariableW(BRED4_DROP_CHILD_ENV, NULL);
-    SetEnvironmentVariableW(BRED4_DROP_PARENT_ENV, NULL);
 
     if (failed > 0) {
         WCHAR text[128];

@@ -1611,7 +1611,6 @@ static void CALLBACK evict_timer_proc(HWND wnd, UINT msg, UINT_PTR id,
                 evicted, (unsigned)doc->deriv_count);
 }
 
-
 static void app_shutdown(void)
 {
     win_find_destroy();
@@ -1834,7 +1833,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     bool child_mode = false;
     bool drop_child = false;
-    DWORD drop_parent = 0;
     int restored = 0;
     bool primary_restored = false;
 
@@ -1847,7 +1845,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     WCHAR child_claim[MAX_PATH];
     child_mode = win_recovery_child_file(child_claim);
     drop_child = win_drop_child_mode();
-    if (drop_child) drop_parent = win_drop_child_parent();
+    if (drop_child) win_log(WIN_LOG_INFO, "drop: child process");
     if (!child_mode && !drop_child) win_recovery_cleanup();
 
     if (child_mode) {
@@ -1937,20 +1935,24 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     else
         ShowWindow(g_main, show);
 
-    /* Children start after the parent has shown; insert them directly
-     * below it so the initiating window stays on top. */
-    if (child_mode || drop_child) {
-        DWORD parent_pid = child_mode ? win_recovery_child_parent()
-                                      : drop_parent;
-        HWND parent = find_main_window_for_pid(parent_pid);
-        if (parent
-            && !SetWindowPos(g_main, parent, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
-            win_log(WIN_LOG_WARN, "z-order failed (err %lu)",
+    /* Recovery children insert themselves below the window that started
+     * the fan-out (it stays on top). Drop children go to the bottom of
+     * the z-order: their own ShowWindow races with the aimed window, and
+     * the initiating window must stay visible. */
+    if (child_mode) {
+        HWND parent = find_main_window_for_pid(win_recovery_child_parent());
+        if (!parent) {
+            win_log(WIN_LOG_WARN, "z-order: recovery parent not found");
+        } else if (!SetWindowPos(g_main, parent, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)) {
+            win_log(WIN_LOG_WARN, "z-order: recovery insert failed (err %lu)",
                     GetLastError());
             SetWindowPos(g_main, HWND_BOTTOM, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
+    } else if (drop_child) {
+        SetWindowPos(g_main, HWND_BOTTOM, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
     UpdateWindow(g_main);
     PROF_TMARK("shown");

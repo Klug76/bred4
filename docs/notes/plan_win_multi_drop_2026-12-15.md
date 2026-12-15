@@ -125,9 +125,10 @@
    `win_recovery_child_file`): подавить стартовый `mru_touch_current`
    (`win_main.c:1894-1895`), `win_recovery_cleanup()` (`:1848`) и
    `win_recovery_spawn_all` (`:1912`) — дроп не воскрешает чужие recovery-
-   документы; свой claim по пути остаётся. `BRED4_OPEN_DROP_PARENT=<pid>`:
-   после показа вставить окно под родителя тем же `find_main_window_for_pid`
-   + `SetWindowPos(… SWP_NOACTIVATE)`, что у recovery-child (`:1936-1948`).
+   документы; свой claim по пути остаётся. После показа drop-ребёнок уводит
+   своё окно в `HWND_BOTTOM` (`SWP_NOACTIVATE`): своя же window-операция, без
+   гонок с поздним показом; целевое окно остаётся сверху. Recovery-child
+   сохраняет прежний insert-below-parent (`:1936-1948`).
 9. **MRU.** `win_mru_touch` не открывает файл (lexical + media class);
    `view=NULL` сохраняет view/encoding существующих записей; `win_mru_save`
    мержит диск. Предфильтр `win_path_media_store_allowed` — не звать touch
@@ -178,7 +179,8 @@
   changed/unchanged (все кнопки, без второго диалога), batch с текущим
   файлом, уже открыт в другом окне (фокус/flash, без дубля), MRU (все, первый
   наверху, дети молчат, same-file не бампает, папки не попадают), второй drop
-  во время диалога (отказ), z-order под родителем, recovery предзаполнен (нет
+  во время диалога (отказ), целевое окно остаётся сверху (drop-дети
+  `HWND_BOTTOM`), recovery предзаполнен (нет
   N+K), `C:\` и путь с пробелами, длинный путь (пропуск+лог), spawn failure,
   папка N=1 (тост без save-промпта), тёмная/светлая тема Win10+Win11, DPI
   150/200%, UIA Toggle (Narrator/Inspect), Process Monitor по §FS.
@@ -194,7 +196,9 @@
 - Payload/reentrancy: `g_drop_busy`, отказ при модалке, drain в shutdown.
 - Spawn burst: N процессов; recovery fan-out/cleanup подавлены флагом, MRU —
   один save; mutex на отсечённые пути не берётся.
-- z-order: дроп-дети вставляются под родителя; между собой могут совпасть
+- z-order: drop-дети уходят в `HWND_BOTTOM` (своё окно, без гонок), целевое
+  окно остаётся сверху; recovery-дети — прежний insert-below; между собой
+  drop-дети могут совпасть по позиции (каскад — не этот этап).
   (каскад — не этот этап).
 - Print: без нового guard (существующее поведение replace-hook).
 - Hardlink identity, MAX_PATH, сетевые пути — как сейчас, backlog.
@@ -215,7 +219,7 @@
 | M6 дубли N=1/пустое окно | сузили обещание до спавнутых |
 | M7 recovery fan-out | `BRED4_OPEN_DROP_CHILD` подавляет cleanup/fan-out |
 | M8 cmd/кавычки | `2*MAX_PATH+16`, удвоение хвостового `\` |
-| M9 z-order | `BRED4_OPEN_DROP_PARENT` + insert-below |
+| M9 z-order | drop-дети `HWND_BOTTOM`; recovery — прежний insert-below |
 | M10 второй диалог о диске | stat до алерта + `note_disk_notice` на Keep |
 | M11 критерий FS | переформулирован (см. §FS/HDD) |
 | M12 modal enter/leave | диалог списка обёрнут; алерт — на `dlg_buttons` |
