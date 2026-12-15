@@ -47,3 +47,8 @@
 **Гейт.** `build.bat Debug`; `gate.bat` 76/76 blocking + 6/6 perf, no skips; `test_win_drop_win32` 5/5.
 
 **Осталось (только вручную).** Настоящий drag из Explorer (shell-жест и активация цели; обработчик проверен синтетикой); тёмные state-иконки ListView на Win10 (dmlib подменяет их только на Win11, на Win10 штатные — проверить читаемость); DPI 150/200%; UIA/Narrator Toggle; Process Monitor по HDD-политике (до подтверждения — только атрибуты dropped-путей); drop при печати — поведение прежнее (replace-hook абортит печать), не менялось.
+## 2026-12-15 — Win32 DnD: ручная приёмка на хосте
+
+**Что проверено (автор, рабочий стол Win11, Debug из `build/`, `BRED4_SETTINGS_DIR=temp\dnd-settings`).** Настоящий drag из Explorer: 1 файл — открылся в текущем окне; 5 файлов — диалог со всеми отмеченными, снятие `file3` → Open (4), четыре новых процесса/окна, родитель остался на `a.txt`; same-file — повторный drop `same.txt` дал info-алерт «This file is already open.» без перезагрузки и нового процесса; 33 файла — 32 отмечены, серия veto при полной маске, Cancel без спавна; batch `[a, b, a b, sub]` — папка пропущена, same-file `a` дал алерт, spawn `b.txt` и `a b.txt` (путь с пробелом), родитель остался `a.txt`; одиночная папка — тост. Логи: `drop: dialog 5/33…`, `drop: child process`, veto, загрузки, у всех процессов `flo exit: 0 live blocks, 0 bytes`; WRN/ERR нет. MRU в изолированных настройках: `same`, `a`, `file5`, `file1`, `file4`, `file2` (`file3` не попал; порядок `file*` переставлен закрытием окон).
+
+**Не проверялось.** Тёмная тема ListView на Win10 и DPI 150/200% — автор отказался трогать темы/DPI; UIA/Narrator и Process Monitor не запускались. Drop при печати — поведение прежнее (replace-hook), не менялось. Release не собирался (только по указанию).
