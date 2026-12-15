@@ -670,13 +670,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
               !printController.isActive, NSApp.modalWindow == nil else {
             return
         }
-        NSApp.activate(ignoringOtherApps: true)
         let path = url.path
+        /* Same-file first: an explicit activation here would let the
+         * activation disk check reload the file before the drop decision;
+         * the alert itself activates the app. */
         if FileDropPolicy.targetsCurrent(path: path,
                                          currentPath: session?.path) {
             sameFileDrop(path: path)
             return
         }
+        NSApp.activate(ignoringOtherApps: true)
         let opened = openRequested(path: path, encoding: nil,
                                    name: url.lastPathComponent)
         if opened, let session = session {
