@@ -256,6 +256,52 @@ perf `ctest --test-dir build -L perf --repeat until-pass:3` **2/2**; Release —
 CLI/иконка multi-path, tabs, межоконное восстановление, каскад позиций,
 retry spawn, hardlink-дедуп, >512 URL, Windows-изменения, Release.
 
-## Результат реализации
+## Результат реализации (2026-12-15)
 
-(заполняется после реализации)
+- **Код:** `FileDropPolicy.Selection` — `files`/`folders`/`refusal`,
+  intake 512, дедуп, `localURLCount`, refusal доставляется в `onDrop`;
+  `DropBatchPolicy` (mode 0/1/2–3/≥4, checkedLimit 32, warning 16,
+  stampOrder) + `DropSelectionModel` + `OpenRegistryPolicy`
+  (JSON-codec, prune, replace-self, owner, exact lexical compare);
+  `OpenFileRegistry` (open.json + flock 250 мс, atomic replace, bundle-id
+  liveness, claim/setCurrent); `MruStore` — flock + merge диска + atomic,
+  `touchBatch`; `DropListSheet` (sheet, чекбоксы, папки серые, Space/
+  Cmd+A/Return/Esc, AX); `AppController` — `handleDrop`/`executeDrop`
+  (same-file → blank-first → MRU → registry/spawn), `NSWorkspace`-spawn
+  с `--open-path`, полным merge окружения и `activates=false`,
+  child-claim на старте с `exit(0)`, подавление стартового MRU/активации,
+  меню-гварды на время sheet, `syncRegistry`. Плюс фиксы аудита:
+  `disableSuddenTermination`, `F_FULLFSYNC`, exact-path реестра,
+  `diskVerified` + retry в `DocLoader`, Return при 0 отмеченных,
+  fallback на spawn при неудачной активации owner'а.
+- **Тесты:** `Selection` (порядок/дедуп/папки/refusal 512/non-local),
+  `DropBatchPolicy` (mode/default/stamp), `DropSelectionModel` (cap 32,
+  warning, select all), `OpenRegistryPolicy` (codec/prune/replace/owner,
+  case-sensitive lexical), `MruStore` (batch reverse, merge двух
+  store, создание каталога до лока), `testUnverifiedSave`; view —
+  multi-file/refusal. `fs_policy_mac`/`test_hermetic` зелёные, ctest 78.
+- **Живая приёмка (финальная сборка, изолированные env, PID 34671):**
+  N=1 — замена в текущем окне; N=2 — два окна, родитель сверху; 3 файла +
+  папка — notice + 3 окна (порог sheet считается по файлам); 4 файла +
+  папка — sheet с ListView, папка серая, `Open (4)`; Space/Select All/Esc
+  работают (Cmd+A недоступен на PC-клавиатуре — кнопка зачтена);
+  16 файлов — warning, Cancel без окон; Select All (37 элементов) —
+  32 отмечены, `Select First 32`, папки серые, Cancel; same-file
+  `f02`+`f28` — info-алерт + окно `f28`; batch `f04` (открыт в другом
+  окне)+`f29` — активирован owner, spawn только `f29` (8 процессов, без
+  дубля); blank New + `f30`+`f31` — `f30` в окне, `f31` новым; повторный
+  drop при открытом sheet — второго sheet нет, drop проигнорирован
+  (notice не виден: drop уходит в sheet-окно). MRU до quit:
+  `f30, f31, f03, f04, f29, f28, f05, f06, f07, f01` — batch в обратном
+  порядке, первый сверху, same-file не бампает; после quit порядок
+  отражает закрытие. Все 9 процессов — `flo exit: 0 live blocks,
+  0 bytes`; оба Recovery-каталога пусты; стенд `/tmp/bred4-dnd2` удалён.
+- **Наблюдения:** N=1 drop файла, открытого в другом окне, открывает дубль
+  в текущем окне — задокументированный backlog (Windows parity);
+  `Cmd+A` в sheet проверен только кодом; notice при drop на sheet
+  не виден (window-modal sheet перехватывает drag); фокус при
+  activate-existing неоднозначен (лог подтверждает ровно одну
+  активацию и один spawn).
+- **Гейт:** `./build.sh Debug`; `ctest --test-dir build -LE perf` **76/76**;
+  strict perf `ctest --test-dir build -L perf --repeat until-pass:3` **2/2**;
+  Release — по указанию.
