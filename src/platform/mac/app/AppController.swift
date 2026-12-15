@@ -91,6 +91,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        /* Undo buffers and recovery must survive logout: keep the process
+         * on the normal termination path instead of sudden termination. */
+        ProcessInfo.processInfo.disableSuddenTermination()
         dropChild = ProcessInfo.processInfo.environment[
             "BRED4_OPEN_DROP_CHILD"] == "1"
         if dropChild { unsetenv("BRED4_OPEN_DROP_CHILD") }
@@ -752,8 +755,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         MacLog.event("drop: \(pending.count) window(s) queued")
         for url in pending {
-            if let owner = registry?.owner(of: url.path), owner != getpid() {
-                activateExisting(owner)
+            if let owner = registry?.owner(of: url.path), owner != getpid(),
+               activateExisting(owner) {
                 MacLog.event("drop: activate existing: "
                              + PathBrief.brief(url.path, maxChars: 60))
                 continue
@@ -807,12 +810,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
-    private func activateExisting(_ pid: Int32) {
+    @discardableResult
+    private func activateExisting(_ pid: Int32) -> Bool {
         guard let app = NSRunningApplication(processIdentifier: pid) else {
-            return
+            return false
         }
         app.unhide()
-        _ = app.activate(options: [.activateAllWindows])
+        return app.activate(options: [.activateAllWindows])
     }
 
     private func startupPath(_ arguments: [String]) -> String? {
