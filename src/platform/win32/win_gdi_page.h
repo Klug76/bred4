@@ -41,24 +41,47 @@ bool win_gdi_geom_from_hdc(HDC hdc, WinGdiPageGeom *geom);
  * margins. */
 void win_gdi_geom_default(WinGdiPageGeom *geom);
 
+/* User margins in millimetres: left/right and top/bottom, 0..50. They
+ * inset the text area inside the printable area; the printer's hardware
+ * margin is added on top, never subtracted. */
+typedef struct {
+    int x_mm, y_mm;
+} WinGdiMargins;
+
+#define WIN_GDI_MARGIN_MAX_MM 50
+
+/* No user margins: the grid fills the printable area (the old output). */
+static inline WinGdiMargins win_gdi_margins_none(void)
+{
+    WinGdiMargins m = { 0, 0 };
+    return m;
+}
+
+/* Field text to a margin: leading/trailing blanks are ignored, a value
+ * outside 0..50 clamps, empty or unparsable text keeps `fallback`. */
+int win_gdi_margin_mm_from_text(const WCHAR *text, int fallback);
+
 /* Everything the layout of a print session is built from. */
 typedef struct {
     WinGdiPageGeom page;
     WinGdiCell cell;        /* font cell in device units             */
     int footer_gap;         /* device units kept free under the body */
+    int inset_x, inset_y;   /* user margins in device units          */
     BrdPrintGeom grid;      /* columns / rows_per_page / tab_size    */
 } WinGdiPageSetup;
 
-/* Fits the grid into the printable area for the cell. The footer band
- * is line_h plus the 8 DIP the D2D path reserves, in device units,
- * whether or not page numbers are printed. False for an unusable page,
- * cell or tab_size. */
+/* Fits the grid into the text area: the printable area minus the user
+ * margins. The footer band is line_h plus the 8 DIP the D2D path
+ * reserves, in device units, whether or not page numbers are printed;
+ * the y clamp keeps one body row and the band from overlapping. False
+ * for an unusable page, cell or tab_size. */
 bool win_gdi_page_setup(const WinGdiPageGeom *page, WinGdiCell cell,
-                        uint32_t tab_size, WinGdiPageSetup *setup);
+                        uint32_t tab_size, WinGdiMargins margins,
+                        WinGdiPageSetup *setup);
 
-/* True when the setups differ in anything that comes from the printer:
- * dpi, sheet, margins, printable area or cell. The layout has to be
- * rebuilt then. tab_size is the document's and is not compared. */
+/* True when the setups differ in anything that asks for a new layout:
+ * dpi, sheet, hardware margins, printable area, cell or user margins.
+ * tab_size is the document's and is not compared. */
 bool win_gdi_page_setup_changed(const WinGdiPageSetup *a,
                                 const WinGdiPageSetup *b);
 
@@ -69,11 +92,13 @@ void win_gdi_page_painter_destroy(WinGdiPagePainter *p);
 
 /* Paints page (1-based) of the layout through the canvas, whose cell
  * must be the one of the setup the layout was built from. Rows come
- * from brd_print_row_clusters, a tab is a blank of its width; the
- * footer "N / M" sits right aligned in the last line_h of the printable
- * area when style.page_numbers is set. With syntax_colors off the painter drops the syntax
- * palette; a dim cluster is dim before it is syntax, as in the D2D
- * painter. False for invalid arguments or when a buffer cannot grow. */
+ * from brd_print_row_clusters, a tab is a blank of its width; the text
+ * starts at the user margin, and the footer "N / M" sits right aligned
+ * in the last line_h of the text area when style.page_numbers is set. A
+ * footer wider than the text area is skipped (logged once). With
+ * syntax_colors off the painter drops the syntax palette; a dim cluster
+ * is dim before it is syntax, as in the D2D painter. False for invalid
+ * arguments or when a buffer cannot grow. */
 bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
                         BrdPrintLayout *layout, uint64_t page,
                         const WinGdiPageSetup *setup,

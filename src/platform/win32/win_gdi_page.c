@@ -1,5 +1,7 @@
 #include "win_gdi_page.h"
+#include "win_log.h"
 #include "core/brd_cluster.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
@@ -62,8 +64,29 @@ void win_gdi_geom_default(WinGdiPageGeom *geom)
     geom->area_h = geom->phys_h - 2 * geom->off_y;
 }
 
+int win_gdi_margin_mm_from_text(const WCHAR *text, int fallback)
+{
+    if (!text) return fallback;
+    while (*text == L' ' || *text == L'\t') text++;
+    if (*text < L'0' || *text > L'9') return fallback;
+    int v = 0;
+    while (*text >= L'0' && *text <= L'9') {
+        v = v * 10 + (int)(*text - L'0');
+        if (v > WIN_GDI_MARGIN_MAX_MM) v = WIN_GDI_MARGIN_MAX_MM;
+        text++;
+    }
+    while (*text == L' ' || *text == L'\t') text++;
+    return *text ? fallback : v;
+}
+
+static double margin_px(int mm, int dpi)
+{
+    return mm > 0 ? floor((double)mm * (double)dpi / 25.4 + 0.5) : 0.0;
+}
+
 bool win_gdi_page_setup(const WinGdiPageGeom *page, WinGdiCell cell,
-                        uint32_t tab_size, WinGdiPageSetup *setup)
+                        uint32_t tab_size, WinGdiMargins margins,
+                        WinGdiPageSetup *setup)
 {
     if (!setup) return false;
     if (!page || !tab_size || cell.cell_w <= 0 || cell.line_h <= 0
@@ -75,8 +98,17 @@ bool win_gdi_page_setup(const WinGdiPageGeom *page, WinGdiCell cell,
     s.cell = cell;
     /* DIP are 1/96 inch */
     s.footer_gap = (int)(((int64_t)page->dpi_y * 8 + 48) / 96);
-    s.grid = brd_print_geom_fit(page->area_w, page->area_h, cell.cell_w,
-                                cell.line_h, s.footer_gap, tab_size);
+    const BrdPrintInsets insets = brd_print_margins_fit(
+        (double)page->area_w, (double)page->area_h, (double)cell.cell_w,
+        (double)cell.line_h, (double)s.footer_gap,
+        margin_px(margins.x_mm, page->dpi_x),
+        margin_px(margins.y_mm, page->dpi_y));
+    s.inset_x = (int)insets.x;
+    s.inset_y = (int)insets.y;
+    s.grid = brd_print_geom_fit((double)(page->area_w - 2 * s.inset_x),
+                                (double)(page->area_h - 2 * s.inset_y),
+                                cell.cell_w, cell.line_h, s.footer_gap,
+                                tab_size);
     *setup = s;
     return true;
 }
@@ -86,7 +118,8 @@ bool win_gdi_page_setup_changed(const WinGdiPageSetup *a,
 {
     if (!a || !b) return a != b;
     return memcmp(&a->page, &b->page, sizeof a->page) != 0
-        || memcmp(&a->cell, &b->cell, sizeof a->cell) != 0;
+        || memcmp(&a->cell, &b->cell, sizeof a->cell) != 0
+        || a->inset_x != b->inset_x || a->inset_y != b->inset_y;
 }
 
 /* ── painter ───────────────────────────────────────────────────────── */
@@ -103,6 +136,7 @@ struct WinGdiPagePainter {
     void *syn_buf;         /* syntax palette as COLORREF          */
     uint32_t syn_cap;
     uint32_t syn_count;
+    bool footer_skip_logged;
     COLORREF ink, dim, footer;
 };
 
@@ -171,6 +205,8 @@ bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
     if (cell.cell_w != setup->cell.cell_w
         || cell.line_h != setup->cell.line_h)
         return false;   /* the layout and the canvas must share the cell */
+    const int text_w = setup->page.area_w - 2 * setup->inset_x;
+    const int text_h = setup->page.area_h - 2 * setup->inset_y;
 
     p->ink = to_colorref(&colors->ink);
     p->dim = to_colorref(&colors->dim);
@@ -224,7 +260,7 @@ bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
             }
         }
 
-        const int y = (int)index * cell.line_h;
+        const int y = setup->inset_y + (int)index * cell.line_h;
         uint32_t k = 0;
         while (k < n) {
             const COLORREF color = cluster_color(p, &cl[k]);
@@ -233,8 +269,8 @@ bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
                 end++;
             const uint32_t first = cl[k].u16_off;
             const uint32_t stop = cl[end - 1].u16_off + cl[end - 1].u16_len;
-            const int x = (int)(cl[k].first_cell - row.start_cell)
-                * cell.cell_w;
+            const int x = setup->inset_x
+                + (int)(cl[k].first_cell - row.start_cell) * cell.cell_w;
             win_gdi_canvas_draw_run(canvas, x, y, text + first, stop - first,
                                     adv + first, color);
             k = end;
@@ -248,14 +284,24 @@ bool win_gdi_page_paint(WinGdiPagePainter *p, WinGdiCanvas *canvas,
                                  (unsigned long long)total);
         if (len <= 0)
             return true;
+        if (len * cell.cell_w > text_w) {
+            if (!p->footer_skip_logged) {
+                p->footer_skip_logged = true;
+                win_log(WIN_LOG_WARN,
+                        "print: gdi: footer needs %d cells, the text area "
+                        "has %d", len,
+                        text_w > 0 ? text_w / cell.cell_w : 0);
+            }
+            return true;
+        }
         if (!grow(&p->ones_buf, &p->ones_cap, (uint32_t)len, sizeof(uint16_t)))
             return false;
         uint16_t *ones = (uint16_t *)p->ones_buf;
         for (int i = 0; i < len; i++)
             ones[i] = 1;
-        const int x = setup->page.area_w - len * cell.cell_w;
-        win_gdi_canvas_draw_run(canvas, x > 0 ? x : 0,
-                                setup->page.area_h - cell.line_h,
+        const int x = setup->inset_x + text_w - len * cell.cell_w;
+        win_gdi_canvas_draw_run(canvas, x,
+                                setup->inset_y + text_h - cell.line_h,
                                 (const uint16_t *)num, (uint32_t)len, ones,
                                 p->footer);
     }

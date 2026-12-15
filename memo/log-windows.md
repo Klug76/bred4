@@ -68,3 +68,12 @@
 **Гейт.** `build.bat Debug` — 99 шагов, без предупреждений; `test.bat core` — 40/40, 7.2 с.
 
 **Статус.** P1 закрыт. Следующий этап — P2 (GDI: `WinGdiMargins`, inset в setup, пейнтер, политика футера, fallback-ячейка, парсер полей, тесты).
+## 2026-12-15 — Поля печати P2: GDI-геометрия и пейнтер
+
+**Сделано.** `WinGdiMargins { x_mm, y_mm }` + `win_gdi_margins_none()` + `win_gdi_margin_mm_from_text` в `win_gdi_page.h`; `WinGdiPageSetup` получил `inset_x/inset_y` (device px). `win_gdi_page_setup` конвертирует мм в px (`floor(mm*dpi/25.4+0.5)`), клампит через `brd_print_margins_fit`, строит grid по текстовой области (`area − 2*inset`); `win_gdi_page_setup_changed` сравнивает и inset'ы. Пейнтер сдвигает строки и футер на inset, футер прижат к правому краю текстовой области; футер шире области не рисуется (WARN один раз на painter). `win_print_gdi_setup_from_hdc` принимает margins; окно и прямой путь пока передают `none` (поведение прежнее). Fallback без принтера меряет ячейку в единицах номинальной страницы (canvas opts 600 dpi), а не 96-dpi memory-DC. Парсер `win_gdi_margin_mm_from_text`: пробелы, кламп 0..50, пустой/мусор — fallback.
+
+**Тесты.** `Geom.SetupAppliesMargins` (20/15 мм → inset 472×354 px, сетка 90×59), `Geom.MarginsClampToOneCell` (60×250 px → 7/3 px, 1×1), `Geom.KeyChangedOnlyByPrinterCellOrMargins` (включая смену полей), `Margins.ParseAndClampTheFieldText`, `Page.margins_shift_the_body_and_footer` (поля пусты со всех сторон, первый ряд от inset, футер от правого края текстовой области), `Page.zero_margins_match_the_old_picture` (попиксельный memcmp), `Page.footer_skipped_when_wider_than_the_text_area`, `Canvas.page_dpi_scales_the_cell`. Попутно разделил тестовый макрос на `PAGE_FREE`/`PAGE_CLOSE`, чтобы кейс с двумя фикстурами не ловил ложный LIVE_ZERO.
+
+**Гейт.** `build.bat Debug` (10 шагов), `test.bat win32` — 24/24, 16.4 с.
+
+**Статус.** P2 закрыт. Следующий — P3 (WinRT: margins в контексте, `ensure_layout` как единственный шов применения, футер-не-влезает в D2D).

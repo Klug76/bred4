@@ -568,7 +568,7 @@ static void print_job_from_dialog(PrintSession *s, PRINTDLGEXW *pd)
     if (!win_print_gdi_setup_from_hdc(
             hdc, s->font_px,
             win_print_gdi_tab_size(brd_print_layout_doc(s->layout)),
-            &job_setup)) {
+            win_gdi_margins_none(), &job_setup)) {
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
         DeleteDC(hdc);
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
@@ -827,7 +827,8 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 static bool measure_setup(PrintSession *s, HDC dc, uint32_t tab,
                           const char *how, WinGdiPageSetup *out)
 {
-    const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab, out);
+    const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab,
+                                                  win_gdi_margins_none(), out);
     if (ok)
         win_log(WIN_LOG_INFO,
                 "print: gdi: %s: dpi %dx%d, sheet %dx%d, area %dx%d", how,
@@ -924,13 +925,16 @@ static bool measure_default(HWND owner, PrintSession *s, uint32_t tab)
     HDC dc = CreateCompatibleDC(NULL);
     bool ok = false;
     if (dc) {
-        WinGdiCanvas *canvas = win_gdi_canvas_create(dc, NULL);
+        /* the nominal page is 600 dpi: the cell must be measured in the
+         * same units, not in the memory DC's 96 dpi */
+        const WinGdiCanvasOpts opts = { geom.dpi_x, geom.dpi_y, 0, 0 };
+        WinGdiCanvas *canvas = win_gdi_canvas_create(dc, &opts);
         if (canvas
             && win_gdi_canvas_set_font(canvas,
                                        win_print_gdi_pt_x10(s->font_px),
                                        NULL))
             ok = win_gdi_page_setup(&geom, win_gdi_canvas_cell(canvas), tab,
-                                    &s->setup);
+                                    win_gdi_margins_none(), &s->setup);
         win_gdi_canvas_destroy(canvas);
         DeleteDC(dc);
     }

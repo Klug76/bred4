@@ -333,6 +333,33 @@ UTEST_F(CanvasFx, cell_matches_probe_formula)
            face, cell.cell_w, cell.line_h, cell.ascent);
 }
 
+/* The no-printer fallback measures a 600 dpi nominal page on a memory
+ * DC: the cell must be scaled to the page dpi, not to the DC's. */
+UTEST(Canvas, page_dpi_scales_the_cell)
+{
+    LIVE_ZERO();
+    Dib d;
+    ASSERT_TRUE(dib_open(&d, 64, 64));
+    const int dpi = GetDeviceCaps(d.hdc, LOGPIXELSY);
+    WinGdiCanvas *plain = font_canvas(&d);
+    ASSERT_TRUE(plain != NULL);
+    const WinGdiCanvasOpts opts = { 600, 600, 0, 0 };
+    WinGdiCanvas *page = win_gdi_canvas_create(d.hdc, &opts);
+    ASSERT_TRUE(page != NULL);
+    ASSERT_TRUE(win_gdi_canvas_set_font(page, 100, NULL));
+    const WinGdiCell a = win_gdi_canvas_cell(plain);
+    const WinGdiCell b = win_gdi_canvas_cell(page);
+    const double scale = 600.0 / (double)dpi;
+    ASSERT_TRUE(b.cell_w > a.cell_w);
+    ASSERT_TRUE(b.line_h > a.line_h);
+    ASSERT_TRUE((double)b.line_h >= scale * (double)a.line_h * 0.8);
+    ASSERT_TRUE((double)b.line_h <= scale * (double)a.line_h * 1.2);
+    win_gdi_canvas_destroy(page);
+    win_gdi_canvas_destroy(plain);
+    dib_close(&d);
+    LIVE_ZERO();
+}
+
 UTEST_F(CanvasFx, fill_rects_and_frame)
 {
     Dib *d = &utest_fixture->dib;
@@ -771,7 +798,10 @@ UTEST(Geom, SetupFitsGridAndReservesTheFooter)
     const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
     const WinGdiCell cell = { 46, 97, 76 };
     WinGdiPageSetup s;
-    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, &s));
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, win_gdi_margins_none(),
+                                   &s));
+    ASSERT_EQ(0, s.inset_x);
+    ASSERT_EQ(0, s.inset_y);
     ASSERT_EQ(50, s.footer_gap);          /* 8 DIP at 600 dpi */
     ASSERT_EQ(110u, s.grid.columns);      /* the probe's grid */
     ASSERT_EQ(66u, s.grid.rows_per_page);
@@ -786,57 +816,117 @@ UTEST(Geom, SetupFitsGridAndReservesTheFooter)
                 > page.area_h);
 }
 
+UTEST(Geom, SetupAppliesMargins)
+{
+    const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
+    const WinGdiCell cell = { 46, 97, 76 };
+    const WinGdiMargins margins = { 20, 15 };
+    WinGdiPageSetup s;
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, margins, &s));
+    /* 20 mm = 472.4 px, 15 mm = 354.3 px at 600 dpi, rounded */
+    ASSERT_EQ(472, s.inset_x);
+    ASSERT_EQ(354, s.inset_y);
+    ASSERT_EQ(90u, s.grid.columns);        /* (5100 - 944) / 46 */
+    ASSERT_EQ(59u, s.grid.rows_per_page);  /* (6600-708-97-50)/97 */
+    ASSERT_EQ(50, s.footer_gap);
+    ASSERT_EQ(5100, s.page.area_w);        /* the printable area is intact */
+    ASSERT_EQ(6600, s.page.area_h);
+}
+
+UTEST(Geom, MarginsClampToOneCell)
+{
+    /* a 60 x 250 px area cannot hold 50 mm of margins */
+    const WinGdiPageGeom page = { 600, 600, 60, 250, 0, 0, 60, 250 };
+    const WinGdiCell cell = { 46, 97, 76 };
+    const WinGdiMargins margins = { 50, 50 };
+    WinGdiPageSetup s;
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, margins, &s));
+    ASSERT_EQ((60 - 46) / 2, s.inset_x);
+    ASSERT_EQ((250 - 2 * 97 - 50) / 2, s.inset_y);
+    ASSERT_EQ(1u, s.grid.columns);
+    ASSERT_EQ(1u, s.grid.rows_per_page);
+}
+
 UTEST(Geom, SetupRejectsUnusableInput)
 {
     const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
     const WinGdiCell cell = { 46, 97, 76 };
+    const WinGdiMargins none = win_gdi_margins_none();
     WinGdiPageSetup s;
-    ASSERT_FALSE(win_gdi_page_setup(&page, cell, 0u, &s));
-    ASSERT_FALSE(win_gdi_page_setup(&page, (WinGdiCell){ 0, 97, 76 }, 4u, &s));
-    ASSERT_FALSE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 0, 76 }, 4u, &s));
-    ASSERT_FALSE(win_gdi_page_setup(NULL, cell, 4u, &s));
-    ASSERT_FALSE(win_gdi_page_setup(&page, cell, 4u, NULL));
+    ASSERT_FALSE(win_gdi_page_setup(&page, cell, 0u, none, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&page, (WinGdiCell){ 0, 97, 76 }, 4u,
+                                    none, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 0, 76 }, 4u,
+                                    none, &s));
+    ASSERT_FALSE(win_gdi_page_setup(NULL, cell, 4u, none, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&page, cell, 4u, none, NULL));
     WinGdiPageGeom bad = page;
     bad.area_w = 0;
-    ASSERT_FALSE(win_gdi_page_setup(&bad, cell, 4u, &s));
+    ASSERT_FALSE(win_gdi_page_setup(&bad, cell, 4u, none, &s));
 }
 
-/* The geometry key after the print dialog: only what the printer or the
- * font cell decides asks for a new layout. */
-UTEST(Geom, KeyChangedOnlyByPrinterOrCell)
+/* The geometry key after the print dialog: a new printer, cell or user
+ * margin asks for a new layout; the document's tab size does not. */
+UTEST(Geom, KeyChangedOnlyByPrinterCellOrMargins)
 {
     const WinGdiPageGeom page = { 600, 600, 5100, 6600, 0, 0, 5100, 6600 };
     const WinGdiCell cell = { 46, 97, 76 };
+    const WinGdiMargins none = win_gdi_margins_none();
     WinGdiPageSetup a, b;
-    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, &a));
-    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, none, &a));
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, none, &b));
     ASSERT_FALSE(win_gdi_page_setup_changed(&a, &b));   /* the same printer */
     ASSERT_FALSE(win_gdi_page_setup_changed(&a, &a));
-    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 8u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 8u, none, &b));
     ASSERT_FALSE(win_gdi_page_setup_changed(&a, &b));   /* the tab size is the document's */
 
     WinGdiPageGeom other = page;
     other.dpi_y = 300;                                  /* another resolution */
-    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, none, &b));
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
     other = page;
     other.area_w -= 1;                                  /* another printable area */
-    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, none, &b));
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
     other = page;
     other.phys_w += 1;                                  /* another sheet */
-    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, none, &b));
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
     other = page;
     other.off_x = 12;                                   /* another margin */
-    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&other, cell, 4u, none, &b));
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));
-    ASSERT_TRUE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 98, 76 }, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 98, 76 }, 4u,
+                                   none, &b));
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));    /* another line height */
-    ASSERT_TRUE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 97, 75 }, 4u, &b));
+    ASSERT_TRUE(win_gdi_page_setup(&page, (WinGdiCell){ 46, 97, 75 }, 4u,
+                                   none, &b));
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));    /* another ascent */
+
+    const WinGdiMargins user = { 10, 10 };
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, user, &b));
+    ASSERT_TRUE(win_gdi_page_setup_changed(&a, &b));    /* user margins */
+    WinGdiPageSetup c;
+    ASSERT_TRUE(win_gdi_page_setup(&page, cell, 4u, user, &c));
+    ASSERT_FALSE(win_gdi_page_setup_changed(&b, &c));
+
     ASSERT_TRUE(win_gdi_page_setup_changed(&a, NULL));
     ASSERT_FALSE(win_gdi_page_setup_changed(NULL, NULL));
+}
+
+/* Field text to a 0..50 mm value; empty or bad text keeps the fallback. */
+UTEST(Margins, ParseAndClampTheFieldText)
+{
+    ASSERT_EQ(24, win_gdi_margin_mm_from_text(L"24", 20));
+    ASSERT_EQ(7, win_gdi_margin_mm_from_text(L" 7 ", 20));
+    ASSERT_EQ(0, win_gdi_margin_mm_from_text(L"0", 20));
+    ASSERT_EQ(50, win_gdi_margin_mm_from_text(L"50", 20));
+    ASSERT_EQ(50, win_gdi_margin_mm_from_text(L"51", 20));
+    ASSERT_EQ(50, win_gdi_margin_mm_from_text(L"999999", 20));
+    ASSERT_EQ(20, win_gdi_margin_mm_from_text(L"", 20));
+    ASSERT_EQ(20, win_gdi_margin_mm_from_text(NULL, 20));
+    ASSERT_EQ(20, win_gdi_margin_mm_from_text(L"abc", 20));
+    ASSERT_EQ(20, win_gdi_margin_mm_from_text(L"12x", 20));
 }
 
 /* ── page painter ──────────────────────────────────────────────────── */
@@ -903,8 +993,8 @@ static bool measure_cell(WinGdiCell *cell, int *dpi)
 
 /* A page of w x h device units on a DIB, a layout of the document on
  * it. The lexer lang is attached to the document before the layout. */
-static bool page_open_px(PageFx *f, int w, int h, const char *text,
-                         BrdLang lang)
+static bool page_open_px_margins(PageFx *f, int w, int h, const char *text,
+                                 BrdLang lang, WinGdiMargins margins)
 {
     memset(f, 0, sizeof *f);
     f->pool = flo_pool_create(4, test_vmem_ops());
@@ -922,13 +1012,20 @@ static bool page_open_px(PageFx *f, int w, int h, const char *text,
     const WinGdiPageGeom page = { dpi, dpi, w, h, 0, 0, w, h };
     if (dpi <= 0
         || !win_gdi_page_setup(&page, win_gdi_canvas_cell(f->canvas), 4u,
-                               &f->setup))
+                               margins, &f->setup))
         return false;
     f->layout = brd_print_layout_create(f->doc, &f->setup.grid, NULL,
                                         test_vmem_ops());
     if (!f->layout) return false;
     f->colors = page_colors();
     return true;
+}
+
+static bool page_open_px(PageFx *f, int w, int h, const char *text,
+                         BrdLang lang)
+{
+    return page_open_px_margins(f, w, h, text, lang,
+                                win_gdi_margins_none());
 }
 
 /* A page of `columns` cells by `rows` body lines plus the footer band. */
@@ -953,8 +1050,9 @@ static bool paint_page(PageFx *f, uint64_t page, bool mono, bool numbers,
                               &f->setup, &style, &f->colors, spans, count);
 }
 
-/* The ASSERTs need the test scope, hence a macro. */
-#define PAGE_CLOSE(f)                                                        \
+/* The ASSERTs need the test scope, hence a macro. PAGE_FREE leaves the
+ * live check to the caller: a test with two fixtures closes both first. */
+#define PAGE_FREE(f)                                                         \
     do {                                                                     \
         brd_print_layout_destroy((f)->layout);                               \
         win_gdi_canvas_destroy((f)->canvas);                                 \
@@ -968,6 +1066,11 @@ static bool paint_page(PageFx *f, uint64_t page, bool mono, bool numbers,
             ASSERT_EQ(0u, (unsigned)bytes_);                                 \
             flo_pool_destroy((f)->pool);                                     \
         }                                                                    \
+    } while (0)
+
+#define PAGE_CLOSE(f)                                                        \
+    do {                                                                     \
+        PAGE_FREE(f);                                                        \
         LIVE_ZERO();                                                         \
     } while (0)
 
@@ -1074,6 +1177,95 @@ UTEST(Page, footer_right_aligned_and_optional)
         ASSERT_TRUE(foot.x1 > area_w - cw);
         ASSERT_TRUE(within(foot.x0, start, cw));
     }
+    PAGE_CLOSE(&f);
+}
+
+/* The user margins move the body and the footer inside the printable
+ * area: nothing is drawn in the margin, the first row starts at the
+ * inset and the footer keeps the last line_h of the text area. */
+UTEST(Page, margins_shift_the_body_and_footer)
+{
+    LIVE_ZERO();
+    WinGdiCell cell = { 0, 0, 0 };
+    int dpi = 0;
+    ASSERT_TRUE(measure_cell(&cell, &dpi));
+    const int gap = (dpi * 8 + 48) / 96;
+    PageFx f;
+    const WinGdiMargins margins = { 5, 5 };
+    ASSERT_TRUE(page_open_px_margins(&f, 20 * cell.cell_w,
+                                     8 * cell.line_h + gap,
+                                     "alpha\nbravo\ncharlie\ndelta",
+                                     BRD_LANG_NONE, margins));
+    ASSERT_TRUE(f.setup.inset_x > 0);
+    ASSERT_TRUE(f.setup.inset_y > 0);
+    const int inset_x = f.setup.inset_x, inset_y = f.setup.inset_y;
+    const int cw = cell.cell_w, lh = cell.line_h;
+    const int text_w = f.setup.page.area_w - 2 * inset_x;
+    const int text_h = f.setup.page.area_h - 2 * inset_y;
+
+    dib_clear(&f.dib);
+    ASSERT_TRUE(paint_page(&f, 1, true, true, NULL, 0));
+
+    /* the margins stay blank on all four sides */
+    ASSERT_EQ(0u, ink_box(&f.dib, 0, 0, f.dib.w, inset_y).count);
+    ASSERT_EQ(0u, ink_box(&f.dib, 0, 0, inset_x, f.dib.h).count);
+    ASSERT_EQ(0u, ink_box(&f.dib, inset_x + text_w, 0, f.dib.w,
+                          f.dib.h).count);
+    ASSERT_EQ(0u, ink_box(&f.dib, 0, inset_y + text_h, f.dib.w,
+                          f.dib.h).count);
+
+    /* the first body row starts at the inset */
+    const Box first = ink_box(&f.dib, 0, inset_y, f.dib.w, inset_y + lh);
+    ASSERT_TRUE(first.count > 0);
+    ASSERT_TRUE(first.x0 >= inset_x);
+    ASSERT_TRUE(first.x0 < inset_x + cw);
+
+    /* the footer is right aligned to the text area, not the sheet */
+    const Box foot = ink_box(&f.dib, 0, inset_y + text_h - lh, f.dib.w,
+                             inset_y + text_h);
+    ASSERT_TRUE(foot.count > 0);
+    ASSERT_TRUE(foot.x1 <= inset_x + text_w);
+    ASSERT_TRUE(foot.x1 > inset_x + text_w - cw);
+    PAGE_CLOSE(&f);
+}
+
+/* Zero margins keep the old picture: the same setup and pixels. */
+UTEST(Page, zero_margins_match_the_old_picture)
+{
+    LIVE_ZERO();
+    PageFx a, b;
+    ASSERT_TRUE(page_open(&a, 20, 3, "r0\nr1\nr2\nr3", BRD_LANG_NONE));
+    ASSERT_TRUE(page_open_px_margins(&b, a.dib.w, a.dib.h,
+                                     "r0\nr1\nr2\nr3", BRD_LANG_NONE,
+                                     win_gdi_margins_none()));
+    ASSERT_EQ(0, a.setup.inset_x);
+    ASSERT_EQ(a.setup.grid.columns, b.setup.grid.columns);
+    ASSERT_EQ(a.setup.grid.rows_per_page, b.setup.grid.rows_per_page);
+    dib_clear(&a.dib);
+    dib_clear(&b.dib);
+    ASSERT_TRUE(paint_page(&a, 1, true, true, NULL, 0));
+    ASSERT_TRUE(paint_page(&b, 1, true, true, NULL, 0));
+    ASSERT_EQ(0, memcmp(a.dib.px, b.dib.px,
+                        (size_t)a.dib.w * a.dib.h * 4u));
+    PAGE_FREE(&a);
+    PAGE_FREE(&b);
+    LIVE_ZERO();
+}
+
+/* A footer wider than the text area is skipped, not drawn into a
+ * margin: the last line_h stays blank. */
+UTEST(Page, footer_skipped_when_wider_than_the_text_area)
+{
+    LIVE_ZERO();
+    PageFx f;
+    ASSERT_TRUE(page_open(&f, 3, 1, "x\n", BRD_LANG_NONE));
+    ASSERT_EQ(3u, f.setup.grid.columns);
+    ASSERT_EQ(1u, (unsigned)brd_print_page_count(f.layout));
+    dib_clear(&f.dib);
+    ASSERT_TRUE(paint_page(&f, 1, true, true, NULL, 0));
+    const int top = f.setup.page.area_h - f.setup.cell.line_h;
+    ASSERT_TRUE(ink_box(&f.dib, 0, 0, f.dib.w, top).count > 0);
+    ASSERT_EQ(0u, ink_box(&f.dib, 0, top, f.dib.w, f.dib.h).count);
     PAGE_CLOSE(&f);
 }
 

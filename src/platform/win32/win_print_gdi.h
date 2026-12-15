@@ -101,6 +101,7 @@ uint32_t win_print_gdi_tab_size(const BrdDoc *doc);
 /* The printable-area setup measured on hdc itself: only the DC the
  * pages print on has the metrics they print with. */
 bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
+                                  WinGdiMargins margins,
                                   WinGdiPageSetup *setup);
 
 /* The layout of the document for the setup, with progress reporting. */

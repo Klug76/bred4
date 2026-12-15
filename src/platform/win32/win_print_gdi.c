@@ -20,6 +20,7 @@ uint32_t win_print_gdi_tab_size(const BrdDoc *doc)
 }
 
 bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
+                                  WinGdiMargins margins,
                                   WinGdiPageSetup *setup)
 {
     if (!hdc || !setup || font_px <= 0.0f) return false;
@@ -29,7 +30,7 @@ bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
         && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(font_px), NULL)
         && win_gdi_geom_from_hdc(hdc, &geom)
         && win_gdi_page_setup(&geom, win_gdi_canvas_cell(canvas), tab_size,
-                              setup);
+                              margins, setup);
     win_gdi_canvas_destroy(canvas);
     return ok;
 }
@@ -177,7 +178,8 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
     WinPrintJobResult result = WIN_PRINT_JOB_FAILED;
 
     if (!win_print_gdi_setup_from_hdc(hdc, font_px,
-                                      win_print_gdi_tab_size(doc), &setup)) {
+                                      win_print_gdi_tab_size(doc),
+                                      win_gdi_margins_none(), &setup)) {
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
         goto done;
     }

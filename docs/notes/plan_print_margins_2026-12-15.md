@@ -390,7 +390,7 @@ default `20/15`. Под полями — статическая строка-п�
 учитывается в y-клампе (`2*line_h`); дробные единицы. Гейт:
 `build.bat Debug`, `test.bat core` — 40/40.
 
-### P2 — GDI: геометрия, пейнтер, fallback
+### P2 — GDI: геометрия, пейнтер, fallback — СДЕЛАНО 15.12
 
 `WinGdiMargins`, inset в setup, `setup_changed`, painter (body/footer,
 политика «футер не влезает — не рисуем»), fallback-ячейка в единицах
@@ -401,7 +401,7 @@ default `20/15`. Под полями — статическая строка-п�
 попиксельный паритет (при влезающем футере и реальном setup; политика F6 и
 fallback F17 — осознанные исключения), `KeyChangedByMargins`,
 футер-не-влезает, fallback.
-Гейт: `build.bat Debug`, `test.bat win32`.
+Гейт: `build.bat Debug`, `test.bat win32` — 24/24.
 
 ### P3 — WinRT: единый шов полей
 
