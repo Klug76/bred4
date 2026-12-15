@@ -1327,11 +1327,11 @@ UTEST(TtyApp, MenuLetterCyclesDuplicates)
     app_feed(&a, "s");          /* Save / Save As share the first letter */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
-    ASSERT_TRUE(cell_flags(&a, 5, 2, BRD_TTY_CF_BOLD));   /* Save */
+    ASSERT_TRUE(cell_flags(&a, 6, 2, BRD_TTY_CF_BOLD));   /* Save */
 
     app_feed(&a, "s");
     app_step(&a);
-    ASSERT_TRUE(cell_flags(&a, 6, 2, BRD_TTY_CF_BOLD));   /* Save As */
+    ASSERT_TRUE(cell_flags(&a, 7, 2, BRD_TTY_CF_BOLD));   /* Save As */
 
     tty_app_close(&a);
 }
@@ -2978,6 +2978,77 @@ UTEST(TtyApp, MruCommitSkipsWithoutLock)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+/* File → Reload As picks an explicit encoding, and Auto re-detects. */
+UTEST(TtyApp, ReloadAsMenuForcesEncoding)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)a.sess.encoding);
+
+    app_feed(&a, "\x1b[20~");                    /* F9 → File */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B");    /* New…Reload As */
+    app_feed(&a, "\r");                          /* open the submenu */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B"); /* Auto…CP866 */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ((int)BRD_ENC_CP866, (int)a.sess.encoding);
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B");
+    app_feed(&a, "\r");
+    app_feed(&a, "\r");                          /* Auto-detect */
+    app_step(&a);
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)a.sess.encoding);
+
+    tty_app_close(&a);
+}
+
+/* A dirty reload-as keeps the selected encoding across the confirm. */
+UTEST(TtyApp, ReloadAsConfirmUsesSelectedEncoding)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B");    /* Reload As */
+    app_feed(&a, "\r");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B");    /* Auto…CP1251 */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)BRD_ENC_CP1251, a.pending_reload_enc);
+
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)BRD_ENC_CP1251, (int)a.sess.encoding);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'a'));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, OpenRecentBriefsLongPaths)
 {
     FakeOps f;
@@ -3885,7 +3956,7 @@ UTEST(TtyApp, ReloadKeepsDisplayFlags)
 
     ASSERT_TRUE(td_write(&td, "doc.txt", "external\n"));
     app_feed(&a, "\x1b[20~");   /* F9 → File */
-    app_feed(&a, "r");          /* Reload */
+    app_feed(&a, "r\r");        /* Reload (R is shared with Reload As) */
     app_step(&a);
     ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
     ASSERT_TRUE(a.edit[0].view.show_invisibles);
@@ -3912,7 +3983,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
     app_step(&a);
 
     app_feed(&a, "\x1b[20~");   /* F9 → File */
-    app_feed(&a, "r");          /* Reload */
+    app_feed(&a, "r\r");        /* Reload (R is shared with Reload As) */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
     ASSERT_EQ((int)TTY_CONFIRM_RELOAD, (int)a.confirm_goal);
@@ -3923,7 +3994,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
     ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
 
     app_feed(&a, "\x1b[20~");
-    app_feed(&a, "r");
+    app_feed(&a, "r\r");
     app_step(&a);
     app_feed(&a, "y");          /* discard them */
     app_step(&a);
@@ -3933,7 +4004,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
 
     /* a clean document reloads without asking */
     app_feed(&a, "\x1b[20~");
-    app_feed(&a, "r");
+    app_feed(&a, "r\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
@@ -4775,7 +4846,7 @@ UTEST(TtyApp, MouseMenuClickAndBar)
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
     ASSERT_EQ(0, a.menu.section);
 
-    app_feed(&a, "\x1b[<0;3;10M");  /* dropdown row 9 = Exit */
+    app_feed(&a, "\x1b[<0;3;11M");  /* dropdown row 10 = Exit */
     app_step(&a);
     ASSERT_TRUE(a.quit);            /* the clean doc quits */
 

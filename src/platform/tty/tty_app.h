@@ -93,6 +93,7 @@ typedef struct BrdTtyApp {
     bool       save_resume;           /* save_flow resumes the dirty goal */
     char       pending_open_path[4096]; /* OPEN_RECENT target awaiting y/n */
     int        pending_open_enc;        /* its normalized encoding */
+    int        pending_reload_enc;      /* RELOAD_AS choice awaiting y/n */
     BrdMru       mru;
     TtyPathHist  path_hist;
     char         path_last_dir[4096];

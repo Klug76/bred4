@@ -52,7 +52,11 @@ static TtyMenuItem g_dyn[TTY_MENU_DYN_MAX];
 static TtyMenuItem g_syntax[TTY_SYNTAX_MAX];
 static char g_group_label[TTY_GROUP_LABELS][TTY_GROUP_LABEL_CELLS];
 
+#define TTY_ENC_MAX 16
+static TtyMenuItem g_enc[TTY_ENC_MAX];
+
 static int syntax_items(TtyMenuItem *out, int cap);
+static int encoding_items(TtyMenuItem *out, int cap);
 
 static int open_recent_items(struct BrdTtyApp *a, TtyMenuItem *out, int cap)
 {
@@ -100,6 +104,11 @@ static const TtyMenuItem *sub_items_of(BrdTtyApp *a, const TtyMenuItem *parent,
         *count = syntax_items(g_syntax, TTY_SYNTAX_MAX);
         return g_syntax;
     }
+    if (parent->sub && parent->act == TTY_ACT_RELOAD_AS
+        && parent->sub_items == NULL) {
+        *count = encoding_items(g_enc, TTY_ENC_MAX);
+        return g_enc;
+    }
     *count = parent->sub_count;
     return parent->sub_items;
 }
@@ -142,11 +151,30 @@ static bool chk_lang(BrdTtyApp *a, const TtyMenuItem *it)
     return a->sess.lang_manual && (int)a->sess.lang == it->arg;
 }
 
+static int encoding_items(TtyMenuItem *out, int cap)
+{
+    if (cap <= 0) return 0;
+    int n = 0;
+    out[n++] = (TtyMenuItem){
+        .label = "Auto-detect", .enabled = en_always,
+        .act = TTY_ACT_RELOAD_AS, .arg = BRD_ENC_AUTO,
+    };
+    const BrdEncoding *list = NULL;
+    size_t count = 0;
+    brd_enc_list(&list, &count);
+    for (size_t i = 0; i < count && n < cap; i++) {
+        out[n++] = (TtyMenuItem){
+            .label = brd_enc_name(list[i]), .enabled = en_always,
+            .act = TTY_ACT_RELOAD_AS, .arg = (int)list[i],
+        };
+    }
+    return n;
+}
+
 static int syntax_items(TtyMenuItem *out, int cap)
 {
     int n = 0;
-    if (cap < 3) return 0;
-    out[n++] = (TtyMenuItem){
+    if (cap < 3) return 0;    out[n++] = (TtyMenuItem){
         .label = "Auto", .enabled = en_always, .checked = chk_lang,
         .act = TTY_ACT_SYNTAX, .arg = -1,
     };
@@ -190,6 +218,7 @@ static const TtyMenuItem k_file[] = {
     { "Open",        en_always, NULL, false, NULL, 0, TTY_ACT_OPEN, 0 },
     { "Open Recent", en_always, NULL, true, NULL, 0, TTY_ACT_OPEN_RECENT, 0 },
     { "Reload",      en_path,   NULL, false, NULL, 0, TTY_ACT_RELOAD, 0 },
+    { "Reload As",   en_path,   NULL, true,  NULL, 0, TTY_ACT_RELOAD_AS, 0 },
     { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
     { "Save As",     en_always, NULL, false, NULL, 0, TTY_ACT_SAVE_AS, 0 },
     { "Print...",    en_nonempty, NULL, false, NULL, 0, TTY_ACT_PRINT, 0 },

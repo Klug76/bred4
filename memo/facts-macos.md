@@ -60,7 +60,13 @@ ctest --test-dir build -LE perf --output-on-failure
   P1.1). `tty_session_commit_mru` без `state.lock` диск не пишет.
   Тесты — 7 новых в `test_tty_app` (forced CP866 vs auto UTF-8, plain
   Open, reload/as, save encoding, dirty Open Recent + Save As, UTF-16
-  BOM, commit без lock). План/аудит —
+  BOM, commit без lock). **E2 (15.12):** File → Reload As — динамическое
+  подменю `Auto-detect` + `brd_enc_list`; dirty-confirm хранит
+  `pending_reload_enc` и после `y` зовёт `reload_as`; обычный Reload идёт
+  тем же путём с текущей кодировкой. Тесты `ReloadAsMenuForcesEncoding`,
+  `ReloadAsConfirmUsesSelectedEncoding`; старые меню-тесты сдвинуты
+  (Save/Save As — строки 6/7, Reload — `r`+Enter, Exit — строка 10).
+  План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).

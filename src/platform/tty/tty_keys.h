@@ -34,6 +34,7 @@ typedef enum {
     TTY_ACT_NEW,
     TTY_ACT_SAVE_AS,
     TTY_ACT_RELOAD,
+    TTY_ACT_RELOAD_AS,
     TTY_ACT_GOTO,
     TTY_ACT_FIND,
     TTY_ACT_FIND_NEXT,

@@ -113,15 +113,22 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
   `./build.sh DebugAsan` + `ctest --test-dir build/DebugAsan -L tty`
   11/11; `fs_policy_tty`/`test_hermetic` зелёные.
 
-### E2. File → Reload As
+### E2. File → Reload As — СДЕЛАНО 15.12
 
 - Динамическое подменю, как Open Recent/Syntax: `Auto-detect` +
-  `brd_enc_list`; новый `TTY_ACT_RELOAD_AS` + arg.
-- Dirty-подтверждение запоминает выбранную кодировку и после `y`
-  перечитывает файл; view-восстановление как у Reload.
-- После reload обновить encoding/BOM/EOL сессии, MRU, статус.
-- Тесты: состав меню, dispatch, forced reload, dirty-confirm, invalid
-  value, Auto-detect.
+  `brd_enc_list`; `TTY_ACT_RELOAD_AS` + arg.
+- Dirty-подтверждение хранит выбранную кодировку в `pending_reload_enc`;
+  после `y` вызывает `tty_session_reload_as`. Обычный Reload тоже
+  записывает в `pending_reload_enc` текущую кодировку и использует тот
+  же confirm-путь.
+- После reload обновляются encoding/BOM/EOL сессии, MRU, статус.
+- Тесты (`test_tty_app`): `ReloadAsMenuForcesEncoding` (меню: Reload As →
+  CP866, затем Auto → UTF-8), `ReloadAsConfirmUsesSelectedEncoding`
+  (dirty, CP1251, `y`, текст/кодировка). Попутно обновлены старые тесты
+  под сдвиг пунктов File и общий хоткей R: Save/Save As теперь строки
+  6/7, Reload — `r` + Enter, Exit в mouse-тесте — строка 10.
+- Гейт: `ctest -L tty` 11/11; полный **76/76**, strict perf **2/2**;
+  DebugAsan tty 11/11.
 
 ### E3. Save As: encoding/BOM/EOL
 

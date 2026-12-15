@@ -463,12 +463,30 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         }
         if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
             a->confirm_goal = TTY_CONFIRM_RELOAD;
+            a->pending_reload_enc = (int)a->sess.encoding;
             a->mode = TTY_MODE_CONFIRM;
             a->needs_paint = true;
             return;
         }
         (void)tty_session_reload(a);
         return;
+    case TTY_ACT_RELOAD_AS: {
+        if (!a->sess.has_path) {
+            snprintf(a->msg, sizeof a->msg, "reload: no file name");
+            return;
+        }
+        int enc = arg;
+        if (enc != BRD_ENC_AUTO && !brd_enc_is_valid(enc)) return;
+        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->confirm_goal = TTY_CONFIRM_RELOAD;
+            a->pending_reload_enc = enc;
+            a->mode = TTY_MODE_CONFIRM;
+            a->needs_paint = true;
+            return;
+        }
+        (void)tty_session_reload_as(a, enc);
+        return;
+    }
     case TTY_ACT_GOTO:
     case TTY_ACT_FIND:
     case TTY_ACT_FIND_NEXT:
@@ -613,7 +631,7 @@ static void confirm_answer(BrdTtyApp *a, char ch)
     if (a->confirm_goal == TTY_CONFIRM_RELOAD) {
         if (ch == 'y' || ch == 'Y') {
             a->mode = TTY_MODE_NONE;
-            (void)tty_session_reload(a);
+            (void)tty_session_reload_as(a, a->pending_reload_enc);
         } else if (ch == 'n' || ch == 'N') {
             a->mode = TTY_MODE_NONE;
         }
