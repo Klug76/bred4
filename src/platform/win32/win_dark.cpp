@@ -111,15 +111,14 @@ BOOL CALLBACK theme_dialog_child(HWND child, LPARAM /*lp*/)
 
 } // namespace
 
-bool win_dark_init(void)
+void win_dark_init(void)
 {
-    if (g_inited) return g_supported;
+    if (g_inited) return;
     g_inited = true;
     dmlib::initDarkModeEx(nullptr);
     g_supported = dmlib::isExperimentalSupported();
     win_chrome_set_theme_hook(win_dark_theme_window);
     log_state();
-    return g_supported;
 }
 
 bool win_dark_capable(void)

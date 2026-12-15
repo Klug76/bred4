@@ -13,8 +13,9 @@
 extern "C" {
 #endif
 
-/* One-time library init; returns the chrome capability (Win10+). */
-bool win_dark_init(void);
+/* One-time library init. The return value is gone on purpose: callers
+ * that need the system mode ask win_dark_system_is_dark() explicitly. */
+void win_dark_init(void);
 
 bool win_dark_capable(void);
 bool win_dark_system_is_dark(void);

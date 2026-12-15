@@ -1729,7 +1729,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         return code;
     }
 
-    bool system_dark = win_dark_init();
+    win_dark_init();
+    bool system_dark = win_dark_system_is_dark();
     bool high_contrast = win_dark_high_contrast();
     {
         static const int backend[WIN_RENDER_AUTO + 1] = {
