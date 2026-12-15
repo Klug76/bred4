@@ -43,6 +43,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var session: MacSession?
     private let mru: MruStore? = MruStore()
     private let settings: SettingsStore? = SettingsStore()
+    private let registry: OpenFileRegistry? = OpenFileRegistry()
+    private var dropSheet: DropListSheet?
+    private var dropChild = false
+    private var spawnPending = 0
+    private var spawnFailed = 0
     private var settingsWindow: SettingsWindowController?
     private let printController = PrintController()
     private var recentMenu: NSMenu?
@@ -86,7 +91,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let argPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil
+        dropChild = ProcessInfo.processInfo.environment[
+            "BRED4_OPEN_DROP_CHILD"] == "1"
+        if dropChild { unsetenv("BRED4_OPEN_DROP_CHILD") }
+        let argPath = startupPath(CommandLine.arguments)
+        if let argPath = argPath, let owner = registry?.claim(path: argPath),
+           owner != getpid() {
+            activateExisting(owner)
+            MacLog.event("drop: activate existing: "
+                         + PathBrief.brief(argPath, maxChars: 60))
+            exit(0)
+        }
         var launchFailure: NSError?
         let launched: MacSession?
         if let argPath = argPath {
@@ -96,6 +111,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         guard let session = launched ?? MacSession.untitled() else { return }
         self.session = session
+        syncRegistry()
         observePowerEvents()
         applyLanguagePolicies(to: session)
 
@@ -157,7 +173,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.center()
-        win.makeKeyAndOrderFront(nil)
+        if dropChild {
+            win.orderFront(nil)
+        } else {
+            win.makeKeyAndOrderFront(nil)
+        }
         win.makeFirstResponder(view)
         view.refreshStatus()
 
@@ -169,12 +189,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             if let persist = mru?.view(for: path) {
                 view.restorePersist(persist)
             }
-            saveViewState()
+            if !dropChild { saveViewState() }
         }
         rebuildRecentMenu()
         updateTitle()
         startEvictTimer()
-        NSApp.activate(ignoringOtherApps: true)
+        if !dropChild { NSApp.activate(ignoringOtherApps: true) }
 
         if let failure = launchFailure, let argPath = argPath {
             showFileError("Could not open",
@@ -654,10 +674,154 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
               !printController.isActive, NSApp.modalWindow == nil else {
             return
         }
+        guard window?.attachedSheet == nil else {
+            (activePane ?? view)?.showNotice("Finish the current dialog first")
+            return
+        }
+        if pick.refusal != nil {
+            MacLog.event("drop: too many items")
+            (activePane ?? view)?.showNotice("Too many items")
+            return
+        }
         if !pick.folders.isEmpty {
             showDroppedFolders(pick.folders.count)
         }
-        if let file = pick.file { openDroppedFile(file) }
+        guard !pick.files.isEmpty else { return }
+        if pick.files.count == 1 {
+            openDroppedFile(pick.files[0])
+            return
+        }
+        NSApp.activate()
+        switch DropBatchPolicy.mode(files: pick.files.count) {
+        case .dialog:
+            presentDropSheet(files: pick.files, folders: pick.folders)
+        case .windows:
+            executeDrop(files: pick.files)
+        case .current, .none:
+            break
+        }
+    }
+
+    private func presentDropSheet(files: [URL], folders: [URL]) {
+        guard let window = window, dropSheet == nil else { return }
+        let sheet = DropListSheet(files: files, folders: folders)
+        dropSheet = sheet
+        let captured = session
+        sheet.present(over: window) { [weak self] picked in
+            guard let self = self else { return }
+            self.dropSheet = nil
+            /* A menu command or an activation disk check may have replaced
+             * the session while the sheet was up. */
+            guard self.window?.attachedSheet == nil,
+                  self.session === captured,
+                  !self.printController.isActive,
+                  NSApp.modalWindow == nil else {
+                MacLog.event("drop: sheet result discarded")
+                return
+            }
+            guard !picked.isEmpty else { return }
+            self.executeDrop(files: picked)
+        }
+    }
+
+    private func executeDrop(files: [URL]) {
+        guard let session = session else { return }
+        var pending = files
+        if let currentPath = session.path,
+           let index = pending.firstIndex(where: {
+               FileDropPolicy.targetsCurrent(path: $0.path,
+                                             currentPath: currentPath)
+           }) {
+            let same = pending.remove(at: index)
+            sameFileDrop(path: same.path)
+        }
+        /* The same-file alert may have reloaded the session. */
+        guard let live = self.session else { return }
+        var blankFirst: URL?
+        if isBlankHost(live), !pending.isEmpty {
+            blankFirst = pending.removeFirst()
+        }
+        if !pending.isEmpty {
+            mru?.touchBatch(paths: pending.map { $0.path })
+        }
+        if let first = blankFirst {
+            _ = openRequested(path: first.path, encoding: nil,
+                              name: first.lastPathComponent)
+        }
+        for url in pending {
+            if let owner = registry?.owner(of: url.path), owner != getpid() {
+                activateExisting(owner)
+                MacLog.event("drop: activate existing: "
+                             + PathBrief.brief(url.path, maxChars: 60))
+                continue
+            }
+            spawnDropChild(url.path)
+        }
+    }
+
+    private func isBlankHost(_ session: MacSession) -> Bool {
+        guard session.path == nil, !session.dirty, let doc = session.doc
+        else { return false }
+        return !brd_doc_has_text(doc)
+    }
+
+    /* NSWorkspace delivers the completion on a concurrent queue; failures
+     * are counted per batch and reported once. */
+    private func spawnDropChild(_ path: String) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.createsNewApplicationInstance = true
+        config.activates = false
+        config.addsToRecentItems = false
+        config.promptsUserIfNeeded = false
+        config.arguments = ["--open-path", path]
+        var env = ProcessInfo.processInfo.environment
+        env["BRED4_OPEN_DROP_CHILD"] = "1"
+        config.environment = env
+        spawnPending += 1
+        NSWorkspace.shared.openApplication(
+            at: Bundle.main.bundleURL, configuration: config) {
+            [weak self] _, error in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.spawnPending -= 1
+                if let error = error {
+                    self.spawnFailed += 1
+                    MacLog.event("drop: spawn failed "
+                                 + PathBrief.brief(path, maxChars: 60)
+                                 + ": \(error.localizedDescription)")
+                }
+                if self.spawnPending == 0 && self.spawnFailed > 0 {
+                    let failed = self.spawnFailed
+                    self.spawnFailed = 0
+                    (self.activePane ?? self.view)?.showNotice(
+                        "Could not open \(failed) file(s) in new windows.")
+                    MacLog.event("drop: \(failed) spawn(s) failed")
+                }
+            }
+        }
+    }
+
+    private func activateExisting(_ pid: Int32) {
+        guard let app = NSRunningApplication(processIdentifier: pid) else {
+            return
+        }
+        app.unhide()
+        _ = app.activate(options: [.activateAllWindows])
+    }
+
+    private func startupPath(_ arguments: [String]) -> String? {
+        if let index = arguments.firstIndex(of: "--open-path"),
+           index + 1 < arguments.count {
+            return arguments[index + 1]
+        }
+        guard arguments.count > 1, !arguments[1].hasPrefix("-") else {
+            return nil
+        }
+        return arguments[1]
+    }
+
+    private func syncRegistry() {
+        registry?.setCurrent(path: session?.path)
     }
 
     private func showDroppedFolders(_ count: Int) {
@@ -1250,6 +1414,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         updateTitle()
         activePane?.refreshStatus()
         saveViewState()
+        syncRegistry()
         rebuildRecentMenu()
         reportSave(stats, session: session)
         return true
@@ -1781,6 +1946,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         updateTitle()
         window?.makeFirstResponder(activePane ?? view)
         activePane?.refreshStatus()
+        syncRegistry()
     }
 
     private func closeSession() {
@@ -1797,6 +1963,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         session?.close()
         session = nil
+        syncRegistry()
         findController = nil
         findPanel?.orderOut(nil)
     }
@@ -1961,6 +2128,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 #selector(openRecent(_:)), #selector(reloadDocument(_:)),
                 #selector(reloadAs(_:)), #selector(saveDocument(_:)),
                 #selector(saveDocumentAs(_:)),
+            ]
+            if let action = item.action, blocked.contains(action) {
+                return false
+            }
+        }
+        if window?.attachedSheet != nil {
+            let blocked: [Selector] = [
+                #selector(newDocument(_:)), #selector(openDocument(_:)),
+                #selector(openRecent(_:)), #selector(reloadDocument(_:)),
+                #selector(reloadAs(_:)), #selector(saveDocumentAs(_:)),
             ]
             if let action = item.action, blocked.contains(action) {
                 return false
