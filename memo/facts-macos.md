@@ -188,12 +188,15 @@ ctest --test-dir build -LE perf --output-on-failure
   `PrintAccessoryController` (ввод обновляет job/settings сразу,
   пересборка превью по Enter/kill focus, Return не запускает печать) и в
   Settings; при Page Setup scale ≠ 100% поля масштабируются вместе с
-  контентом. Тесты: `testMarginsParse`, `testGeometryWithMargins`,
+  контентом. Accessory — один ряд 460×48 у верхнего края: панель обрезает
+  низ области accessory, два ряда/высокий view делают поля недоступными.
+  Тесты: `testMarginsParse`, `testGeometryWithMargins`,
   `testMarginsClamp`, `testJobLRUInsets`, `testPageCountGrowsWithMargins`,
   `testPainterMargins`, `testFooterSkip`, `testViewContractMargins`,
   `testSettingsPrint`. План/аудит —
   `docs/notes/{plan,audit_plan}_print_margins_mac_2026-12-15.md`; живая
-  GUI-приёмка не выполнена (нужно разрешение автора).
+  приёмка 15.12: 40/30 и 0/0 совпали с imageable + заданное, «ввёл и
+  сразу PDF» дал 30/25, `flo exit: 0`; остался физический Win7 (Q10).
 
 - **Painter на core-хелперах строк (07.12):** `PrintPainter` собирает
   ряд `brd_print_row_clusters`, стиль берёт из `BrdDisplayCluster.style`;

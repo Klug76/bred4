@@ -4,7 +4,8 @@ import Bred4Core
 /* Print panel accessory: the two content toggles and the user margins.
  * KVO key paths make the built-in preview redraw on commit; margin text
  * changes reach the job immediately (so a direct Print click is correct)
- * but redraw only on Enter or focus loss. */
+ * but redraw only on Enter or focus loss. The panel clips the bottom of
+ * the accessory area, so every control stays in the first row. */
 final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizing,
                                       NSTextFieldDelegate {
     @objc dynamic var syntaxColors: Bool
@@ -33,14 +34,14 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 84))
-        let syntax = NSButton(checkboxWithTitle: "Print syntax colors",
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 48))
+        let syntax = NSButton(checkboxWithTitle: "Syntax colors",
                              target: self, action: #selector(syntaxToggled(_:)))
-        syntax.frame = NSRect(x: 0, y: 60, width: 320, height: 20)
+        syntax.frame = NSRect(x: 0, y: 24, width: 124, height: 20)
         syntax.state = syntaxColors ? .on : .off
         let numbers = NSButton(checkboxWithTitle: "Page numbers",
                                target: self, action: #selector(numbersToggled(_:)))
-        numbers.frame = NSRect(x: 0, y: 40, width: 320, height: 20)
+        numbers.frame = NSRect(x: 128, y: 24, width: 116, height: 20)
         numbers.state = pageNumbers ? .on : .off
 
         for field in [marginXField, marginYField] {
@@ -53,13 +54,13 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
         marginYField.stringValue = String(marginYMM)
 
         let caption = NSTextField(labelWithString: "Margins (mm):")
-        caption.frame = NSRect(x: 0, y: 8, width: 92, height: 20)
+        caption.frame = NSRect(x: 248, y: 25, width: 84, height: 20)
         let xLabel = NSTextField(labelWithString: "L/R")
-        xLabel.frame = NSRect(x: 96, y: 8, width: 28, height: 20)
-        marginXField.frame = NSRect(x: 124, y: 6, width: 40, height: 22)
+        xLabel.frame = NSRect(x: 334, y: 25, width: 22, height: 20)
+        marginXField.frame = NSRect(x: 358, y: 22, width: 34, height: 22)
         let yLabel = NSTextField(labelWithString: "T/B")
-        yLabel.frame = NSRect(x: 172, y: 8, width: 28, height: 20)
-        marginYField.frame = NSRect(x: 200, y: 6, width: 40, height: 22)
+        yLabel.frame = NSRect(x: 396, y: 25, width: 22, height: 20)
+        marginYField.frame = NSRect(x: 420, y: 22, width: 34, height: 22)
 
         root.addSubview(syntax)
         root.addSubview(numbers)
