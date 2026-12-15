@@ -207,12 +207,20 @@ static INT_PTR CALLBACK drop_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+                SetWindowLongPtrW(hdlg, DWLP_MSGRESULT,
+                                  CDRF_NOTIFYSUBITEMDRAW);
+                return TRUE;
+            }
+            if (cd->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
                 int idx = (int)cd->nmcd.lItemlParam;
-                if (idx >= 0 && idx < d->count && d->items[idx].is_dir)
+                LRESULT result = CDRF_DODEFAULT;
+                if (idx >= 0 && idx < d->count && d->items[idx].is_dir) {
                     cd->clrText = win_chrome_is_dark()
                         ? win_chrome_colors()->disabled
                         : GetSysColor(COLOR_GRAYTEXT);
-                SetWindowLongPtrW(hdlg, DWLP_MSGRESULT, CDRF_DODEFAULT);
+                    result = CDRF_NEWFONT;
+                }
+                SetWindowLongPtrW(hdlg, DWLP_MSGRESULT, result);
                 return TRUE;
             }
         } else if (h->code == LVN_KEYDOWN) {
