@@ -51,3 +51,24 @@ Edit-меню, выделение строк Cmd+A, accessibility-title меню
 **Оценка:** S (один файл + тест + CMake-список).
 
 **Аудит:** `docs/notes/audit_plan_drop_sheet_cmd_a_2026-12-15.md`.
+
+## Результат реализации (2026-12-15)
+
+- **Код:** `DropSheetTable` — `override selectAll(_:)` (чекбоксы, не строки)
+  + `NSMenuItemValidation.validateMenuItem` (true только для `selectAll:`);
+  `DropSheetPanel` — `override selectAll(_:)` для фокуса вне таблицы;
+  `selectAllItems()` (меню/панель — всегда отметить все) отделён от
+  `toggleAll()` (кнопка `Select All/Clear All`); dead `keyDown`-ветка Cmd+A
+  удалена; `present()` больше не трогает first responder родителя,
+  `panel.initialFirstResponder = table`.
+- **Тесты:** `testDropSheetTable` в `test_view_mac` — `selectAll(nil)` зовёт
+  handler, `validateMenuItem` = true, plain `NSTableView` с
+  `allowsMultipleSelection=false` даёт false; `DropListSheet.swift` добавлен
+  в `BRED4_MAC_TEST_SOURCES`.
+- **Живая приёмка (финальная сборка, изолированные env, PID 36133):**
+  sheet на 4 файлах, снят один → Win+A (Cmd+A) снова отметил все;
+  `Clear All` → 0, `Open (0)` disabled → Win+A → снова все 4; Cancel →
+  печать в редакторе без клика (фокус вернулся). `flo exit: 0 live blocks,
+  0 bytes`, Recovery-каталоги пусты, стенд удалён.
+- **Гейт:** `./build.sh Debug`; `ctest -LE perf` **76/76**; strict perf
+  **2/2**.
