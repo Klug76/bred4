@@ -687,6 +687,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             showDroppedFolders(pick.folders.count)
         }
         guard !pick.files.isEmpty else { return }
+        MacLog.event("drop: \(pick.files.count) file(s), "
+                     + "\(pick.folders.count) folder(s)")
         if pick.files.count == 1 {
             openDroppedFile(pick.files[0])
             return
@@ -748,6 +750,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             _ = openRequested(path: first.path, encoding: nil,
                               name: first.lastPathComponent)
         }
+        MacLog.event("drop: \(pending.count) window(s) queued")
         for url in pending {
             if let owner = registry?.owner(of: url.path), owner != getpid() {
                 activateExisting(owner)
@@ -789,6 +792,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                     MacLog.event("drop: spawn failed "
                                  + PathBrief.brief(path, maxChars: 60)
                                  + ": \(error.localizedDescription)")
+                } else {
+                    MacLog.event("drop: spawned "
+                                 + PathBrief.brief(path, maxChars: 60))
                 }
                 if self.spawnPending == 0 && self.spawnFailed > 0 {
                     let failed = self.spawnFailed
