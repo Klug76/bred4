@@ -1,6 +1,7 @@
 # Поля печати на macOS: паритет с tty и Win32
 
-Дата: 2026-12-15. База: `d1c5fec`.
+Дата: 2026-12-15. База: `d1c5fec`. Ред. 2 — учтён аудит
+`audit_plan_print_margins_mac_2026-12-15.md` (approve-with-changes).
 
 ## Контекст
 
@@ -29,21 +30,36 @@ by the receiver’s NSPrintInfo object»). `PrintController.normalize`
   краю). `NSPrintInfo` margins остаются нулевыми: AppKit не должен
   сдвигать view, поля применяем сами — так же, как win-бэкенды применяют
   их внутри печатной области драйвера.
-- **Значения**: `0..50` мм, default `20/15`; клампинг в `PrintMargins` и в
-  `SettingsStore`. Default 20/15 меняет текущую mac-печать (было 0/0) —
-  это и есть паритет; `0/0` сохраняет прежний вывод пиксель-в-пиксель.
+- **Значения**: `0..50` мм, default `20/15`. Default 20/15 меняет текущую
+  mac-печать (было 0/0) — это и есть паритет; `0/0` сохраняет прежний
+  вывод, **кроме** нового правила «слишком широкий футер не рисуется»
+  (оно действует и при нулевых полях).
 - **Кламп**: тот же `brd_print_margins_fit` (× до `(area_w - cell_w)/2`,
-  y до `(area_h - 2*line_h - footer_gap)/2`), поэтому строка тела и
-  подвальная полоса не перекрываются. Ядро не меняется.
+  y до `(area_h - 2*line_h - footer_gap)/2`). Вырожденный случай: если
+  imageable меньше `2*line_h + footer_gap`, функция возвращает 0 и тело
+  с футером могут пересечься, как и раньше; тест неперекрытия — на
+  imageable, где строка и полоса помещаются. Ядро не меняется.
 - **Хранение**: `[print] print_margin_x_mm/print_margin_y_mm` — те же имена,
-  что win/tty. Дефолты `MacSettings`, отсутствие файла — 20/15.
-- **UI**: поля L/R и T/B в print accessory (live-пересборка превью из
-  снапшота по Enter/kill focus, не по цифре) **и** строка Print margins в
-  Settings. Оба места коммитят через общий `PrintMargins.parse`
-  (пробелы, кламп, мусор → прежнее значение).
+  что win/tty. Дефолты `MacSettings`, отсутствие файла — 20/15. При
+  загрузке значение вне `0..50` (включая отрицательное) **игнорируется**,
+  остаётся default — как win/tty; программные изменения клампятся.
+- **UI**: поля L/R и T/B в print accessory и строка Print margins в
+  Settings. Ввод в accessory обновляет `job.margins` и settings на каждое
+  изменение текста (дёшево, без пересборки), а пересборка превью — только
+  по Enter/потере фокуса. Это делает печать детерминированной: финальный
+  `knowsPageRange`/`draw` зовёт `sync()` и видит актуальные margins, даже
+  если поле не потеряло фокус. Return перехватывается и коммитит, а не
+  запускает печать. Оба места парсят через общий `PrintMargins.parseMM`.
 - **CLI**: на mac печатного batch-пути нет, флаги не добавляются.
 - **NSPrintInfo**: margins не трогаем (0), центрирование и clip-пагинация
   как сейчас.
+- **Масштаб**: `imageablePageBounds` не масштабируется, а операция
+  масштабирует view. При Page Setup scale ≠ 100% поле на бумаге =
+  заданное × scale; при N-up — меньше. Это системная семантика; приёмка
+  «аппаратное + заданное» — на 100% без N-up.
+- **Футер по вертикали**: `insetY + footerGap + descent` — parity с tty и
+  сохранение текущей позиции при 0/0. GDI/D2D рисуют футер на 6 pt ниже (в
+  последней строке текстовой области); это не одинаковые семантики.
 
 ## Дизайн
 
@@ -53,22 +69,23 @@ by the receiver’s NSPrintInfo object»). `PrintController.normalize`
 struct PrintMargins: Equatable {
     static let maxMM: Int32 = 50
     static let standard = PrintMargins(xMM: 20, yMM: 15)
-    static let none = PrintMargins(xMM: 0, yMM: 0)
+    static let zero = PrintMargins(xMM: 0, yMM: 0)
     var xMM, yMM: Int32
     init(xMM: Int32, yMM: Int32)          // клампит 0..50
-    static func parse(_ text: String, fallback: Int32) -> Int32
+    static func parseMM(_ text: String, fallback: Int32) -> Int32
 }
 ```
 
-`parse`: trim пробелов, только десятичные цифры (как
+`parseMM`: trim пробелов, только десятичные цифры (как
 `win_gdi_margin_mm_from_text`), накопление с клампом; пустое/мусор/
 отрицательное → fallback. Живёт в `PrintGeometry.swift`, потому что файл
 уже в app- и test-списках CMake.
 
 ### `PrintPageGeometry`
 
-- Новые поля: `insetX, insetY` (units), `textW, textH` (units).
-- `init(paper:imageable:metrics:margins: PrintMargins = .none)`:
+- Новые поля: `margins: PrintMargins`, `insetX/insetY` (units),
+  `textW/textH` (units).
+- `init(paper:imageable:metrics:margins: PrintMargins = .zero)`:
   - imageable клипуется к бумаге как сейчас → `w,h` в pt;
   - `brd_print_margins_fit(w, h, cellW/s, lineH/s, footerGapPoints,
     mmToPt(x), mmToPt(y))` → insets в pt;
@@ -76,100 +93,155 @@ struct PrintMargins: Equatable {
   - `imgW/imgH` остаются полным imageable (frame, страйпы, фон);
   - `textW = imgW - 2*insetX`, `textH = imgH - 2*insetY`;
   - `brdGeom`/`columns`/`rowsPerPage` считаются по `textW/textH`.
-- `description` добавляет `margins X/Ymm inset ..pt text ..pt` — строка
-  relayout-лога показывает геометрию после полей.
-- `margins = .none` даёт прежние `imgW/imgH` и прежние columns/rows —
-  существующие тесты и perf-числа не меняются.
+- `static func make(info: NSPrintInfo, metrics: GridMetrics,
+  margins: PrintMargins) -> PrintPageGeometry` — единственная точка
+  сборки из AppKit-геометрии; её используют и `PrintView.sync`, и
+  `PrintController`. Нужен `import AppKit` в `PrintGeometry.swift`.
+- `description` добавляет `margins X/Ymm inset ..pt text ..pt`; relayout-лог
+  печатает `job.geometry?.description(tabSize:)` после update.
+- `margins = .zero` даёт прежние `imgW/imgH`, columns/rows и позиции
+  (кроме skip-футера) — существующие геометрические/perf-тесты не меняются.
 
 ### Пейнтер (`PrintPainter`)
 
 - Тело: `originX = insetX`, `rowBottom = textH + insetY - (index+1)*lineH`,
   `baseline = rowBottom + descent`.
 - Футер: `x = imgW - insetX - width`, `y = insetY + footerGap + descent`;
-  если `width > textW`, футер не рисуется (паритет с GDI/D2D), пишем
-  строку в лог (один раз на painter-вызов; при патологически узкой
-  текстовой области это редкость).
+  если `width > textW`, футер не рисуется (паритет с GDI/D2D).
+- Ширину футера считать общим хелпером `footerWidth(fontName:fontPt:
+  totalPages:)`; `PrintView.sync` один раз на job (флаг
+  `job.footerSkipLogged`) пишет `print: footer wider than the text area,
+  skipped`, сам пейнтер молчит.
 - Фон: белый прямоугольник по всему `imgW×imgH` как сейчас; поля остаются
   белыми.
 
 ### `PrintJob` / `PrintView` / `PrintController`
 
-- `PrintJob` получает `var margins: PrintMargins`, init-параметр; LRU
-  layout'ов не меняется (ключ — columns/rows/tab; смена полей, не
-  меняющая сетку, переиспользует layout, сдвиг делает пейнтер).
-- `PrintView.sync` и `PrintController.geometry(for:job:)` строят
-  `PrintPageGeometry(..., margins: job.margins)`.
-- `printDocument` читает `values.printMarginXmm/Ymm` (nil-store → 20/15) и
-  передаёт в job; accessory инициализируется этими же значениями.
-- `PrintController.apply(style:margins:settings:)` обновляет `job.style`,
-  `job.margins`, `needsDisplay` и персистит оба значения одним
-  `settings.update`.
+- `PrintJob` получает `var margins: PrintMargins` + init-параметр
+  `margins: PrintMargins = .zero` и `var footerSkipLogged = false`.
+  LRU layout'ов не меняется (ключ — columns/rows/tab; смена полей, не
+  меняющая сетку, переиспользует layout, сдвиг делает пейнтер; в job
+  живут base + два extras, не LRU(2)).
+- `PrintView.sync` строит геометрию через `PrintPageGeometry.make(...,
+  margins: job.margins)`; `PrintController.geometry(for:job:)` — там же.
+- `printDocument` читает `values.printMarginXmm/Ymm` (nil-store →
+  `PrintMargins.standard`) и передаёт в job; accessory инициализируется
+  этими же значениями.
+- `PrintController.apply(style:margins:redraw:operation:settings:)`:
+  - персистит style+margins только при реальном изменении и **независимо**
+    от `active` (значение переживает abort);
+  - применяет к job только если `active?.operation === operation`;
+  - при `redraw` зовёт `active.view.sync()` (обновляет geometry/pageCount/
+    frame) и `needsDisplay`; неудачу relayout логирует, старое превью
+    остаётся;
+  - при `redraw == false` (ввод цифры) только обновляет `job.margins`.
+- Замыкание accessory захватывает `operation` слабо и передаёт его в
+  `apply`, поэтому поздний коммит после abort не попадёт в чужой job.
 
 ### `PrintAccessoryController`
 
 - Вью растёт до ~320×84: два чекбокса + `Margins (mm): L/R [ ] T/B [ ]`.
-- Поля — `NSTextField` с delegate: commit по Enter и потере фокуса;
-  значение нормализуется в поле (кламп, мусор → прежнее).
-- `@objc dynamic var marginXMM/marginYMM: Int`; `keyPathsForValuesAffectingPreview`
-  включает их, чтобы системное превью перерисовалось.
-- `onChange` становится `(BrdPrintStyle, PrintMargins) -> Void`;
-  `localizedSummaryItems` добавляет строку Margins.
+- Поля — `NSTextField` с delegate:
+  - `controlTextDidChange`: `parseMM(text, fallback: текущее)` → вызвать
+    `onChange(style, margins, redraw: false)` (job + persist, без
+    пересборки);
+  - `controlTextDidEndEditing`: нормализовать текст (кламп, мусор →
+    прежнее) и вызвать `onChange(..., redraw: true)`;
+  - `doCommandBy insertNewline:` / `insertNewlineIgnoringFieldEditor:`:
+    закоммитить и вернуть true, чтобы Return не запускал Print.
+- `@objc dynamic var marginXMM/marginYMM: Int`;
+  `keyPathsForValuesAffectingPreview` включает их.
+- `onChange` становится `(BrdPrintStyle, PrintMargins, Bool) -> Void`;
+  чекбоксы передают `redraw: true`; `localizedSummaryItems` добавляет
+  строку Margins.
 
 ### `SettingsStore`
 
-- `printMarginXmm: Int32 = 20`, `printMarginYmm: Int32 = 15`.
-- `clamp()`: 0..50 (как остальные mac-настройки); load/save ключей в
-  `[print]`; невалидный INI-ключ пропускается парсером, затем clamp.
+- `printMarginXmm: Int32 = PrintMargins.standard.xMM`,
+  `printMarginYmm: Int32 = PrintMargins.standard.yMM`.
+- `clamp()`: 0..`PrintMargins.maxMM`.
+- load: для двух margin-ключей значение вне `0..PrintMargins.maxMM`
+  игнорируется (остаётся default/предыдущее), как win/tty; остальные
+  ключи — как сейчас. save — ключи в `[print]`.
 
 ### `SettingsWindow`
 
 - Новая строка `Print margins (mm): L/R [ ] T/B [ ]` + подсказка «отсчёт
   от печатной области, на бумаге — аппаратное + заданное».
-- Commit по Enter/потере фокуса через `PrintMargins.parse`; пишется сразу
-  (как остальные глобальные настройки). На активный print job не влияет:
-  job держит свои значения с открытия листа.
+- Commit по Enter/потере фокуса через `PrintMargins.parseMM`; пишется
+  сразу (как остальные глобальные настройки). На активный print job не
+  влияет: job держит свои значения с открытия листа.
+- Высота окна увеличивается (280 → ~340), чтобы строка и подсказка
+  помещались; после сборки проверить, что стек не обрезан.
 
 ## Этапы и гейты
 
-- **P1. Настройки.** `PrintMargins` + `SettingsStore` ключи/clamp;
-  `testSettingsPrint` дополняется defaults/round-trip/clamp; тест
-  `PrintMargins.parse`. Гейт: `./build.sh Debug`,
-  `ctest --test-dir build -LE perf`.
-- **P2. Геометрия и пейнтер.** Инсеты в `PrintPageGeometry`, сдвиг
-  тела/футера, skip широкого футера, `PrintJob.margins`; тесты:
-  zero-margin parity, поля уменьшают columns/rows, кламп до 1×1,
-  неперекрытие body/footer, сдвиг тела на всех четырёх сторонах,
-  футер у правого края текстовой области, skip широкого футера. Гейт:
-  build + ctest + strict perf (пейнтер тронут).
-- **P3. Панель печати.** Поля в accessory, KVO-превью, персист через
-  `PrintController.apply`. Юнит-тестов UI нет (app-only TU не входит в
-  тестовую цель); проверка — живая (по разрешению автора) и
-  `testSettingsPrint`.
+- **P1. Настройки.** `PrintMargins` + `SettingsStore` ключи/строгий
+  load/clamp; `testSettingsPrint` дополняется defaults/round-trip/
+  out-of-range/garbage; тест `PrintMargins.parseMM`. Гейт:
+  `./build.sh Debug`, `ctest --test-dir build -LE perf`.
+- **P2. Геометрия и пейнтер.** Инсеты в `PrintPageGeometry` + factory,
+  сдвиг тела/футера, skip широкого футера и once-per-job лог,
+  `PrintJob.margins`; тесты: zero-margin арифметика, конверсия 20/15 мм
+  (допуск), кламп до 1×1 и неперекрытие на валидном imageable,
+  view-контракт с полями, LRU при разных insets, рост pageCount, сдвиг
+  тела со всех сторон, правый край футера (допуск), skip-футер при 0/0 и
+  с полями. Гейт: build + ctest + strict perf (пейнтер тронут).
+- **P3. Панель печати.** Поля в accessory, per-change job/persist,
+  commit по Enter/kill focus, Return-перехват, KVO-превью, `sync()` после
+  commit. Юнит-тестов UI нет (app-only TU не входит в тестовую цель);
+  проверка — живая (по разрешению автора) + `testSettingsPrint`.
 - **P4. Settings → Print.** Строка полей и подсказка; commit через общий
   parse; те же настройки читает печать.
 - **P5. Доки и гейт.** REQUIREMENTS T16, ARCHITECTURE (mac-раздел и
-  «Поля печати»), PLAN (снять устаревшее «Осталось P7», добавить mac),
-  README/README_RU (mac: Settings/панель печати), лог `memo/log-macos.md`.
-  Гейт: `./build.sh Debug`, полный ctest, strict perf 2/2, `fs_policy_mac`.
+  «Поля печати»), PLAN (уточнить: P7 закрыт, осталась физическая приёмка
+  Win7; добавить mac-поля), README/README_RU, `memo/facts-macos.md`
+  (раздел печати) и `memo/log-macos.md`. Гейт: `./build.sh Debug`, полный
+  ctest, strict perf 2/2, `fs_policy_mac`.
+
+## Тесты
+
+- `PrintMargins.parseMM`: `""`, `"  "`, `"20"`, `" 20 "`, `"20x"`,
+  `"-1"`, `"51"`, `"999999999999999999"`, `"0"`, `"50"` — кламп/fallback.
+- Геометрия: 20/15 мм на штатном A4-imageable даёт ожидаемые insets в
+  units (допуск), `textW/textH = img - 2*insets`, `img` не меняется;
+  `.zero` даёт `inset == 0`, `text == img`, columns/rows по прежним
+  формулам; кламп на узком/низком imageable → 1×1 и строка+полоса
+  помещаются; рост margins уменьшает columns/rows и может увеличить
+  pageCount.
+- View: `rectForPage(1).height == imgH/s`, вторая страница — `+imgH/s`,
+  frame — `pageCount*imgH/s` даже при `textH < imgH`.
+- LRU: две геометрии с одинаковыми columns/rows/tab и разными insets
+  переиспользуют один layout, пейнтер при этом сдвигает.
+- Пейнтер: body/футер сдвинуты, все четыре полосы пусты; футер у правого
+  края текстовой области (допуск 1–2 px); skip на узкой странице
+  (200 pt imageable, x=50 мм → textW ≈ 1 клетка, total 12) и
+  контрольный рендер с футером на широкой; zero-margin позиции прежние.
+- Settings: нет файла → 20/15; round-trip; 51/-1/garbage → default;
+  оба ключа в одном update; ключи под `[print]`.
+- `PrintView.sync` с job margins 20/15 — ближайшее headless-покрытие
+  app-пути (сам `PrintController` в тестовую цель не входит).
 
 ## Края и риски
 
-- **KVO-превью**: `keyPathsForValuesAffectingPreview` обязателен, иначе
-  превью не перерисуется после смены полей; проверка живая.
-- **Клик Print при незакоммиченном поле**: Enter/kill focus — штатный
-  путь; перед печатью AppKit снимает first responder. Если живая
-  приёмка покажет пропуск, добавить commit в `PrintView`/`willPrint`
-  нельзя (хука нет) — тогда поля коммитят по `controlTextDidChange` с
-  дебаунсом или по `NSControl.textDidEndEditingNotification` (проверить).
+- **Прямой клик Print при незакоммиченном поле**: решён обновлением
+  `job.margins` на каждое изменение текста — финальный `sync()` увидит
+  значение; персист тоже происходит на изменении.
+- **Pages/превью после смены полей**: commit вызывает `view.sync()`;
+  обновится ли счётчик страниц в системной панели — проверить живой
+  приёмкой с не-All диапазоном; если панель кэширует — задокументировать
+  как ограничение системного UI.
+- **KVO-превью**: `keyPathsForValuesAffectingPreview` обязателен; проверка
+  живая.
 - **Огромный документ**: смена полей в панели вызывает полную
-  перепагинацию (как win); LRU(2) смягчает возврат к прежней геометрии.
+  перепагинацию по commit (как win); per-change — только значения, без
+  пересборки; LRU (base + два extras) смягчает возврат.
 - **Бумага в панели**: `PrintView.sync` перечитывает `printInfo` на
   каждый callback, поля применяются к новой imageable-области.
 - **Снапшот**: поля — геометрия, контент не переснимается; правки во
   время листа не печатаются (политика 08.12 не меняется).
-- **Нулевые поля**: обязательный regression-тест пиксель-в-пиксель
-  (существующие painter-тесты уже сравнивают пиксели; добавить явный
-  zero-margin случай с новым init).
+- **Кросс-инстансный settings.ini**: mac перезаписывает файл целиком без
+  lock/merge (существующее ограничение); новые ключи его наследуют.
 
 ## Не входит
 
@@ -180,8 +252,10 @@ CLI-флаги полей на mac, диалог Page Setup с полями, п�
 ## Приёмка
 
 Живой прогон `build/bred4.app` — только по разрешению автора: печать в
-PDF с 0/0 (прежний вывод), 20/15 (default) и 40/30; линейкой/PDF
-проверить, что поле на бумаге = аппаратное + заданное, футер у правого
-края текстовой области; Enter и потеря фокуса в полях панели
-перестраивают превью; значения переживают перезапуск; Settings → Print
-пишет те же ключи.
+PDF с 0/0 (прежний вывод, пока футер влезает), 20/15 (default) и 40/30
+на 100% scale без N-up; линейкой/PDF проверить, что поле на бумаге =
+аппаратное + заданное, футер у правого края текстовой области; Enter и
+потеря фокуса в полях панели перестраивают превью; «ввести значение и
+сразу нажать Print» печатает с новым значением; смена полей с не-All
+диапазоном страниц не дублирует последнюю страницу; значения переживают
+перезапуск; Settings → Print пишет те же ключи.
