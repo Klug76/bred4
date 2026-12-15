@@ -79,7 +79,10 @@ Linux builds are published as `bred4-<version>-linux-x86_64.tar.gz` with the
 22.04+, Debian 12+) and a UTF-8 terminal; the archive needs no assets.
 
 macOS builds are produced by the `macos-release` workflow as an unsigned
-`bred4-<version>-macos.zip` artifact. The console frontend is built from source;
+`bred4-<version>-macos.zip` artifact. In the GUI the same print margins are set
+in the print panel and in Settings → Print (0..50 mm, default 20/15); they are
+measured from the printable area, so the paper margin is the printer's hardware
+margin plus the setting. The console frontend is built from source;
 `./install.sh` installs `br4` (and the terminal frontend needs no assets).
 
 ## Building

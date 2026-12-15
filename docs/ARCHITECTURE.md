@@ -1266,6 +1266,20 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `IDD_PRINT` Win7 (пересборка layout из снапшота по kill focus/Enter) и
   страница Print в Settings; CLI — `--margin-x-mm/--margin-y-mm`
   (print-only, 0..50).
+- **Поля печати на mac (15.12)**: те же ключи `[print]
+  print_margin_x_mm/print_margin_y_mm` (0..50, default 20/15) и общий
+  `brd_print_margins_fit`; `PrintPageGeometry` хранит `insetX/insetY` и
+  текстовую область (`textW/textH`), пагинация идёт по текстовой
+  области, а `imgW/imgH` остаются полным imageable (frame/страйпы).
+  `PrintPainter` сдвигает тело на инсеты, футер прижат к правому краю
+  текстовой области; слишком широкий футер не рисуется (WARN один раз
+  на job). `NSPrintInfo` margins остаются нулевыми: AppKit не двигает
+  view, поля применяются внутри imageable. UI — поля L/R/T/B в print
+  accessory (ввод обновляет job и settings сразу, пересборка превью по
+  Enter/kill focus, Return не запускает печать) и в Settings; при
+  Page Setup scale ≠ 100% поля масштабируются системой вместе с
+  контентом. План/аудит — `plan_print_margins_mac_2026-12-15.md`,
+  `audit_plan_print_margins_mac_2026-12-15.md`.
 - **WinRT preview target:** таргет не agile; `Paginate`/`MakePage` приходят
   с параллельных pool-потоков (`NA_ON_MTA`), `InvalidatePreview` — с UI
   (`MAINSTA`). `DrawPage` сериализуется блокирующим recursive-lock и
@@ -1336,7 +1350,9 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `PrintView` (imageable-страйпы), `PrintController` (operation-first,
   async sheet), accessory syntax colors/Page numbers, `CoreTextGrid` поверх
   RowSource/GridMetrics, `brd_print`/`brd_print_spans` через Bred4Core;
-  план — `docs/notes/plan_print_mac_2026-12-03.md`. Остаток — реальный
+  пользовательские поля — `PrintPageGeometry` insets, поля в
+  `PrintAccessoryController` и Settings (15.12); план —
+  `docs/notes/plan_print_mac_2026-12-03.md`. Остаток — реальный
   принтер (Q10) и lifecycle-края панели (⌘Q/Close).
 
 ## Открытые вопросы дизайна

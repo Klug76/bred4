@@ -259,3 +259,22 @@ PDF с 0/0 (прежний вывод, пока футер влезает), 20/1
 сразу нажать Print» печатает с новым значением; смена полей с не-All
 диапазоном страниц не дублирует последнюю страницу; значения переживают
 перезапуск; Settings → Print пишет те же ключи.
+
+## Результат реализации (2026-12-15)
+
+- **Коммиты:** `a5b2d12` (план), `0d44f37` (аудит + ред. 2),
+  `efebdb8` (P1), `d62358c` (P2), `969c133` (P3), `09a77c3` (P4).
+- **Код:** `PrintMargins` + `parseMM`; ключи `[print]` и строгий load в
+  `SettingsStore`; insets/текстовая область в `PrintPageGeometry`;
+  сдвиг тела/футера и skip широкого футера в `PrintPainter`;
+  `PrintJob.margins`; поля и детерминированный коммит в print accessory;
+  строка Print margins в Settings.
+- **Тесты:** `testMarginsParse`, `testGeometryWithMargins`,
+  `testMarginsClamp`, `testJobLRUInsets`, `testPageCountGrowsWithMargins`,
+  `testPainterMargins`, `testFooterSkip`, `testViewContractMargins`,
+  `testSettingsPrint`; zero-margin арифметика в `testGeometry`.
+- **Гейт:** `./build.sh Debug`, **76/76**, strict perf **2/2**,
+  `fs_policy_mac`/`test_hermetic` зелёные.
+- **Осталось:** живая GUI-приёмка (по разрешению автора) и физическая
+  Win7-приёмка полей (тестер, Q10).
+

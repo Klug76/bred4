@@ -132,7 +132,7 @@ ctest --test-dir build -LE perf --output-on-failure
   `knowsPageRange`/`rectForPage`/`draw`), `PrintController`
   (operation-first, `operation.printInfo`, async sheet, Page Setup на
   app-owned `NSPrintInfo`), `PrintAccessoryController` (B&W/Page
-  numbers, KVO). `CoreTextGrid` общий с экраном; `mac_vmem` — production
+  numbers/margins, KVO). `CoreTextGrid` общий с экраном; `mac_vmem` — production
   VMemOps. Панель: File → Page Setup… (⇧⌘P)/Print… (⌘P), preview,
   system Color не перекрашивает наш контент; диапазон 99–99 даёт
   модальный alert AppKit (в автотест не включать). PDFKit вставляет
@@ -177,6 +177,23 @@ ctest --test-dir build -LE perf --output-on-failure
   панели AppKit даёт второй `operation.printInfo` с чуть другим imageable
   (лог `relayout 72x25` → `74x25`) — лишний relayout по геометрии,
   пагинация та же.
+
+- **Поля печати mac (15.12):** те же ключи `[print]
+  print_margin_x_mm/print_margin_y_mm` (0..50, default 20/15) и общий
+  `brd_print_margins_fit`; `PrintPageGeometry` хранит `insetX/insetY` и
+  `textW/textH` (пагинация по текстовой области, `imgW/imgH` остаются
+  полным imageable), `PrintPainter` сдвигает тело и футер, слишком
+  широкий футер не рисуется (лог один раз на job). `NSPrintInfo` margins
+  остаются 0 — поля врезаются в imageable. Поля L/R/T/B в
+  `PrintAccessoryController` (ввод обновляет job/settings сразу,
+  пересборка превью по Enter/kill focus, Return не запускает печать) и в
+  Settings; при Page Setup scale ≠ 100% поля масштабируются вместе с
+  контентом. Тесты: `testMarginsParse`, `testGeometryWithMargins`,
+  `testMarginsClamp`, `testJobLRUInsets`, `testPageCountGrowsWithMargins`,
+  `testPainterMargins`, `testFooterSkip`, `testViewContractMargins`,
+  `testSettingsPrint`. План/аудит —
+  `docs/notes/{plan,audit_plan}_print_margins_mac_2026-12-15.md`; живая
+  GUI-приёмка не выполнена (нужно разрешение автора).
 
 - **Painter на core-хелперах строк (07.12):** `PrintPainter` собирает
   ряд `brd_print_row_clusters`, стиль берёт из `BrdDisplayCluster.style`;

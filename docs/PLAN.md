@@ -1018,11 +1018,20 @@ live-обновлением превью, A4 доезжает до PDF, прав
 (v3; аудиты — `audit_plan_print_margins_2026-12-15.md` и `..._2.md`):
 пользовательские поля мм `0..50`, default `20/15`; отступ внутрь печатной
 области, эффективное поле на бумаге = аппаратное + заданное (`0` —
-вплотную к аппаратному краю). P1–P6 реализованы (ядро-кламп
+вплотную к аппаратному краю). P1–P7 закрыты (ядро-кламп
 `brd_print_margins_fit`, GDI `WinGdiPageSetup.inset_*`, WinRT
 `ensure_layout`, prefs `PREF_PRINT_MARGIN` + API `WinPrintParams` + CLI,
-поля в окне Win7, Settings → Print). Осталось P7: доки/харнес/`gate.bat` и
-физическая приёмка Win7.
+поля в окне Win7 и Settings → Print, доки/харнес/`gate.bat`, VM S3
+16/16). Осталась физическая приёмка Win7 (тестер, Q10).
+
+**Поля печати на mac (15.12).** Паритет с tty/win: те же ключи `[print]
+print_margin_x_mm/print_margin_y_mm` и кламп; `PrintPageGeometry` хранит
+insets и текстовую область, пейнтер сдвигает тело/футер, слишком широкий
+футер не рисуется; поля L/R/T/B в print accessory и Settings → Print,
+`NSPrintInfo` margins остаются 0, поля врезаются в imageable. План/аудит
+— `docs/notes/{plan,audit_plan}_print_margins_mac_2026-12-15.md`;
+Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (по
+разрешению автора); физический Win7 — у тестера.
 
 ## Backlog (после v1)
 
