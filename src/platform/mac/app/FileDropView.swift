@@ -19,7 +19,9 @@ final class FileDropView: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard acceptsDrag(sender) else { return [] }
-        sender.numberOfValidItemsForDrop = 1
+        let count = FileDropPolicy.localURLCount(in: draggedURLs(sender))
+        sender.numberOfValidItemsForDrop =
+            count > FileDropPolicy.itemLimit ? 0 : count
         return .copy
     }
 
@@ -40,7 +42,8 @@ final class FileDropView: NSView {
     func acceptDropURLs(_ urls: [URL]) -> Bool {
         guard canAcceptDrop?() ?? true, let handler = onDrop else { return false }
         let pick = FileDropPolicy.select(from: urls)
-        guard pick.file != nil || pick.folders > 0 else { return false }
+        guard pick.refusal != nil || !pick.files.isEmpty || pick.folders > 0
+        else { return false }
         handler(pick)
         return true
     }

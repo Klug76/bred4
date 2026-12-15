@@ -657,6 +657,8 @@ struct TestViewMac {
                        "drop accepts multiple files")
         MacTest.expectEq(picks.last?.file?.path ?? "", file1.path,
                          "drop picks the first of multiple files")
+        MacTest.expectEq(picks.last?.files.count ?? -1, 2,
+                         "drop keeps both files")
         MacTest.expectEq(picks.last?.folders ?? -1, 0,
                          "multiple files have no folders")
         MacTest.expect(!view.acceptDropURLs([]), "drop rejects an empty list")
@@ -664,12 +666,23 @@ struct TestViewMac {
             [URL(string: "https://example.com/x")!]),
                        "drop rejects a non-file URL")
         MacTest.expectEq(picks.count, 4, "rejected drops have no callback")
+
+        let overflow = (0...FileDropPolicy.itemLimit).map {
+            dir.appendingPathComponent("bulk-\($0).txt")
+        }
+        MacTest.expect(view.acceptDropURLs(overflow),
+                       "drop reports the intake overflow")
+        MacTest.expectEq(picks.last?.refusal ?? nil, .tooMany,
+                         "overflow selection carries the refusal")
+        MacTest.expect(picks.last?.files.isEmpty == true,
+                       "overflow selection has no files")
+        MacTest.expectEq(picks.count, 5, "overflow callback once")
         view.canAcceptDrop = { false }
         MacTest.expect(!view.acceptDropURLs([file1]),
                        "drop blocked by the predicate")
         MacTest.expect(!view.acceptDropURLs([folder]),
                        "folder drop blocked by the predicate")
-        MacTest.expectEq(picks.count, 4, "blocked drops have no callback")
+        MacTest.expectEq(picks.count, 5, "blocked drops have no callback")
         view.canAcceptDrop = nil
         view.onDrop = nil
         MacTest.expect(!view.acceptDropURLs([file1]),

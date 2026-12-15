@@ -1,9 +1,18 @@
 import Foundation
 
 enum FileDropPolicy {
+    static let itemLimit = 512
+
     struct Selection: Equatable {
-        var file: URL?
+        enum Refusal: Equatable {
+            case tooMany
+        }
+
+        var files: [URL] = []
         var folders: Int = 0
+        var refusal: Refusal?
+
+        var file: URL? { files.first }
     }
 
     private static func isLocalFileURL(_ url: URL) -> Bool {
@@ -14,17 +23,29 @@ enum FileDropPolicy {
         return true
     }
 
+    static func localURLCount(in urls: [URL]) -> Int {
+        urls.reduce(0) { $0 + (isLocalFileURL($1) ? 1 : 0) }
+    }
+
     static func hasLocalFileURL(in urls: [URL]) -> Bool {
         urls.contains(where: isLocalFileURL)
     }
 
     static func select(from urls: [URL]) -> Selection {
+        let local = urls.filter(isLocalFileURL)
+        guard local.count <= itemLimit else {
+            return Selection(refusal: .tooMany)
+        }
         var pick = Selection()
-        for url in urls where isLocalFileURL(url) {
+        var seen = Set<String>()
+        for url in local {
+            guard seen.insert(url.standardizedFileURL.path).inserted else {
+                continue
+            }
             if MacFileStat.isDirectory(url.path) {
                 pick.folders += 1
-            } else if pick.file == nil {
-                pick.file = url
+            } else {
+                pick.files.append(url)
             }
         }
         return pick
