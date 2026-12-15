@@ -1440,11 +1440,11 @@ UTEST(TtyApp, MenuLetterCyclesDuplicates)
     app_feed(&a, "s");          /* Save / Save As share the first letter */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
-    ASSERT_TRUE(cell_flags(&a, 6, 2, BRD_TTY_CF_BOLD));   /* Save */
+    ASSERT_TRUE(cell_flags(&a, 7, 2, BRD_TTY_CF_BOLD));   /* Save */
 
     app_feed(&a, "s");
     app_step(&a);
-    ASSERT_TRUE(cell_flags(&a, 7, 2, BRD_TTY_CF_BOLD));   /* Save As */
+    ASSERT_TRUE(cell_flags(&a, 8, 2, BRD_TTY_CF_BOLD));   /* Save As */
 
     tty_app_close(&a);
 }
@@ -4062,6 +4062,7 @@ UTEST(TtyApp, ReloadKeepsDisplayFlags)
     fake_init(&f);
     TempDir td;
     ASSERT_TRUE(td_make(&td));
+    setenv("BRED4_RECOVERY_DIR", td.dir, 1);
     td_write(&td, "doc.txt", "abc\n");
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
@@ -4075,7 +4076,7 @@ UTEST(TtyApp, ReloadKeepsDisplayFlags)
 
     ASSERT_TRUE(td_write(&td, "doc.txt", "external\n"));
     app_feed(&a, "\x1b[20~");   /* F9 → File */
-    app_feed(&a, "r\r");        /* Reload (R is shared with Reload As) */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\r");   /* Reload */
     app_step(&a);
     ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
     ASSERT_TRUE(a.edit[0].view.show_invisibles);
@@ -4090,6 +4091,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
     fake_init(&f);
     TempDir td;
     ASSERT_TRUE(td_make(&td));
+    setenv("BRED4_RECOVERY_DIR", td.dir, 1);
     td_write(&td, "doc.txt", "abc\n");
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
@@ -4102,7 +4104,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
     app_step(&a);
 
     app_feed(&a, "\x1b[20~");   /* F9 → File */
-    app_feed(&a, "r\r");        /* Reload (R is shared with Reload As) */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\r");   /* Reload */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
     ASSERT_EQ((int)TTY_CONFIRM_RELOAD, (int)a.confirm_goal);
@@ -4113,7 +4115,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
     ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
 
     app_feed(&a, "\x1b[20~");
-    app_feed(&a, "r\r");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\r");   /* Reload */
     app_step(&a);
     app_feed(&a, "y");          /* discard them */
     app_step(&a);
@@ -4123,7 +4125,7 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
 
     /* a clean document reloads without asking */
     app_feed(&a, "\x1b[20~");
-    app_feed(&a, "r\r");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\r");   /* Reload */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
@@ -5203,7 +5205,7 @@ UTEST(TtyApp, MouseMenuClickAndBar)
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
     ASSERT_EQ(0, a.menu.section);
 
-    app_feed(&a, "\x1b[<0;3;11M");  /* dropdown row 10 = Exit */
+    app_feed(&a, "\x1b[<0;3;12M");  /* dropdown row 11 = Exit */
     app_step(&a);
     ASSERT_TRUE(a.quit);            /* the clean doc quits */
 
@@ -8540,6 +8542,83 @@ UTEST(TtyApp, RecoveryRestoresEncodingLanguageView)
     ASSERT_EQ(BRD_LANG_PYTHON, a.sess.lang);
     ASSERT_TRUE(a.sess.lang_manual);
     ASSERT_EQ(1, a.edit[0].view.caret_row);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryMenuProbeAndList)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("BRED4_RECOVERY_DIR", td.dir, 1);
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    tty_menu_toggle(&a);
+    ASSERT_TRUE(a.rec_avail == false);
+    tty_menu_toggle(&a);
+
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "other.txt", "other", "!", 1000,
+                                    &dc));
+    tty_menu_toggle(&a);
+    ASSERT_TRUE(a.rec_avail);
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, 4, "Recovery..."));   /* New/Open/Open Recent */
+    tty_menu_toggle(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_RECOVERY, 0, false);
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    ASSERT_EQ(1, a.rec_list.count);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RecoveryMenuDirtyConfirm)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("BRED4_RECOVERY_DIR", td.dir, 1);
+    ASSERT_TRUE(td_write(&td, "current.txt", "current"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    char current[300];
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "current.txt", current,
+                                         sizeof current)));
+    app_feed(&a, "x");   /* the caret is at 0: "xcurrent" */
+    app_step(&a);
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "other.txt", "other", "!", 2000,
+                                    &dc));
+
+    tty_keys_exec_action(&a, TTY_ACT_RECOVERY, 0, false);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ(TTY_CONFIRM_RECOVERY_OPEN, a.confirm_goal);
+    app_feed(&a, "n");   /* discard the local edit, then show the list */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(tty_session_dirty(&a));   /* the buffer is still there */
+
+    tty_keys_exec_action(&a, TTY_ACT_RECOVERY, 0, false);
+    app_feed(&a, "y");   /* save first, then show the list */
+    app_step(&a);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    char saved[300];
+    ASSERT_TRUE(td_read(&td, "current.txt", saved, sizeof saved));
+    ASSERT_EQ(0, strcmp(saved, "xcurrent"));
+    app_feed(&a, "\x1b");
+    app_step(&a);
     tty_app_close(&a);
 }
 

@@ -38,6 +38,7 @@ typedef struct {
 static bool en_always(struct BrdTtyApp *a) { (void)a; return true; }
 static bool en_never(struct BrdTtyApp *a)  { (void)a; return false; }
 static bool en_path(struct BrdTtyApp *a)   { return a->sess.has_path; }
+static bool en_recovery(struct BrdTtyApp *a) { return a->rec_avail; }
 
 #define TTY_MENU_DYN_MAX    (BRD_MRU_CAP + 1)   /* entries + Clear List */
 #define TTY_MENU_PATH_CELLS 40
@@ -217,6 +218,7 @@ static const TtyMenuItem k_file[] = {
     { "New",         en_always, NULL, false, NULL, 0, TTY_ACT_NEW, 0 },
     { "Open",        en_always, NULL, false, NULL, 0, TTY_ACT_OPEN, 0 },
     { "Open Recent", en_always, NULL, true, NULL, 0, TTY_ACT_OPEN_RECENT, 0 },
+    { "Recovery...", en_recovery, NULL, false, NULL, 0, TTY_ACT_RECOVERY, 0 },
     { "Reload",      en_path,   NULL, false, NULL, 0, TTY_ACT_RELOAD, 0 },
     { "Reload As",   en_path,   NULL, true,  NULL, 0, TTY_ACT_RELOAD_AS, 0 },
     { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
@@ -474,6 +476,7 @@ void tty_menu_toggle(BrdTtyApp *a)
     a->menu.sub_open = false;
     a->menu.sub = 0;
     a->menu.sub_top = 0;
+    tty_recovery_menu_probe(a);
     a->needs_paint = true;
 }
 
@@ -692,6 +695,7 @@ void tty_menu_click(BrdTtyApp *a, int32_t row, int32_t col)
             a->menu.sub_open = false;
             a->menu.sub = 0;
             a->menu.sub_top = 0;
+            tty_recovery_menu_probe(a);
         }
         return;
     }

@@ -429,6 +429,15 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         snprintf(a->msg, sizeof a->msg, "recent list cleared");
         a->needs_paint = true;
         return;
+    case TTY_ACT_RECOVERY:
+        if (tty_session_dirty(a)) {
+            a->confirm_goal = TTY_CONFIRM_RECOVERY_OPEN;
+            a->mode = TTY_MODE_CONFIRM;
+            a->needs_paint = true;
+            return;
+        }
+        tty_recovery_list_begin(a, false);
+        return;
     case TTY_ACT_OPEN_RECENT: {
         if (arg < 0 || (size_t)arg >= a->mru.count) return;
         /* the MRU array is reordered by the open itself (and by a Save As
@@ -581,6 +590,9 @@ void tty_keys_confirm_resume(BrdTtyApp *a)
     case TTY_CONFIRM_QUIT:
         tty_recovery_drop(a);
         a->quit = true;
+        break;
+    case TTY_CONFIRM_RECOVERY_OPEN:
+        tty_recovery_list_begin(a, false);
         break;
     default:
         break;

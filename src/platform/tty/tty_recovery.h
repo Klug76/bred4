@@ -184,8 +184,7 @@ void tty_recovery_prompt_click(struct BrdTtyApp *a, int32_t row,
 void tty_recovery_prompt_render(struct BrdTtyApp *a);
 
 /* The container list (TTY_MODE_REC_LIST). begin frees any previous list. */
-void tty_recovery_list_begin(struct BrdTtyApp *a, bool from_startup);
-void tty_recovery_list_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+void tty_recovery_list_begin(struct BrdTtyApp *a, bool from_startup);void tty_recovery_list_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 void tty_recovery_list_click(struct BrdTtyApp *a, int32_t row, int32_t col);
 void tty_recovery_list_render(struct BrdTtyApp *a);
 void tty_recovery_list_free(struct BrdTtyApp *a);
@@ -193,4 +192,7 @@ void tty_recovery_list_free(struct BrdTtyApp *a);
 /* `d` in the list: arm/apply TTY_CONFIRM_RECOVERY_DELETE. */
 void tty_recovery_list_delete_begin(struct BrdTtyApp *a);
 void tty_recovery_list_delete_apply(struct BrdTtyApp *a);
+
+/* Refresh rec_avail for the File → Recovery... enable state (menu open). */
+void tty_recovery_menu_probe(struct BrdTtyApp *a);
 

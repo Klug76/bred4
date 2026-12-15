@@ -1236,6 +1236,17 @@ void tty_recovery_list_free(BrdTtyApp *a)
     a->rec_list.from_startup = false;
 }
 
+void tty_recovery_menu_probe(BrdTtyApp *a)
+{
+    if (!a) return;
+    a->rec_avail = false;
+    if (!a->rec_enabled) return;
+    int count = 0, seen = 0;
+    TtyRecoveryItem *items = tty_recovery_scan(&count, &seen);
+    a->rec_avail = items != NULL && count > 0;
+    tty_recovery_scan_free(items);
+}
+
 void tty_recovery_list_begin(BrdTtyApp *a, bool from_startup)
 {
     if (!a) return;

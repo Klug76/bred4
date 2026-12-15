@@ -35,7 +35,8 @@ typedef enum {
     TTY_CONFIRM_RELOAD,      /* Reload with local edits: y=discard */
     TTY_CONFIRM_NEW,         /* New with local edits: y=discard */
     TTY_CONFIRM_REPLACE_ALL, /* a large Replace All: y=run */
-    TTY_CONFIRM_RECOVERY_DELETE /* list: y=discard the snapshot */
+    TTY_CONFIRM_RECOVERY_DELETE, /* list: y=discard the snapshot */
+    TTY_CONFIRM_RECOVERY_OPEN    /* File → Recovery... with a dirty doc */
 } TtyConfirmGoal;
 
 typedef struct {

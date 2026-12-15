@@ -484,6 +484,8 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
             snprintf(qbuf, sizeof qbuf, "Discard recovery for %s? (y/n/Esc)",
                      brief);
             q = qbuf;
+        } else if (a->confirm_goal == TTY_CONFIRM_RECOVERY_OPEN) {
+            q = "Save changes before opening Recovery? (y/n/Esc)";
         }
         if (a->msg[0]) snprintf(out, cap, "%s  %s", q, a->msg);
         else snprintf(out, cap, "%s", q);
