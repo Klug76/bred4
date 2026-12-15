@@ -693,6 +693,9 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
     case TTY_MODE_PROMPT:
         tty_minibuf_key(a, ev);
         return;
+    case TTY_MODE_SAVE_OPTS:
+        tty_save_opts_key(a, ev);
+        return;
     case TTY_MODE_SETTINGS:
         tty_settings_key(a, ev);
         return;
@@ -871,6 +874,11 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (a->mode == TTY_MODE_SETTINGS) {
         if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
             tty_settings_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    }
+    if (a->mode == TTY_MODE_SAVE_OPTS) {
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
+            tty_save_opts_click(a, ev->mouse_row, ev->mouse_col);
         return;
     }
     if (a->mode == TTY_MODE_ABOUT) {

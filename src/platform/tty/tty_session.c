@@ -316,7 +316,7 @@ bool tty_session_save(BrdTtyApp *a)
         session_message(a, "save: no file name");
         return false;
     }
-    BrdSaveOpts opts = { s->encoding, BRD_EOL_NONE, s->bom };
+    BrdSaveOpts opts = { s->encoding, s->eol_policy, s->bom };
     size_t len = 0;
     BrdSaveStats stats;
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);

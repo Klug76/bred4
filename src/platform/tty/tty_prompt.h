@@ -77,6 +77,12 @@ void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
 void tty_minibuf_find_again(struct BrdTtyApp *a, bool backward);
 /* Apply the Save As / Print to PDF target after the overwrite confirm. */
 void tty_minibuf_confirm_apply(struct BrdTtyApp *a);
+
+/* Save As options overlay: encoding, BOM, EOL, then Save. */
+void tty_save_opts_begin(struct BrdTtyApp *a, const char *path, bool resume);
+void tty_save_opts_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+void tty_save_opts_click(struct BrdTtyApp *a, int32_t row, int32_t col);
+void tty_save_opts_render(struct BrdTtyApp *a);
 /* The debounced live-highlight pass; call once per app iteration. */
 void tty_find_live_tick(struct BrdTtyApp *a);
 void tty_minibuf_render(struct BrdTtyApp *a);

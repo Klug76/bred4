@@ -66,7 +66,15 @@ ctest --test-dir build -LE perf --output-on-failure
   тем же путём с текущей кодировкой. Тесты `ReloadAsMenuForcesEncoding`,
   `ReloadAsConfirmUsesSelectedEncoding`; старые меню-тесты сдвинуты
   (Save/Save As — строки 6/7, Reload — `r`+Enter, Exit — строка 10).
-  План/аудит —
+  **E3 (15.12):** Save As после пути (и overwrite-confirm, если цель
+  существует) показывает `TTY_MODE_SAVE_OPTS`: Encoding
+  (`brd_enc_list`, без Auto), BOM (UTF-8/UTF-16, иначе `n/a`), EOL
+  As-is/LF/CRLF/CR, `[ Save ]`; `save_as_commit` временно применяет
+  opts к сессии, `tty_session_save` пишет `s->eol_policy`, при ошибке
+  восстанавливает path/encoding/BOM/EOL; same-path Save As оверлей не
+  показывает. Тесты `SaveAsOptionsEncodingBomEol` (UTF-16LE+BOM+LF,
+  побайтово), `SaveAsOptionsCancelAndBomPolicy`, обновлённый
+  `SaveAsExistingTargetConfirms` (CP1251). План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).

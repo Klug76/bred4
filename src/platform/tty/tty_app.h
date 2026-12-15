@@ -28,6 +28,7 @@ typedef enum {
     TTY_MODE_CONFIRM,   /* the inline save dialog (y/n/Esc) */
     TTY_MODE_MENU,      /* menubar + dropdown overlay (T4.2) */
     TTY_MODE_PROMPT,    /* minibuffer input (T4.3) */
+    TTY_MODE_SAVE_OPTS, /* Save As encoding/BOM/EOL overlay */
     TTY_MODE_SETTINGS,  /* Tools → Settings overlay (T5.5) */
     TTY_MODE_ABOUT      /* Help → About overlay */
 } TtyMode;
@@ -41,6 +42,18 @@ typedef enum {
 #define TTY_MSG_HOLD_US 7000000ull
 
 typedef struct BrdTtyApp BrdTtyApp;
+
+/* Save As options chosen after the path (and the overwrite confirm when
+ * the target exists). The commit applies them to the session before the
+ * write and restores the old values on failure. */
+typedef struct {
+    char       path[4096];
+    BrdEncoding encoding;
+    bool       bom;
+    BrdEol     eol;
+    bool       resume;   /* continue the dirty confirm after a save */
+    int        row;      /* 0 encoding, 1 BOM, 2 EOL, 3 Save */
+} TtySaveOptions;
 
 /* The edit-state seam's ud: the pane that owns the callback. */
 typedef struct TtyPaneTag {
@@ -84,6 +97,7 @@ typedef struct BrdTtyApp {
     TtyMode    mode;
     TtyMenuState menu;
     TtyMinibuf   mb;
+    TtySaveOptions save_opts;
     TtyConfirmGoal confirm_goal;
     bool       confirm_save_as;       /* the confirm's y opened Save As */
     bool       confirm_target;        /* a Save As/PDF target awaits y/n */

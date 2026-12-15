@@ -130,17 +130,28 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
 - Гейт: `ctest -L tty` 11/11; полный **76/76**, strict perf **2/2**;
   DebugAsan tty 11/11.
 
-### E3. Save As: encoding/BOM/EOL
+### E3. Save As: encoding/BOM/EOL — СДЕЛАНО 15.12
 
-- После ввода пути (и до overwrite-confirm) — компактный cell-оверлей
-  `Save options`: Encoding (список `brd_enc_list`), BOM (только для
-  UTF-8/UTF-16), EOL (As-is/LF/CRLF/CR); Enter — сохранить, Esc —
-  отменить.
-- Выбранные значения идут в `BrdSaveOpts`; после успеха обновляются
-  сессия, статус и MRU. Overwrite-confirm сохраняет выбранные опции.
-- Тесты: BOM-capable policy, EOL-сериализация, cancel не меняет сессию,
-  overwrite-confirm, Save As на тот же путь.
-- При большом объёме разделить: E3a encoding/BOM, E3b EOL.
+- Поток: путь → overwrite-confirm (если цель существует) → оверлей
+  `Save As options` → запись. Так `n` в overwrite-confirm возвращает
+  прежний path-промпт без потери введённого пути; same-path Save As
+  (`same_as_session`) остаётся обычным Save и оверлей не показывает.
+- Оверлей (`TTY_MODE_SAVE_OPTS`): строки Encoding / BOM / Line endings /
+  `[ Save ]`; Up/Down, Left/Right/Enter/Space, Esc; мышь. Encoding —
+  `brd_enc_list` (Auto нет: сохраняем конкретную), BOM — только
+  UTF-8/UTF-16 (иначе `n/a` и не переключается), EOL — As-is/LF/CRLF/CR.
+- `save_as_commit` применяет encoding/BOM/EOL к сессии перед записью,
+  `tty_session_save` использует `s->eol_policy`; при ошибке старые
+  path/encoding/BOM/EOL восстанавливаются. После успеха — MRU encoding,
+  re-detect языка, resume dirty-цели (quit/open recent).
+- Тесты (`test_tty_app`): `SaveAsOptionsEncodingBomEol` (UTF-8 → UTF-16LE,
+  BOM on, LF; побайтовая проверка PDF-нет — файла: `FF FE a 0 b 0 c 0
+  LF 0`), `SaveAsOptionsCancelAndBomPolicy` (CP1251, BOM `n/a`, Esc не
+  создаёт файл и не меняет сессию), `SaveAsExistingTargetConfirms`
+  (overwrite `y` → options → CP1251). Существующие Save As-тесты
+  обновлены на оверлей (`save_opts_accept` — 3 Down + Enter).
+- Гейт: `./build.sh Debug`, `ctest -L tty` 11/11; полный **76/76**,
+  strict perf **2/2**; DebugAsan tty 11/11.
 
 ### E4. Поля печати в Settings (быстрый выигрыш)
 

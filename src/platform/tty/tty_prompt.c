@@ -730,23 +730,244 @@ static bool target_exists(const char *path)
     return tty_file_stat_ex(path, &st) && st.exists;
 }
 
-static void save_as_commit(BrdTtyApp *a, const char *path, bool resume)
+static bool enc_can_bom(BrdEncoding enc)
+{
+    return enc == BRD_ENC_UTF8 || enc == BRD_ENC_UTF16_LE
+        || enc == BRD_ENC_UTF16_BE;
+}
+
+static void enc_step(BrdEncoding *enc, int delta)
+{
+    const BrdEncoding *list = NULL;
+    size_t count = 0;
+    brd_enc_list(&list, &count);
+    if (!list || count == 0) return;
+    size_t cur = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (list[i] == *enc) { cur = i; break; }
+    }
+    int next = (int)cur + delta;
+    if (next < 0) next = (int)count - 1;
+    else if ((size_t)next >= count) next = 0;
+    *enc = list[next];
+}
+
+static const BrdEol k_save_eols[] = {
+    BRD_EOL_NONE, BRD_EOL_LF, BRD_EOL_CRLF, BRD_EOL_CR
+};
+static const char *const k_save_eol_names[] = {
+    "As-is", "LF", "CRLF", "CR"
+};
+
+static void eol_step(BrdEol *eol, int delta)
+{
+    size_t count = sizeof k_save_eols / sizeof k_save_eols[0];
+    size_t cur = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (k_save_eols[i] == *eol) { cur = i; break; }
+    }
+    int next = (int)cur + delta;
+    if (next < 0) next = (int)count - 1;
+    else if ((size_t)next >= count) next = 0;
+    *eol = k_save_eols[next];
+}
+
+static const char *eol_name(BrdEol eol)
+{
+    size_t count = sizeof k_save_eols / sizeof k_save_eols[0];
+    for (size_t i = 0; i < count; i++)
+        if (k_save_eols[i] == eol) return k_save_eol_names[i];
+    return k_save_eol_names[0];
+}
+
+static void save_as_commit(BrdTtyApp *a, const char *path,
+                           BrdEncoding encoding, bool bom, BrdEol eol,
+                           bool resume)
 {
     /* a failed write must not leave the session on a path that does
-     * not exist: keep the old one until the save commits */
-    char old_path[sizeof a->sess.path];
-    bool old_has = a->sess.has_path;
-    snprintf(old_path, sizeof old_path, "%s", a->sess.path);
-    snprintf(a->sess.path, sizeof a->sess.path, "%s", path);
-    a->sess.has_path = true;
+     * not exist: keep the old path/options until the save commits */
+    TtySession *s = &a->sess;
+    char old_path[sizeof s->path];
+    bool old_has = s->has_path;
+    BrdEncoding old_enc = s->encoding;
+    bool old_bom = s->bom;
+    BrdEol old_eol = s->eol_policy;
+
+    snprintf(old_path, sizeof old_path, "%s", s->path);
+    snprintf(s->path, sizeof s->path, "%s", path);
+    s->has_path = true;
+    s->encoding = encoding;
+    s->bom = bom;
+    s->eol_policy = eol;
     tty_minibuf_close(a);
     if (tty_session_save(a)) {
         tty_session_apply_language(a);
         if (resume) tty_keys_confirm_resume(a);
     } else {
-        snprintf(a->sess.path, sizeof a->sess.path, "%s", old_path);
-        a->sess.has_path = old_has;
+        snprintf(s->path, sizeof s->path, "%s", old_path);
+        s->has_path = old_has;
+        s->encoding = old_enc;
+        s->bom = old_bom;
+        s->eol_policy = old_eol;
     }
+}
+
+#define SAVE_OPT_ITEMS 3
+#define SAVE_OPT_SAVE_ROW 3
+#define SAVE_OPT_SEL_COUNT 4
+
+static void save_opts_box(BrdTtyApp *a, int32_t *x, int32_t *y, int32_t *w,
+                          int32_t *h)
+{
+    *w = 46;
+    *h = 7;
+    *x = (a->cur.cols - *w) / 2;
+    if (*x < 0) *x = 0;
+    *y = 2;
+    if (*y + *h > a->cur.rows) *y = a->cur.rows - *h;
+    if (*y < 1) *y = 1;
+}
+
+static const char *save_opts_value(BrdTtyApp *a, int row)
+{
+    TtySaveOptions *o = &a->save_opts;
+    switch (row) {
+    case 0: return brd_enc_name(o->encoding);
+    case 1:
+        if (!enc_can_bom(o->encoding)) return "n/a";
+        return o->bom ? "on" : "off";
+    case 2: return eol_name(o->eol);
+    default: return "";
+    }
+}
+
+static void save_opts_adjust(BrdTtyApp *a, int delta)
+{
+    TtySaveOptions *o = &a->save_opts;
+    if (o->row == 0) {
+        enc_step(&o->encoding, delta);
+        if (!enc_can_bom(o->encoding)) o->bom = false;
+    } else if (o->row == 1) {
+        if (enc_can_bom(o->encoding)) o->bom = !o->bom;
+    } else if (o->row == 2) {
+        eol_step(&o->eol, delta);
+    }
+    a->needs_paint = true;
+}
+
+static void save_opts_commit(BrdTtyApp *a)
+{
+    TtySaveOptions o = a->save_opts;
+    save_as_commit(a, o.path, o.encoding, o.bom, o.eol, o.resume);
+}
+
+void tty_save_opts_begin(BrdTtyApp *a, const char *path, bool resume)
+{
+    tty_minibuf_close(a);
+    TtySaveOptions *o = &a->save_opts;
+    snprintf(o->path, sizeof o->path, "%s", path);
+    o->encoding = a->sess.encoding;
+    o->bom = a->sess.bom && enc_can_bom(o->encoding);
+    o->eol = a->sess.eol_policy;
+    o->resume = resume;
+    o->row = 0;
+    a->mode = TTY_MODE_SAVE_OPTS;
+    a->needs_paint = true;
+}
+
+void tty_save_opts_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    a->needs_paint = true;
+    TtySaveOptions *o = &a->save_opts;
+    if (ev->kind == BRD_TTY_EV_TEXT) {
+        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ') {
+            if (o->row == SAVE_OPT_SAVE_ROW) save_opts_commit(a);
+            else save_opts_adjust(a, 1);
+        }
+        return;
+    }
+    if (ev->kind != BRD_TTY_EV_KEY) return;
+    switch (ev->key) {
+    case BRD_TTY_KEY_ESC:
+        a->mode = TTY_MODE_NONE;
+        return;
+    case BRD_TTY_KEY_UP:
+        o->row = (o->row + SAVE_OPT_SEL_COUNT - 1) % SAVE_OPT_SEL_COUNT;
+        return;
+    case BRD_TTY_KEY_DOWN:
+        o->row = (o->row + 1) % SAVE_OPT_SEL_COUNT;
+        return;
+    case BRD_TTY_KEY_LEFT:
+        if (o->row != SAVE_OPT_SAVE_ROW) save_opts_adjust(a, -1);
+        return;
+    case BRD_TTY_KEY_RIGHT:
+        if (o->row != SAVE_OPT_SAVE_ROW) save_opts_adjust(a, 1);
+        return;
+    case BRD_TTY_KEY_ENTER:
+        if (o->row == SAVE_OPT_SAVE_ROW) save_opts_commit(a);
+        else save_opts_adjust(a, 1);
+        return;
+    default:
+        return;
+    }
+}
+
+void tty_save_opts_click(BrdTtyApp *a, int32_t row, int32_t col)
+{
+    int32_t x, y, w, h;
+    save_opts_box(a, &x, &y, &w, &h);
+    a->needs_paint = true;
+    if (col < x || col >= x + w || row < y || row >= y + h) {
+        a->mode = TTY_MODE_NONE;
+        return;
+    }
+    int i = row - (y + 1);
+    if (i == SAVE_OPT_SAVE_ROW) {
+        save_opts_commit(a);
+        return;
+    }
+    if (i < 0 || i >= SAVE_OPT_ITEMS) return;
+    a->save_opts.row = i;
+    save_opts_adjust(a, 1);
+}
+
+void tty_save_opts_render(BrdTtyApp *a)
+{
+    static const char *const labels[SAVE_OPT_ITEMS] = {
+        "Encoding", "BOM", "Line endings",
+    };
+    int32_t x, y, w, h;
+    save_opts_box(a, &x, &y, &w, &h);
+    tty_render_fill_rect(a, y, x, h, w, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    tty_render_text_out(a, y, x + 2, "Save As options",
+                        BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_BOLD));
+    for (int i = 0; i < SAVE_OPT_ITEMS; i++) {
+        int32_t r = y + 1 + i;
+        bool sel = i == a->save_opts.row;
+        uint8_t flags = (uint8_t)(BRD_TTY_CF_REVERSE
+                                  | (sel ? (BRD_TTY_CF_BOLD
+                                            | BRD_TTY_CF_UNDERLINE)
+                                         : 0));
+        tty_render_text_out(a, r, x + 2, labels[i], BRD_TTY_COLOR_DEFAULT,
+                            flags);
+        const char *v = save_opts_value(a, i);
+        int32_t vx = x + w - 2 - (int32_t)strlen(v);
+        if (vx < x + 2) vx = x + 2;
+        tty_render_text_out(a, r, vx, v, BRD_TTY_COLOR_DEFAULT, flags);
+    }
+    bool save_sel = a->save_opts.row == SAVE_OPT_SAVE_ROW;
+    tty_render_text_out(a, y + 1 + SAVE_OPT_SAVE_ROW, x + w - 10,
+                        "[ Save ]", BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE
+                                  | (save_sel ? (BRD_TTY_CF_BOLD
+                                                 | BRD_TTY_CF_UNDERLINE)
+                                              : 0)));
+    tty_render_text_out(a, y + h - 1, x + 2,
+                        "Enter: change / save   Esc: cancel",
+                        BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
 }
 
 static void print_pdf_commit(BrdTtyApp *a, const char *path)
@@ -787,7 +1008,7 @@ void tty_minibuf_confirm_apply(BrdTtyApp *a)
     }
     /* the path history records the raw spelling the user typed */
     if (a->mb.len) tty_path_hist_add(&a->path_hist, a->mb.buf);
-    save_as_commit(a, path, resume);
+    tty_save_opts_begin(a, path, resume);
 }
 
 static void mb_execute(BrdTtyApp *a)
@@ -818,7 +1039,7 @@ static void mb_execute(BrdTtyApp *a)
             return;
         }
         tty_path_hist_add(&a->path_hist, mb->buf);
-        save_as_commit(a, path, resume);
+        tty_save_opts_begin(a, path, resume);
         return;
     }
     case TTY_MB_PRINT: {

@@ -148,6 +148,15 @@ static void app_step(BrdTtyApp *a)
     tty_app_iterate(a);
 }
 
+/* Save As now ends with the options overlay: move to [ Save ] and press
+ * Enter with the defaults (current encoding/BOM, EOL as-is). */
+static void save_opts_accept(BrdTtyApp *a)
+{
+    app_feed(a, "\x1b[B\x1b[B\x1b[B");
+    app_feed(a, "\r");
+    app_step(a);
+}
+
 /* ── temp files (the same mkdtemp pattern as test_tty_file_io) ──────── */
 
 typedef struct {
@@ -797,10 +806,106 @@ UTEST(TtyApp, SaveAsExistingTargetConfirms)
     ASSERT_TRUE(a.confirm_target);
     app_feed(&a, "y");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");  /* UTF-8 → CP1251 */
+    app_step(&a);
+    ASSERT_EQ((int)BRD_ENC_CP1251, (int)a.save_opts.encoding);
+    save_opts_accept(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ((int)BRD_ENC_CP1251, (int)a.sess.encoding);
     ASSERT_TRUE(td_read(&td, "exists.txt", buf, sizeof buf));
     ASSERT_TRUE(strcmp(buf, "hello") == 0);
     ASSERT_TRUE(a.sess.has_path);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsOptionsEncodingBomEol)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "abc\n");
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_SAVE_AS, 0, false);
+    char path[300];
+    td_path(&td, "wide.txt", path, sizeof path);
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)a.save_opts.encoding);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)a.save_opts.eol);
+
+    app_feed(&a, "\x1b[C");             /* encoding → UTF-16 LE */
+    app_step(&a);
+    ASSERT_EQ((int)BRD_ENC_UTF16_LE, (int)a.save_opts.encoding);
+    app_feed(&a, "\x1b[B\x1b[C");       /* BOM row → on */
+    app_step(&a);
+    ASSERT_TRUE(a.save_opts.bom);
+    app_feed(&a, "\x1b[B\x1b[C");       /* EOL row → LF */
+    app_step(&a);
+    ASSERT_EQ((int)BRD_EOL_LF, (int)a.save_opts.eol);
+    app_feed(&a, "\x1b[B\r");           /* Save row */
+    app_step(&a);
+
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ((int)BRD_ENC_UTF16_LE, (int)a.sess.encoding);
+    ASSERT_TRUE(a.sess.bom);
+    ASSERT_EQ((int)BRD_EOL_LF, (int)a.sess.eol_policy);
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(path, &bytes, &len, NULL, NULL));
+    const uint8_t want[] = { 0xFF, 0xFE, 'a', 0, 'b', 0, 'c', 0, '\n', 0 };
+    ASSERT_EQ(sizeof want, len);
+    ASSERT_TRUE(memcmp(bytes, want, sizeof want) == 0);
+    free(bytes);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsOptionsCancelAndBomPolicy)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "abc");
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_SAVE_AS, 0, false);
+    char path[300];
+    td_path(&td, "cancel.txt", path, sizeof path);
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");  /* UTF-8 → CP1251 */
+    app_step(&a);
+    ASSERT_EQ((int)BRD_ENC_CP1251, (int)a.save_opts.encoding);
+    ASSERT_FALSE(a.save_opts.bom);
+    app_feed(&a, "\x1b[B\x1b[C");        /* BOM row is n/a: no toggle */
+    app_step(&a);
+    ASSERT_FALSE(a.save_opts.bom);
+    app_feed(&a, "\x1b");                /* cancel */
+    app_step(&a);
+
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.sess.has_path);
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)a.sess.encoding);
+    ASSERT_TRUE(access(path, F_OK) != 0);
 
     tty_app_close(&a);
 }
@@ -917,6 +1022,8 @@ UTEST(TtyApp, QuitResumesAfterTargetCancel)
     app_feed(&a, fresh);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_TRUE(a.quit);
     char buf[64];
     ASSERT_TRUE(td_read(&td, "fresh.txt", buf, sizeof buf));
@@ -1007,6 +1114,8 @@ UTEST(TtyApp, CtrlSSavesUntitledThroughSaveAs)
     app_feed(&a, path);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_TRUE(a.sess.has_path);
     ASSERT_TRUE(td_read(&td, "new.txt", buf, sizeof buf));
     ASSERT_TRUE(strcmp(buf, "X") == 0);
@@ -1978,6 +2087,8 @@ UTEST(TtyApp, QuitConfirmUnnamedOpensSaveAs)
     app_step(&a);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_TRUE(a.quit);
     ASSERT_TRUE(td_read(&td, "new.txt", buf, sizeof buf));
     ASSERT_TRUE(strcmp(buf, "X") == 0);
@@ -2489,6 +2600,8 @@ UTEST(TtyApp, SaveAsWritesPath)
     app_feed(&a, p);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     char buf[64];
     ASSERT_TRUE(td_read(&td, "out.txt", buf, sizeof buf));
@@ -2880,6 +2993,8 @@ UTEST(TtyApp, OpenRecentAfterSaveAsKeepsTarget)
     app_feed(&a, pc);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_TRUE(strstr(a.sess.path, "a.txt") != NULL);
     ASSERT_TRUE(strstr(a.sess.path, "b.txt") == NULL);
 
@@ -4146,6 +4261,8 @@ UTEST(TtyApp, SaveAsReattachesLanguage)
     app_feed(&a, path);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_TRUE(a.sess.has_path);
     ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);   /* the new extension wins */
     ASSERT_TRUE(strstr(a.sess.path, "out.json") != NULL);
@@ -4157,6 +4274,8 @@ UTEST(TtyApp, SaveAsReattachesLanguage)
     app_feed(&a, "/nonexistent-bred4/x.json");
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_TRUE(a.sess.has_path);
     ASSERT_TRUE(strcmp(a.sess.path, old) == 0);
     ASSERT_TRUE(strstr(a.msg, "Cannot save file") != NULL);
@@ -6752,6 +6871,8 @@ UTEST(TtyApp, SaveAsRecordsSubmittedPath)
     app_step(&a);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_TRUE(a.sess.has_path);
     ASSERT_EQ(1u, a.path_hist.count);
@@ -6997,6 +7118,8 @@ UTEST(TtyApp, OpenAndSaveUpdateLastDir)
     app_step(&a);
     app_feed(&a, "\r");
     app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_TRUE(strcmp(a.path_last_dir, canon) == 0);
 
