@@ -191,7 +191,27 @@ void tty_session_install_new(BrdTtyApp *a)
     a->needs_paint = true;
 }
 
+/* The entry exists after the touch: copy it, override only the encoding
+ * and put it back, so the persisted view/language stay intact. */
+static void mru_set_encoding(BrdTtyApp *a, const char *path,
+                             BrdEncoding encoding)
+{
+    if (!path || !path[0]) return;
+    for (size_t i = 0; i < a->mru.count; i++) {
+        if (strcmp(a->mru.items[i].path, path) != 0) continue;
+        BrdMruEntry entry = a->mru.items[i];
+        entry.encoding = (int32_t)encoding;
+        (void)brd_mru_touch(&a->mru, path, &entry);
+        return;
+    }
+}
+
 bool tty_session_open_file(BrdTtyApp *a, const char *path)
+{
+    return tty_session_open_file_enc(a, path, BRD_ENC_AUTO);
+}
+
+bool tty_session_open_file_enc(BrdTtyApp *a, const char *path, int encoding)
 {
     TtySession *s = &a->sess;
     uint8_t *raw = NULL;
@@ -202,13 +222,19 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
         session_set_error(a, "Cannot open file", path, err, false);
         return false;
     }
-    /* from_mem owns raw (and frees it on every failure path). No-BOM
-     * detection matches the print CLI (tty_cli.c) and win/mac; the
-     * ext hint is only a tie-breaker, the byte scoring decides. */
-    size_t slice = raw_len < BRD_DETECT_SLICE ? raw_len : BRD_DETECT_SLICE;
-    BrdEncoding pick = brd_detect_no_bom(raw, slice,
-                                         brd_file_hint_for_path(path));
-    BrdFile *file = brd_file_from_mem_enc(raw, raw_len, pick);
+    /* from_mem owns raw (and frees it on every failure path). A concrete
+     * stored encoding is forced: a matching BOM is consumed, a foreign
+     * one is data. AUTO (or a stale/invalid value) detects without a BOM
+     * and lets a BOM override the verdict. */
+    BrdFile *file = NULL;
+    if (encoding != BRD_ENC_AUTO && brd_enc_is_valid(encoding)) {
+        file = brd_file_from_mem_force(raw, raw_len, (BrdEncoding)encoding);
+    } else {
+        size_t slice = raw_len < BRD_DETECT_SLICE ? raw_len : BRD_DETECT_SLICE;
+        BrdEncoding pick = brd_detect_no_bom(raw, slice,
+                                             brd_file_hint_for_path(path));
+        file = brd_file_from_mem_enc(raw, raw_len, pick);
+    }
     if (!file) {
         session_message(a, "open: decode failed");
         return false;
@@ -228,6 +254,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */
     brd_mru_touch(&a->mru, s->path, NULL);
+    mru_set_encoding(a, s->path, s->encoding);
     BrdLang manual = BRD_LANG_NONE;
     bool has_manual = false;
     for (size_t i = 0; i < a->mru.count; i++) {
@@ -310,6 +337,7 @@ bool tty_session_save(BrdTtyApp *a)
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
     brd_mru_touch(&a->mru, s->path, NULL);
+    mru_set_encoding(a, s->path, s->encoding);
     flo_squeeze(a->pool);
     return true;
 }
@@ -388,6 +416,11 @@ void tty_session_set_language(BrdTtyApp *a, int lang)
 
 bool tty_session_reload(BrdTtyApp *a)
 {
+    return tty_session_reload_as(a, (int)a->sess.encoding);
+}
+
+bool tty_session_reload_as(BrdTtyApp *a, int encoding)
+{
     if (!a->sess.has_path) {
         session_message(a, "reload: no file name");
         return false;
@@ -400,7 +433,7 @@ bool tty_session_reload(BrdTtyApp *a)
     }
     char path[sizeof a->sess.path];
     snprintf(path, sizeof path, "%s", a->sess.path);
-    if (!tty_session_open_file(a, path)) return false;
+    if (!tty_session_open_file_enc(a, path, encoding)) return false;
     for (int i = 0; i < 2; i++) {
         if (!have[i] || (i == 1 && !a->split)) continue;
         brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp_reveal[i]);
@@ -467,7 +500,10 @@ void tty_session_commit_mru(BrdTtyApp *a)
     snprintf(path, sizeof path, "%s/mru.ini", dir);
     TtyFileLock lock;
     bool locked = tty_file_lock_acquire(dir, &lock);
-    if (!locked) session_message(a, "state: lock unavailable");
+    if (!locked) {
+        session_message(a, "state: lock unavailable");
+        return;
+    }
     BrdMru disk;
     brd_mru_init(&disk);
     brd_mru_set_fold_case(&disk, tty_file_names_fold_case());
@@ -492,7 +528,7 @@ void tty_session_commit_mru(BrdTtyApp *a)
         }
         free(text);
     }
-    if (locked) tty_file_lock_release(&lock);
+    tty_file_lock_release(&lock);
 }
 
 static void parse_paths(TtyPathHist *h, char *last_dir, size_t last_cap,

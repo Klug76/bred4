@@ -38,12 +38,22 @@ wrap, диагностика и печать общие с win/mac. По тек�
   он не зависит от tty, защищает уже добавленные ключи полей печати и
   убирает известную потерю настроек между окнами. Если делать после,
   известный баг живёт ещё один этап.
-- **Encoding-семантика** (win/mac-паритет):
-  - обычный Open — auto-detect;
-  - Open Recent — сохранённая в MRU кодировка, если валидна, иначе auto;
-  - Reload — текущая кодировка сессии (не auto); Reload As — Auto/forced;
-  - Save/Save As — кодировка/BOM/EOL сессии; Save As позволяет их выбрать;
-  - после open/save/Save As в MRU пишется фактическая кодировка.
+- **Encoding-семантика (actual, mac-like; не win-AUTO):**
+  - обычный Open — auto-detect (`from_mem_enc`, BOM побеждает);
+  - Open Recent с валидной сохранённой кодировкой — `from_mem_force`
+    (BOM matching consumed, foreign BOM — данные); AUTO/невалидное —
+    auto;
+  - после auto open в MRU пишется фактическая BOM-resolved кодировка;
+  - Reload — текущая кодировка сессии (не auto); Reload As — Auto/forced
+    через тот же worker;
+  - Save/Save As — `s->encoding`/BOM/EOL сессии; Save As позволяет их
+    выбрать; после open/save/Save As в MRU пишется фактическая
+    кодировка.
+- **Open Recent + dirty confirm**: снимать стабильную копию `path` +
+  нормализованную кодировку до Save As (индекс MRU после save сдвигается
+  — аудит P1.1).
+- **MRU commit**: при недоступном `state.lock` диск не писать (win-
+  поведение), память оставить; иначе два инстанса могут потерять записи.
 - **Ключи**: `[print]` — те же имена, что win/mac. Новые секции tty:
   `[syntax] syntax=1|0`, `syntax.<ext>=0|<lang>`;
   `[diagnostics] diagnostics=1|0`, `diag.<ext>=0|1|2`;
@@ -76,17 +86,32 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
 известные mac-секции) — отдельный вопрос, если понадобится downgrade-safe
 формат.
 
-### E1. MRU encoding + открытие/переоткрытие
+### E1. MRU encoding + открытие/переоткрытие — СДЕЛАНО 15.12
 
-- `BrdMruEntry.encoding` уже есть; tty его не заполняет
+Аудит: `audit_plan_tty_e1_2026-12-15.md` (approve-with-changes).
+
+- `BrdMruEntry.encoding` уже есть; tty его не заполнял
   (`brd_mru_touch(..., NULL)`).
-- Добавить tty-хелперы: взять encoding из MRU по пути; записать
-  фактическую кодировку после open/save, сохранив view/lang.
-- `tty_session_open_file` получает вариант с encoding; обычный Open —
-  auto; Open Recent — MRU-кодировка (валидная) с fallback в auto;
-  Reload — текущая кодировка сессии; Reload As — E2.
-- Тесты: MRU round-trip encoding, Open Recent с cp1251/UTF-16, fallback
-  на AUTO, Reload не теряет forced encoding, view/lang не сбрасываются.
+- `tty_session_open_file_enc(a, path, enc)`: AUTO/невалидное —
+  detect + `from_mem_enc`; валидное — `from_mem_force`. Обычный
+  `tty_session_open_file` — обёртка AUTO. `tty_session_reload` =
+  `reload_as(s->encoding)`; `tty_session_reload_as` публичный для E2.
+- Запись фактической кодировки в MRU после open/save и после Save As:
+  копия entry в стек, `.encoding`, `brd_mru_touch` с копией (view/lang
+  целы). Save пишет `s->encoding`, не `file->encoding`.
+- Open Recent при грязном буфере сохраняет `pending_open_path` +
+  `pending_open_enc` (не индекс) и использует их в confirm-resume.
+- `tty_session_commit_mru` при недоступном `state.lock` диск не пишет.
+- Тесты (`test_tty_app`): forced CP866 через Open Recent при auto-
+  детекте UTF-8; plain Open игнорирует stored и перезаписывает entry;
+  Reload держит CP866, `reload_as(AUTO)` даёт UTF-8; save пишет
+  `s->encoding` (CP1251), а не load-time; dirty Open Recent +
+  Save As открывает исходный `a.txt`, не сдвинутый `b.txt`; UTF-16 BOM
+  через Open Recent; commit без lock не создаёт `mru.ini` и пишет
+  после снятия блокировки. Гейт: `./build.sh Debug`, `test_tty_app`,
+  `ctest -L tty` 11/11; полный **76/76**, strict perf **2/2**;
+  `./build.sh DebugAsan` + `ctest --test-dir build/DebugAsan -L tty`
+  11/11; `fs_policy_tty`/`test_hermetic` зелёные.
 
 ### E2. File → Reload As
 

@@ -91,7 +91,8 @@ typedef struct BrdTtyApp {
     bool       confirm_path_is_pdf;
     bool       confirm_target_resume; /* resume the dirty goal after save */
     bool       save_resume;           /* save_flow resumes the dirty goal */
-    int        pending_mru;           /* OPEN_RECENT index awaiting y/n */
+    char       pending_open_path[4096]; /* OPEN_RECENT target awaiting y/n */
+    int        pending_open_enc;        /* its normalized encoding */
     BrdMru       mru;
     TtyPathHist  path_hist;
     char         path_last_dir[4096];

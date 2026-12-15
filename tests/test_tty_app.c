@@ -2668,6 +2668,316 @@ UTEST(TtyApp, OpenRecentMenuOpensFile)
     tty_app_close(&a);
 }
 
+/* The MRU remembers the actual encoding; Open Recent forces it even when
+ * auto-detection would pick another one (ASCII .txt here). */
+UTEST(TtyApp, MruEncodingOpenRecentForcesStored)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_session_open_file_enc(&a, path, BRD_ENC_CP866));
+    ASSERT_EQ((int)BRD_ENC_CP866, (int)a.sess.encoding);
+    ASSERT_EQ((size_t)1, a.mru.count);
+    ASSERT_EQ((int)BRD_ENC_CP866, a.mru.items[0].encoding);
+    tty_session_commit_mru(&a);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    ASSERT_EQ((size_t)1, b.mru.count);
+    ASSERT_EQ((int)BRD_ENC_CP866, b.mru.items[0].encoding);
+
+    app_feed(&b, "\x1b[20~");           /* F9 → File */
+    app_feed(&b, "\x1b[B\x1b[B");       /* New → Open → Open Recent */
+    app_feed(&b, "\r");                 /* open the submenu */
+    app_feed(&b, "\r");                 /* the only entry */
+    app_step(&b);
+    ASSERT_EQ((int)BRD_ENC_CP866, (int)b.sess.encoding);
+    ASSERT_EQ((int)BRD_ENC_CP866, b.mru.items[0].encoding);
+
+    tty_app_close(&b);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+/* A plain Open ignores a stored encoding and rewrites the entry with the
+ * actual (detected) one. */
+UTEST(TtyApp, PlainOpenIgnoresMruEncoding)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_session_open_file_enc(&a, path, BRD_ENC_CP866));
+    tty_session_commit_mru(&a);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    ASSERT_TRUE(tty_app_load(&b, path));
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)b.sess.encoding);
+    ASSERT_EQ((size_t)1, b.mru.count);
+    ASSERT_EQ((int)BRD_ENC_UTF8, b.mru.items[0].encoding);
+
+    tty_app_close(&b);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+/* Reload reuses the session encoding; an explicit Auto reload re-detects
+ * and the following plain reload keeps the detected value. */
+UTEST(TtyApp, ReloadKeepsSessionEncoding)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_session_open_file_enc(&a, path, BRD_ENC_CP866));
+    ASSERT_TRUE(tty_session_reload(&a));
+    ASSERT_EQ((int)BRD_ENC_CP866, (int)a.sess.encoding);
+    ASSERT_TRUE(tty_session_reload_as(&a, BRD_ENC_AUTO));
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)a.sess.encoding);
+    ASSERT_TRUE(tty_session_reload(&a));
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)a.sess.encoding);
+
+    tty_app_close(&a);
+}
+
+/* Save records the encoding that serialized the bytes, not the load-time
+ * source encoding. */
+UTEST(TtyApp, SaveStoresSessionEncoding)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_session_open_file_enc(&a, path, BRD_ENC_CP866));
+    a.sess.encoding = BRD_ENC_CP1251;
+    a.sess.bom = false;
+    ASSERT_TRUE(tty_session_save(&a));
+    ASSERT_EQ((size_t)1, a.mru.count);
+    ASSERT_EQ((int)BRD_ENC_CP1251, a.mru.items[0].encoding);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+/* A dirty Open Recent must capture the target path before Save As touches
+ * and reorders the MRU: the old index pointed at another file after it. */
+UTEST(TtyApp, OpenRecentAfterSaveAsKeepsTarget)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "a.txt", "aaa\n");
+    td_write(&td, "b.txt", "bbb\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char pa[300], pb[300], pc[300];
+    td_path(&td, "a.txt", pa, sizeof pa);
+    td_path(&td, "b.txt", pb, sizeof pb);
+    td_path(&td, "c.txt", pc, sizeof pc);
+
+    BrdTtyApp seed;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&seed, &ops));
+    seed.gutter = false;
+    ASSERT_TRUE(tty_app_load(&seed, pa));
+    ASSERT_TRUE(tty_app_load(&seed, pb));
+    ASSERT_EQ((size_t)2, seed.mru.count);       /* b, a */
+    tty_session_commit_mru(&seed);
+    tty_app_close(&seed);
+
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops2));
+    a.gutter = false;
+    ASSERT_EQ((size_t)2, a.mru.count);
+    app_feed(&a, "x");
+    app_step(&a);
+    ASSERT_TRUE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+
+    app_feed(&a, "\x1b[20~");           /* F9 → File */
+    app_feed(&a, "\x1b[B\x1b[B");       /* New → Open → Open Recent */
+    app_feed(&a, "\r");                 /* submenu */
+    app_feed(&a, "\x1b[B");             /* the second entry: a.txt */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+
+    app_feed(&a, "y");                  /* save the untitled buffer first */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    app_feed(&a, pc);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.sess.path, "a.txt") != NULL);
+    ASSERT_TRUE(strstr(a.sess.path, "b.txt") == NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+/* Open Recent with a stored UTF-16 encoding consumes the matching BOM
+ * instead of re-detecting or treating the BOM as data. */
+UTEST(TtyApp, OpenRecentKeepsUtf16Bom)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char path[300];
+    td_path(&td, "wide.txt", path, sizeof path);
+    const uint8_t wide[] = { 0xFF, 0xFE, 'h', 0, 'i', 0, '\n', 0 };
+    ASSERT_TRUE(tty_file_write_direct(path, wide, sizeof wide));
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    ASSERT_EQ((int)BRD_ENC_UTF16_LE, (int)a.sess.encoding);
+    ASSERT_TRUE(a.sess.bom);
+    tty_session_commit_mru(&a);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    app_feed(&b, "\x1b[20~");
+    app_feed(&b, "\x1b[B\x1b[B");
+    app_feed(&b, "\r");
+    app_feed(&b, "\r");
+    app_step(&b);
+    ASSERT_EQ((int)BRD_ENC_UTF16_LE, (int)b.sess.encoding);
+    ASSERT_TRUE(b.sess.bom);
+
+    tty_app_close(&b);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+/* A commit without the state lock must not write a stale/unlocked MRU. */
+UTEST(TtyApp, MruCommitSkipsWithoutLock)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char dir[300], lock[300], buf[512];
+    snprintf(dir, sizeof dir, "%s/bred4", cfg.dir);
+    snprintf(lock, sizeof lock, "%s/bred4/state.lock", cfg.dir);
+    ASSERT_EQ(0, mkdir(dir, 0700));
+    ASSERT_EQ(0, mkdir(lock, 0700));
+
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    ASSERT_EQ((size_t)1, a.mru.count);
+    tty_session_commit_mru(&a);
+    ASSERT_FALSE(td_read(&cfg, "bred4/mru.ini", buf, sizeof buf));
+
+    ASSERT_EQ(0, rmdir(lock));
+    tty_session_commit_mru(&a);
+    ASSERT_TRUE(td_read(&cfg, "bred4/mru.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "doc.txt") != NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 UTEST(TtyApp, OpenRecentBriefsLongPaths)
 {
     FakeOps f;

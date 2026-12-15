@@ -118,6 +118,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
 {
     memset(a, 0, sizeof *a);
     a->ops = *ops;   /* ud belongs to the seam implementation, not us */
+    a->pending_open_enc = BRD_ENC_AUTO;
     tty_decode_init(&a->dec);
     tty_clip_store_init(&a->clip);
     tty_screen_init(&a->cur);

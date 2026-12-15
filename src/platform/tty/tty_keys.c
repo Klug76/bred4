@@ -431,18 +431,25 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_OPEN_RECENT: {
         if (arg < 0 || (size_t)arg >= a->mru.count) return;
-        /* the MRU array is reordered by the open itself: use a stable
-         * copy, not a pointer into a->mru.items */
+        /* the MRU array is reordered by the open itself (and by a Save As
+         * through the dirty confirm): capture the path and encoding now,
+         * not an index */
+        int enc = a->mru.items[arg].encoding;
+        if (enc != BRD_ENC_AUTO && !brd_enc_is_valid(enc))
+            enc = BRD_ENC_AUTO;
+        snprintf(a->pending_open_path, sizeof a->pending_open_path, "%s",
+                 a->mru.items[arg].path);
+        a->pending_open_enc = enc;
         char path[sizeof a->sess.path];
-        snprintf(path, sizeof path, "%s", a->mru.items[arg].path);
+        snprintf(path, sizeof path, "%s", a->pending_open_path);
         if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
             a->confirm_goal = TTY_CONFIRM_OPEN_RECENT;
-            a->pending_mru = arg;
             a->mode = TTY_MODE_CONFIRM;
             a->needs_paint = true;
             return;
         }
-        (void)tty_session_open_file(a, path);
+        a->pending_open_path[0] = 0;
+        (void)tty_session_open_file_enc(a, path, enc);
         return;
     }
     case TTY_ACT_SAVE_AS:
@@ -545,11 +552,12 @@ void tty_keys_confirm_resume(BrdTtyApp *a)
         tty_minibuf_begin(a, TTY_MB_OPEN, "");
         break;
     case TTY_CONFIRM_OPEN_RECENT:
-        if (a->pending_mru >= 0 && (size_t)a->pending_mru < a->mru.count) {
+        if (a->pending_open_path[0]) {
             char path[sizeof a->sess.path];
-            snprintf(path, sizeof path, "%s",
-                     a->mru.items[a->pending_mru].path);
-            (void)tty_session_open_file(a, path);
+            snprintf(path, sizeof path, "%s", a->pending_open_path);
+            int enc = a->pending_open_enc;
+            a->pending_open_path[0] = 0;
+            (void)tty_session_open_file_enc(a, path, enc);
         }
         break;
     case TTY_CONFIRM_QUIT:

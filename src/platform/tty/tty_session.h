@@ -9,8 +9,8 @@
  * tty_session.h — document lifecycle of the TTY target: open (read →
  * decode → doc → language/diag attach → staleness baseline) and save
  * (serialize → atomic write → committed). UTF-8 paths; the file/doc
- * pair mirrors WinSession without MRU, recovery or per-type prefs
- * (those are T4).
+ * pair mirrors WinSession without recovery or per-type prefs. The MRU
+ * carries the per-path encoding; open/save keep it current.
  */
 
 struct BrdTtyApp;   /* tty_app.h defines it; session edits through it */
@@ -39,6 +39,12 @@ void tty_session_install_new(struct BrdTtyApp *a);
  * diagnostics, squeezes the pool). false = a.msg carries the reason. */
 bool tty_session_open_file(struct BrdTtyApp *a, const char *path);
 
+/* Same, with an explicit encoding: BRD_ENC_AUTO re-detects; a valid
+ * concrete encoding is forced (BOM matching consumed, foreign BOM is
+ * data). The actual encoding lands in the MRU entry. */
+bool tty_session_open_file_enc(struct BrdTtyApp *a, const char *path,
+                               int encoding);
+
 /* Serialize + atomic write + committed bookkeeping. false = a.msg. */
 bool tty_session_save(struct BrdTtyApp *a);
 
@@ -48,8 +54,13 @@ bool tty_session_disk_changed(struct BrdTtyApp *a);
 /* Ctrl+S / menu Save: a changed disk asks first (the overwrite confirm). */
 void tty_session_save_flow(struct BrdTtyApp *a);
 
-/* Re-read the current path, keeping both panes' caret/scroll/wrap. */
+/* Re-read the current path under the session encoding, keeping both
+ * panes' caret/scroll/wrap. */
 bool tty_session_reload(struct BrdTtyApp *a);
+
+/* Re-read the current path under `encoding` (BRD_ENC_AUTO re-detects);
+ * the session and MRU adopt the actual encoding. */
+bool tty_session_reload_as(struct BrdTtyApp *a, int encoding);
 
 /* Re-detect language and diagnostics for a new path (Save As): the
  * extension decides the grammar, the doc's head feeds the shebang. */

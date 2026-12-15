@@ -47,6 +47,23 @@ ctest --test-dir build -LE perf --output-on-failure
 - **Ловушка wrap-API:** `brd_wrap_byte_cell`/`brd_wrap_cell_col` возвращают **false** для строк без переносов (одна визуальная строка, breaks нет) — потребитель обязан падать на `brd_grid_cell_of_col`/`brd_grid_col_of_cell`. В `tty_render.c` (`caret_screen`) fallback забыли: под wrap курсор рисовался в колонке 0 на всех коротких строках (баг всплыл при переходе «мега-JSON → XML»). Core `edit_cell_of_col`, win `view_cell_of_col`, mac `cellOf` — с fallback; новые потребители обязаны тоже.
 - **Инвариант вывода tty (24.11):** ни одна клетка не пишет в терминал C0/DEL/C1 — предикат `tty_paint_cp_safe` (tty_paint), общий для `fill_entry` и `tty_render_text_utf8`. Контролы документа: C0/DEL — `^X`/`^?` DIM (core даёт две клетки), C1 — `×` DIM, NUL — пустая клетка. В debug-сборках `paint_check` в `paint_run` делает abort при утечке — новый источник клеток обязан проходить через предикат. Предыстория: painter пишет `seq` клетки сырыми байтами, и бинарник отдавал терминалу `BEL`/`SO`/`SI`/`FF` (charset shift, прокрутка). Painter ставит CUP перед каждой клеткой с `seq`, включая ASCII, поэтому файловые `ESC[` не выполнялись; правки painter'а это не должны сломать. Тост бинарника — `Binary file shown as text.` при `is_binary` и не-UTF-16 (win parity).
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).
+
+- **tty encoding в MRU (15.12, E1):** `BrdMruEntry.encoding` заполняется
+  фактической BOM-resolved кодировкой после open/save/Save As
+  (`mru_set_encoding`: копия entry, чтобы view/lang не сбросились).
+  Plain Open (`tty_session_open_file`) — auto-detect и перезапись entry;
+  Open Recent с валидной stored — `brd_file_from_mem_force` (BOM
+  matching consumed); AUTO/невалидное — auto. `tty_session_reload` =
+  `reload_as(s->encoding)`; `reload_as(AUTO)` — re-detect и затем
+  текущая. Open Recent при dirty-буфере хранит `pending_open_path` +
+  `pending_open_enc`, не индекс MRU (Save As сдвигал индексы — аудит
+  P1.1). `tty_session_commit_mru` без `state.lock` диск не пишет.
+  Тесты — 7 новых в `test_tty_app` (forced CP866 vs auto UTF-8, plain
+  Open, reload/as, save encoding, dirty Open Recent + Save As, UTF-16
+  BOM, commit без lock). План/аудит —
+  `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
+
+- **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).
 - **Dirty при открытии бинарника — закрыто, причина найдена (24.11):** терминал автора — **PuTTY**, он отвечает на `ENQ` (0x05) своей строкой answerback — `PuTTY`. Старый painter отдавал `ENQ` из файла терминалу; ответ приходил на stdin и вставлялся в документ, а каждая перерисовка снова отправляла ещё видимые `ENQ` — лавина: 243 ответа/1215 байт за 0.44 с (трейс `br4-read.txt` на шаре). `BEL` из файла давал бипы. С фиксом контролов `ENQ` рисуется `^E` и до терминала не доходит; регресс держит фикстура `ControlUnitsNeverReachTheTerminal`. **Живая приёмка CentOS (24.11, автор): писков нет, dirty нет.** **Бипы при открытии бинарника = `BEL` из файла ⇒ запущена сборка до фикса** (пересобрать и `./install.sh`, иначе в PATH остаётся старый `~/.local/bin/br4`); диагностика stdin — `strace_br4.sh` на шаре; полный снимок — `docs/notes/handoff_mac_tty_2026-11-24b.md`.
 - **Esc-выход — двойной (mcedit parity, 24.11):** в NONE первый Esc снимает выделение или показывает `press Esc again to quit`; выход/dirty-confirm — второй Esc в течение `TTY_ESC_QUIT_US` (1.5 с). Пара сбрасывается любым другим событием; «пара открыта» — отдельный `esc_wait`, а не `esc_us != 0` (время 0 валидно). Тесты, ждущие выхода, кормят два Esc.
 - **sh-скрипты (24.11):** `build.sh [Debug|DebugAsan|Release]` (Debug → `build/`, DebugAsan → `build/DebugAsan/` с `-DBRED4_ASAN=ON`, Release → `build/Release/`, Ninja при наличии, в конце `test_core`; smoke выполняется с `ASAN_OPTIONS=detect_leaks=0`), `clean.sh` (сносит `build/`), `install.sh [PREFIX]` (Release-дерево приоритетнее Debug, default `~/.local`, `cmake --install`). Unix-аналоги `build.bat`; на mac тоже работают.
