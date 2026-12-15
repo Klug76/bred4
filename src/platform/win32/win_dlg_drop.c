@@ -2,6 +2,7 @@
 #include "win_dlg_drop.h"
 #include "win_chrome.h"
 #include "dlg_ids.h"
+#include "win_log.h"
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <string.h>
@@ -13,6 +14,7 @@ typedef struct {
     bool *checked;
     int out_count;
     int checkable;
+    bool initializing;
 } DropDlg;
 
 static const WCHAR *leaf_of(const WCHAR *path)
@@ -149,6 +151,9 @@ static void populate(HWND hdlg, HWND list, DropDlg *d)
         ListView_SetItemState(list, idx, INDEXTOSTATEIMAGEMASK(img),
                               LVIS_STATEIMAGEMASK);
     }
+    d->initializing = false;
+    win_log(WIN_LOG_INFO, "drop dialog: %d items, %d checked",
+            d->count, checked_count(list, d));
 }
 
 static INT_PTR CALLBACK drop_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -160,6 +165,7 @@ static INT_PTR CALLBACK drop_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         d = (DropDlg *)lp;
         if (!d) return FALSE;
         SetWindowLongPtrW(hdlg, DWLP_USER, (LONG_PTR)d);
+        d->initializing = true;
         populate(hdlg, GetDlgItem(hdlg, IDC_DROP_LIST), d);
         win_chrome_theme_window(hdlg);
         update_buttons(hdlg, d);
@@ -173,6 +179,7 @@ static INT_PTR CALLBACK drop_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         HWND list = GetDlgItem(hdlg, IDC_DROP_LIST);
 
         if (h->code == LVN_ITEMCHANGING) {
+            if (d->initializing) break;
             NMLISTVIEW *nm = (NMLISTVIEW *)lp;
             if ((nm->uChanged & LVIF_STATE)
                 && ((nm->uOldState ^ nm->uNewState) & LVIS_STATEIMAGEMASK)) {
@@ -184,6 +191,9 @@ static INT_PTR CALLBACK drop_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
                          || (new_img == 2 && old_img != 2
                              && checked_count(list, d) >= WIN_DROP_CHECK_MAX);
                 if (veto) {
+                    win_log(WIN_LOG_INFO,
+                            "drop dialog: veto item %d %d -> %d (count %d)",
+                            idx, old_img, new_img, checked_count(list, d));
                     SetWindowLongPtrW(hdlg, DWLP_MSGRESULT, TRUE);
                     return TRUE;
                 }

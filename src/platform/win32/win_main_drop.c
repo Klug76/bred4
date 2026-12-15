@@ -346,6 +346,11 @@ static void win_drop_run(WinDropPayload *p)
 
     if (decision.mode == WIN_DROP_MODE_DIALOG) {
         win_drop_default_checked(items, n, checked);
+        int def = 0;
+        for (int i = 0; i < n; i++)
+            if (checked[i]) def++;
+        win_log(WIN_LOG_INFO, "drop: dialog %d items, %d default checked",
+                n, def);
         int picked = 0;
         win_modal_enter();
         bool ok = win_dlg_drop(g_main, g_inst, items, n, checked, &picked);
