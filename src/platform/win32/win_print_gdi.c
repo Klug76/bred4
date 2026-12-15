@@ -184,6 +184,7 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
         goto done;
     }
+    win_gdi_page_log_setup(&setup, margins);
     layout = win_print_gdi_layout_open(doc, &setup);
     if (!layout) {
         win_toast_show(L"Print layout failed.");

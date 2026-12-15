@@ -2,6 +2,7 @@
 #include "win_dlg_settings.h"
 #include "win_log.h"
 #include "win_chrome.h"
+#include "win_print.h"
 #include "dlg_ids.h"
 #include <commctrl.h>
 #include <string.h>
@@ -20,7 +21,7 @@ typedef struct {
 } SettingsInit;
 
 typedef struct {
-    HWND pages[3];
+    HWND pages[4];
     WinSettings *values;
     const WinSettings *applied;
     WinDlgSettingsApply apply;
@@ -159,6 +160,7 @@ static void font_combo_fill(HWND page, int pt)
 }
 
 static void settings_update_apply(HWND hdlg);
+static void collect_print_controls(HWND page, WinSettings *values);
 
 static INT_PTR CALLBACK page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -210,7 +212,7 @@ static void place_pages(HWND hdlg)
     GetClientRect(tabs, &rc);
     TabCtrl_AdjustRect(tabs, FALSE, &rc);
     MapWindowPoints(tabs, hdlg, (POINT *)&rc, 2);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if (!s_dlg.pages[i]) continue;
         SetWindowPos(s_dlg.pages[i], HWND_TOP, rc.left, rc.top,
                      rc.right - rc.left, rc.bottom - rc.top,
@@ -220,7 +222,7 @@ static void place_pages(HWND hdlg)
 
 static void show_page(int idx)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
         if (s_dlg.pages[i])
             ShowWindow(s_dlg.pages[i], i == idx ? SW_SHOW : SW_HIDE);
     }
@@ -247,6 +249,12 @@ static void tabs_fill(HWND hdlg, const WCHAR *type_label)
     ti.pszText = item;
     SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS, TCM_INSERTITEMW,
                         (WPARAM)WIN_SETTINGS_PAGE_TYPE, (LPARAM)&ti);
+
+    memset(&ti, 0, sizeof ti);
+    ti.mask = TCIF_TEXT;
+    ti.pszText = (WCHAR *)L"Print";
+    SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS, TCM_INSERTITEMW,
+                        (WPARAM)WIN_SETTINGS_PAGE_PRINT, (LPARAM)&ti);
 }
 
 static void collect_indent_controls(HWND page, WinSettings *values,
@@ -350,7 +358,21 @@ static bool settings_collect_into(WinSettings *values)
         collect_indent_controls(type, values, s_dlg.type_ext,
                                 s_dlg.type_syntax);
     }
+    collect_print_controls(s_dlg.pages[WIN_SETTINGS_PAGE_PRINT], values);
     return true;
+}
+
+static void collect_print_controls(HWND page, WinSettings *values)
+{
+    if (!page || !values) return;
+    BOOL ok = FALSE;
+    UINT v = GetDlgItemInt(page, IDC_SETTINGS_PRINT_MARGIN_X, &ok, FALSE);
+    if (ok && v <= WIN_PRINT_MARGIN_MAX_MM)
+        values->print_margin_x_mm = (int32_t)v;
+    ok = FALSE;
+    v = GetDlgItemInt(page, IDC_SETTINGS_PRINT_MARGIN_Y, &ok, FALSE);
+    if (ok && v <= WIN_PRINT_MARGIN_MAX_MM)
+        values->print_margin_y_mm = (int32_t)v;
 }
 
 #ifdef WIN_LOG_TEST
@@ -358,6 +380,11 @@ void win_dlg_settings_test_collect_indent(HWND page, WinSettings *values,
                                           const char *ext, const char *syntax)
 {
     collect_indent_controls(page, values, ext, syntax);
+}
+
+void win_dlg_settings_test_collect_print(HWND page, WinSettings *values)
+{
+    collect_print_controls(page, values);
 }
 #endif
 
@@ -401,13 +428,23 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             MAKEINTRESOURCEW(IDD_SETTINGS_EDITOR), hdlg, page_proc, 0);
         s_dlg.pages[WIN_SETTINGS_PAGE_TYPE] = CreateDialogParamW(inst,
             MAKEINTRESOURCEW(IDD_SETTINGS_TYPE), hdlg, page_proc, 0);
-        for (int i = 0; i < 3; i++) {
+        s_dlg.pages[WIN_SETTINGS_PAGE_PRINT] = CreateDialogParamW(inst,
+            MAKEINTRESOURCEW(IDD_SETTINGS_PRINT), hdlg, page_proc, 0);
+        for (int i = 0; i < 4; i++) {
             if (!s_dlg.pages[i]) {
                 win_log(WIN_LOG_ERROR, "settings: page %d create failed", i);
                 continue;
             }
             SetParent(s_dlg.pages[i], hdlg);
             ShowWindow(s_dlg.pages[i], SW_HIDE);
+        }
+
+        HWND print_page = s_dlg.pages[WIN_SETTINGS_PAGE_PRINT];
+        if (print_page) {
+            SetDlgItemInt(print_page, IDC_SETTINGS_PRINT_MARGIN_X,
+                          (UINT)init->values->print_margin_x_mm, FALSE);
+            SetDlgItemInt(print_page, IDC_SETTINGS_PRINT_MARGIN_Y,
+                          (UINT)init->values->print_margin_y_mm, FALSE);
         }
 
         const WCHAR *type_label =
@@ -491,7 +528,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         tabs_fill(hdlg, type_label);
         place_pages(hdlg);
         int page = (int)init->initial_page;
-        if (page < 0 || page > WIN_SETTINGS_PAGE_TYPE) page = 0;
+        if (page < 0 || page > WIN_SETTINGS_PAGE_PRINT) page = 0;
         SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS, TCM_SETCURSEL,
                             (WPARAM)page, 0);
         show_page(page);
@@ -508,7 +545,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             && nm->code == TCN_SELCHANGE) {
             int sel = (int)SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS,
                                                TCM_GETCURSEL, 0, 0);
-            if (sel >= 0 && sel <= WIN_SETTINGS_PAGE_TYPE) show_page(sel);
+            if (sel >= 0 && sel <= WIN_SETTINGS_PAGE_PRINT) show_page(sel);
             return TRUE;
         }
         return FALSE;

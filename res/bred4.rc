@@ -113,6 +113,13 @@ BEGIN
                     WS_TABSTOP,196,363,98,12
     CONTROL         "Page numbers",IDC_PRINT_NUMS,"Button",BS_AUTOCHECKBOX |
                     WS_TABSTOP,196,377,98,12
+    LTEXT           "Margins (mm):",IDC_STATIC,9,383,54,10,NOT WS_GROUP
+    LTEXT           "L/R",IDC_STATIC,66,383,16,10,NOT WS_GROUP
+    EDITTEXT        IDC_PRINT_MARGIN_LR,84,381,24,12,ES_NUMBER | ES_CENTER |
+                    WS_TABSTOP
+    LTEXT           "T/B",IDC_STATIC,112,383,16,10,NOT WS_GROUP
+    EDITTEXT        IDC_PRINT_MARGIN_TB,130,381,24,12,ES_NUMBER | ES_CENTER |
+                    WS_TABSTOP
     DEFPUSHBUTTON   "Print...",IDOK,294,359,87,16
     PUSHBUTTON      "Close",IDCANCEL,294,379,87,16
 END
@@ -219,4 +226,18 @@ BEGIN
                     BS_AUTOCHECKBOX | WS_TABSTOP,12,180,316,10
     LTEXT           "Applies when the type's language has a validator.",
                     IDC_STATIC,12,192,316,10
+END
+
+IDD_SETTINGS_PRINT DIALOGEX 0, 0, 340, 210
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "Margins are measured from the printable area; the printer's unprintable border is added on paper. 0 prints at the border.",
+                    IDC_STATIC,4,4,332,24
+    LTEXT           "Left/right (mm):",IDC_STATIC,4,36,70,10,NOT WS_GROUP
+    EDITTEXT        IDC_SETTINGS_PRINT_MARGIN_X,78,34,32,12,ES_NUMBER |
+                    ES_CENTER | WS_TABSTOP
+    LTEXT           "Top/bottom (mm):",IDC_STATIC,4,54,70,10,NOT WS_GROUP
+    EDITTEXT        IDC_SETTINGS_PRINT_MARGIN_Y,78,52,32,12,ES_NUMBER |
+                    ES_CENTER | WS_TABSTOP
 END

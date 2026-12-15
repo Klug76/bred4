@@ -122,6 +122,31 @@ bool win_gdi_page_setup_changed(const WinGdiPageSetup *a,
         || a->inset_x != b->inset_x || a->inset_y != b->inset_y;
 }
 
+void win_gdi_page_log_setup(const WinGdiPageSetup *setup, WinGdiMargins margins)
+{
+    if (!setup) return;
+    const WinGdiPageGeom *p = &setup->page;
+    int hw_l = p->off_x > 0 ? p->off_x : 0;
+    int hw_t = p->off_y > 0 ? p->off_y : 0;
+    int hw_r = p->phys_w - p->off_x - p->area_w;
+    int hw_b = p->phys_h - p->off_y - p->area_h;
+    if (hw_r < 0) hw_r = 0;
+    if (hw_b < 0) hw_b = 0;
+    const bool synth = p->phys_w < p->area_w + p->off_x
+                    || p->phys_h < p->area_h + p->off_y;
+    win_log(WIN_LOG_INFO,
+            "print: gdi: margins x=%d y=%d mm, dpi %dx%d, hw l=%.1f t=%.1f "
+            "r=%.1f b=%.1f mm, insets %dx%d px, text area %dx%d%s",
+            (int)margins.x_mm, (int)margins.y_mm, p->dpi_x, p->dpi_y,
+            (double)hw_l * 25.4 / (double)p->dpi_x,
+            (double)hw_t * 25.4 / (double)p->dpi_y,
+            (double)hw_r * 25.4 / (double)p->dpi_x,
+            (double)hw_b * 25.4 / (double)p->dpi_y, setup->inset_x,
+            setup->inset_y, p->area_w - 2 * setup->inset_x,
+            p->area_h - 2 * setup->inset_y,
+            synth ? " (sheet synthesized)" : "");
+}
+
 /* ── painter ───────────────────────────────────────────────────────── */
 
 struct WinGdiPagePainter {

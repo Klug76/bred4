@@ -483,6 +483,43 @@ UTEST_F(PrefsFixture, DialogIndentControlsCollect)
     DestroyWindow(parent);
 }
 
+UTEST_F(PrefsFixture, DialogPrintControlsCollect)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    ASSERT_EQ(20, (int)v.print_margin_x_mm);
+    ASSERT_EQ(15, (int)v.print_margin_y_mm);
+
+    HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10,
+                                  NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ASSERT_TRUE(parent != NULL);
+    HWND x = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_NUMBER,
+                             0, 0, 40, 14, parent,
+                             (HMENU)(INT_PTR)IDC_SETTINGS_PRINT_MARGIN_X,
+                             NULL, NULL);
+    HWND y = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_NUMBER,
+                             0, 0, 40, 14, parent,
+                             (HMENU)(INT_PTR)IDC_SETTINGS_PRINT_MARGIN_Y,
+                             NULL, NULL);
+    ASSERT_TRUE(x != NULL && y != NULL);
+
+    SetWindowTextW(x, L"25");
+    SetWindowTextW(y, L"0");
+    win_dlg_settings_test_collect_print(parent, &v);
+    ASSERT_EQ(25, (int)v.print_margin_x_mm);
+    ASSERT_EQ(0, (int)v.print_margin_y_mm);
+
+    /* empty and out-of-range keep the previous value */
+    SetWindowTextW(x, L"");
+    SetWindowTextW(y, L"51");
+    win_dlg_settings_test_collect_print(parent, &v);
+    ASSERT_EQ(25, (int)v.print_margin_x_mm);
+    ASSERT_EQ(0, (int)v.print_margin_y_mm);
+
+    DestroyWindow(parent);
+}
+
 UTEST_F(PrefsFixture, IndentValuesAreValidated)
 {
     (void)utest_fixture;

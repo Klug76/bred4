@@ -85,6 +85,13 @@ bool win_gdi_page_setup(const WinGdiPageGeom *page, WinGdiCell cell,
 bool win_gdi_page_setup_changed(const WinGdiPageSetup *a,
                                 const WinGdiPageSetup *b);
 
+/* One INFO line for the acceptance log: the requested margins, the
+ * hardware margins of all four sides in mm (right/bottom are derived
+ * from the normalized geometry; a synthesized sheet is marked), the
+ * effective insets and the text area. */
+void win_gdi_page_log_setup(const WinGdiPageSetup *setup,
+                            WinGdiMargins margins);
+
 typedef struct WinGdiPagePainter WinGdiPagePainter;
 
 WinGdiPagePainter *win_gdi_page_painter_create(void);

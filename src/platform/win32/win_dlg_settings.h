@@ -25,6 +25,7 @@ typedef enum {
     WIN_SETTINGS_PAGE_APP = 0,
     WIN_SETTINGS_PAGE_EDITOR = 1,
     WIN_SETTINGS_PAGE_TYPE = 2,
+    WIN_SETTINGS_PAGE_PRINT = 3,
 } WinSettingsPage;
 
 /* Modal dialog. applied is the last applied snapshot; Apply is disabled
@@ -39,4 +40,7 @@ INT_PTR win_dlg_settings(HWND owner, HINSTANCE inst, WinSettings *values,
 /* Test seam: reads the Indentation controls of `page` into `values`. */
 void win_dlg_settings_test_collect_indent(HWND page, WinSettings *values,
                                           const char *ext, const char *syntax);
+
+/* Test seam: reads the print margins of `page` into `values`. */
+void win_dlg_settings_test_collect_print(HWND page, WinSettings *values);
 #endif

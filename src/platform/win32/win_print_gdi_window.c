@@ -61,6 +61,7 @@ static PrintSession *g_sess;
 static volatile LONG *g_job_cancel;
 
 static void session_free(PrintSession *s);
+static void commit_margin_edits(PrintSession *s);
 static bool measure_setup(PrintSession *s, HDC dc, uint32_t tab,
                           const char *how, WinGdiPageSetup *out);
 
@@ -83,6 +84,8 @@ static void update_ui(PrintSession *s)
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_PAGE), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_SYNTAX), !busy);
     EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_NUMS), !busy);
+    EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_MARGIN_LR), !busy);
+    EnableWindow(GetDlgItem(s->dlg, IDC_PRINT_MARGIN_TB), !busy);
     /* IDOK is the Cancel button while a job runs: restore it after the
      * manual disable on "Cancelling...", never disable it here. */
     if (!busy)
@@ -513,6 +516,62 @@ static bool apply_setup(PrintSession *s, const WinGdiPageSetup *measured)
     return true;
 }
 
+/* Field text back into the edits under ui_quiet. */
+static void show_margin_fields(PrintSession *s)
+{
+    if (!s || !s->dlg) return;
+    const bool quiet = s->ui_quiet;
+    s->ui_quiet = true;
+    WCHAR buf[16];
+    swprintf(buf, 16, L"%d", (int)s->margins.x_mm);
+    SetDlgItemTextW(s->dlg, IDC_PRINT_MARGIN_LR, buf);
+    swprintf(buf, 16, L"%d", (int)s->margins.y_mm);
+    SetDlgItemTextW(s->dlg, IDC_PRINT_MARGIN_TB, buf);
+    s->ui_quiet = quiet;
+}
+
+/* Commits the margin fields (focus loss or Enter): each field is parsed
+ * and clamped, the layout is rebuilt from the frozen snapshot and the
+ * value is persisted. Bad text reverts to the current margin; the
+ * requested value is kept, the effective insets go to the log. */
+static void commit_margin_edits(PrintSession *s)
+{
+    if (!s || !s->dlg || !s->layout || s->job_active || s->closing
+        || s->in_dialog)
+        return;
+    WCHAR buf[16];
+    GetDlgItemTextW(s->dlg, IDC_PRINT_MARGIN_LR, buf, 16);
+    const int x = win_gdi_margin_mm_from_text(buf, (int)s->margins.x_mm);
+    GetDlgItemTextW(s->dlg, IDC_PRINT_MARGIN_TB, buf, 16);
+    const int y = win_gdi_margin_mm_from_text(buf, (int)s->margins.y_mm);
+    if (x == s->margins.x_mm && y == s->margins.y_mm) {
+        show_margin_fields(s);
+        return;
+    }
+    const WinGdiMargins margins = { x, y };
+    WinGdiPageSetup next;
+    if (!win_gdi_page_setup(&s->setup.page, s->setup.cell,
+                            win_print_gdi_tab_size(
+                                brd_print_layout_doc(s->layout)),
+                            margins, &next)) {
+        show_margin_fields(s);
+        return;
+    }
+    const WinPrintMargins saved = s->margins;
+    s->margins.x_mm = x;
+    s->margins.y_mm = y;
+    if (!apply_setup(s, &next)) {
+        s->margins = saved;
+        show_margin_fields(s);
+        return;
+    }
+    if (s->changed)
+        s->changed(s->ud, &s->style, &s->margins);
+    update_ui(s);
+    show_margin_fields(s);
+    InvalidateRect(GetDlgItem(s->dlg, IDC_PRINT_PREVIEW), NULL, FALSE);
+}
+
 /* PD_RESULT_APPLY: adopt the dialog's geometry without starting a job. */
 static void adopt_apply(PrintSession *s, HDC dialog_dc, HGLOBAL dev_mode,
                         HGLOBAL dev_names)
@@ -744,10 +803,19 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     PrintSession *s = (PrintSession *)GetWindowLongPtrW(dlg, DWLP_USER);
     switch (msg) {
-    case WM_INITDIALOG:
-        SetWindowLongPtrW(dlg, DWLP_USER, lp);
+    case WM_INITDIALOG: {
+        PrintSession *ps = (PrintSession *)lp;
+        SetWindowLongPtrW(dlg, DWLP_USER, (LONG_PTR)ps);
+        ps->ui_quiet = true;
+        WCHAR buf[16];
+        swprintf(buf, 16, L"%d", (int)ps->margins.x_mm);
+        SetDlgItemTextW(dlg, IDC_PRINT_MARGIN_LR, buf);
+        swprintf(buf, 16, L"%d", (int)ps->margins.y_mm);
+        SetDlgItemTextW(dlg, IDC_PRINT_MARGIN_TB, buf);
+        ps->ui_quiet = false;
         win_chrome_theme_window(dlg);
         return FALSE;   /* the system sets the first tab stop */
+    }
 
     case WM_COMMAND:
         if (!s) return FALSE;
@@ -779,6 +847,11 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                 InvalidateRect(GetDlgItem(dlg, IDC_PRINT_PREVIEW), NULL,
                                FALSE);
             }
+            return FALSE;
+        case IDC_PRINT_MARGIN_LR:
+        case IDC_PRINT_MARGIN_TB:
+            if (HIWORD(wp) == EN_KILLFOCUS && !s->ui_quiet)
+                commit_margin_edits(s);
             return FALSE;
         case IDOK:
             win_log(WIN_LOG_DEBUG, "print: gdi: IDOK, active=%d",
@@ -832,12 +905,14 @@ static bool measure_setup(PrintSession *s, HDC dc, uint32_t tab,
     const WinGdiMargins margins = { s->margins.x_mm, s->margins.y_mm };
     const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab,
                                                   margins, out);
-    if (ok)
+    if (ok) {
         win_log(WIN_LOG_INFO,
                 "print: gdi: %s: dpi %dx%d, sheet %dx%d, area %dx%d", how,
                 out->page.dpi_x, out->page.dpi_y,
                 out->page.phys_w, out->page.phys_h,
                 out->page.area_w, out->page.area_h);
+        win_gdi_page_log_setup(out, margins);
+    }
     return ok;
 }
 
@@ -1073,6 +1148,19 @@ void win_print_gdi_shutdown(void)
     win_print_gdi_session_abort();
 }
 
+static bool is_margin_edit(PrintSession *s, HWND f)
+{
+    return s && f
+        && (f == GetDlgItem(s->dlg, IDC_PRINT_MARGIN_LR)
+            || f == GetDlgItem(s->dlg, IDC_PRINT_MARGIN_TB));
+}
+
+static bool is_edit_control(PrintSession *s, HWND f)
+{
+    return (s && f && f == GetDlgItem(s->dlg, IDC_PRINT_PAGE))
+        || is_margin_edit(s, f);
+}
+
 bool win_print_gdi_dialog_message(MSG *msg)
 {
     PrintSession *s = g_sess;
@@ -1080,14 +1168,19 @@ bool win_print_gdi_dialog_message(MSG *msg)
     const HWND f = GetFocus();
     if (!f || (f != s->dlg && !IsChild(s->dlg, f))) return false;
 
-    if (!s->job_active && msg->message == WM_KEYDOWN
-        && f != GetDlgItem(s->dlg, IDC_PRINT_PAGE)) {
-        switch (msg->wParam) {
-        case VK_PRIOR: show_page(s, s->page - 1); return true;
-        case VK_NEXT:  show_page(s, s->page + 1); return true;
-        case VK_HOME:  show_page(s, 1); return true;
-        case VK_END:   show_page(s, brd_print_page_count(s->layout));
-                       return true;
+    if (!s->job_active && msg->message == WM_KEYDOWN) {
+        if (msg->wParam == VK_RETURN && is_margin_edit(s, f)) {
+            commit_margin_edits(s);
+            return true;
+        }
+        if (!is_edit_control(s, f)) {
+            switch (msg->wParam) {
+            case VK_PRIOR: show_page(s, s->page - 1); return true;
+            case VK_NEXT:  show_page(s, s->page + 1); return true;
+            case VK_HOME:  show_page(s, 1); return true;
+            case VK_END:   show_page(s, brd_print_page_count(s->layout));
+                           return true;
+            }
         }
     }
     return IsDialogMessageW(s->dlg, msg) != 0;
