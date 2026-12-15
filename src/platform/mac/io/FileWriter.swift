@@ -50,7 +50,7 @@ enum FileWriter {
                 }
             }
         }
-        if err == 0 && fsync(fd) != 0 { err = errno }
+        if err == 0 && !flushToMedia(fd) { err = errno }
         if close(fd) != 0 && err == 0 { err = errno }
         if err == 0 && exists {
             copyXattrs(from: target, to: temp)
@@ -121,6 +121,13 @@ enum FileWriter {
                 }
             }
         }
+    }
+
+    /* fsync stops at the drive cache on macOS; F_FULLFSYNC is the only
+     * request that survives power loss. Some filesystems reject it. */
+    private static func flushToMedia(_ fd: Int32) -> Bool {
+        if fcntl(fd, F_FULLFSYNC) == 0 { return true }
+        return fsync(fd) == 0
     }
 
     private static func fsyncDirectory(_ target: String) {

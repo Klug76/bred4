@@ -201,7 +201,7 @@ final class RecoveryStore {
             ok = snapLen == 0 || Self.writeAll(
                 fd, UnsafeRawBufferPointer(start: snap, count: snapLen))
         }
-        if ok && fsync(fd) != 0 { ok = false }
+        if ok && !Self.flushToMedia(fd) { ok = false }
         if close(fd) != 0 { ok = false }
         if ok { ok = Self.rename(temp, target) }
         if !ok {
@@ -567,6 +567,13 @@ final class RecoveryStore {
         from.path.withCString { src in
             to.path.withCString { dst in Darwin.rename(src, dst) == 0 }
         }
+    }
+
+    /* fsync stops at the drive cache on macOS; F_FULLFSYNC is the only
+     * request that survives power loss. Some filesystems reject it. */
+    private static func flushToMedia(_ fd: Int32) -> Bool {
+        if fcntl(fd, F_FULLFSYNC) == 0 { return true }
+        return fsync(fd) == 0
     }
 
     private static func fsyncDirectory(_ directory: URL) {
