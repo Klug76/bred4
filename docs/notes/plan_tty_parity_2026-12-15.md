@@ -203,16 +203,34 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
 - Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
   DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
 
-### E6. Tab size / indent / vspace per type
+### E6. Tab size / indent / vspace per type — СДЕЛАНО 15.12
 
-- Строки `Tab size` (1..16), `Indent` (Auto/Spaces/Tabs), `Virtual space`
-  в Current type; ключи `[indent] tab.<ext>`, `indent.<ext>`,
-  `vspace.<ext>`.
-- Применение через `brd_doc_set_tab_size`/`brd_doc_set_indent_mode` и
-  `view.vspace` к обеим панелям; смена tab size инвалидирует wrap/deriv —
-  пересобрать wrap, пересканировать видимое, сохранить каретку/скролл.
-- Тесты: defaults/override/clamp, persist, rewrap после смены tab size,
-  vspace уважает wrap-правило, каретка не прыгает.
+- Current type получил строки `Tab size` (1..16), `Indent`
+  (Auto/Spaces/Tabs), `Virtual space` (on/off); `SETTINGS_TYPE_ITEMS`
+  = 6. `TtyTypePref` расширен `tab_size` (0 = default), `indent`
+  (−1 default, else `BrdIndentMode`), `vspace` (−1 default, 0/1); запись
+  `[indent] tab.<ext>`, `indent.<ext>=spaces|tabs` (auto = нет ключа),
+  `vspace.<ext>=1|0` (mac-формат; on/off читается).
+- `tty_session_indent` считает эффективные prefs: default от
+  `brd_indent_defaults` по эффективному языку (fallback — auto_lang);
+  overrides поверх. `apply_policy` вызывает `brd_doc_set_tab_size`/
+  `brd_doc_set_indent_mode` и `brd_edit_set_vspace` для обеих панелей;
+  при смене tab/indent — `tty_app_relayout`, `brd_edit_wrap_sync`
+  замечает новый tab size, сбрасывает breaks и держит верхнюю строку и
+  каретку.
+- Commit `[indent]` — read-merge-write: свои `tab.`/`indent.`/`vspace.`
+  строки заменяются, win-варианты с `@syntax` и прочие ключи
+  сохраняются; пустой блок не дублируется.
+- Тесты: `IndentOverridesApplyAndPersist` (дефолты, UI-циклы, clamp,
+  обе панели при split, round-trip `tab.txt=5`/`vspace.txt=1`, отсутствие
+  `indent.txt`), `TabSizeRewrapsAndKeepsCaret` (wrap-лейаут получает
+  новый tab size, каретка на месте). Wrap-правило vspace — в core
+  (`brd_edit_set_vspace`), tty только передаёт значение.
+- Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
+  DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
+- Граница: mac GUI при своём save не знает `tab.*`/`indent.*` (пишет
+  только известные поля) и может их потерять; `vspace.*` в формате
+  1/0 mac сохраняет.
 
 ### E7. Find/Replace parity
 

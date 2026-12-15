@@ -10,6 +10,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_sesc.h"
 #include "core/brd_width.h"
+#include "core/brd_wrap.h"
 #include "core/diag/brd_diag.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
@@ -6592,6 +6593,142 @@ UTEST(TtyApp, SettingsTypePageOverrides)
     ASSERT_EQ(BRD_LANG_JSON, b.sess.lang);
     ASSERT_EQ(0u, brd_diag_count(b.sess.doc));
     tty_app_close(&b);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, IndentOverridesApplyAndPersist)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&td, "notes.txt", "plain\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "notes.txt", (char[300]){0},
+                                         300)));
+    BrdIndentPrefs in = tty_session_indent(&a);
+    ASSERT_EQ(4, in.tab_size);
+    ASSERT_EQ(BRD_INDENT_AUTO, in.mode);
+    ASSERT_FALSE(in.vspace);
+
+    tty_keys_exec_action(&a, TTY_ACT_SPLIT, 0, false);
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_feed(&a, "\t");                        /* → Current type */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B");        /* → Tab size */
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, 6, "Tab size"));
+    ASSERT_TRUE(row_has(&a, 7, "Indent"));
+    ASSERT_TRUE(row_has(&a, 8, "Virtual space"));
+    app_feed(&a, "\x1b[C");                    /* 4 → 5 */
+    app_step(&a);
+    ASSERT_EQ(5, a.sess.doc->tab_size);
+    ASSERT_EQ(5, tty_session_indent(&a).tab_size);
+
+    app_feed(&a, "\x1b[B");                    /* → Indent */
+    app_step(&a);
+    app_feed(&a, "\x1b[C");                    /* Auto → Spaces */
+    app_step(&a);
+    ASSERT_EQ(BRD_INDENT_SPACES, a.sess.doc->indent_mode);
+    app_feed(&a, "\x1b[C");                    /* Spaces → Tabs */
+    app_step(&a);
+    ASSERT_EQ(BRD_INDENT_TABS, a.sess.doc->indent_mode);
+    app_feed(&a, "\x1b[C");                    /* Tabs → Auto (default) */
+    app_step(&a);
+    ASSERT_EQ(BRD_INDENT_AUTO, a.sess.doc->indent_mode);
+    ASSERT_EQ(1, a.type_pref_count);
+    ASSERT_EQ(5, a.type_prefs[0].tab_size);
+    ASSERT_EQ(-1, a.type_prefs[0].indent);
+
+    app_feed(&a, "\x1b[B");                    /* → Virtual space */
+    app_step(&a);
+    app_feed(&a, "\x1b[C");                    /* off → on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.vspace);
+    ASSERT_TRUE(a.edit[1].view.vspace);
+    ASSERT_TRUE(tty_session_indent(&a).vspace);
+
+    app_feed(&a, "\x1b");                      /* close + commit */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    char buf[768];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "[indent]") != NULL);
+    ASSERT_TRUE(strstr(buf, "tab.txt=5") != NULL);
+    ASSERT_TRUE(strstr(buf, "indent.txt=") == NULL);
+    ASSERT_TRUE(strstr(buf, "vspace.txt=1") != NULL);
+
+    BrdTtyApp b;
+    BrdTtyOps opsb = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &opsb));
+    b.gutter = false;
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "notes.txt", (char[300]){0},
+                                          300)));
+    BrdIndentPrefs bin = tty_session_indent(&b);
+    ASSERT_EQ(5, bin.tab_size);
+    ASSERT_EQ(BRD_INDENT_AUTO, bin.mode);
+    ASSERT_TRUE(bin.vspace);
+    ASSERT_EQ(5, b.sess.doc->tab_size);
+    tty_app_close(&b);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, TabSizeRewrapsAndKeepsCaret)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    td_write(&td, "tabs.txt", "\t\tx\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "tabs.txt", (char[300]){0},
+                                         300)));
+    ASSERT_TRUE(brd_edit_set_wrap(&a.edit[0], true, &a.vp[0]));
+    app_step(&a);
+    app_feed(&a, "\x1b[C\x1b[C");             /* caret after the two tabs */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.caret_row);
+    ASSERT_EQ(2, a.edit[0].view.caret_col);
+
+    BrdWrap *w = brd_edit_wrap(&a.edit[0]);
+    ASSERT_EQ(4, brd_wrap_tab_size(w));
+    tty_session_set_type_tab_size(&a, 8);
+    ASSERT_EQ(8, a.sess.doc->tab_size);
+    ASSERT_EQ(8, brd_wrap_tab_size(w));       /* the layout was re-tabbed */
+    ASSERT_EQ(0, a.edit[0].view.caret_row);
+    ASSERT_EQ(2, a.edit[0].view.caret_col);
 
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);

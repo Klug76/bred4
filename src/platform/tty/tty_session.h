@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "core/brd_doc.h"
 #include "core/brd_file.h"
+#include "core/brd_indent.h"
 #include "platform/tty/tty_file_io.h"
 
 /*
@@ -81,6 +82,13 @@ int tty_session_type_syntax(const struct BrdTtyApp *a);
 int tty_session_type_diag(const struct BrdTtyApp *a);
 void tty_session_set_type_syntax(struct BrdTtyApp *a, int syntax);
 void tty_session_set_type_diag(struct BrdTtyApp *a, int diag);
+
+/* Effective indentation of the current file: the per-type overrides over
+ * brd_indent_defaults for the effective (or detected) language. */
+BrdIndentPrefs tty_session_indent(const struct BrdTtyApp *a);
+void tty_session_set_type_tab_size(struct BrdTtyApp *a, int size);
+void tty_session_set_type_indent(struct BrdTtyApp *a, int mode);
+void tty_session_set_type_vspace(struct BrdTtyApp *a, bool on);
 
 /* The effective menu choice: per-file manual, then the per-type override,
  * then -1 for auto. */

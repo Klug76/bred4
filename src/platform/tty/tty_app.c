@@ -303,6 +303,11 @@ static void app_layout_check(BrdTtyApp *a)
     if (gutter != a->layout_gutter) app_layout(a);
 }
 
+void tty_app_relayout(BrdTtyApp *a)
+{
+    app_layout(a);
+}
+
 void tty_app_on_resize(BrdTtyApp *a)
 {
     int32_t rows = 0, cols = 0;

@@ -93,7 +93,19 @@ ctest --test-dir build -LE perf --output-on-failure
   Syntax checkmarks — `tty_session_syntax_choice` (per-file, затем
   per-type). Тесты `PrintMarginsSettingsAdjust`,
   `SettingsTypePageOverrides`, `LanguageAndDiagPolicyPrecedence`,
-  `SettingsPreserveForeignSyntaxKeys`. План/аудит —
+  `SettingsPreserveForeignSyntaxKeys`. **E6 (15.12):** Current type →
+  `Tab size` (1..16), `Indent` (Auto/Spaces/Tabs), `Virtual space`;
+  `TtyTypePref` получил `tab_size`/`indent`/`vspace` (0/−1/−1 = default),
+  `tty_session_indent` считает effective prefs от
+  `brd_indent_defaults` по языку, `apply_policy` зовёт
+  `brd_doc_set_tab_size`/`brd_doc_set_indent_mode`/`brd_edit_set_vspace`
+  обеим панелям и `tty_app_relayout` при смене tab (wrap_sync сам
+  сбрасывает breaks и держит каретку). Persist `[indent]`: `tab.<ext>`,
+  `indent.<ext>=spaces|tabs`, `vspace.<ext>=1|0` (on/off читается);
+  commit сохраняет win-ключи `@syntax`, mac GUI при save может потерять
+  `tab.*`/`indent.*` (пишет только известные поля). Тесты
+  `IndentOverridesApplyAndPersist`, `TabSizeRewrapsAndKeepsCaret`.
+  План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).

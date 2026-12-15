@@ -58,13 +58,18 @@ typedef struct {
 #define TTY_TYPE_EXT_MAX 16
 #define TTY_TYPE_PREFS_MAX 32
 
-/* A per-file-type override from [syntax]: syntax is -1 for auto (no
- * entry), 0 for off, otherwise a BrdLang; diag is 0 default, 1 on, 2 off.
- * `ext` is a lowercase extension without the dot, or "untitled". */
+/* A per-file-type override from [syntax]/[indent]: syntax is -1 for auto
+ * (no entry), 0 for off, otherwise a BrdLang; diag is 0 default, 1 on,
+ * 2 off; tab_size 0 and indent/vspace -1 mean "follow the language
+ * default". `ext` is a lowercase extension without the dot, or
+ * "untitled". */
 typedef struct {
     char ext[TTY_TYPE_EXT_MAX];
     int  syntax;
     int  diag;
+    int  tab_size;
+    int  indent;   /* -1 default, else BrdIndentMode */
+    int  vspace;   /* -1 default, else 0/1 */
 } TtyTypePref;
 
 /* The edit-state seam's ud: the pane that owns the callback. */
@@ -193,6 +198,10 @@ bool tty_app_resume(BrdTtyApp *a);
 /* Terminal size changed (SIGWINCH or CSI 8;t): resize the screen, sync
  * the wrap layout, mark the frame dirty. */
 void tty_app_on_resize(BrdTtyApp *a);
+
+/* Re-run the text-area/wrap layout after a doc-level change that
+ * invalidates the wrap breaks (tab size); no screen resize. */
+void tty_app_relayout(BrdTtyApp *a);
 
 /* One loop iteration: winch → resize, drain input → dispatch, seal tick,
  * background scan quants, paint when dirty, then wait/flush. */

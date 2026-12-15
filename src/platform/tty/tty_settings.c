@@ -26,7 +26,7 @@ enum {
 };
 
 #define SETTINGS_GLOBAL_ITEMS 7
-#define SETTINGS_TYPE_ITEMS 3
+#define SETTINGS_TYPE_ITEMS 6
 #define SETTINGS_PRINT_ITEMS 7
 #define SETTINGS_ITEMS_MAX SETTINGS_PRINT_ITEMS
 #define SETTINGS_BOX_W 40
@@ -42,7 +42,8 @@ static const char *const k_global_label[SETTINGS_GLOBAL_ITEMS] = {
 };
 
 static const char *const k_type_label[SETTINGS_TYPE_ITEMS] = {
-    "File type", "Syntax", "Diagnostics",
+    "File type", "Syntax", "Diagnostics", "Tab size", "Indent",
+    "Virtual space",
 };
 
 static const char *const k_print_label[SETTINGS_PRINT_ITEMS] = {
@@ -82,6 +83,13 @@ static const char *diag_choice_name(int v)
     return "Default";
 }
 
+static const char *indent_choice_name(int mode)
+{
+    if (mode == BRD_INDENT_SPACES) return "Spaces";
+    if (mode == BRD_INDENT_TABS) return "Tabs";
+    return "Auto";
+}
+
 static const char *item_value(BrdTtyApp *a, int page, int i)
 {
     static char buf[24];
@@ -103,7 +111,14 @@ static const char *item_value(BrdTtyApp *a, int page, int i)
         }
         if (i == 1)
             return syntax_choice_name(tty_session_type_syntax(a));
-        return diag_choice_name(tty_session_type_diag(a));
+        if (i == 2) return diag_choice_name(tty_session_type_diag(a));
+        BrdIndentPrefs in = tty_session_indent(a);
+        if (i == 3) {
+            snprintf(buf, sizeof buf, "%d", in.tab_size);
+            return buf;
+        }
+        if (i == 4) return indent_choice_name((int)in.mode);
+        return in.vspace ? "on" : "off";
     }
     switch (i) {
     case 0: return a->settings_print_syntax ? "on" : "off";
@@ -154,6 +169,20 @@ static void settings_type_step(BrdTtyApp *a, int i, int delta)
         int v = tty_session_type_diag(a);
         v = (v + (delta < 0 ? 2 : 1)) % 3;
         tty_session_set_type_diag(a, v);
+    } else if (i == 3) {
+        int v = tty_session_indent(a).tab_size + delta;
+        if (v < 1) v = 1;
+        if (v > BRD_INDENT_TAB_SIZE_MAX) v = BRD_INDENT_TAB_SIZE_MAX;
+        tty_session_set_type_tab_size(a, v);
+    } else if (i == 4) {
+        int v = (int)tty_session_indent(a).mode;
+        if (delta < 0)
+            v = v == BRD_INDENT_AUTO ? BRD_INDENT_TABS : v - 1;
+        else
+            v = (v + 1) % (BRD_INDENT_TABS + 1);
+        tty_session_set_type_indent(a, v == BRD_INDENT_AUTO ? -1 : v);
+    } else if (i == 5) {
+        tty_session_set_type_vspace(a, !tty_session_indent(a).vspace);
     }
     a->needs_paint = true;
 }

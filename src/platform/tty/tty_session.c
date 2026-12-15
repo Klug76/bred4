@@ -113,6 +113,20 @@ static void type_key_from_path(const char *path, char *out, size_t cap)
     if (!n) snprintf(out, cap, "untitled");
 }
 
+static void type_pref_defaults(TtyTypePref *p)
+{
+    memset(p, 0, sizeof *p);
+    p->syntax = -1;
+    p->indent = -1;
+    p->vspace = -1;
+}
+
+static bool type_pref_is_default(const TtyTypePref *p)
+{
+    return p->syntax < 0 && p->diag == 0 && p->tab_size == 0
+        && p->indent < 0 && p->vspace < 0;
+}
+
 static TtyTypePref *type_pref_find(BrdTtyApp *a, const char *ext, bool create)
 {
     for (int i = 0; i < a->type_pref_count; i++)
@@ -120,9 +134,8 @@ static TtyTypePref *type_pref_find(BrdTtyApp *a, const char *ext, bool create)
             return &a->type_prefs[i];
     if (!create || a->type_pref_count >= TTY_TYPE_PREFS_MAX) return NULL;
     TtyTypePref *p = &a->type_prefs[a->type_pref_count++];
-    memset(p, 0, sizeof *p);
+    type_pref_defaults(p);
     snprintf(p->ext, sizeof p->ext, "%s", ext);
-    p->syntax = -1;
     return p;
 }
 
@@ -134,20 +147,25 @@ static const TtyTypePref *type_pref_get(const BrdTtyApp *a, const char *ext)
     return NULL;
 }
 
-/* Store one field of an entry, creating it as needed; an entry with both
- * fields back at their defaults is dropped. */
-static void type_pref_put(BrdTtyApp *a, const char *ext, int syntax,
-                          bool set_syntax, int diag, bool set_diag)
+static void type_pref_drop(BrdTtyApp *a, int idx)
 {
-    TtyTypePref *p = type_pref_find(a, ext, true);
-    if (!p) return;
-    if (set_syntax) p->syntax = syntax;
-    if (set_diag) p->diag = diag;
-    if (p->syntax >= 0 || p->diag != 0) return;
-    int idx = (int)(p - a->type_prefs);
     memmove(&a->type_prefs[idx], &a->type_prefs[idx + 1],
             (size_t)(a->type_pref_count - idx - 1) * sizeof a->type_prefs[0]);
     a->type_pref_count--;
+}
+
+/* An entry with every field back at its default carries no information;
+ * dropping it keeps the settings file and the fixed table clean. */
+static void type_pref_prune(BrdTtyApp *a, TtyTypePref *p)
+{
+    if (!type_pref_is_default(p)) return;
+    type_pref_drop(a, (int)(p - a->type_prefs));
+}
+
+static void type_pref_prune_all(BrdTtyApp *a)
+{
+    for (int i = a->type_pref_count - 1; i >= 0; i--)
+        if (type_pref_is_default(&a->type_prefs[i])) type_pref_drop(a, i);
 }
 
 static void diag_apply(BrdTtyApp *a, BrdLang lang, bool on)
@@ -193,8 +211,10 @@ void tty_session_set_type_syntax(BrdTtyApp *a, int syntax)
     if (syntax < -1 || syntax >= BRD_LANG_COUNT) return;
     char key[TTY_TYPE_EXT_MAX];
     type_key_from_path(a->sess.path, key, sizeof key);
-    const TtyTypePref *p = type_pref_get(a, key);
-    type_pref_put(a, key, syntax, true, p ? p->diag : 0, false);
+    TtyTypePref *p = type_pref_find(a, key, true);
+    if (!p) return;
+    p->syntax = syntax;
+    type_pref_prune(a, p);
     tty_session_apply_policy(a);
 }
 
@@ -203,8 +223,59 @@ void tty_session_set_type_diag(BrdTtyApp *a, int diag)
     if (diag < 0 || diag > 2) return;
     char key[TTY_TYPE_EXT_MAX];
     type_key_from_path(a->sess.path, key, sizeof key);
+    TtyTypePref *p = type_pref_find(a, key, true);
+    if (!p) return;
+    p->diag = diag;
+    type_pref_prune(a, p);
+    tty_session_apply_policy(a);
+}
+
+BrdIndentPrefs tty_session_indent(const BrdTtyApp *a)
+{
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
     const TtyTypePref *p = type_pref_get(a, key);
-    type_pref_put(a, key, p ? p->syntax : -1, false, diag, true);
+    BrdLang base = a->sess.lang != BRD_LANG_NONE ? a->sess.lang
+                                                 : a->sess.auto_lang;
+    BrdIndentPrefs in = brd_indent_defaults(base);
+    if (p) {
+        if (p->tab_size > 0) in.tab_size = p->tab_size;
+        if (p->indent >= 0) in.mode = (BrdIndentMode)p->indent;
+        if (p->vspace >= 0) in.vspace = p->vspace != 0;
+    }
+    return in;
+}
+
+void tty_session_set_type_tab_size(BrdTtyApp *a, int size)
+{
+    if (size < 1 || size > BRD_INDENT_TAB_SIZE_MAX) return;
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    TtyTypePref *p = type_pref_find(a, key, true);
+    if (!p) return;
+    p->tab_size = size;
+    tty_session_apply_policy(a);
+}
+
+void tty_session_set_type_indent(BrdTtyApp *a, int mode)
+{
+    if (mode < -1 || mode > BRD_INDENT_TABS) return;
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    TtyTypePref *p = type_pref_find(a, key, true);
+    if (!p) return;
+    p->indent = mode;
+    type_pref_prune(a, p);
+    tty_session_apply_policy(a);
+}
+
+void tty_session_set_type_vspace(BrdTtyApp *a, bool on)
+{
+    char key[TTY_TYPE_EXT_MAX];
+    type_key_from_path(a->sess.path, key, sizeof key);
+    TtyTypePref *p = type_pref_find(a, key, true);
+    if (!p) return;
+    p->vspace = on ? 1 : 0;
     tty_session_apply_policy(a);
 }
 
@@ -238,6 +309,16 @@ void tty_session_apply_policy(BrdTtyApp *a)
     bool on = p && p->diag == 2 ? false
             : p && p->diag == 1 ? true : a->settings_diag;
     diag_apply(a, dlang, on);
+
+    BrdIndentPrefs in = tty_session_indent(a);
+    bool tab_changed = doc->tab_size != in.tab_size
+                    || doc->indent_mode != in.mode;
+    brd_doc_set_tab_size(doc, in.tab_size);
+    brd_doc_set_indent_mode(doc, in.mode);
+    for (int i = 0; i < 2; i++)
+        if (a->edit[i].view.doc == doc)
+            brd_edit_set_vspace(&a->edit[i], in.vspace, &a->vp[i]);
+    if (tab_changed) tty_app_relayout(a);
     tty_scan_prime(a);
     a->needs_paint = true;
 }
@@ -893,16 +974,64 @@ void tty_session_load_settings(BrdTtyApp *a)
                         if (type_ext_from_key(l.key + 7, l.key_len - 7, ext,
                                               sizeof ext)
                             && ini_value_u32(&l,
-                                             (uint32_t)BRD_LANG_COUNT - 1, &v))
-                            type_pref_put(a, ext, (int)v, true, 0, false);
+                                             (uint32_t)BRD_LANG_COUNT - 1, &v)) {
+                            TtyTypePref *p = type_pref_find(a, ext, true);
+                            if (p) p->syntax = (int)v;
+                        }
                     } else if (l.key_len > 5
                                && strncmp(l.key, "diag.", 5) == 0) {
                         char ext[TTY_TYPE_EXT_MAX];
                         uint32_t v = 0;
                         if (type_ext_from_key(l.key + 5, l.key_len - 5, ext,
                                               sizeof ext)
-                            && ini_value_u32(&l, 2, &v))
-                            type_pref_put(a, ext, -1, false, (int)v, true);
+                            && ini_value_u32(&l, 2, &v)) {
+                            TtyTypePref *p = type_pref_find(a, ext, true);
+                            if (p) p->diag = (int)v;
+                        }
+                    }
+                    continue;
+                }
+                if (strcmp(r.section, "indent") == 0) {
+                    char ext[TTY_TYPE_EXT_MAX];
+                    if (l.key_len > 4
+                        && strncmp(l.key, "tab.", 4) == 0) {
+                        uint32_t v = 0;
+                        if (type_ext_from_key(l.key + 4, l.key_len - 4, ext,
+                                              sizeof ext)
+                            && ini_value_u32(&l, BRD_INDENT_TAB_SIZE_MAX,
+                                             &v)
+                            && v >= 1) {
+                            TtyTypePref *p = type_pref_find(a, ext, true);
+                            if (p) p->tab_size = (int)v;
+                        }
+                    } else if (l.key_len > 7
+                               && strncmp(l.key, "indent.", 7) == 0) {
+                        if (type_ext_from_key(l.key + 7, l.key_len - 7, ext,
+                                              sizeof ext)) {
+                            int mode = -2;
+                            if (l.value_len == 4
+                                && strncmp(l.value, "auto", 4) == 0)
+                                mode = -1;
+                            else if (l.value_len == 6
+                                     && strncmp(l.value, "spaces", 6) == 0)
+                                mode = BRD_INDENT_SPACES;
+                            else if (l.value_len == 4
+                                     && strncmp(l.value, "tabs", 4) == 0)
+                                mode = BRD_INDENT_TABS;
+                            if (mode != -2) {
+                                TtyTypePref *p =
+                                    type_pref_find(a, ext, true);
+                                if (p) p->indent = mode;
+                            }
+                        }
+                    } else if (l.key_len > 7
+                               && strncmp(l.key, "vspace.", 7) == 0) {
+                        if (type_ext_from_key(l.key + 7, l.key_len - 7, ext,
+                                              sizeof ext)
+                            && (yes || no)) {
+                            TtyTypePref *p = type_pref_find(a, ext, true);
+                            if (p) p->vspace = yes ? 1 : 0;
+                        }
                     }
                     continue;
                 }
@@ -1010,6 +1139,7 @@ void tty_session_load_settings(BrdTtyApp *a)
         brd_width_set_ambiwidth(narrow);
         a->settings_ambi_narrow = narrow;
     }
+    type_pref_prune_all(a);
     tty_settings_apply(a);
 }
 
@@ -1060,15 +1190,34 @@ static bool syntax_owned_line(const uint8_t *p, size_t len)
     return m >= 5 && memcmp(s, "diag.", 5) == 0;
 }
 
-static bool syntax_block(BrdTtyApp *a, char **out, size_t *n, size_t *cap,
-                          bool header)
+static bool indent_owned_line(const uint8_t *p, size_t len)
 {
-    bool ok = !header || buf_add(out, n, cap, "[syntax]\n", 9);
-    ok = buf_addf(out, n, cap, "syntax=%d\n",
-                  a->settings_syntax ? 1 : 0) && ok;
-    ok = buf_addf(out, n, cap, "diagnostics=%d\n",
-                  a->settings_diag ? 1 : 0) && ok;
-    const TtyTypePref *order[TTY_TYPE_PREFS_MAX];
+    size_t k = 0;
+    while (k < len && (p[k] == ' ' || p[k] == '\t')) k++;
+    const uint8_t *s = p + k;
+    size_t m = len - k;
+    while (m && s[m - 1] == '\r') m--;
+    const char *prefix = NULL;
+    size_t plen = 0;
+    if (m > 4 && memcmp(s, "tab.", 4) == 0) {
+        prefix = "tab.";
+        plen = 4;
+    } else if (m > 7 && memcmp(s, "indent.", 7) == 0) {
+        prefix = "indent.";
+        plen = 7;
+    } else if (m > 7 && memcmp(s, "vspace.", 7) == 0) {
+        prefix = "vspace.";
+        plen = 7;
+    }
+    (void)prefix;
+    if (!plen) return false;
+    /* win stores per-syntax variants as "<kind>.<ext>@<syntax>"; those
+     * belong to the GUI settings and stay untouched */
+    return memchr(s + plen, '@', m - plen) == NULL;
+}
+
+static int type_pref_order(const BrdTtyApp *a, const TtyTypePref **order)
+{
     int oc = 0;
     for (int i = 0; i < a->type_pref_count; i++)
         order[oc++] = &a->type_prefs[i];
@@ -1081,6 +1230,19 @@ static bool syntax_block(BrdTtyApp *a, char **out, size_t *n, size_t *cap,
         }
         order[j + 1] = cur;
     }
+    return oc;
+}
+
+static bool syntax_block(BrdTtyApp *a, char **out, size_t *n, size_t *cap,
+                          bool header)
+{
+    bool ok = !header || buf_add(out, n, cap, "[syntax]\n", 9);
+    ok = buf_addf(out, n, cap, "syntax=%d\n",
+                  a->settings_syntax ? 1 : 0) && ok;
+    ok = buf_addf(out, n, cap, "diagnostics=%d\n",
+                  a->settings_diag ? 1 : 0) && ok;
+    const TtyTypePref *order[TTY_TYPE_PREFS_MAX];
+    int oc = type_pref_order(a, order);
     for (int i = 0; i < oc && ok; i++)
         if (order[i]->syntax >= 0)
             ok = buf_addf(out, n, cap, "syntax.%s=%d\n", order[i]->ext,
@@ -1089,6 +1251,30 @@ static bool syntax_block(BrdTtyApp *a, char **out, size_t *n, size_t *cap,
         if (order[i]->diag != 0)
             ok = buf_addf(out, n, cap, "diag.%s=%d\n", order[i]->ext,
                           order[i]->diag);
+    return ok;
+}
+
+static bool indent_block(BrdTtyApp *a, char **out, size_t *n, size_t *cap,
+                          bool header)
+{
+    bool ok = !header || buf_add(out, n, cap, "[indent]\n", 9);
+    const TtyTypePref *order[TTY_TYPE_PREFS_MAX];
+    int oc = type_pref_order(a, order);
+    for (int i = 0; i < oc && ok; i++)
+        if (order[i]->tab_size > 0)
+            ok = buf_addf(out, n, cap, "tab.%s=%d\n", order[i]->ext,
+                          order[i]->tab_size);
+    for (int i = 0; i < oc && ok; i++)
+        if (order[i]->indent >= 0) {
+            const char *v = order[i]->indent == BRD_INDENT_SPACES ? "spaces"
+                          : order[i]->indent == BRD_INDENT_TABS ? "tabs"
+                          : "auto";
+            ok = buf_addf(out, n, cap, "indent.%s=%s\n", order[i]->ext, v);
+        }
+    for (int i = 0; i < oc && ok; i++)
+        if (order[i]->vspace >= 0)
+            ok = buf_addf(out, n, cap, "vspace.%s=%d\n", order[i]->ext,
+                          order[i]->vspace ? 1 : 0);
     return ok;
 }
 
@@ -1121,7 +1307,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
     bool build_ok = true;
     bool have_header = false;
     bool in_tty = false, in_print = false, in_syntax = false;
-    bool in_diag = false, have_syntax = false;
+    bool in_diag = false, in_indent = false;
+    bool have_syntax = false, have_indent = false;
     size_t i = 0;
     while (i < len) {
         size_t j = i;
@@ -1129,7 +1316,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
         size_t next = j < len ? j + 1 : j;
         size_t k = i;
         while (k < j && (bytes[k] == ' ' || bytes[k] == '\t')) k++;
-        bool syn_header = false;
+        bool syn_header = false, indent_header = false;
         if (!in_tty && !in_print && j - k >= 8
             && memcmp(bytes + k, "version=", 8) == 0)
             have_header = true;
@@ -1137,22 +1324,36 @@ void tty_session_commit_settings(BrdTtyApp *a)
             in_tty = j - k >= 5 && memcmp(bytes + k, "[tty]", 5) == 0;
             in_print = j - k >= 7 && memcmp(bytes + k, "[print]", 7) == 0;
             in_syntax = j - k >= 8 && memcmp(bytes + k, "[syntax]", 8) == 0;
+            in_indent = j - k >= 8 && memcmp(bytes + k, "[indent]", 8) == 0;
             in_diag = j - k >= 13
                       && memcmp(bytes + k, "[diagnostics]", 13) == 0;
-            size_t t = k + (in_tty ? 5 : in_print ? 7 : in_syntax ? 8 : 13);
+            size_t t = k;
+            if (in_tty) t = k + 5;
+            else if (in_print) t = k + 7;
+            else if (in_syntax || in_indent) t = k + 8;
+            else if (in_diag) t = k + 13;
             while (t < j && (bytes[t] == ' ' || bytes[t] == '\t'
                              || bytes[t] == '\r'))
                 t++;
             if (in_tty && t != j) in_tty = false;     /* [tty-extra] */
             if (in_print && t != j) in_print = false; /* [print-extra] */
             if (in_syntax && t != j) in_syntax = false;
+            if (in_indent && t != j) in_indent = false;
             if (in_diag && t != j) in_diag = false;
             if (in_syntax) {
                 have_syntax = true;
                 syn_header = true;
             }
+            if (in_indent) {
+                have_indent = true;
+                indent_header = true;
+            }
         }
         if ((in_syntax || in_diag) && syntax_owned_line(bytes + i, j - i)) {
+            i = next;
+            continue;
+        }
+        if (in_indent && indent_owned_line(bytes + i, j - i)) {
             i = next;
             continue;
         }
@@ -1161,6 +1362,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
                                next - i) && build_ok;
         if (syn_header)
             build_ok = syntax_block(a, &out, &n, &cap, false) && build_ok;
+        if (indent_header)
+            build_ok = indent_block(a, &out, &n, &cap, false) && build_ok;
         i = next;
     }
     free(bytes);
@@ -1171,6 +1374,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
         build_ok = buf_add(&out, &n, &cap, "\n", 1) && build_ok;
     if (!have_syntax)
         build_ok = syntax_block(a, &out, &n, &cap, true) && build_ok;
+    if (!have_indent)
+        build_ok = indent_block(a, &out, &n, &cap, true) && build_ok;
     char sect[160];
     int sn = snprintf(sect, sizeof sect,
                       "[tty]\ncolor=%s\ninvisibles=%s\nwrap=%s\n"
