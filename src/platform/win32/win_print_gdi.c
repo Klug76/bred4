@@ -165,8 +165,7 @@ HDC win_print_gdi_printer_dc(const WCHAR *printer)
 }
 
 static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
-                         const BrdPrintColors *colors, float font_px,
-                         const BrdPrintStyle *style, const WCHAR *out_path,
+                         const WinPrintParams *params, const WCHAR *out_path,
                          const BrdPrintPageRange *range)
 {
     bool ok = false;
@@ -176,10 +175,12 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
     WinGdiPagePainter *painter = NULL;
     WCHAR *job_name = NULL;
     WinPrintJobResult result = WIN_PRINT_JOB_FAILED;
+    const WinGdiMargins margins = { params->margins.x_mm,
+                                    params->margins.y_mm };
 
-    if (!win_print_gdi_setup_from_hdc(hdc, font_px,
-                                      win_print_gdi_tab_size(doc),
-                                      win_gdi_margins_none(), &setup)) {
+    if (!win_print_gdi_setup_from_hdc(hdc, params->font_px,
+                                      win_print_gdi_tab_size(doc), margins,
+                                      &setup)) {
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
         goto done;
     }
@@ -206,14 +207,15 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
     painter = win_gdi_page_painter_create();
     job_name = win_print_gdi_job_name_new(doc_name);
     if (!canvas || !painter || !job_name
-        || !win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(font_px),
+        || !win_gdi_canvas_set_font(canvas,
+                                    win_print_gdi_pt_x10(params->font_px),
                                     NULL)) {
         win_log(WIN_LOG_ERROR, "print: gdi: job resources failed");
         goto done;
     }
     {
         WinPrintGdiPaint paint = { canvas, painter, layout, &setup,
-                                   style, colors };
+                                   &params->style, &params->colors };
         WinPrintJobOps ops;
         win_print_gdi_dc_ops(&ops);
         WinPrintJob job = { &ops, hdc, win_print_gdi_paint_thunk,
@@ -243,12 +245,11 @@ done:
 }
 
 bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
-                          const BrdPrintColors *colors, float font_px,
-                          const BrdPrintStyle *style, const WCHAR *printer,
+                          const WinPrintParams *params, const WCHAR *printer,
                           const WCHAR *out_path,
                           const BrdPrintPageRange *range)
 {
-    if (!doc || !colors || !style || !printer || !printer[0]) return false;
+    if (!doc || !params || !printer || !printer[0]) return false;
 
     HDC hdc = win_print_gdi_printer_dc(printer);
     if (!hdc) {
@@ -270,8 +271,7 @@ bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
         }
         target = tmp;
     }
-    bool ok = direct_on_dc(hdc, doc, doc_name, colors, font_px, style,
-                           target, range);
+    bool ok = direct_on_dc(hdc, doc, doc_name, params, target, range);
     DeleteDC(hdc);
     if (has_target) {
         if (ok) {

@@ -729,6 +729,84 @@ UTEST_F(PrefsFixture, PrintStyleRoundTrip)
     ASSERT_FALSE(win_prefs_get()->print_page_numbers);
 }
 
+UTEST_F(PrefsFixture, PrintMarginsRoundTrip)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    ASSERT_EQ(20, (int)win_prefs_get()->print_margin_x_mm);
+    ASSERT_EQ(15, (int)win_prefs_get()->print_margin_y_mm);
+
+    WinSettings v = *win_prefs_get();
+    v.print_margin_x_mm = 25;
+    v.print_margin_y_mm = 0;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(25, (int)win_prefs_get()->print_margin_x_mm);
+    ASSERT_EQ(0, (int)win_prefs_get()->print_margin_y_mm);
+}
+
+UTEST_F(PrefsFixture, InvalidMarginsFallBackToDefault)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+
+    /* out of range: the default; the valid sibling still applies */
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[print]\nprint_margin_x_mm=51\nprint_margin_y_mm=7\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(20, (int)win_prefs_get()->print_margin_x_mm);
+    ASSERT_EQ(7, (int)win_prefs_get()->print_margin_y_mm);
+
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[print]\nprint_margin_x_mm=abc\nprint_margin_y_mm=-1\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(20, (int)win_prefs_get()->print_margin_x_mm);
+    ASSERT_EQ(15, (int)win_prefs_get()->print_margin_y_mm);
+}
+
+/* Another instance changed the margins on disk; this instance saves a
+ * style change from its stale snapshot: the margins survive. */
+UTEST_F(PrefsFixture, MarginChangeSurvivesAnotherInstanceStyle)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[print]\nprint_syntax_colors=0\nprint_page_numbers=1\n"
+        "print_margin_x_mm=30\nprint_margin_y_mm=5\n"));
+
+    WinSettings v = *win_prefs_get();   /* margins still 20/15 here */
+    v.print_syntax_colors = true;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_TRUE(win_prefs_get()->print_syntax_colors);
+    ASSERT_EQ(30, (int)win_prefs_get()->print_margin_x_mm);
+    ASSERT_EQ(5, (int)win_prefs_get()->print_margin_y_mm);
+}
+
+/* Another instance changed the style on disk; this instance saves only
+ * the margins: the style survives. */
+UTEST_F(PrefsFixture, StyleChangeSurvivesAnotherInstanceMargins)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[print]\nprint_syntax_colors=1\nprint_page_numbers=0\n"
+        "print_margin_x_mm=30\nprint_margin_y_mm=5\n"));
+
+    WinSettings v = *win_prefs_get();   /* style and margins are stale */
+    v.print_margin_x_mm = 40;
+    v.print_margin_y_mm = 6;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_FALSE(win_prefs_get()->print_page_numbers);
+    ASSERT_EQ(40, (int)win_prefs_get()->print_margin_x_mm);
+    ASSERT_EQ(6, (int)win_prefs_get()->print_margin_y_mm);
+}
+
 UTEST_F(PrefsFixture, PrintChangeSurvivesFailedSaveFlush)
 {
     (void)utest_fixture;

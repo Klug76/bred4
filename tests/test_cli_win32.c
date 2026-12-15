@@ -44,6 +44,8 @@ UTEST(Cli, Defaults)
     ASSERT_TRUE(!p.opts.has_pages);
     ASSERT_EQ(-1, p.opts.syntax_colors);
     ASSERT_EQ(-1, p.opts.nums);
+    ASSERT_EQ(-1, p.opts.margin_x_mm);
+    ASSERT_EQ(-1, p.opts.margin_y_mm);
     ASSERT_EQ(BRD_ENC_AUTO, p.opts.encoding);
 }
 
@@ -156,6 +158,55 @@ UTEST(Cli, StyleFlags)
     WinCliParse r = parse_args(last, 7);
     ASSERT_TRUE(win_cli_mode(&r) == WIN_CLI_MODE_PRINT);
     ASSERT_EQ(0, r.opts.syntax_colors);
+}
+
+UTEST(Cli, MarginFlags)
+{
+    WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                      L"--margin-x-mm", L"20", L"--margin-y-mm", L"0" };
+    WinCliParse p = parse_args(argv, 9);
+    ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_PRINT);
+    ASSERT_TRUE(!p.fatal);
+    ASSERT_EQ(20, p.opts.margin_x_mm);
+    ASSERT_EQ(0, p.opts.margin_y_mm);
+
+    /* last one wins, flags are case-insensitive */
+    WCHAR *last[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                      L"--margin-x-mm", L"5", L"--MARGIN-X-MM", L"40" };
+    WinCliParse q = parse_args(last, 9);
+    ASSERT_TRUE(!q.fatal);
+    ASSERT_EQ(40, q.opts.margin_x_mm);
+    ASSERT_EQ(-1, q.opts.margin_y_mm);   /* not given: prefs */
+}
+
+UTEST(Cli, BadMargins)
+{
+    WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                      L"--margin-x-mm", L"51" };
+    WinCliParse p = parse_args(argv, 7);
+    ASSERT_TRUE(p.fatal);
+    ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_BAD_MARGIN));
+
+    WCHAR *text[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                      L"--margin-y-mm", L"abc" };
+    WinCliParse q = parse_args(text, 7);
+    ASSERT_TRUE(q.fatal);
+    ASSERT_TRUE(has_issue(&q, WIN_CLI_ISSUE_BAD_MARGIN));
+
+    /* a leading '-' is read as a missing value, not a bad margin */
+    WCHAR *neg[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                     L"--margin-x-mm", L"-1" };
+    WinCliParse r = parse_args(neg, 7);
+    ASSERT_TRUE(r.fatal);
+    ASSERT_TRUE(has_issue(&r, WIN_CLI_ISSUE_MISSING_VALUE));
+}
+
+UTEST(Cli, MarginsWithoutPrint)
+{
+    WCHAR *argv[] = { L"bred4", L"--margin-x-mm", L"20" };
+    WinCliParse p = parse_args(argv, 3);
+    ASSERT_TRUE(p.fatal);
+    ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_OPTION_WITHOUT_PRINT));
 }
 
 UTEST(Cli, EncodingFlag)

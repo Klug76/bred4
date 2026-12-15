@@ -105,6 +105,8 @@ typedef struct {
     bool find_avoid_occlusion;   /* move the find widget off the match */
     bool print_syntax_colors;    /* [print] syntax colors, default off */
     bool print_page_numbers;     /* [print] "N / M" footer, default on  */
+    int32_t print_margin_x_mm;   /* [print] left/right, 0..50, dflt 20 */
+    int32_t print_margin_y_mm;   /* [print] top/bottom, 0..50, dflt 15 */
     uint8_t type_count;
     WinTypeSyntax types[WIN_PREFS_TYPE_MAX];
 } WinSettings;

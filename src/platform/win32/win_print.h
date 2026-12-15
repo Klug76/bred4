@@ -11,6 +11,10 @@ typedef struct {
     int32_t x_mm, y_mm;
 } WinPrintMargins;
 
+#define WIN_PRINT_MARGIN_MAX_MM 50
+#define WIN_PRINT_MARGIN_X_DEFAULT 20
+#define WIN_PRINT_MARGIN_Y_DEFAULT 15
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -23,6 +27,18 @@ extern "C" {
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+typedef struct {
+    BrdPrintColors  colors;
+    BrdPrintStyle   style;
+    float           font_px;
+    WinPrintMargins margins;
+} WinPrintParams;
+
+/* margins == NULL: only the style changed (the WinRT teardown always
+ * passes NULL); the pointers are valid for the call only. */
+typedef void (*WinPrintChangedFn)(void *ud, const BrdPrintStyle *style,
+                                  const WinPrintMargins *margins);
 
 /*
  * win_print.h — print entry points, pure C ABI.
@@ -43,17 +59,15 @@ bool win_print_available(void);
  * the UI thread (the flyout lives in the system UI afterwards). Returns
  * false (logged) when the session did not start: unavailable, busy,
  * machine/font failure or nothing printable. doc_name is the window
- * title (a plain file name); colors and style come from the caller
- * (light palette + [print] prefs). style_changed fires with the final
+ * title (a plain file name); colors, style and margins come from the
+ * caller (light palette + [print] prefs). changed fires with the final
  * published style on every teardown door (task completion, owner close,
  * session timeout, document replacement, pre-start content change) so
- * toggled options persist; a change after MakeDocument has started the
- * job prints the frozen snapshot and does not tear down. ud is passed
- * to it. */
+ * toggled options persist; margins are non-NULL only when the GDI window
+ * changed them. A change after MakeDocument has started the job prints
+ * the frozen snapshot and does not tear down. ud is passed to it. */
 bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                    const BrdPrintColors *colors, float font_px,
-                    const BrdPrintStyle *style,
-                    void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                    const WinPrintParams *params, WinPrintChangedFn changed,
                     void *ud);
 
 /* Close the active session (UI thread) before the document it
@@ -74,8 +88,7 @@ void win_print_shutdown(void);
  * there. Returns false on failure (logged; the process-wide toast is
  * shown when available). */
 bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
-                      const BrdPrintColors *colors, float font_px,
-                      const BrdPrintStyle *style, const WCHAR *printer,
+                      const WinPrintParams *params, const WCHAR *printer,
                       const WCHAR *out_path,
                       const BrdPrintPageRange *range);
 
@@ -110,15 +123,12 @@ bool win_print_dialog_message(MSG *msg);
 
 bool win_print_winrt_available(void);
 bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                          const BrdPrintColors *colors, float font_px,
-                          const BrdPrintStyle *style,
-                          void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                          void *ud);
+                          const WinPrintParams *params,
+                          WinPrintChangedFn changed, void *ud);
 void win_print_winrt_session_abort(void);
 void win_print_winrt_shutdown(void);
 bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
-                            const BrdPrintColors *colors, float font_px,
-                            const BrdPrintStyle *style, const WCHAR *printer,
+                            const WinPrintParams *params, const WCHAR *printer,
                             const WCHAR *out_path,
                             const BrdPrintPageRange *range);
 

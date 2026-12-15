@@ -9,9 +9,10 @@ extern "C" {
 #endif
 #include "core/brd_doc.h"
 #include "core/brd_print.h"
-/* BrdPrintColors, the canvas, the page setup and painter: one set of
- * print types for both backends. */
+/* BrdPrintColors, the canvas, the page setup and painter, WinPrintParams:
+ * one set of print types for both backends. */
 #include "platform/win32/win_gdi_page.h"
+#include "win_print.h"
 
 /*
  * win_print_gdi.h — Win7 print backend on GDI: the job loop shared by
@@ -22,15 +23,12 @@ extern "C" {
  */
 
 bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                        const BrdPrintColors *colors, float font_px,
-                        const BrdPrintStyle *style,
-                        void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                        void *ud);
+                        const WinPrintParams *params,
+                        WinPrintChangedFn changed, void *ud);
 void win_print_gdi_session_abort(void);
 void win_print_gdi_shutdown(void);
 bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
-                          const BrdPrintColors *colors, float font_px,
-                          const BrdPrintStyle *style, const WCHAR *printer,
+                          const WinPrintParams *params, const WCHAR *printer,
                           const WCHAR *out_path,
                           const BrdPrintPageRange *range);
 /* The print window's keyboard: the page keys, then Tab/Enter/Esc

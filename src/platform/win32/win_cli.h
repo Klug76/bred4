@@ -30,6 +30,8 @@ typedef struct {
     uint32_t pages_last;
     int      syntax_colors;          /* -1 unset, 0 off, 1 on            */
     int      nums;                   /* -1 unset, 0 off, 1 on            */
+    int      margin_x_mm;            /* -1 unset, else 0..50             */
+    int      margin_y_mm;            /* -1 unset, else 0..50             */
     int      encoding;               /* BRD_ENC_AUTO or BrdEncoding      */
 } WinCliOptions;
 
@@ -38,6 +40,7 @@ typedef enum {
     WIN_CLI_ISSUE_EXTRA_ARG,
     WIN_CLI_ISSUE_MISSING_VALUE,
     WIN_CLI_ISSUE_BAD_PAGES,
+    WIN_CLI_ISSUE_BAD_MARGIN,
     WIN_CLI_ISSUE_BAD_ENCODING,
     WIN_CLI_ISSUE_VALUE_TOO_LONG,
     WIN_CLI_ISSUE_PRINT_WITHOUT_PRINTER,

@@ -1,4 +1,5 @@
 #include "win_cli.h"
+#include "win_print.h"
 #include "core/brd_file.h"
 #include <string.h>
 #include <wchar.h>
@@ -36,6 +37,20 @@ static bool take_value(int argc, WCHAR *const *argv, int *i,
     if (!v || !v[0] || v[0] == L'-') return false;
     *i = next;
     *value = v;
+    return true;
+}
+
+/* A margin is decimal digits only, 0..WIN_PRINT_MARGIN_MAX_MM. */
+static bool parse_margin(const WCHAR *s, int *out)
+{
+    if (!s || !out || !s[0]) return false;
+    uint32_t v = 0;
+    for (const WCHAR *p = s; *p; p++) {
+        if (*p < L'0' || *p > L'9') return false;
+        v = v * 10 + (uint32_t)(*p - L'0');
+        if (v > WIN_PRINT_MARGIN_MAX_MM) return false;
+    }
+    *out = (int)v;
     return true;
 }
 
@@ -121,6 +136,8 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
     memset(out, 0, sizeof *out);
     out->opts.syntax_colors = -1;
     out->opts.nums = -1;
+    out->opts.margin_x_mm = -1;
+    out->opts.margin_y_mm = -1;
     out->opts.encoding = BRD_ENC_AUTO;
 
     bool end_flags = false;
@@ -130,6 +147,7 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
     bool pages_seen = false;
     bool encoding_seen = false;
     bool style_seen = false;
+    bool margin_seen = false;
     bool open_seen = false;
     const WCHAR *first_print_opt = NULL;
     const WCHAR *open_arg = NULL;
@@ -212,6 +230,25 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
                 style_seen = true;
                 if (!first_print_opt) first_print_opt = tok;
                 out->opts.nums = 0;
+            } else if (flag_is(tok, L"--margin-x-mm")
+                       || flag_is(tok, L"--margin-y-mm")) {
+                const bool is_x = flag_is(tok, L"--margin-x-mm");
+                margin_seen = true;
+                if (!first_print_opt) first_print_opt = tok;
+                const WCHAR *v = NULL;
+                if (!take_value(argc, argv, &i, &v)) {
+                    push_issue(out, WIN_CLI_ISSUE_MISSING_VALUE, tok);
+                } else {
+                    int mm = 0;
+                    if (parse_margin(v, &mm)) {
+                        if (is_x)
+                            out->opts.margin_x_mm = mm;
+                        else
+                            out->opts.margin_y_mm = mm;
+                    } else {
+                        push_issue(out, WIN_CLI_ISSUE_BAD_MARGIN, v);
+                    }
+                }
             } else {
                 push_issue(out, WIN_CLI_ISSUE_UNKNOWN_FLAG, tok);
             }
@@ -227,7 +264,8 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
     }
 
     const bool print_ctx = print_seen || printer_seen || out_seen
-                        || pages_seen || encoding_seen || style_seen;
+                        || pages_seen || encoding_seen || style_seen
+                        || margin_seen;
     if (!print_ctx) return;   /* editor mode: issues stay warnings */
 
     if (!print_seen)

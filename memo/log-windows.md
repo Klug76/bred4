@@ -86,3 +86,14 @@
 **Гейт.** `build.bat Debug` (28 шагов), `test.bat win32` — 24/24, 16.2 с.
 
 **Статус.** P3 закрыт. Следующий — P4 (prefs-ключи и `PREF_PRINT_MARGIN`, API `WinPrintParams`, `win_main`, CLI-флаги).
+## 2026-12-15 — Поля печати P4: prefs, WinPrintParams, CLI
+
+**Prefs.** `WinSettings` получил `print_margin_x_mm/print_margin_y_mm` (default 20/15, нормализация в `win_prefs_set` и `save_mask`), ключи `[print] print_margin_x_mm/print_margin_y_mm` в parse/serialize/equal/effective_equal; merge-бит отдельный — `PREF_PRINT_MARGIN (0x800)`, поэтому смена стиля не пишет поля и наоборот. Тесты: `PrintMarginsRoundTrip`, `InvalidMarginsFallBackToDefault` (51 → 20, валидный сосед применяется; abc/-1 → 20/15), `MarginChangeSurvivesAnotherInstanceStyle`, `StyleChangeSurvivesAnotherInstanceMargins` (кросс-инстансная симуляция через перезапись файла).
+
+**API.** `WinPrintParams { colors, style, font_px, margins }` + `WinPrintChangedFn(ud, style, margins)` в `win_print.h`; `win_print_show/winrt_show/gdi_show` принимают пакет и callback, `direct` — только пакет; `win_print_gdi.h` включает `win_print.h`. WinRT при teardown зовёт callback с `margins == NULL` (стиль персистится, поля — нет). `win_main`: `print_build_params` (prefs + CLI-оверрайды), `print_changed_persist` пишет поля только при не-NULL. Обновлены стабы бэкендов в `test_print_gdi_win32`.
+
+**CLI.** `--margin-x-mm/--margin-y-mm` (0..50, `parse_margin`), sentinel `-1` в `WinCliOptions` (иначе `memset` давал бы валидный 0), `margin_seen` в print-context (флаг без `--print` — fatal), новый `WIN_CLI_ISSUE_BAD_MARGIN` + case в `cli_log_issue`; `-1` читается как `MISSING_VALUE` (take_value). Тесты `MarginFlags`, `BadMargins`, `MarginsWithoutPrint`, defaults -1.
+
+**Гейт.** `build.bat Debug`, `test.bat full` — 76/76, скипов нет, 111.7 с.
+
+**Статус.** P4 закрыт. Поля уже доходят до обеих веток из prefs/CLI (GDI-окно и WinRT). Следующий — P5 (поля в окне печати Win7: контролы, commit по подтверждению, клавиатурный шов, персист).

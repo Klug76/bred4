@@ -415,7 +415,7 @@ clamp — в P1; D2D-пейнтер с inset-прямоугольником (р�
 (четыре точки, кэш) — ручная приёмка + строка лога, явно отмечено в плане.
 Гейт: `build.bat Debug`, `test.bat win32` — 24/24.
 
-### P4 — prefs, API, win_main, CLI
+### P4 — prefs, API, win_main, CLI — СДЕЛАНО 15.12
 
 Два ключа во всех семи местах + `PREF_PRINT_MARGIN` (отдельный бит) +
 нормализация; тесты roundtrip, invalid→default по полям, merge в обе
@@ -424,7 +424,7 @@ clamp — в P1; D2D-пейнтер с inset-прямоугольником (р�
 собирает params из prefs, персистит поля только при не-NULL margins; CLI
 sentinel/-флаги/`BAD_MARGIN`/`cli_log_issue` + тесты. Default `20/15` —
 печать Windows впервые идёт с полями (осознанно). Гейт: `build.bat Debug`,
-`test.bat full`.
+`test.bat full` — 76/76.
 
 ### P5 — окно печати Win7
 

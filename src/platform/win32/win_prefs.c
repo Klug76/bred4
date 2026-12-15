@@ -1,4 +1,5 @@
 #include "win_prefs.h"
+#include "win_print.h"
 #include "win_state_file.h"
 #include "win_log.h"
 #include "win_split.h"
@@ -18,6 +19,7 @@
 #define PREF_FILE_DIALOGS 0x100u
 #define PREF_RENDERER   0x200u
 #define PREF_PRINT      0x400u
+#define PREF_PRINT_MARGIN 0x800u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -89,8 +91,28 @@ static WinSettings prefs_defaults(void)
         .find_avoid_occlusion = false,
         .print_syntax_colors = false,
         .print_page_numbers = true,
+        .print_margin_x_mm = WIN_PRINT_MARGIN_X_DEFAULT,
+        .print_margin_y_mm = WIN_PRINT_MARGIN_Y_DEFAULT,
     };
     return s;
+}
+
+static int32_t margin_mm_or_default(int32_t mm, int32_t fallback)
+{
+    return mm >= 0 && mm <= WIN_PRINT_MARGIN_MAX_MM ? mm : fallback;
+}
+
+static bool parse_margin_mm(const char *v, size_t len, int32_t *out)
+{
+    if (!v || !out || len == 0 || len > 2) return false;
+    int32_t mm = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (v[i] < '0' || v[i] > '9') return false;
+        mm = mm * 10 + (v[i] - '0');
+    }
+    if (mm > WIN_PRINT_MARGIN_MAX_MM) return false;
+    *out = mm;
+    return true;
 }
 
 static bool ext_char_ok(char c)
@@ -630,6 +652,16 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
                     out->print_page_numbers = false;
                 else if (line.value[0] == '1')
                     out->print_page_numbers = true;
+            } else if (line.key_len == 17
+                       && memcmp(line.key, "print_margin_x_mm", 17) == 0) {
+                int32_t mm = 0;
+                if (parse_margin_mm(line.value, line.value_len, &mm))
+                    out->print_margin_x_mm = mm;
+            } else if (line.key_len == 17
+                       && memcmp(line.key, "print_margin_y_mm", 17) == 0) {
+                int32_t mm = 0;
+                if (parse_margin_mm(line.value, line.value_len, &mm))
+                    out->print_margin_y_mm = mm;
             }
             continue;
         }
@@ -736,6 +768,8 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                       s->print_syntax_colors ? 1 : 0);
     brd_ini_w_key_i32(&w, "print_page_numbers",
                       s->print_page_numbers ? 1 : 0);
+    brd_ini_w_key_i32(&w, "print_margin_x_mm", s->print_margin_x_mm);
+    brd_ini_w_key_i32(&w, "print_margin_y_mm", s->print_margin_y_mm);
     if (s->type_count) {
         brd_ini_w_section(&w, "highlight");
         for (uint8_t i = 0; i < s->type_count; i++) {
@@ -885,6 +919,8 @@ bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
         && a->font_pt == b->font_pt
         && a->print_syntax_colors == b->print_syntax_colors
         && a->print_page_numbers == b->print_page_numbers
+        && a->print_margin_x_mm == b->print_margin_x_mm
+        && a->print_margin_y_mm == b->print_margin_y_mm
         && highlight_equal(a, b);
 }
 
@@ -931,7 +967,9 @@ bool win_prefs_effective_equal(const WinSettings *a, const WinSettings *b)
         || a->split_permille != b->split_permille
         || a->find_avoid_occlusion != b->find_avoid_occlusion
         || a->print_syntax_colors != b->print_syntax_colors
-        || a->print_page_numbers != b->print_page_numbers)
+        || a->print_page_numbers != b->print_page_numbers
+        || a->print_margin_x_mm != b->print_margin_x_mm
+        || a->print_margin_y_mm != b->print_margin_y_mm)
         return false;
     for (uint8_t i = 0; i < a->type_count; i++) {
         const WinTypeSyntax *x = &a->types[i];
@@ -993,6 +1031,10 @@ static bool save_mask(uint32_t mask)
         disk.print_syntax_colors = g_current.print_syntax_colors;
         disk.print_page_numbers = g_current.print_page_numbers;
     }
+    if (mask & PREF_PRINT_MARGIN) {
+        disk.print_margin_x_mm = g_current.print_margin_x_mm;
+        disk.print_margin_y_mm = g_current.print_margin_y_mm;
+    }
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -1014,6 +1056,10 @@ bool win_prefs_set(const WinSettings *values)
     WinSettings v = *values;
     v.split_permille = win_split_permille_or_default(v.split_permille);
     v.font_pt = win_font_pt_or_default(v.font_pt);
+    v.print_margin_x_mm = margin_mm_or_default(v.print_margin_x_mm,
+                                               WIN_PRINT_MARGIN_X_DEFAULT);
+    v.print_margin_y_mm = margin_mm_or_default(v.print_margin_y_mm,
+                                               WIN_PRINT_MARGIN_Y_DEFAULT);
 
     uint32_t mask = 0;
     if (v.reload_on_activate != g_loaded_values.reload_on_activate)
@@ -1039,6 +1085,9 @@ bool win_prefs_set(const WinSettings *values)
     if (v.print_syntax_colors != g_loaded_values.print_syntax_colors
         || v.print_page_numbers != g_loaded_values.print_page_numbers)
         mask |= PREF_PRINT;
+    if (v.print_margin_x_mm != g_loaded_values.print_margin_x_mm
+        || v.print_margin_y_mm != g_loaded_values.print_margin_y_mm)
+        mask |= PREF_PRINT_MARGIN;
 
     g_current = v;
     if (!mask) return true;
@@ -1074,5 +1123,8 @@ bool win_prefs_flush(void)
     if (g_current.print_syntax_colors != g_loaded_values.print_syntax_colors
         || g_current.print_page_numbers != g_loaded_values.print_page_numbers)
         mask |= PREF_PRINT;
+    if (g_current.print_margin_x_mm != g_loaded_values.print_margin_x_mm
+        || g_current.print_margin_y_mm != g_loaded_values.print_margin_y_mm)
+        mask |= PREF_PRINT_MARGIN;
     return mask ? save_mask(mask) : true;
 }

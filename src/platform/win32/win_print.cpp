@@ -156,7 +156,7 @@ struct PrintJobContext {
     BrdPrintColors         colors = {};      /* syntax → syntax_palette */
     std::vector<BrdColor>  syntax_palette;
     std::wstring           doc_name = L"Untitled";
-    void (*style_changed)(void *ud, const BrdPrintStyle *s) = NULL;
+    WinPrintChangedFn      style_changed = NULL;
     void                  *cb_ud = NULL;
 
     /* pool-shared; layout cache + published style under atomic_load */
@@ -1399,7 +1399,7 @@ void persist_style(const std::shared_ptr<PrintJobContext> &ctx)
     const auto style = std::atomic_load(&ctx->style);
     if (style) {
         ctx->persisted = true;
-        ctx->style_changed(ctx->cb_ud, style.get());
+        ctx->style_changed(ctx->cb_ud, style.get(), nullptr);
     }
 }
 
@@ -1974,12 +1974,10 @@ bool win_print_winrt_available(void)
 
 static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
                     const WCHAR *doc_name,
-                    const BrdPrintColors *colors, float font_px,
-                    const BrdPrintStyle *style,
-                    void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                    const WinPrintParams *params, WinPrintChangedFn changed,
                     void *ud)
 {
-    if (!owner || !doc || !colors || !style) return false;
+    if (!owner || !doc || !params) return false;
     if (!win_print_winrt_available()) {
         win_log(WIN_LOG_INFO, "print: unavailable, print session skipped");
         return false;
@@ -2003,7 +2001,8 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         return false;
     }
     float cw = 0, lh = 0, asc = 0;
-    if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
+    if (!brd_print_machine_set_font(machine, params->font_px, &cw, &lh,
+                                    &asc)) {
         win_log(WIN_LOG_ERROR, "print: machine font failed");
         win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
@@ -2017,19 +2016,22 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
     ctx->tab_size = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
     ctx->cell_w = cw;
     ctx->line_h = lh;
-    ctx->colors = *colors;
-    ctx->syntax_palette.assign(colors->syntax,
-                               colors->syntax + colors->syntax_count);
+    ctx->colors = params->colors;
+    ctx->syntax_palette.assign(params->colors.syntax,
+                               params->colors.syntax
+                                   + params->colors.syntax_count);
     ctx->colors.syntax = ctx->syntax_palette.empty()
         ? NULL : ctx->syntax_palette.data();
+    ctx->margins = params->margins;
     if (doc_name && doc_name[0]) {
         const WCHAR *last = doc_basename(doc_name);
         ctx->doc_name.assign(last, last + wcslen(last));
     }
-    ctx->style_changed = style_changed;
+    ctx->style_changed = changed;
     ctx->cb_ud = ud;
     touch_session(ctx);
-    publish_style(ctx, style->syntax_colors, style->page_numbers);
+    publish_style(ctx, params->style.syntax_colors,
+                  params->style.page_numbers);
     ctx->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
     if (!ctx->frozen) {
         win_toast_show(L"Print layout failed.");
@@ -2170,20 +2172,17 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         return false;
     SetTimer(wnd, kTimerSession, 1000, NULL);
     win_log(WIN_LOG_INFO, "print: session started (font %.1f DIP, cell %.2f)",
-            (double)font_px, (double)cw);
+            (double)params->font_px, (double)cw);
     return true;
 }
 
 bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                          const BrdPrintColors *colors, float font_px,
-                          const BrdPrintStyle *style,
-                          void (*style_changed)(void *ud,
-                                                const BrdPrintStyle *s),
-                          void *ud)
+                          const WinPrintParams *params,
+                          WinPrintChangedFn changed, void *ud)
 {
     try {
-        return win_print_winrt_show_impl(owner, doc, doc_name, colors,
-                                         font_px, style, style_changed, ud);
+        return win_print_winrt_show_impl(owner, doc, doc_name, params,
+                                         changed, ud);
     } catch (const std::bad_alloc &) {
         win_log(WIN_LOG_ERROR, "print: show out of memory");
         win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
@@ -2221,11 +2220,10 @@ void win_print_winrt_shutdown(void)
 /* ── direct print (CLI, no flyout) ──────────────────────────────────── */
 
 static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
-                      const BrdPrintColors *colors, float font_px,
-                      const BrdPrintStyle *style, const WCHAR *printer,
+                      const WinPrintParams *params, const WCHAR *printer,
                       const WCHAR *out_path, const BrdPrintPageRange *range)
 {
-    if (!doc || !colors || !style || !printer || !printer[0]) return false;
+    if (!doc || !params || !printer || !printer[0]) return false;
     /* the flyout path gets its apartment from the runtime gate; the
      * direct path never goes through it, so ensure STA here (never
      * uninitialized — matching the other COM consumers) */
@@ -2244,7 +2242,8 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
         return false;
     }
     float cw = 0, lh = 0, asc = 0;
-    if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
+    if (!brd_print_machine_set_font(machine, params->font_px, &cw, &lh,
+                                    &asc)) {
         win_log(WIN_LOG_ERROR, "print: machine font failed");
         return false;
     }
@@ -2259,16 +2258,19 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
     ctx->tab_size = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 4u;
     ctx->cell_w = cw;
     ctx->line_h = lh;
-    ctx->colors = *colors;
-    ctx->syntax_palette.assign(colors->syntax,
-                               colors->syntax + colors->syntax_count);
+    ctx->colors = params->colors;
+    ctx->syntax_palette.assign(params->colors.syntax,
+                               params->colors.syntax
+                                   + params->colors.syntax_count);
     ctx->colors.syntax = ctx->syntax_palette.empty()
         ? NULL : ctx->syntax_palette.data();
+    ctx->margins = params->margins;
     if (doc_name && doc_name[0]) {
         const WCHAR *last = doc_basename(doc_name);
         ctx->doc_name.assign(last, last + wcslen(last));
     }
-    publish_style(ctx, style->syntax_colors, style->page_numbers);
+    publish_style(ctx, params->style.syntax_colors,
+                  params->style.page_numbers);
     ctx->frozen = brd_print_layout_create_snapshot(doc, win_vmem_ops());
     if (!ctx->frozen) {
         win_toast_show(L"Print layout failed.");
@@ -2336,7 +2338,7 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
                 span_count = 0;
             }
             BrdPrintPage p;
-            fill_page(*ctx, *entry, *style, &p);
+            fill_page(*ctx, *entry, params->style, &p);
             p.spans = spans;
             p.span_count = span_count;
             BrdDCmdList *cl = NULL;
@@ -2420,14 +2422,13 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
 }
 
 bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
-                            const BrdPrintColors *colors, float font_px,
-                            const BrdPrintStyle *style, const WCHAR *printer,
+                            const WinPrintParams *params, const WCHAR *printer,
                             const WCHAR *out_path,
                             const BrdPrintPageRange *range)
 {
     try {
-        return win_print_winrt_direct_impl(doc, doc_name, colors, font_px,
-                                           style, printer, out_path, range);
+        return win_print_winrt_direct_impl(doc, doc_name, params, printer,
+                                           out_path, range);
     } catch (const std::bad_alloc &) {
         win_log(WIN_LOG_ERROR, "print: direct out of memory");
     } catch (...) {

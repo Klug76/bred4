@@ -60,16 +60,12 @@ bool win_print_dialog_message(MSG *msg)
 }
 
 bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                    const BrdPrintColors *colors, float font_px,
-                    const BrdPrintStyle *style,
-                    void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                    const WinPrintParams *params, WinPrintChangedFn changed,
                     void *ud)
 {
     if (backend() == WIN_PRINT_BACKEND_GDI)
-        return win_print_gdi_show(owner, doc, doc_name, colors, font_px,
-                                  style, style_changed, ud);
-    return win_print_winrt_show(owner, doc, doc_name, colors, font_px, style,
-                                style_changed, ud);
+        return win_print_gdi_show(owner, doc, doc_name, params, changed, ud);
+    return win_print_winrt_show(owner, doc, doc_name, params, changed, ud);
 }
 
 void win_print_session_abort(void)
@@ -85,14 +81,13 @@ void win_print_shutdown(void)
 }
 
 bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
-                      const BrdPrintColors *colors, float font_px,
-                      const BrdPrintStyle *style, const WCHAR *printer,
+                      const WinPrintParams *params, const WCHAR *printer,
                       const WCHAR *out_path,
                       const BrdPrintPageRange *range)
 {
     if (backend() == WIN_PRINT_BACKEND_GDI)
-        return win_print_gdi_direct(doc, doc_name, colors, font_px, style,
-                                    printer, out_path, range);
-    return win_print_winrt_direct(doc, doc_name, colors, font_px, style,
-                                  printer, out_path, range);
+        return win_print_gdi_direct(doc, doc_name, params, printer, out_path,
+                                    range);
+    return win_print_winrt_direct(doc, doc_name, params, printer, out_path,
+                                  range);
 }

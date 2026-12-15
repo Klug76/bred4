@@ -1774,13 +1774,11 @@ bool win_print_winrt_available(void)
 }
 
 bool win_print_winrt_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                          const BrdPrintColors *colors, float font_px,
-                          const BrdPrintStyle *style,
-                          void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                          void *ud)
+                          const WinPrintParams *params,
+                          WinPrintChangedFn changed, void *ud)
 {
-    (void)owner; (void)doc; (void)doc_name; (void)colors; (void)font_px;
-    (void)style; (void)style_changed; (void)ud;
+    (void)owner; (void)doc; (void)doc_name; (void)params; (void)changed;
+    (void)ud;
     g_winrt_calls++;
     return true;
 }
@@ -1796,26 +1794,22 @@ void win_print_winrt_shutdown(void)
 }
 
 bool win_print_winrt_direct(BrdDoc *doc, const WCHAR *doc_name,
-                            const BrdPrintColors *colors, float font_px,
-                            const BrdPrintStyle *style, const WCHAR *printer,
+                            const WinPrintParams *params, const WCHAR *printer,
                             const WCHAR *out_path,
                             const BrdPrintPageRange *range)
 {
-    (void)doc; (void)doc_name; (void)colors; (void)font_px; (void)style;
-    (void)out_path; (void)range;
+    (void)doc; (void)doc_name; (void)params; (void)out_path; (void)range;
     g_winrt_calls++;
     g_winrt_printer = printer;
     return true;
 }
 
 bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                        const BrdPrintColors *colors, float font_px,
-                        const BrdPrintStyle *style,
-                        void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                        void *ud)
+                        const WinPrintParams *params,
+                        WinPrintChangedFn changed, void *ud)
 {
-    (void)owner; (void)doc; (void)doc_name; (void)colors; (void)font_px;
-    (void)style; (void)style_changed; (void)ud;
+    (void)owner; (void)doc; (void)doc_name; (void)params; (void)changed;
+    (void)ud;
     g_gdi_calls++;
     return true;
 }
@@ -1838,13 +1832,11 @@ void win_print_gdi_shutdown(void)
 }
 
 bool win_print_gdi_direct(BrdDoc *doc, const WCHAR *doc_name,
-                          const BrdPrintColors *colors, float font_px,
-                          const BrdPrintStyle *style, const WCHAR *printer,
+                          const WinPrintParams *params, const WCHAR *printer,
                           const WCHAR *out_path,
                           const BrdPrintPageRange *range)
 {
-    (void)doc; (void)doc_name; (void)colors; (void)font_px; (void)style;
-    (void)out_path; (void)range;
+    (void)doc; (void)doc_name; (void)params; (void)out_path; (void)range;
     g_gdi_calls++;
     g_gdi_printer = printer;
     return true;
@@ -1855,8 +1847,8 @@ static void dispatch_all(const WCHAR *printer)
 {
     MSG msg;
     memset(&msg, 0, sizeof msg);
-    win_print_show(NULL, NULL, NULL, NULL, 0.0f, NULL, NULL, NULL);
-    win_print_direct(NULL, NULL, NULL, 0.0f, NULL, printer, NULL, NULL);
+    win_print_show(NULL, NULL, NULL, NULL, NULL, NULL);
+    win_print_direct(NULL, NULL, NULL, printer, NULL, NULL);
     win_print_dialog_message(&msg);
     win_print_session_abort();
 }

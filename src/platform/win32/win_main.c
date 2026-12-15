@@ -291,13 +291,18 @@ static BrdColor theme_color(BrdThemeColor c)
     return out;
 }
 
-static void print_style_persist(void *ud, const BrdPrintStyle *style)
+static void print_changed_persist(void *ud, const BrdPrintStyle *style,
+                                  const WinPrintMargins *margins)
 {
     (void)ud;
     if (!style) return;
     WinSettings v = *win_prefs_get();
     v.print_syntax_colors = style->syntax_colors;
     v.print_page_numbers = style->page_numbers;
+    if (margins) {
+        v.print_margin_x_mm = margins->x_mm;
+        v.print_margin_y_mm = margins->y_mm;
+    }
     win_prefs_set(&v);
 }
 
@@ -325,6 +330,22 @@ static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st,
                                             : prefs->print_page_numbers;
 }
 
+/* Everything both print entry points need: the light palette, the
+ * style, the font size in DIP and the margins (CLI overrides prefs). */
+static void print_build_params(WinPrintParams *params,
+                               const WinCliOptions *cli)
+{
+    print_build_colors(&params->colors, &params->style, cli);
+    const WinSettings *prefs = win_prefs_get();
+    params->margins.x_mm = cli && cli->margin_x_mm >= 0
+                               ? cli->margin_x_mm
+                               : prefs->print_margin_x_mm;
+    params->margins.y_mm = cli && cli->margin_y_mm >= 0
+                               ? cli->margin_y_mm
+                               : prefs->print_margin_y_mm;
+    params->font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
+}
+
 /* The session installs/destroys documents on the UI thread; an active
  * print session must let go of the outgoing BrdDoc before it is closed. */
 static void print_on_doc_replace(void *ud)
@@ -338,14 +359,10 @@ static void print_flow(void)
 {
     if (!win_session_has_text(&g_session)) return;
 
-    BrdPrintColors pc;
-    BrdPrintStyle st;
-    print_build_colors(&pc, &st, NULL);
-
-    /* print pages are measured in 96 dpi DIPs */
-    const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
-    if (!win_print_show(g_main, g_session.doc, g_session.meta.path, &pc,
-                        font_px, &st, print_style_persist, NULL))
+    WinPrintParams params;
+    print_build_params(&params, NULL);
+    if (!win_print_show(g_main, g_session.doc, g_session.meta.path, &params,
+                        print_changed_persist, NULL))
         win_log(WIN_LOG_WARN, "print: the print UI did not start");
 }
 
@@ -363,6 +380,9 @@ static void cli_log_issue(const WinCliIssue *issue)
         break;
     case WIN_CLI_ISSUE_BAD_PAGES:
         win_log(WIN_LOG_WARN, "cli: bad --pages value %ls", issue->arg);
+        break;
+    case WIN_CLI_ISSUE_BAD_MARGIN:
+        win_log(WIN_LOG_WARN, "cli: bad margin value %ls", issue->arg);
         break;
     case WIN_CLI_ISSUE_BAD_ENCODING:
         win_log(WIN_LOG_WARN, "cli: bad --encoding value %ls", issue->arg);
@@ -420,13 +440,11 @@ static int cli_print_direct(const WinCliOptions *cli)
         return 1;
     }
 
-    BrdPrintColors pc;
-    BrdPrintStyle st;
-    print_build_colors(&pc, &st, cli);
-    const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
+    WinPrintParams params;
+    print_build_params(&params, cli);
     const BrdPrintPageRange range = { cli->pages_first, cli->pages_last };
     const bool ok = win_print_direct(
-        g_session.doc, g_session.meta.path, &pc, font_px, &st, cli->printer,
+        g_session.doc, g_session.meta.path, &params, cli->printer,
         cli->out[0] ? cli->out : NULL,
         cli->has_pages ? &range : NULL);
     win_log(WIN_LOG_INFO, "cli: headless exit %d", ok ? 0 : 1);

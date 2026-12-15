@@ -40,8 +40,9 @@ typedef struct {
     BrdPrintColors colors;
     BrdColor *palette;             /* colors.syntax points here         */
     BrdPrintStyle style;
+    WinPrintMargins margins;
     float font_px;
-    void (*style_changed)(void *ud, const BrdPrintStyle *s);
+    WinPrintChangedFn changed;
     void *ud;
     WCHAR *job_name;
     HGLOBAL dev_mode;          /* last dialog selection, session-owned */
@@ -565,10 +566,11 @@ static void print_job_from_dialog(PrintSession *s, PRINTDLGEXW *pd)
     }
 
     WinGdiPageSetup job_setup;
+    const WinGdiMargins margins = { s->margins.x_mm, s->margins.y_mm };
     if (!win_print_gdi_setup_from_hdc(
             hdc, s->font_px,
             win_print_gdi_tab_size(brd_print_layout_doc(s->layout)),
-            win_gdi_margins_none(), &job_setup)) {
+            margins, &job_setup)) {
         win_log(WIN_LOG_ERROR, "print: gdi: page setup failed");
         DeleteDC(hdc);
         win_toast_show(L"Printing failed (see bred4_dbg.log).");
@@ -772,8 +774,8 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
                     = IsDlgButtonChecked(dlg, IDC_PRINT_SYNTAX) == BST_CHECKED;
                 s->style.page_numbers
                     = IsDlgButtonChecked(dlg, IDC_PRINT_NUMS) == BST_CHECKED;
-                if (s->style_changed)
-                    s->style_changed(s->ud, &s->style);
+                if (s->changed)
+                    s->changed(s->ud, &s->style, NULL);
                 InvalidateRect(GetDlgItem(dlg, IDC_PRINT_PREVIEW), NULL,
                                FALSE);
             }
@@ -827,8 +829,9 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
 static bool measure_setup(PrintSession *s, HDC dc, uint32_t tab,
                           const char *how, WinGdiPageSetup *out)
 {
+    const WinGdiMargins margins = { s->margins.x_mm, s->margins.y_mm };
     const bool ok = win_print_gdi_setup_from_hdc(dc, s->font_px, tab,
-                                                  win_gdi_margins_none(), out);
+                                                  margins, out);
     if (ok)
         win_log(WIN_LOG_INFO,
                 "print: gdi: %s: dpi %dx%d, sheet %dx%d, area %dx%d", how,
@@ -932,9 +935,12 @@ static bool measure_default(HWND owner, PrintSession *s, uint32_t tab)
         if (canvas
             && win_gdi_canvas_set_font(canvas,
                                        win_print_gdi_pt_x10(s->font_px),
-                                       NULL))
+                                       NULL)) {
+            const WinGdiMargins margins = { s->margins.x_mm,
+                                            s->margins.y_mm };
             ok = win_gdi_page_setup(&geom, win_gdi_canvas_cell(canvas), tab,
-                                    win_gdi_margins_none(), &s->setup);
+                                    margins, &s->setup);
+        }
         win_gdi_canvas_destroy(canvas);
         DeleteDC(dc);
     }
@@ -942,12 +948,10 @@ static bool measure_default(HWND owner, PrintSession *s, uint32_t tab)
 }
 
 bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
-                        const BrdPrintColors *colors, float font_px,
-                        const BrdPrintStyle *style,
-                        void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                        void *ud)
+                        const WinPrintParams *params,
+                        WinPrintChangedFn changed, void *ud)
 {
-    if (!owner || !doc || !colors || !style) return false;
+    if (!owner || !doc || !params) return false;
     if (g_sess) {
         win_log(WIN_LOG_INFO, "print: session already active");
         SetForegroundWindow(g_sess->dlg);
@@ -976,21 +980,22 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         return false;
     }
     s->co_init = true;
-    s->font_px = font_px;
-    s->style = *style;
-    s->style_changed = style_changed;
+    s->font_px = params->font_px;
+    s->style = params->style;
+    s->margins = params->margins;
+    s->changed = changed;
     s->ud = ud;
-    s->colors = *colors;
-    if (colors->syntax && colors->syntax_count > 0) {
+    s->colors = params->colors;
+    if (params->colors.syntax && params->colors.syntax_count > 0) {
         /* the palette outlives the caller's frame */
-        const size_t n = colors->syntax_count;
+        const size_t n = params->colors.syntax_count;
         s->palette = (BrdColor *)malloc(n * sizeof(BrdColor));
         if (!s->palette) {
             session_free(s);
             win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
             return false;
         }
-        memcpy(s->palette, colors->syntax, n * sizeof(BrdColor));
+        memcpy(s->palette, params->colors.syntax, n * sizeof(BrdColor));
         s->colors.syntax = s->palette;
         s->colors.syntax_count = (uint32_t)n;
     }
