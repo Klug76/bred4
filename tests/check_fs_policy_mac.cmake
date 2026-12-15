@@ -59,6 +59,7 @@ set(panel_owner "app/AppController.swift")
 # RecoveryStore touches only the recovery directory; it is the session
 # snapshot owner, not a user-document reader.
 set(state_owners "app/MruStore.swift" "app/SettingsStore.swift"
+                 "app/OpenFileRegistry.swift"
                  "io/RecoveryStore.swift")
 set(stat_owners "io/FileState.swift" "io/FileWriter.swift")
 # Every module that may name a path; used by the unqualified-open rule.
@@ -100,7 +101,7 @@ set(wrap_MacFileStat.capture
 set(wrap_MacFileStat.isDirectory
     "io/FileState.swift;io/DocLoader.swift;io/FileDropPolicy.swift")
 set(wrap_MacFileStat.sameFile
-    "app/MacSession.swift;io/FileDropPolicy.swift")
+    "app/MacSession.swift;io/FileDropPolicy.swift;app/OpenFileRegistry.swift")
 set(wrap_DocLoader.load "io/DocLoader.swift;app/MacSession.swift")
 set(wrap_DocLoader.createEmpty "io/DocLoader.swift;app/MacSession.swift")
 set(wrap_FileWriter.write "io/FileWriter.swift;app/MacSession.swift")
