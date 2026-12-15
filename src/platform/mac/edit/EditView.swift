@@ -565,6 +565,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         guard !findHighlights.isEmpty || currentMatch != nil else {
             return (matches, currentRect)
         }
+        guard first < last else { return (matches, currentRect) }
 
         func isCurrent(_ hit: BrdFindMatch) -> Bool {
             guard let current = currentMatch else { return false }
@@ -597,7 +598,6 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         let hScroll = Int(state.view.h_scroll)
 
         if state.wrapEnabled {
-            if first >= last { return (matches, currentRect) }
             for v in first..<last {
                 guard let wr = state.wrapRow(v),
                       let segs = byRow[wr.line] else { continue }
@@ -1585,6 +1585,16 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         afterCommand(state)
     }
 
+    /* Window key loss ends the composition; the input context has to drop
+     * its session too, or the IME keeps composing what the client has
+     * already committed. */
+    func discardComposition() {
+        inputContext?.discardMarkedText()
+        guard let state = state, state.hasMarkedText else { return }
+        state.unmarkText()
+        afterCommand(state)
+    }
+
     private func composedString(_ string: Any) -> String {
         if let s = string as? String { return s }
         if let a = string as? NSAttributedString { return a.string }
@@ -1607,7 +1617,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     func setMarkedText(_ string: Any, selectedRange: NSRange,
                        replacementRange: NSRange) {
         guard let state = state else { return }
-        _ = state.setMarkedText(composedString(string))
+        _ = state.setMarkedText(composedString(string),
+                                replacing: replacementRange)
         afterCommand(state)
     }
 

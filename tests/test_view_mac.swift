@@ -14,6 +14,7 @@ struct TestViewMac {
         testCommandsAndBrackets()
         testDragAutoscroll()
         testReplacementRangeRoute()
+        testMarkedTextReplacementRoute()
         testScrollAndZoom()
         testResizeAndWrap()
         testVirtualSpace()
@@ -543,6 +544,26 @@ struct TestViewMac {
             view.debugKey(characters: "z", keyCode: 6, command: true)
             MacTest.expectEq(line(session, 0), "hello world",
                              "replacement undo restores the text")
+        }
+    }
+
+    /* The protocol's replacementRange reaches the composition, not a plain
+     * insert at the caret. */
+    private static func testMarkedTextReplacementRoute() {
+        withView("hello world") { view, session in
+            view.setMarkedText(
+                "abc", selectedRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: 0, length: 5))
+            MacTest.expectEq(line(session, 0), "abc world",
+                             "view routes the marked replacement range")
+            MacTest.expect(view.hasMarkedText(), "view keeps the composition")
+            view.setMarkedText(
+                "", selectedRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0))
+            MacTest.expectEq(line(session, 0), "hello world",
+                             "cancel restores the replaced range")
+            MacTest.expect(!view.hasMarkedText(),
+                           "cancel ends the composition")
         }
     }
 

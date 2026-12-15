@@ -9,6 +9,7 @@ struct TestFindMac {
         testNavigation()
         testNavigationRefreshesStaleMatches()
         testCaseAndWord()
+        testOptionsBatch()
         testReplaceOne()
         testReplaceAll()
         testReplaceMultiline()
@@ -140,6 +141,28 @@ struct TestFindMac {
             MacTest.expectEq(find.total, 0, "absent query")
             MacTest.expect(!find.next(), "absent query finds nothing")
             MacTest.expectEq(find.status, "No results", "absent query status")
+        }
+    }
+
+    /* One options change is one collect; direct setters keep their own
+     * rebuild for the existing tests. */
+    private static func testOptionsBatch() {
+        withDoc("foo FOO foobar\nfoo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            let base = find.collectCount
+            find.setOptions(matchCase: true, wholeWord: true)
+            MacTest.expectEq(find.collectCount - base, 1,
+                             "batched options collect once")
+            MacTest.expectEq(find.total, 2, "batched options total")
+            let after = find.collectCount
+            find.matchCase = false
+            find.wholeWord = false
+            MacTest.expectEq(find.collectCount - after, 2,
+                             "direct setters still collect per change")
+            MacTest.expectEq(find.total, 4,
+                             "direct setters restore the broad total")
         }
     }
 

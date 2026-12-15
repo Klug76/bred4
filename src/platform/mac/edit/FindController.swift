@@ -31,14 +31,30 @@ final class FindController {
     private(set) var range = BrdFindRange()
     var inSelection: Bool { range.active }
 
+    /* Test-visible pass counter: one options change must not run two
+     * collects. */
+    private(set) var collectCount = 0
+    private var batching = false
+
     var query = "" {
         didSet { rebuild() }
     }
     var matchCase = false {
-        didSet { rebuild() }
+        didSet { if !batching { rebuild() } }
     }
     var wholeWord = false {
-        didSet { rebuild() }
+        didSet { if !batching { rebuild() } }
+    }
+
+    /* One collect for a whole options change (the panel sets both boxes). */
+    func setOptions(matchCase: Bool, wholeWord: Bool) {
+        guard matchCase != self.matchCase || wholeWord != self.wholeWord
+        else { return }
+        batching = true
+        self.matchCase = matchCase
+        self.wholeWord = wholeWord
+        batching = false
+        rebuild()
     }
 
     init(state: EditState) {
@@ -152,7 +168,8 @@ final class FindController {
     /* Returns the number of replacements, -1 when the replacement text is
      * not representable in the line model, -2 when a match spans lines
      * (a multi-line pattern is search-only), or -3 when the match
-     * collection failed (replaceFailure is .editFailed). */
+     * collection or the replacement failed (replaceFailure is
+     * .editFailed). */
     @discardableResult
     func replaceAll(with text: String) -> Int {
         replaceFailure = .none
@@ -183,7 +200,7 @@ final class FindController {
         }
         guard state.replaceMatches(hits, newBytes: replacement) else {
             replaceFailure = .editFailed
-            return 0
+            return -3
         }
         state.findClear()
         rank = 0
@@ -208,6 +225,7 @@ final class FindController {
     }
 
     private func collect() {
+        collectCount += 1
         guard !queryBytes.isEmpty else {
             matches = []
             total = 0

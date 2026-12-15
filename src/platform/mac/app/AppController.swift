@@ -234,6 +234,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    /* The find panel or an alert can take key while an IME composition is
+     * live; the editor stays first responder of its own window, so the
+     * input context has to be told to drop the session. */
+    func windowDidResignKey(_ notification: Notification) {
+        guard let key = notification.object as? NSWindow, key === window
+        else { return }
+        discardComposition()
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         checkDiskOnActivate()
     }
@@ -562,7 +571,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             session.discardRecovery(recovery)
             return true
         }
-        commitComposition()
+        /* A periodic snapshot must not end an IME composition: the marked
+         * text is already part of the document. Deactivation and session
+         * end do commit, because the input session ends there. */
+        if trigger != .periodic { commitComposition() }
         let bytes = brd_doc_text_bytes(doc)
         guard MacRecoveryPolicy.shouldSnapshot(bytes: bytes,
                                                trigger: trigger) else {
@@ -624,11 +636,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         powerOffPending = true
         MacLog.event("workspace: power off")
         flushRecovery(trigger: .sessionEnd)
+        discardComposition()
     }
 
     /* Fast user switching: the process keeps running, no termination. */
     @objc private func workspaceSessionResigned(_ notification: Notification) {
         flushRecovery(trigger: .sessionEnd)
+        discardComposition()
     }
 
     /* MARK: - File actions */
@@ -1561,6 +1575,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func runFind(backward: Bool) {
+        commitComposition()
         flushFindQuery()
         cancelFindRefresh()
         guard let find = findController else { return }
@@ -1574,6 +1589,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func replaceAction(_ sender: Any?) {
+        commitComposition()
         flushFindQuery()
         flushFindRefresh()
         guard let find = findController else { return }
@@ -1594,6 +1610,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func replaceAllAction(_ sender: Any?) {
+        commitComposition()
         flushFindQuery()
         cancelFindRefresh()
         guard let find = findController else { return }
@@ -1610,8 +1627,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func findOptionsChanged(_ sender: NSButton) {
         flushFindQuery()
         cancelFindRefresh()
-        findController?.matchCase = findCaseBox?.state == .on
-        findController?.wholeWord = findWordBox?.state == .on
+        findController?.setOptions(matchCase: findCaseBox?.state == .on,
+                                   wholeWord: findWordBox?.state == .on)
         refreshFindHighlights()
     }
 
@@ -1748,7 +1765,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         switch failure {
         case .multiLineMatch:
             findStatus?.stringValue = "Multi-line: search only"
-        case .none, .invalidText, .editFailed:
+        case .editFailed:
+            findStatus?.stringValue = "Replace failed"
+        case .none, .invalidText:
             updateFindStatus()
         }
         NSSound.beep()
@@ -2068,6 +2087,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
      * composition so no command runs over an open undo group. */
     private func commitComposition() {
         (activePane ?? view)?.commitComposition()
+    }
+
+    /* Ending the composition through the input context as well keeps the
+     * IME session from outliving the client's marked range. */
+    private func discardComposition() {
+        (activePane ?? view)?.discardComposition()
     }
 
     private func confirmDestructiveAction() -> Bool {

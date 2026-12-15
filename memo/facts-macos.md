@@ -88,7 +88,7 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **M9.9 — backlog-полировка 1 (выполнено 19.11):** File → Close идёт по responder chain (`performClose:`, target nil) — `⌘W` закрывает Settings/панель, а не всегда окно документа; dirty-флоу документа не менялся. Save As: аксессуар `NSSavePanel` с popup из `brd_enc_list` и чекбоксом BOM; `MacSession.save(to:encoding:bom:)` принимает override, после записи сессия усыновляет кодировку/BOM/path; UTF-16 принудительно с BOM, cp1251/cp866/koi8-r без BOM; `SaveBomPolicy` (14.12) хранит выбор пользователя, пока чекбокс выключен (UTF-8 on → 866 off → UTF-8 снова on). Autoscroll при протяжке мышью: таймер 0.05 с, вертикально/горизонтально, drag/BLOCK тянется за край viewport; в тестах — `debugAutoscrollStep`/`debugEndDrag`. Тесты: `test_view_mac` (viewport двигается, выделение растягивается, внутри области скролла нет), `test_session_mac` (UTF-16 BOM round-trip, cp1251 байты, сессия усыновляет метаданные). Живая приёмка 19.11: Settings закрывается `⌘W`, панель Save As показывает Encoding/BOM; autoscroll живьём CUA не удержал drag дольше тика — покрыт headless-тестом.
 
-- **M9.10 — IME-долги 1 (выполнено 19.11):** отмена состава откатывает всю composition-группу через history (возвращает текст, выделение и pre-caret из `group_pre`-снимка) и удаляет redo-хвост новым `brd_history_discard_redo`/`brd_doc_discard_redo` — нетто-нулевой undo-записи не остаётся, отменённый состав не redoable. `EditState.replaceText(byteRange:with:)` + маршрутизация `replacementRange` в `EditView.insertText` вне состава: delete + `composeInsert` в одной группе (autocorrect/dictation); `insertText` внутри группы не используется, потому что его newline/Tab-команды закрывают внешнюю группу. Тесты: `test_brd_history` (discard redo), `test_edit_mac` (cancel без записи, с prior edit, поверх выделения; replaceText ASCII/multiline/newline), `test_view_mac` (routing). Клаузулы IME, live dead keys и `replacementRange` внутри `setMarkedText` — backlog.
+- **M9.10 — IME-долги 1 (выполнено 19.11):** отмена состава откатывает всю composition-группу через history (возвращает текст, выделение и pre-caret из `group_pre`-снимка) и удаляет redo-хвост новым `brd_history_discard_redo`/`brd_doc_discard_redo` — нетто-нулевой undo-записи не остаётся, отменённый состав не redoable. `EditState.replaceText(byteRange:with:)` + маршрутизация `replacementRange` в `EditView.insertText` вне состава: delete + `composeInsert` в одной группе (autocorrect/dictation); `insertText` внутри группы не используется, потому что его newline/Tab-команды закрывают внешнюю группу. Тесты: `test_brd_history` (discard redo), `test_edit_mac` (cancel без записи, с prior edit, поверх выделения; replaceText ASCII/multiline/newline; `setMarkedText(replacing:)` с пустым диапазоном/снапом к кластеру), `test_view_mac` (routing). Клаузулы IME, live dead keys и `selectedRange` внутри состава — backlog; `replacementRange` применяется при старте состава через `setMarkedText(_:replacing:)`.
 
 - **Фикс: RI-флаги и `join_col` (19.11):** стрелка влево залипала на конце флага (`🇯🇵`) в `foo4.txt`: `brd_cluster_cp_joins_left` контекстно-свободен и считает первый RI «присоединяющимся слева», из-за чего `brd_doc_join_col` сдвигал каретку с позиции перед флагом в его конец, а шаг влево возвращал назад. Теперь `join_col` при срабатывании предиката проверяет `brd_doc_snap_col(doc,row,col) == col` (граница кластера) и двигает вперёд только точку ВНУТРИ кластера; для обычного текста поведение прежнее. Тесты: `test_brd_doc::JoinColKeepsFlagClusterBoundary`, `test_edit_mac::testEmojiFlagCaret` (вся emoji-строка foo4 проходит влево до колонки 0 строго монотонно). Crosshair: `View → Crosshair`, по умолчанию off, заливка 5–6 % alpha (едва заметна), состояние persist в `settings.ini` (`crosshair`).
 
@@ -290,9 +290,17 @@ ctest --test-dir build -LE perf --output-on-failure
   `becomeFirstResponder`/деактивируется в `resignFirstResponder`,
   `invalidateCharacterCoordinates` после команды. Рендер: `PaintRow.cellBase`
   (wrap-продолжения не сдвигаются на `start_cell`), `markedCell0/1` +
-  подчёркивание. Известное: отмена состава оставляет нетто-нулевую
-  undo-запись; `replacementRange` вне состава игнорируется; клаузулы IME не
-  подсвечиваются; wrap-нота composition/replace — `brd_edit_wrap_note`.
+  подчёркивание. `replacementRange` применяется: вне состава —
+  `replaceText`, при старте состава — `setMarkedText(_:replacing:)`
+  (клампы, снап к границе кластера, удаление внутри группы); пустой
+  диапазон стартует состав в своей позиции. Потеря key окна —
+  `discardComposition()` (`inputContext.discardMarkedText` + unmark);
+  periodic recovery снимает снапшот без commit'а состава, background/
+  sessionEnd коммитят и закрывают input-сессию. `substring` отдаёт EOL и
+  пустые строки байт-в-байт (частичные CRLF), escape-байты и UTF-16-
+  координаты протокола остаются приближением. Известное: клаузулы IME не
+  подсвечиваются; `selectedRange` внутри состава не рендерится;
+  wrap-нота composition/replace — `brd_edit_wrap_note`.
   Живая приёмка 14.12 (Kotoeri Hiragana через TIS, восстановлено):
   окно кандидатов после `firstRect` — у строки 1 под строкой, у строки 25
   рядом с ней (вертикальное зеркалирование не воспроизводится).

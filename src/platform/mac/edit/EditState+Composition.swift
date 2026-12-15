@@ -11,30 +11,68 @@ extension EditState {
 
     var hasMarkedText: Bool { markedText != nil }
 
-    /* First call starts the group and may consume a stream selection;
-     * later calls replace the marked range in place. Empty text cancels. */
+    /* First call starts the group and may consume a stream selection or an
+     * input-method replacement range; later calls replace the marked range
+     * in place. Empty text cancels. */
     @discardableResult
-    func setMarkedText(_ text: String) -> Bool {
+    func setMarkedText(_ text: String, replacing range: NSRange? = nil) -> Bool {
         if text.isEmpty { return cancelMarkedText() }
         if markedText != nil { return replaceMarkedText(with: text) }
 
         if view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
-        let startRow = view.has_selection ? view.sel_row0 : view.caret_row
-        let startCol = view.has_selection ? view.sel_col0 : view.caret_col
-        let base = byteOffset(row: startRow, col: 0)
+        var replaced: (row0: Int32, col0: Int32, row1: Int32, col1: Int32)?
+        if let range, range.location != NSNotFound, range.location >= 0,
+           range.length >= 0 {
+            let total = Int(brd_doc_text_bytes(doc))
+            let (start, end) = Self.clampedByteRange(range, total: total)
+            if let p0 = bytePosition(atByteOffset: start),
+               let p1 = bytePosition(atByteOffset: end) {
+                /* The IME range is byte-based; snap both ends onto cluster
+                 * boundaries so a mid-cluster range cannot cut a glyph. */
+                let c0 = brd_doc_snap_col(doc, p0.row, UInt32(max(0, p0.col)))
+                let c1 = brd_doc_snap_col(doc, p1.row, UInt32(max(0, p1.col)))
+                replaced = (p0.row, Int32(min(c0, UInt32(Int32.max))),
+                            p1.row, Int32(min(c1, UInt32(Int32.max))))
+            }
+        }
+
+        var startRow: Int32
+        var startCol: Int32
         compositionMark = brd_doc_history_pos(doc)
         openGroup()
-        if view.has_selection {
-            var del = BrdEditInfo()
-            guard deleteSelectionRaw(&del) else {
-                closeReplaceGroup()
-                return false
+        if let r = replaced {
+            brd_view_clear_selection(&core.pointee.view)
+            if r.row1 > r.row0 || r.col1 > r.col0 {
+                var del = BrdEditInfo()
+                guard coreEdit({
+                    brd_doc_delete_range(doc, r.row0, r.col0,
+                                         r.row1, r.col1, &del)
+                }) else {
+                    closeReplaceGroup()
+                    return false
+                }
+                noteEdit(del)
             }
+            setCaret(row: r.row0, col: UInt32(max(0, r.col0)),
+                     updateGoal: true)
+            startRow = view.caret_row
+            startCol = view.caret_col
+        } else {
+            if view.has_selection {
+                var del = BrdEditInfo()
+                guard deleteSelectionRaw(&del) else {
+                    closeReplaceGroup()
+                    return false
+                }
+            }
+            startRow = view.caret_row
+            startCol = view.caret_col
         }
         guard materializeVirtualPad() else {
             closeReplaceGroup()
             return false
         }
+        let base = byteOffset(row: startRow, col: 0)
         _ = composeInsert(text)
         markedText = MarkedTextRange(row0: startRow, col0: startCol,
                                      row1: view.caret_row,
@@ -359,9 +397,20 @@ extension EditState {
         return (last, Int32(brd_doc_line_len(doc, last)))
     }
 
-    /* Plain document text for a byte range (IME context queries). Line
-     * breaks normalize to "\n"; the range is capped to keep huge files
-     * cheap. Returns the text and the range actually served. */
+    private func eolBytes(_ row: Int32) -> [UInt8] {
+        switch brd_doc_line(doc, row).pointee.eol {
+        case 1: return [0x0A]
+        case 2: return [0x0D]
+        case 3: return [0x0D, 0x0A]
+        default: return []
+        }
+    }
+
+    /* Plain document text for a byte range (IME context queries). The EOL
+     * bytes and empty lines are served exactly, so the returned text covers
+     * actual for valid UTF-8; escape sequences and the protocol's UTF-16
+     * origin remain an approximation. Returns the text and the range
+     * actually served. */
     func substring(byteRange range: NSRange) -> (text: String, actual: NSRange)? {
         guard range.location != NSNotFound, range.location >= 0,
               range.length >= 0 else { return nil }
@@ -369,32 +418,43 @@ extension EditState {
         let (start, clampedEnd) = Self.clampedByteRange(range, total: total)
         let end = min(clampedEnd, start + Self.substringCap)
         guard let pos = bytePosition(atByteOffset: start) else { return nil }
+        guard end > start else {
+            return ("", NSRange(location: start, length: 0))
+        }
 
         var pieces: [String] = []
         var row = pos.row
-        var col = Int(pos.col)
-        var remaining = end - start
-        while row < lineCount && remaining > 0 {
+        var base = byteOffset(row: row, col: 0)
+        var off = start
+        while row < lineCount && off < end {
             let bytes = brd_doc_line_bytes(doc, row)
-            guard let ptr = bytes.ptr else { break }
             let len = Int(bytes.len)
-            let from = min(col, len)
-            let take = min(len - from, remaining)
-            if take > 0 {
-                let slice = UnsafeBufferPointer(start: ptr + from, count: take)
-                pieces.append(String(decoding: slice, as: UTF8.self))
-            }
-            remaining -= take
-            if remaining > 0 {
-                let eol = eolByteWidth(row: row)
-                if eol > 0 {
-                    pieces.append("\n")
-                    remaining -= eol
+            let lineEnd = base + len
+            if off < lineEnd, let ptr = bytes.ptr {
+                let from = max(0, off - base)
+                let to = min(len, end - base)
+                if to > from {
+                    let slice = UnsafeBufferPointer(start: ptr + from,
+                                                    count: to - from)
+                    pieces.append(String(decoding: slice, as: UTF8.self))
+                    off = base + to
                 }
-                row += 1
-                col = 0
             }
+            if off >= end { break }
+            let eol = eolBytes(row)
+            if !eol.isEmpty && off < lineEnd + eol.count {
+                let within = off - lineEnd
+                let take = min(eol.count - within, end - off)
+                if take > 0 {
+                    pieces.append(String(
+                        decoding: eol[within..<(within + take)],
+                        as: UTF8.self))
+                    off += take
+                }
+            }
+            base = lineEnd + eol.count
+            row += 1
         }
-        return (pieces.joined(), NSRange(location: start, length: end - start))
+        return (pieces.joined(), NSRange(location: start, length: off - start))
     }
 }

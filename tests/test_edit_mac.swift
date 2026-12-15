@@ -54,7 +54,9 @@ struct TestEditMac {
         testCompositionEdges()
         testCompositionCancel()
         testReplacementRange()
+        testMarkedReplacement()
         testByteCoordinates()
+        testSubstringEOL()
         testWordDelete()
         testChunkEdits()
         MacTest.finish()
@@ -3061,6 +3063,130 @@ struct TestEditMac {
     }
 
     /* MARK: - Input-client byte coordinates */
+
+    /* The input method may ask the composition to replace a byte range;
+     * the replacement joins the composition group, so cancel restores it
+     * and commit leaves one history entry. */
+    private static func testMarkedReplacement() {
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.setMarkedText(
+                "abc", replacing: NSRange(location: 0, length: 5)),
+                "marked replacement starts")
+            MacTest.expectEq(line(doc, 0), "abc world",
+                             "marked replacement text")
+            MacTest.expectEq(state.markedText?.row0 ?? -1, Int32(0),
+                             "marked replacement row")
+            MacTest.expectEq(state.markedText?.col0 ?? -1, Int32(0),
+                             "marked replacement column")
+            MacTest.expect(state.cancelMarkedText(),
+                           "marked replacement cancel")
+            MacTest.expectEq(line(doc, 0), "hello world",
+                             "cancel restores the replaced text")
+            MacTest.expect(!state.canUndo, "cancel leaves no history")
+        }
+
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.setMarkedText(
+                "abc", replacing: NSRange(location: 6, length: 5)),
+                "marked tail replacement")
+            MacTest.expectEq(line(doc, 0), "hello abc",
+                             "tail replacement text")
+            _ = state.commitMarkedText("abc")
+            MacTest.expectEq(line(doc, 0), "hello abc",
+                             "commit keeps the text")
+            MacTest.expect(state.canUndo, "commit records the replacement")
+            MacTest.expect(state.undo(), "commit undo")
+            MacTest.expectEq(line(doc, 0), "hello world",
+                             "undo restores the tail")
+            MacTest.expect(!state.canUndo,
+                           "replacement is one history entry")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.setMarkedText(
+                "X", replacing: NSRange(location: 3, length: 0)),
+                "empty range starts a composition at its position")
+            MacTest.expectEq(line(doc, 0), "abcX", "empty range position")
+            _ = state.cancelMarkedText()
+            MacTest.expectEq(line(doc, 0), "abc", "empty range cancel")
+        }
+
+        withDoc("🇯🇵x") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.setMarkedText(
+                "y", replacing: NSRange(location: 1, length: 2)),
+                "cluster-snapped replacement starts")
+            MacTest.expectEq(state.markedText?.col0 ?? -1, Int32(0),
+                             "replacement start snaps to the cluster")
+            _ = state.cancelMarkedText()
+            MacTest.expectEq(line(doc, 0), "🇯🇵x",
+                             "cluster-snapped cancel restores the flag")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.setMarkedText("X"), "plain composition")
+            MacTest.expect(state.setMarkedText(
+                "Y", replacing: NSRange(location: 0, length: 0)),
+                "replacement range during a composition is ignored")
+            MacTest.expectEq(line(doc, 0), "Yab",
+                             "live composition replaces in place")
+            _ = state.cancelMarkedText()
+        }
+    }
+
+    /* The IME context query serves exact EOL bytes and empty lines, so the
+     * served text covers the reported byte range. */
+    private static func testSubstringEOL() {
+        withDoc("a\r\nb") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expectEq(
+                state.substring(byteRange: NSRange(location: 0,
+                                                   length: 4))?.text,
+                "a\r\nb", "substring keeps CRLF")
+            MacTest.expectEq(
+                state.substring(byteRange: NSRange(location: 0,
+                                                   length: 2))?.text,
+                "a\r", "substring stops inside CRLF")
+            MacTest.expectEq(
+                state.substring(byteRange: NSRange(location: 2,
+                                                   length: 2))?.text,
+                "\nb", "substring starts inside CRLF")
+            let whole = state.substring(byteRange: NSRange(location: 0,
+                                                           length: 4))
+            MacTest.expectEq(whole?.actual.length, 4,
+                             "substring actual covers CRLF")
+        }
+
+        withDoc("a\rb") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expectEq(
+                state.substring(byteRange: NSRange(location: 0,
+                                                   length: 3))?.text,
+                "a\rb", "substring keeps CR")
+        }
+
+        withDoc("a\nb") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expectEq(
+                state.substring(byteRange: NSRange(location: 0,
+                                                   length: 3))?.text,
+                "a\nb", "substring keeps LF")
+        }
+
+        withDoc("a\n\nb") { doc in
+            let state = EditState(doc: doc)
+            let sub = state.substring(byteRange: NSRange(location: 0,
+                                                         length: 4))
+            MacTest.expectEq(sub?.text, "a\n\nb",
+                             "substring crosses an empty line")
+            MacTest.expectEq(sub?.actual.length, 4,
+                             "empty line actual range")
+        }
+    }
 
     private static func testByteCoordinates() {
         withDoc("a\nбв\r\nc") { doc in
