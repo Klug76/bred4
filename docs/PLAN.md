@@ -1554,7 +1554,11 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   статус тот же (отложено автором; сначала — явный отказ вместо обрезки,
   затем при потребности `longPathAware`/динамические буферы). TTY-хвосты
   (encoding/Reload As, per-type settings, поля печати в Settings,
-  Find/Replace, recovery) — `docs/notes/plan_tty_parity_2026-12-15.md`.
+  Find/Replace) — **СДЕЛАНО 15.12**,
+  `docs/notes/plan_tty_parity_2026-12-15.md`; tty recovery — отдельный
+  этап (решение 16.12): полный recovery с периодическими снапшотами,
+  claim/session-end и restore-промптом, дизайн-решения — в handoff
+  2026-12-16, формальный план/аудит — перед реализацией.
 
 ### Инженерный долг (после B3, 07.12)
 

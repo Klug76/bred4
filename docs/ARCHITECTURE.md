@@ -1319,11 +1319,37 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   exit 0/1, терминал/MRU/settings/recovery не трогаются. Ядро не
   менялось; синхронный job на главном цикле (снапшот старта —
   core-контракт), Asan-чисто.
-- tty-состояние (09.12): `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
-  `settings.ini` (`[tty]`/`[print]`, чужие секции сохраняются),
-  `find.ini`, `mru.ini`, `paths.ini`; read-merge-write коммиты этих
-  файлов берут общий `<dir>/state.lock` (`flock`, non-reentrant), чтобы
-  два экземпляра не теряли записи друг друга.
+- tty-состояние (09.12; расширено 15.12): `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
+  `settings.ini` (`[tty]`/`[print]`/`[syntax]`/`[indent]`, чужие секции
+  сохраняются), `find.ini`, `mru.ini`, `paths.ini`; read-merge-write
+  коммиты этих файлов берут общий `<dir>/state.lock` (`flock`,
+  non-reentrant), чтобы два экземпляра не теряли записи друг друга.
+- tty-редактор (СДЕЛАНО 15.12, E1–E7; план и аудит —
+  `docs/notes/plan_tty_parity_2026-12-15.md`,
+  `audit_plan_tty_e1_2026-12-15.md`): encoding-семантика mac-like —
+  MRU хранит фактическую BOM-resolved кодировку, plain Open
+  авто-детектит (BOM побеждает), Open Recent с валидной stored форсит
+  `brd_file_from_mem_force`; Reload идёт под кодировкой сессии, File →
+  Reload As (`Auto-detect` + `brd_enc_list`), Save As — оверлей
+  Encoding/BOM (только UTF-8/UTF-16)/EOL (As-is/LF/CRLF/CR), при ошибке
+  path/encoding/BOM/EOL восстанавливаются; Settings — страницы
+  Global/Current type/Print (Tab/Shift+Tab), мастера Syntax/Diagnostics,
+  per-type Syntax/Diagnostics/Tab size/Indent/Virtual space и поля
+  печати. Политика (`tty_session_apply_policy`): per-file MRU >
+  per-type `[syntax]` > master/auto; diagnostics — per-type > master,
+  язык diagnostics — per-file > per-type > auto; смена tab size
+  перезапускает `brd_edit_wrap_sync` через `tty_app_relayout`, vspace
+  применяется к обеим панелям. INI — mac-совместимые `[syntax]`
+  (`syntax`/`diagnostics` 0|1, `syntax.<ext>`, `diag.<ext>`) и
+  `[indent]` (`tab.<ext>`, `indent.<ext>=spaces|tabs`,
+  `vspace.<ext>=1|0`); commit — read-merge-write: свои строки
+  заменяются, чужие (`diag_tips`, win `type.*`/`@syntax`) сохраняются,
+  `[print]`-булевы пишутся как 0|1 (on/off читается). Find/Replace —
+  панельная конвенция `\n`/`\\` (`brd_sesc_unescape_ui`), multi-line
+  find ставит каретку по `end_row/end_col`, Find in Selection (Alt+S,
+  STREAM, `BrdFindRange` + content_version), Replace All — confirm при
+  ≥16, multi-line matches — search only. Recovery в tty не входит:
+  отдельный этап (решение 16.12), дизайн — в handoff.
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:

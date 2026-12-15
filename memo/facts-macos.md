@@ -116,7 +116,12 @@ ctest --test-dir build -LE perf --output-on-failure
   `FindPatternNewlineAndReplacement`, `FindInSelectionScopesAndToggles`,
   `FindRangeInvalidatedByEdit`, `ReplaceAllConfirmsLargeRuns`,
   `ReplaceAllSmallRunAndMultiLineRefusal`; keys.md обновлён.
-  План/аудит —
+  **E8/E9 (16.12):** recovery в tty решён отдельным полным этапом после
+  E9 и handoff (не accepted limitation); дизайн — в handoff
+  2026-12-16. E9: REQUIREMENTS **T18**, ARCHITECTURE «tty-редактор»,
+  keys.md; финальный гейт Debug **76/76**, strict perf **2/2**,
+  DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic` зелёные.
+  Живая приёмка Terminal.app/WSL — за автором. План/аудит —
   `docs/notes/{plan_tty_parity,audit_plan_tty_e1}_2026-12-15.md`.
 
 - **Декодер и X10-мышь (24.11):** голый `CSI M` — X10-отчёт, три следующих байта глотаются (`x10_left`); SS3 `ESC O M` (keypad) и параметризованный `CSI … M` текст не трогают. DCS не глотать: `ESC P` — это ещё Alt+Shift+P. Тело DCS-ответа по-прежнему вставляется как текст (запросов, рождающих DCS, br4 не шлёт).

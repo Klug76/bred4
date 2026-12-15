@@ -1,28 +1,27 @@
 # TTY: паритетные хвосты (encoding, settings, print, find, recovery)
 
-Дата: 2026-12-15. База: `main` после полей печати mac. Статус: план,
-реализация не начата. DnD в tty не входит (решение автора).
+Дата: 2026-12-15. База: `main` после полей печати mac. Статус:
+**E0–E7 сделаны 15.12; E9 закрыт 16.12; E8 (recovery) вынесен отдельным
+этапом по решению автора 16.12** — дизайн-решения в handoff
+2026-12-16, план/аудит перед реализацией. DnD в tty не входит
+(решение автора).
 
 ## Контекст
 
-TTY-линия (`br4`) закрыла T1–T6 и печать T17; ядро правки, поиск, блоки,
-wrap, диагностика и печать общие с win/mac. По текущему коду остались
-паритетные хвосты:
+Исходное состояние до E1–E7 (для истории): TTY-линия (`br4`) закрыла
+T1–T6 и печать T17; ядро правки, поиск, блоки, wrap, диагностика и
+печать общие с win/mac. Паритетные хвосты на 15.12:
 
-- **Кодировка**: в интерактивном `br4` нет `Reload As`, нет выбора
-  кодировки/BOM/EOL при Save As, MRU не помнит кодировку. `--encoding`
-  принимается только вместе с `--print` (`tty_cli.c`), поэтому файл с
-  неверным авто-детектом в GUI не открыть/не перечитать.
-- **Поля печати**: значения, ключи `[print]` и CLI есть, но в Tools →
-  Settings строк полей нет.
-- **Per-type настройки**: нет per-extension syntax/diagnostics/tab/
-  indent/vspace; диагностика всегда включена; язык задаётся на файл в
-  MRU, не на расширение. `tab size`/`indent mode` UI есть только у win.
-- **Find/Replace**: нет Find in Selection и шаблона `\n`, Replace All без
-  подтверждения.
-- **Recovery**: у win/mac есть контейнеры и session restore; у tty нет
-  (в roadmap recovery явно вне TTY-плана). Это отдельный большой этап,
-  решение автора.
+- **Кодировка**: не было `Reload As`, выбора кодировки/BOM/EOL при Save
+  As, MRU не помнил кодировку.
+- **Поля печати**: значения, ключи `[print]` и CLI были, строк полей в
+  Tools → Settings не было.
+- **Per-type настройки**: не было per-extension syntax/diagnostics/tab/
+  indent/vspace; диагностика всегда включена.
+- **Find/Replace**: не было Find in Selection и шаблона `\n`, Replace All
+  без подтверждения.
+- **Recovery**: у win/mac есть контейнеры и session restore; у tty нет.
+  Решение 16.12 — отдельный полный этап после E9/handoff.
 
 Что уже есть в ядре и не требует переделки: `BrdMruEntry.encoding`
 (парсится/сериализуется), `BrdSaveOpts` с encoding/BOM/EOL,
@@ -259,25 +258,26 @@ theme/font/margins, словари, удаление, no-op, lock-unavailable + 
 - Гейт: `./build.sh Debug`, полный **76/76**, strict perf **2/2**,
   DebugAsan tty 11/11, `fs_policy_tty`/`test_hermetic` зелёные.
 
-### E8. Recovery/session (отдельно, решение автора)
+### E8. Recovery/session — РЕШЕНО 16.12: отдельный полный этап
 
-Не начинать в этом плане. Если автор подтвердит — отдельный план/аудит:
-периодический снапшот dirty-буфера, flush на SIGTERM/SIGHUP, startup
-scan/claim/cleanup, restore-промпт, блокировки на несколько инстансов,
-path/encoding/BOM/EOL/lang/view. Если нет — записать accepted limitation
-в REQUIREMENTS/ARCHITECTURE/memo, чтобы не всплывало как регресс.
+Решение автора после гриля 16.12: recovery в tty делаем, но **не в этом
+плане** — отдельным этапом после E9 и handoff. Дизайн-решения
+(полный recovery, `TCR4` в `XDG_STATE_HOME`, periodic 3 с/15 с, claim
+`flock`, restore/list UX, лимиты 16/64 MiB, cleanup) зафиксированы в
+handoff 2026-12-16; формальный план/аудит создаётся перед реализацией.
+Accepted limitation не фиксируем.
 
-### E9. Доки, гейты, живая приёмка
+### E9. Доки, гейты, живая приёмка — СДЕЛАНО 16.12 (живая приёмка — за автором)
 
-- REQUIREMENTS T17, ARCHITECTURE tty-раздел, `docs/keys.md`,
-  `memo/facts-macos.md` (tty-факты живут там), `memo/log-macos.md`.
-- После каждого этапа: `./build.sh Debug`, `ctest --test-dir build
-  -LE perf`, `fs_policy_tty`, `test_hermetic`; в конце —
-  `./build.sh DebugAsan` + `ctest --test-dir build/DebugAsan -LE perf`
-  и strict perf.
+- REQUIREMENTS **T18**, ARCHITECTURE tty-раздел (tty-редактор и
+  `[syntax]`/`[indent]`), `docs/keys.md` (Alt+S, `\n`/`\\`, Replace All
+  confirm), `memo/facts-macos.md`, `memo/log-macos.md`.
+- Финальный гейт: `./build.sh Debug`, полный **76/76**, strict perf
+  **2/2**, DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic`
+  зелёные. Release не собирался (по правилу — только по указанию).
 - Живая приёмка в Terminal.app/WSL (автор): encoding/Reload As/Save As,
   margins, per-type, find/replace; изолированный
-  `XDG_CONFIG_HOME`/`XDG_STATE_HOME`.
+  `XDG_CONFIG_HOME`/`XDG_STATE_HOME`. В handoff 2026-12-16 — чеклист.
 
 ## Тесты
 
@@ -288,7 +288,8 @@ path/encoding/BOM/EOL/lang/view. Если нет — записать accepted l
 - E5: per-type INI, precedence, live diagnostics, master off.
 - E6: tab/indent/vspace apply, rewrap, persist.
 - E7: escape parser, find range, replace-all confirm/threshold, block.
-- E8 (если): контейнер/claim/restore/signal/lock.
+- E8 — отдельный этап recovery; его тесты (контейнер/claim/restore/
+  signal/lock) входят в его план/аудит, не в этот.
 - Политики: `fs_policy_tty`, `test_hermetic`, `policy_selftest`; tty-
   тесты не должны читать реальные настройки/файлы вне temp.
 
@@ -321,8 +322,9 @@ Terminal.app-приёмка. Release — по указанию автора.
 
 DnD в tty, IME, column-маркеры, accessibility, print preview,
 scrollback, light/dark-тема приложения (терминальные ограничения);
-многострочная замена многолетних матчей и cap Replace All в ядре
-(общий backlog); win/mac GUI; Release без указания.
+tty recovery (отдельный этап, решение 16.12); многострочная замена
+многолетних матчей и cap Replace All в ядре (общий backlog); win/mac
+GUI; Release без указания.
 
 ## Приёмка
 
