@@ -1541,6 +1541,16 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   65, лист целиком) в Recent-меню + `toolTip` полного пути, alert открытия
   тоже с brief-путём. Аудит и цифры — `memo/facts-common.md` (24.11).
 
+- **Паритетные хвосты (15.12).** mac GUI: batch print CLI — у win и tty
+  есть `--print` (+ `--out`/`--pages`), у mac только `--open-path`; в
+  `plan_print_mac_2026-12-03.md` CLI-печать сознательно вынесена за срез,
+  нужен отдельный этап, если batch-сценарий нужен. Windows: long paths —
+  подробный разбор в пункте «Длины путей и Windows long paths» выше;
+  статус тот же (отложено автором; сначала — явный отказ вместо обрезки,
+  затем при потребности `longPathAware`/динамические буферы). TTY-хвосты
+  (encoding/Reload As, per-type settings, поля печати в Settings,
+  Find/Replace, recovery) — `docs/notes/plan_tty_parity_2026-12-15.md`.
+
 ### Инженерный долг (после B3, 07.12)
 
 - **B3b — атомарность debug-счётчиков `g_walk` — СДЕЛАНО** (коммит

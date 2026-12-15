@@ -1,0 +1,226 @@
+# TTY: паритетные хвосты (encoding, settings, print, find, recovery)
+
+Дата: 2026-12-15. База: `main` после полей печати mac. Статус: план,
+реализация не начата. DnD в tty не входит (решение автора).
+
+## Контекст
+
+TTY-линия (`br4`) закрыла T1–T6 и печать T17; ядро правки, поиск, блоки,
+wrap, диагностика и печать общие с win/mac. По текущему коду остались
+паритетные хвосты:
+
+- **Кодировка**: в интерактивном `br4` нет `Reload As`, нет выбора
+  кодировки/BOM/EOL при Save As, MRU не помнит кодировку. `--encoding`
+  принимается только вместе с `--print` (`tty_cli.c`), поэтому файл с
+  неверным авто-детектом в GUI не открыть/не перечитать.
+- **Поля печати**: значения, ключи `[print]` и CLI есть, но в Tools →
+  Settings строк полей нет.
+- **Per-type настройки**: нет per-extension syntax/diagnostics/tab/
+  indent/vspace; диагностика всегда включена; язык задаётся на файл в
+  MRU, не на расширение. `tab size`/`indent mode` UI есть только у win.
+- **Find/Replace**: нет Find in Selection и шаблона `\n`, Replace All без
+  подтверждения.
+- **Recovery**: у win/mac есть контейнеры и session restore; у tty нет
+  (в roadmap recovery явно вне TTY-плана). Это отдельный большой этап,
+  решение автора.
+
+Что уже есть в ядре и не требует переделки: `BrdMruEntry.encoding`
+(парсится/сериализуется), `BrdSaveOpts` с encoding/BOM/EOL,
+`brd_find_collect` с `BrdFindRange`, `brd_doc_set_tab_size`/
+`brd_doc_set_indent_mode`, `brd_indent_defaults`.
+
+## Решения
+
+- **Порядок**: сначала encoding (самый заметный разрыв), затем быстрый
+  print-margins UI, затем per-type настройки, find/replace; recovery —
+  отдельным решением после них. Каждый этап заканчивается гейтом.
+- **mac settings.ini merge** — отдельный короткий фикс **до E1** (E0):
+  он не зависит от tty, защищает уже добавленные ключи полей печати и
+  убирает известную потерю настроек между окнами. Если делать после,
+  известный баг живёт ещё один этап.
+- **Encoding-семантика** (win/mac-паритет):
+  - обычный Open — auto-detect;
+  - Open Recent — сохранённая в MRU кодировка, если валидна, иначе auto;
+  - Reload — текущая кодировка сессии (не auto); Reload As — Auto/forced;
+  - Save/Save As — кодировка/BOM/EOL сессии; Save As позволяет их выбрать;
+  - после open/save/Save As в MRU пишется фактическая кодировка.
+- **Ключи**: `[print]` — те же имена, что win/mac. Новые секции tty:
+  `[syntax] syntax=1|0`, `syntax.<ext>=0|<lang>`;
+  `[diagnostics] diagnostics=1|0`, `diag.<ext>=0|1|2`;
+  `[indent] tab.<ext>=1..16`, `indent.<ext>=auto|spaces|tabs`,
+  `vspace.<ext>=on|off`. Чужие секции/ключи не трогаются; запись —
+  read-merge-write под существующим `state.lock`.
+- **Find/Replace**: Find in Selection — только STREAM (BLOCK
+  отказывается, как win/mac); шаблоны `\n`/`\\` в find и replace;
+  многолетний матч (end_row != row) в Replace All не заменяется, как
+  win/mac; подтверждение при `count >= 16` (порог win
+  `REPLACE_ALL_CONFIRM_MIN`).
+- **Recovery**: не смешивать с encoding/settings. Отдельный план/аудит;
+  без решения автора — зафиксировать как accepted limitation, а не
+  молча оставлять.
+- **Никаких изменений win/mac GUI**; core — только если без этого не
+  обойтись (предпочтительно local helpers).
+
+## Этапы
+
+### E0. mac: merge settings.ini (отдельно, до E1)
+
+`SettingsStore.swift` сейчас перезаписывает файл целиком из снимка.
+Нужен read-merge-write под `settings.lock`: в `update` фиксировать
+изменённые поля (diff до/после), при save перечитывать диск и применять
+только свои поля, затем atomic replace. Тесты: два store на одном файле,
+изменения полей печати/темы/шрифта не теряются, чужие ключи целы.
+Это короткий фикс, не этап tty; делать до E1.
+
+### E1. MRU encoding + открытие/переоткрытие
+
+- `BrdMruEntry.encoding` уже есть; tty его не заполняет
+  (`brd_mru_touch(..., NULL)`).
+- Добавить tty-хелперы: взять encoding из MRU по пути; записать
+  фактическую кодировку после open/save, сохранив view/lang.
+- `tty_session_open_file` получает вариант с encoding; обычный Open —
+  auto; Open Recent — MRU-кодировка (валидная) с fallback в auto;
+  Reload — текущая кодировка сессии; Reload As — E2.
+- Тесты: MRU round-trip encoding, Open Recent с cp1251/UTF-16, fallback
+  на AUTO, Reload не теряет forced encoding, view/lang не сбрасываются.
+
+### E2. File → Reload As
+
+- Динамическое подменю, как Open Recent/Syntax: `Auto-detect` +
+  `brd_enc_list`; новый `TTY_ACT_RELOAD_AS` + arg.
+- Dirty-подтверждение запоминает выбранную кодировку и после `y`
+  перечитывает файл; view-восстановление как у Reload.
+- После reload обновить encoding/BOM/EOL сессии, MRU, статус.
+- Тесты: состав меню, dispatch, forced reload, dirty-confirm, invalid
+  value, Auto-detect.
+
+### E3. Save As: encoding/BOM/EOL
+
+- После ввода пути (и до overwrite-confirm) — компактный cell-оверлей
+  `Save options`: Encoding (список `brd_enc_list`), BOM (только для
+  UTF-8/UTF-16), EOL (As-is/LF/CRLF/CR); Enter — сохранить, Esc —
+  отменить.
+- Выбранные значения идут в `BrdSaveOpts`; после успеха обновляются
+  сессия, статус и MRU. Overwrite-confirm сохраняет выбранные опции.
+- Тесты: BOM-capable policy, EOL-сериализация, cancel не меняет сессию,
+  overwrite-confirm, Save As на тот же путь.
+- При большом объёме разделить: E3a encoding/BOM, E3b EOL.
+
+### E4. Поля печати в Settings (быстрый выигрыш)
+
+- Две строки `Margin X`, `Margin Y` (0..50, шаг 1) в существующую
+  Print-секцию; `SETTINGS_ITEMS` + индексы; persist
+  `print_margin_x_mm/y_mm`; clamp; print читает их при вызове.
+- Тесты: clamp 0/50, round-trip, значения не сбрасывают остальные
+  `[print]`-ключи.
+
+### E5. Settings pages: diagnostics + per-type syntax/diag
+
+- Разбить Settings на страницы `Global`, `Current type`, `Print`
+  (Tab/←→), сохранив текущие строки.
+- Global: `Diagnostics` on/off (`[diagnostics] diagnostics`), плюс
+  существующие wrap/invisibles/gutter/color/ambiwidth.
+- Current type: расширение активного файла (`untitled` для без пути),
+  `Syntax` (Auto/Off/язык) и `Diagnostics` (Default/On/Off); запись
+  `syntax.<ext>`/`diag.<ext>`; live-применение к обеим панелям.
+- Приоритет: per-file язык из MRU (View → Syntax) > per-type syntax >
+  auto; per-type diag > global master > default on.
+- Тесты: INI round-trip/санитизация ext, precedence, live attach/detach
+  diagnostics, master off очищает счётчики.
+
+### E6. Tab size / indent / vspace per type
+
+- Строки `Tab size` (1..16), `Indent` (Auto/Spaces/Tabs), `Virtual space`
+  в Current type; ключи `[indent] tab.<ext>`, `indent.<ext>`,
+  `vspace.<ext>`.
+- Применение через `brd_doc_set_tab_size`/`brd_doc_set_indent_mode` и
+  `view.vspace` к обеим панелям; смена tab size инвалидирует wrap/deriv —
+  пересобрать wrap, пересканировать видимое, сохранить каретку/скролл.
+- Тесты: defaults/override/clamp, persist, rewrap после смены tab size,
+  vspace уважает wrap-правило, каретка не прыгает.
+
+### E7. Find/Replace parity
+
+- `\n`/`\\` в find и replace (чистый парсер, тесты); многолетний матч в
+  Replace All не заменяется (сообщение как win/mac).
+- Find in Selection: переключатель `Sel` в промпте, только STREAM;
+  снимок `BrdFindRange`; правка сбрасывает снимок; BLOCK/без выделения —
+  отказ/beep.
+- Replace All: при `count >= 16` — confirm с числом, y/n/Esc; на n
+  документ не меняется.
+- Тесты: parser, range/snapshot invalidation, block refusal, threshold
+  15/16, cancel, multi-line match refusal.
+
+### E8. Recovery/session (отдельно, решение автора)
+
+Не начинать в этом плане. Если автор подтвердит — отдельный план/аудит:
+периодический снапшот dirty-буфера, flush на SIGTERM/SIGHUP, startup
+scan/claim/cleanup, restore-промпт, блокировки на несколько инстансов,
+path/encoding/BOM/EOL/lang/view. Если нет — записать accepted limitation
+в REQUIREMENTS/ARCHITECTURE/memo, чтобы не всплывало как регресс.
+
+### E9. Доки, гейты, живая приёмка
+
+- REQUIREMENTS T17, ARCHITECTURE tty-раздел, `docs/keys.md`,
+  `memo/facts-macos.md` (tty-факты живут там), `memo/log-macos.md`.
+- После каждого этапа: `./build.sh Debug`, `ctest --test-dir build
+  -LE perf`, `fs_policy_tty`, `test_hermetic`; в конце —
+  `./build.sh DebugAsan` + `ctest --test-dir build/DebugAsan -LE perf`
+  и strict perf.
+- Живая приёмка в Terminal.app/WSL (автор): encoding/Reload As/Save As,
+  margins, per-type, find/replace; изолированный
+  `XDG_CONFIG_HOME`/`XDG_STATE_HOME`.
+
+## Тесты
+
+- E1: MRU encoding round-trip, Open Recent, Reload forced, fallback.
+- E2: меню/действие, dirty-confirm, invalid/Auto.
+- E3: BOM/EOL policy, cancel, overwrite-confirm, same-path.
+- E4: clamp/round-trip/чужие ключи.
+- E5: per-type INI, precedence, live diagnostics, master off.
+- E6: tab/indent/vspace apply, rewrap, persist.
+- E7: escape parser, find range, replace-all confirm/threshold, block.
+- E8 (если): контейнер/claim/restore/signal/lock.
+- Политики: `fs_policy_tty`, `test_hermetic`, `policy_selftest`; tty-
+  тесты не должны читать реальные настройки/файлы вне temp.
+
+## Гейты
+
+Каждый этап: `./build.sh Debug`, `ctest --test-dir build -LE perf`
+(или `ctest -L tty` для узкого цикла), `fs_policy_tty`, `test_hermetic`.
+Конец плана: полный Debug, strict perf, DebugAsan (C/tty), живая
+Terminal.app-приёмка. Release — по указанию автора.
+
+## Риски
+
+- **Settings merge**: tty пишет только свои секции; чужие ключи и
+  порядок не трогать. Новые per-type ключи не должны ломать загрузку
+  старых файлов (форматы не стабильны, но мусор не должен ронять старт).
+- **Encoding**: сохранённая кодировка устаревает при внешней
+  перекодировке — всегда остаётся Auto-detect в Reload As.
+- **Save As**: state machine path → options → overwrite; отмена на любом
+  шаге не должна менять сессию/путь.
+- **Settings pages**: терминал мал; нужен скролл/страницы, не ломать
+  клики и hotkeys.
+- **Tab size**: смена инвалидирует wrap/deriv/scan; пересборка и
+  восстановление каретки — главный риск.
+- **Find in Selection**: снимок диапазона должен сбрасываться на любой
+  правке, иначе поиск уйдёт в stale-координаты.
+- **Recovery**: сигналы и блокировки; не делать FS в обработчике
+  сигнала; отдельный аудит.
+
+## Не входит
+
+DnD в tty, IME, column-маркеры, accessibility, print preview,
+scrollback, light/dark-тема приложения (терминальные ограничения);
+многострочная замена многолетних матчей и cap Replace All в ядре
+(общий backlog); win/mac GUI; Release без указания.
+
+## Приёмка
+
+Живой прогон `br4` в Terminal.app (и WSL, если доступен) с изолированным
+`XDG_CONFIG_HOME`: открыть cp1251/UTF-16 файл через Reload As; Save As с
+LF/CRLF и BOM; Open Recent сохраняет кодировку; поля печати меняются в
+Settings и попадают в PDF; per-type syntax/diag/tab/vspace применяются и
+переживают перезапуск; Find in Selection, `\n` и confirm Replace All;
+`flo exit: 0` и отсутствие лишних файлов в конфиге.
