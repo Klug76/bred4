@@ -20,7 +20,7 @@ snapshot_len) + `BDR4` v2 `brd_doc_snapshot`; каталог
 `tty_file_io` получил приватные обёртки (`state_dir`, `make_dirs`,
 `write_atomic_private` с двумя диапазонами и `rename` без резолва,
 `read_limited`/`read_prefix` с `O_NOFOLLOW` + `S_ISREG`, `remove`, `move`,
-`lock_path`); `check_fs_policy_tty` расширен, `test_tty_recovery` 7 кейсов
+`lock_path`); `check_fs_policy_tty` расширен, `test_tty_recovery` 8 кейсов
 (roundtrip/CRC/version/order/lock/cleanup/symlink).
 
 **Планировщик и сигналы (R2–R3).** `note_edit` → debounce 3 с + hard
@@ -47,7 +47,7 @@ Save/Discard/Cancel; в списке Enter/d/Esc, `d` — с подтвержд�
 Новые режимы `TTY_MODE_REC_PROMPT`/`TTY_MODE_REC_LIST` рисуются поверх
 кадра, меню-бар в них притушен (общий модальный гейт).
 
-**Тесты и гейт.** `test_tty_recovery` 7; `test_tty_app` вырос до 221
+**Тесты и гейт.** `test_tty_recovery` 8; `test_tty_app` вырос до 221
 (+20 recovery-кейсов). Полный Debug **77/77**, strict perf **2/2**,
 DebugAsan `-L tty` **12/12**, `fs_policy_tty`/`test_hermetic` зелёные.
 Швы: `tty_recovery_debug_set_limits`, `tty_recovery_debug_set_timestamp`;

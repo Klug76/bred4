@@ -5,7 +5,7 @@
 поведению — из handoff 2026-12-16; аудит плана —
 `audit_plan_recovery_tty_2026-12-16.md` (P1/P2 внесены в план до кода).
 Код: `src/platform/tty/tty_recovery.{c,h}`, обёртки `tty_file_io`, интеграция
-`tty_app/session/keys/menu/render/prompt`; тесты `test_tty_recovery` (7) и
+`tty_app/session/keys/menu/render/prompt`; тесты `test_tty_recovery` (8) и
 recovery-кейсы `test_tty_app`; REQUIREMENTS **T19**, ARCHITECTURE
 «tty-recovery», `docs/keys.md`. Гейт: Debug **77/77**, strict perf **2/2**,
 DebugAsan tty **11/11**, `fs_policy_tty`/`test_hermetic` зелёные. Живая

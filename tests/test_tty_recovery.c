@@ -420,6 +420,36 @@ UTEST(TtyRecovery, CleanupSweepsOrphanLocks)
     flo_pool_destroy(pool);
 }
 
+UTEST(TtyRecovery, CleanupKeepsLiveLockWithoutContainer)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    use_dir(&td);
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = make_doc(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    TtyRecoveryClaim claim;
+    ASSERT_TRUE(tty_recovery_claim(&claim, 5000));
+    /* no container yet: cleanup must still see the held lock */
+    tty_recovery_cleanup(5000 + 365ull * 86400ull);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(claim.lock_path, &st));
+    ASSERT_TRUE(st.exists);
+
+    TtyRecoveryHeader h;
+    fill_header(&h, "/tmp/live.txt");
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 5000, NULL, NULL));
+    int count = 0;
+    ASSERT_TRUE(tty_recovery_scan(&count, NULL) == NULL);
+    ASSERT_EQ(0, count);
+    tty_recovery_release(&claim);
+
+    close_doc(doc);
+    flo_pool_destroy(pool);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

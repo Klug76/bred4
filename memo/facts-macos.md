@@ -168,7 +168,7 @@ ctest --test-dir build -LE perf --output-on-failure
   контейнера по-прежнему в stderr/exit 1), `startup_begin` после
   enter_screen. Cleanup: `.done` сразу, `.tmp` >24 ч, `.bad` >30 дней,
   version ≠ 1 → `.unsupported`, битое → `.bad`; валидные не удаляются.
-  Тесты: `test_tty_recovery` 7 (roundtrip/CRC/version/lock/order/
+  Тесты: `test_tty_recovery` 8 (roundtrip/CRC/version/lock/order/
   cleanup/symlink), recovery-кейсы `test_tty_app` (debounce, 15 с cap,
   undo-clean, paused/resume, write retry, signals/EOF/suspend, startup
   single/match/diverged/missing, list restore/delete, in-app open,
