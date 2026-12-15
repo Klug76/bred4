@@ -36,6 +36,8 @@ struct TestSessionMac {
         testMruStore(dir)
         testMruBatch(dir)
         testMruEncoding(dir)
+        testMruLockUnavailable(dir)
+        testStartupPathPolicy(dir)
         testDiskPolicy()
         testFileDropPolicy(dir)
         testUnverifiedSave(dir)
@@ -241,6 +243,18 @@ struct TestSessionMac {
         MacTest.expect(!FileDropPolicy.targetsCurrent(path: file2.path,
                                                        currentPath: file1.path),
                        "same-target different file")
+
+        MacTest.expect(FileDropPolicy.badgeCount(forLocalItems: 0) == nil,
+                       "drop badge skips an empty drag")
+        MacTest.expectEq(FileDropPolicy.badgeCount(forLocalItems: 1), 1,
+                         "drop badge shows one item")
+        MacTest.expectEq(
+            FileDropPolicy.badgeCount(forLocalItems: FileDropPolicy.itemLimit),
+            FileDropPolicy.itemLimit, "drop badge shows the limit")
+        MacTest.expect(
+            FileDropPolicy.badgeCount(
+                forLocalItems: FileDropPolicy.itemLimit + 1) == nil,
+            "drop badge skips an over-limit drag")
     }
 
     private static func testUnverifiedSave(_ dir: URL) {
@@ -1168,6 +1182,104 @@ struct TestSessionMac {
         store.touch(path: "/tmp/NoEncoding.txt", view: view)
         MacTest.expectEq(store.encoding(for: "/tmp/noencoding.txt") ?? -999, -1,
                          "mru stores -1 when the caller has no encoding")
+    }
+
+    /* A second instance holding the lock makes a touch memory-only. clear
+     * and remove skip both memory and disk: a later merge would bring the
+     * disk entries back. */
+    private static func testMruLockUnavailable(_ dir: URL) {
+        let file = url(dir, "mru-lock.ini")
+        let lock = file.appendingPathExtension("lock")
+        guard let store = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru lock store")
+            return
+        }
+        try? FileManager.default.createDirectory(
+            at: lock, withIntermediateDirectories: true)
+        store.touch(path: "/tmp/locked.txt")
+        MacTest.expectEq(store.paths, ["/tmp/locked.txt"],
+                         "mru touch keeps memory without the lock")
+        MacTest.expect(!FileManager.default.fileExists(atPath: file.path),
+                       "mru touch skips disk without the lock")
+
+        try? FileManager.default.removeItem(at: lock)
+        store.touch(path: "/tmp/written.txt")
+        MacTest.expectEq(Array(store.paths.prefix(2)),
+                         ["/tmp/written.txt", "/tmp/locked.txt"],
+                         "mru writes the memory-only touch later")
+        guard let reread = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru lock reread")
+            return
+        }
+        MacTest.expectEq(reread.paths,
+                         ["/tmp/written.txt", "/tmp/locked.txt"],
+                         "mru persists the memory-only touch")
+
+        try? FileManager.default.removeItem(at: lock)
+        try? FileManager.default.createDirectory(
+            at: lock, withIntermediateDirectories: true)
+        store.remove(path: "/tmp/written.txt")
+        MacTest.expect(store.paths.contains("/tmp/written.txt"),
+                       "mru remove skips memory without the lock")
+        store.clear()
+        MacTest.expectEq(store.paths.count, 2,
+                         "mru clear skips memory without the lock")
+        try? FileManager.default.removeItem(at: lock)
+
+        guard let unchanged = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru lock disk reread")
+            return
+        }
+        MacTest.expect(unchanged.paths.contains("/tmp/written.txt"),
+                       "mru remove leaves the disk list intact")
+    }
+
+    private static func testStartupPathPolicy(_ dir: URL) {
+        let exists: (String) -> Bool = { $0.hasPrefix("/exists") }
+        MacTest.expectEq(StartupPathPolicy.path(arguments: ["bred4"],
+                                                fileExists: exists),
+                         nil, "startup ignores no arguments")
+        MacTest.expectEq(
+            StartupPathPolicy.path(
+                arguments: ["bred4", "--open-path", "/nowhere.txt"],
+                fileExists: exists),
+            "/nowhere.txt", "startup trusts --open-path")
+        MacTest.expectEq(
+            StartupPathPolicy.path(arguments: ["bred4", "/exists/a.txt"],
+                                   fileExists: exists),
+            "/exists/a.txt", "startup accepts an existing bare path")
+        MacTest.expectEq(
+            StartupPathPolicy.path(arguments: ["bred4", "/missing/a.txt"],
+                                   fileExists: exists),
+            nil, "startup ignores a missing bare path")
+        MacTest.expectEq(
+            StartupPathPolicy.path(arguments: ["bred4", "-psn_0_1"],
+                                   fileExists: exists),
+            nil, "startup ignores a service argument")
+        MacTest.expectEq(
+            StartupPathPolicy.path(arguments: ["bred4", "--open-path"],
+                                   fileExists: exists),
+            nil, "startup ignores a valueless --open-path")
+        MacTest.expectEq(
+            StartupPathPolicy.path(
+                arguments: ["bred4", "/exists/a.txt",
+                            "--open-path", "/nowhere.txt"],
+                fileExists: exists),
+            "/nowhere.txt", "startup prefers --open-path")
+        MacTest.expectEq(
+            StartupPathPolicy.path(arguments: ["bred4", "/exists/dir"],
+                                   fileExists: { _ in true }),
+            "/exists/dir", "startup accepts an existing directory")
+
+        let real = url(dir, "startup-real.txt")
+        MacTest.expect(write(Array("x".utf8), to: real),
+                       "startup fixture")
+        MacTest.expectEq(StartupPathPolicy.path(arguments: ["bred4", real.path]),
+                         real.path, "startup default existence check")
+        MacTest.expectEq(
+            StartupPathPolicy.path(
+                arguments: ["bred4", url(dir, "startup-missing.txt").path]),
+            nil, "startup default rejects a missing path")
     }
 
     /* The P1 repro at the session level: a pathful load stamps the

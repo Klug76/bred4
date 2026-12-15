@@ -149,14 +149,22 @@ extension EditState {
         }
     }
 
-    /* Paste from the platform clipboard (the core reads it through the
-     * env clip_get backend). `plain` ignores the column marker and
-     * forces the full-duplicate block path. */
+    /* Paste from the platform clipboard. One read: the bytes go straight to
+     * the core paste transaction instead of being fetched again through
+     * env.clip_get. `plain` ignores the column marker and forces the
+     * full-duplicate block path. */
     @discardableResult
     func paste(plain: Bool = false) -> Bool {
         guard let clip = clipboardBackend?.readClipboard() else { return false }
-        if clip.bytes.isEmpty && emptyPasteNoop() { return false }
+        let bytes = clip.bytes
+        if bytes.isEmpty && emptyPasteNoop() { return false }
+        guard bytes.count <= Int(UInt32.max) else { return false }
         var vp = coreViewportNow()
-        return coreEdit { brd_edit_paste(core, plain, nowUs(), &vp) }
+        return bytes.withUnsafeBufferPointer { buf in
+            coreEdit {
+                brd_edit_paste_bytes(core, buf.baseAddress, UInt32(buf.count),
+                                     clip.column, plain, nowUs(), &vp)
+            }
+        }
     }
 }

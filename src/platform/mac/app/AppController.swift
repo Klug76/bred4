@@ -97,7 +97,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         dropChild = ProcessInfo.processInfo.environment[
             "BRED4_OPEN_DROP_CHILD"] == "1"
         if dropChild { unsetenv("BRED4_OPEN_DROP_CHILD") }
-        let argPath = startupPath(CommandLine.arguments)
+        let argPath = StartupPathPolicy.path(arguments: CommandLine.arguments)
         if let argPath = argPath, let owner = registry?.claim(path: argPath),
            owner != getpid() {
             activateExisting(owner)
@@ -817,17 +817,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         app.unhide()
         return app.activate(options: [.activateAllWindows])
-    }
-
-    private func startupPath(_ arguments: [String]) -> String? {
-        if let index = arguments.firstIndex(of: "--open-path"),
-           index + 1 < arguments.count {
-            return arguments[index + 1]
-        }
-        guard arguments.count > 1, !arguments[1].hasPrefix("-") else {
-            return nil
-        }
-        return arguments[1]
     }
 
     private func syncRegistry() {
@@ -1960,6 +1949,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func closeSession() {
+        dropSheet?.abandon()
+        dropSheet = nil
         printController.abort()
         cancelRecoveryTimer()
         evictTimer?.invalidate()

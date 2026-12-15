@@ -39,6 +39,7 @@ struct TestEditMac {
         testSplitCopy()
         testCopySelection()
         testPasteText()
+        testPasteReadsClipboardOnce()
         testAutoindent()
         testSmartTab()
         testVspace()
@@ -1312,6 +1313,65 @@ struct TestEditMac {
     }
 
     /* MARK: - Indentation */
+
+    private final class CountingClipboard: MacClipboardBackend {
+        var bytes: [UInt8] = []
+        var column = false
+        var reads = 0
+
+        func readClipboard() -> (bytes: [UInt8], column: Bool)? {
+            reads += 1
+            return (bytes, column)
+        }
+
+        func writeClipboard(_ bytes: [UInt8], json: [UInt8]?,
+                            column: Bool) -> Bool {
+            self.bytes = bytes
+            self.column = column
+            return true
+        }
+
+        func hasClipboard() -> Bool { !bytes.isEmpty }
+    }
+
+    /* The paste path reads the platform clipboard once: the bytes go
+     * straight into the core transaction, column marker included. */
+    private static func testPasteReadsClipboardOnce() {
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            let clip = CountingClipboard()
+            clip.bytes = Array("XY".utf8)
+            state.clipboardBackend = clip
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.paste(), "backend paste")
+            MacTest.expectEq(clip.reads, 1, "backend paste reads once")
+            MacTest.expectEq(line(doc, 0), "aXYb", "backend paste inserts")
+        }
+
+        withDoc("ab\ncd") { doc in
+            let state = EditState(doc: doc)
+            let clip = CountingClipboard()
+            clip.bytes = Array("X\nY\nZ".utf8)
+            clip.column = true
+            state.clipboardBackend = clip
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.paste(), "backend column paste")
+            MacTest.expectEq(clip.reads, 1, "backend column paste reads once")
+            MacTest.expectEq(line(doc, 0), "aXb", "backend column row 0")
+            MacTest.expectEq(line(doc, 1), "cYd", "backend column row 1")
+            MacTest.expectEq(line(doc, 2), " Z", "backend column grows EOF")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            let clip = CountingClipboard()
+            state.clipboardBackend = clip
+            state.click(row: 0, cell: 1)
+            MacTest.expect(!state.paste(), "empty backend paste is a no-op")
+            MacTest.expectEq(clip.reads, 1, "empty backend paste reads once")
+            MacTest.expectEq(line(doc, 0), "abc", "empty backend keeps the text")
+        }
+    }
 
     private static func testAutoindent() {
         withDoc("    abc") { doc in

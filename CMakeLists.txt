@@ -476,6 +476,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/QuitPolicy.swift
     src/platform/mac/io/RecoveryStore.swift
     src/platform/mac/io/RestorePolicy.swift
+    src/platform/mac/io/StartupPathPolicy.swift
     res/bred4.icns
     src/platform/mac/mac_vmem.c)
   target_include_directories(bred4_mac PRIVATE
@@ -529,6 +530,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/QuitPolicy.swift
     src/platform/mac/io/RecoveryStore.swift
     src/platform/mac/io/RestorePolicy.swift
+    src/platform/mac/io/StartupPathPolicy.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditState+Movement.swift
     src/platform/mac/edit/EditState+Editing.swift

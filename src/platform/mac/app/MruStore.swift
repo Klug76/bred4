@@ -104,7 +104,7 @@ final class MruStore {
     }
 
     func remove(path: String) {
-        commit {
+        commit(memoryOnLockFailure: false) {
             _ = path.withCString { brd_mru_remove(&mru, $0) }
         }
     }
@@ -112,7 +112,7 @@ final class MruStore {
     /* An explicit Clear wipes the shared list; merging here would resurrect
      * the entries another instance wrote. */
     func clear() {
-        commit(merge: false) {
+        commit(merge: false, memoryOnLockFailure: false) {
             brd_mru_clear(&mru)
         }
     }
@@ -139,13 +139,25 @@ final class MruStore {
         brd_mru_merge(&mru, &disk)
     }
 
-    private func commit(merge: Bool = true, _ mutate: () -> Void) {
-        let ok = withStateLock { () -> Bool? in
+    private func commit(merge: Bool = true, memoryOnLockFailure: Bool = true,
+                        _ mutate: () -> Void) {
+        let written = withStateLock { () -> Bool in
             if merge { mergeDisk() }
             mutate()
             return writeLocked()
         }
-        if ok != true { MacLog.event("mru: save skipped") }
+        if written == nil {
+            /* touch keeps its entry in memory like the Win32 list; clear and
+             * remove must not: the next merge would resurrect them. */
+            if memoryOnLockFailure {
+                mutate()
+                MacLog.event("mru: lock unavailable, memory only")
+            } else {
+                MacLog.event("mru: lock unavailable, skipped")
+            }
+        } else if written != true {
+            MacLog.event("mru: save skipped")
+        }
     }
 
     private func withStateLock<T>(_ body: () -> T?) -> T? {

@@ -30,6 +30,7 @@ struct TestPrintMac {
         testSnapshotVersion()
         testJobLRU()
         testJobLRURefresh()
+        testDestroyOffMain()
         testSpansCache()
         testJobVersion()
         testViewContract()
@@ -938,6 +939,28 @@ struct TestPrintMac {
         MacTest.expect(second != nil && second != first, "job builds a new layout")
         MacTest.expect(job.update(geometry: a), "job returns to the first geometry")
         MacTest.expect(job.layout == first, "job LRU serves the base layout")
+    }
+
+    /* The controller's deinit fallback may run off the main thread; the
+     * job frees its private core objects on the calling thread. */
+    static func testDestroyOffMain() {
+        guard let f = makeFixture(String(repeating: "line\n", count: 30)) else {
+            MacTest.expect(false, "off-main destroy fixture"); return
+        }
+        defer { close(f) }
+        let job = makeJob(f)
+        MacTest.expect(job.update(geometry: geometry()),
+                       "off-main destroy layout")
+        MacTest.expect(job.layout != nil, "off-main destroy has a layout")
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            job.destroy()
+            job.destroy()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 5)
+        MacTest.expect(job.layout == nil, "off-main destroy clears the layout")
+        MacTest.expectEq(job.pageCount, 0, "off-main destroy clears pages")
     }
 
     /* A cache hit refreshes the entry: the cold geometry is evicted, not

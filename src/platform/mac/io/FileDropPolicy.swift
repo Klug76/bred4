@@ -31,6 +31,12 @@ enum FileDropPolicy {
         urls.contains(where: isLocalFileURL)
     }
 
+    /* No count for an empty or over-limit drag: the default badge is
+     * better than a "0 items" or a number the drop will refuse. */
+    static func badgeCount(forLocalItems count: Int) -> Int? {
+        count >= 1 && count <= itemLimit ? count : nil
+    }
+
     static func select(from urls: [URL]) -> Selection {
         let local = urls.filter(isLocalFileURL)
         guard local.count <= itemLimit else {

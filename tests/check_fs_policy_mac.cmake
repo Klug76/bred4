@@ -97,7 +97,7 @@ set(mac_wrappers
     FileWriter.write)
 
 set(wrap_MacFileStat.capture
-    "io/FileState.swift;io/DocLoader.swift;app/MacSession.swift;app/AppController.swift")
+    "io/FileState.swift;io/DocLoader.swift;app/MacSession.swift;app/AppController.swift;io/StartupPathPolicy.swift")
 set(wrap_MacFileStat.isDirectory
     "io/FileState.swift;io/DocLoader.swift;io/FileDropPolicy.swift")
 set(wrap_MacFileStat.sameFile

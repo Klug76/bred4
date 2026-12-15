@@ -170,11 +170,22 @@ final class DropListSheet: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         finish([])
     }
 
+    /* A window teardown with the sheet still up must not leave a pending
+     * completion (and the controller's dropSheet) behind; no callback runs,
+     * the drop is simply gone with the window. */
+    func abandon() {
+        completion = nil
+        guard let parent = panel.sheetParent,
+              parent.attachedSheet === panel else { return }
+        parent.endSheet(panel)
+    }
+
     private func finish(_ picked: [URL]) {
-        guard let window = panel.sheetParent else { return }
-        window.endSheet(panel)
         let callback = completion
         completion = nil
+        guard let window = panel.sheetParent,
+              window.attachedSheet === panel else { return }
+        window.endSheet(panel)
         callback?(picked)
     }
 

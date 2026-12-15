@@ -20,8 +20,9 @@ final class FileDropView: NSView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard acceptsDrag(sender) else { return [] }
         let count = FileDropPolicy.localURLCount(in: draggedURLs(sender))
-        sender.numberOfValidItemsForDrop =
-            count > FileDropPolicy.itemLimit ? 0 : count
+        if let badge = FileDropPolicy.badgeCount(forLocalItems: count) {
+            sender.numberOfValidItemsForDrop = badge
+        }
         return .copy
     }
 

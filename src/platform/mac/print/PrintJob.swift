@@ -8,8 +8,10 @@ import Foundation
  * a small LRU. The job never touches the source document after the
  * snapshot.
  *
- * Main thread only: the print sheet runs with canSpawnSeparateThread
- * false, so AppKit's draw callbacks and the controller share this state. */
+ * Main thread only for layout and drawing: the print sheet runs with
+ * canSpawnSeparateThread false, so AppKit's draw callbacks and the
+ * controller share this state. destroy() only frees the job's private core
+ * objects, so the deinit fallback may run on any thread. */
 final class PrintJob {
     /* Pagination depends only on the measured geometry: two paper sizes
      * that fit the same columns/rows share one layout. */
@@ -132,20 +134,22 @@ final class PrintJob {
     }
 
     func destroy() {
-        precondition(Thread.isMainThread, "PrintJob is main-thread only")
+        let base = self.base
+        let extras = self.extras
+        let snapshot = self.snapshot
+        self.base = nil
+        self.baseKey = nil
+        self.extras.removeAll()
+        self.current = nil
+        self.sourceDoc = nil
+        self.snapshot = nil
+        self.geometry = nil
+        self.pageCount = 0
         clearPageSpans()
         if let base = base { brd_print_layout_destroy(base) }
         for extra in extras { brd_print_layout_destroy(extra.layout) }
-        base = nil
-        baseKey = nil
-        extras.removeAll()
-        current = nil
-        sourceDoc = nil
         /* Layouts hold the snapshot: release theirs first, then ours. */
         if let snap = snapshot { brd_print_snapshot_release(snap) }
-        snapshot = nil
-        geometry = nil
-        pageCount = 0
     }
 
     private func layout(for key: LayoutKey) -> OpaquePointer? {
