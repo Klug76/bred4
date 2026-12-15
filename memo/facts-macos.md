@@ -357,6 +357,18 @@ ctest --test-dir build -LE perf --output-on-failure
   View-тоглы invisibles/crosshair читают активную панель (fallback
   `session.state`) и применяются ко всем панелям (14.12).
 
+- **SettingsStore merge (15.12):** `update` считает field-level
+  `SettingsPatch` (скаляры + set/remove для vspace/syntax/diag по
+  расширениям) и `save` делает read-merge-write под
+  `settings.ini.lock` (`flock`, ожидание 250 мс), atomic replace; чужие
+  поля другого инстанса сохраняются, «последняя правка поля» побеждает.
+  Lock/write failure оставляет патч в `pending` до следующего успешного
+  save; no-op update не переписывает файл. Тесты —
+  `testSettingsMerge` в `test_session_mac`: два stale-инстанса,
+  margins/theme/font, словари, удаление, no-op, lock-unavailable + flush.
+  Незнакомые секции/ключи по-прежнему не сохраняются: writer пишет только
+  известные mac-секции (форматы не стабильны).
+
 - **Файловый контур:** `MacSession` — владелец `pool → file → doc`, пути,
   кодировки/BOM/EOL, saved-маркера (`brd_doc_mark_saved` только после
   успешной записи) и `exitReport` пула; `EditView` заимствует сессию

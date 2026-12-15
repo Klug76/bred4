@@ -63,14 +63,18 @@ wrap, диагностика и печать общие с win/mac. По тек�
 
 ## Этапы
 
-### E0. mac: merge settings.ini (отдельно, до E1)
+### E0. mac: merge settings.ini (отдельно, до E1) — СДЕЛАНО 15.12
 
-`SettingsStore.swift` сейчас перезаписывает файл целиком из снимка.
-Нужен read-merge-write под `settings.lock`: в `update` фиксировать
-изменённые поля (diff до/после), при save перечитывать диск и применять
-только свои поля, затем atomic replace. Тесты: два store на одном файле,
-изменения полей печати/темы/шрифта не теряются, чужие ключи целы.
-Это короткий фикс, не этап tty; делать до E1.
+`SettingsStore.update` фиксирует field-level `SettingsPatch` (скаляры +
+set/remove словарей), `save` делает read-merge-write под
+`settings.ini.lock` (`flock`, 250 мс) и atomic replace; чужие поля
+другого инстанса сохраняются, последняя правка поля побеждает,
+lock/write failure держит патч в `pending`. No-op update не пишет файл.
+Тесты — `testSettingsMerge` (`test_session_mac`): два stale-инстанса,
+theme/font/margins, словари, удаление, no-op, lock-unavailable + flush.
+Незнакомые секции/ключи по-прежнему не сохраняются (writer пишет только
+известные mac-секции) — отдельный вопрос, если понадобится downgrade-safe
+формат.
 
 ### E1. MRU encoding + открытие/переоткрытие
 

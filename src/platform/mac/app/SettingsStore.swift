@@ -1,10 +1,11 @@
 import Bred4Core
+import Darwin
 import Foundation
 
 /* View preferences that survive a restart. The core owns the INI text
  * form; this store owns the Application Support path, the file access and
  * the value clamping (see check_fs_policy_mac.cmake for the FS policy). */
-struct MacSettings {
+struct MacSettings: Equatable {
     var lineNumbers = true
     var invisibles = false
     var crosshair = false
@@ -26,9 +27,186 @@ struct MacSettings {
     var diagOverrides: [String: Int32] = [:]
 }
 
+/* Fields this instance changed since its last successful save. A nil
+ * scalar and empty dictionaries mean "not touched", so a save can merge
+ * only our changes into a file another instance may have rewritten. */
+private struct SettingsPatch {
+    var lineNumbers: Bool?
+    var invisibles: Bool?
+    var crosshair: Bool?
+    var highlightBrackets: Bool?
+    var wrap: Bool?
+    var fontPt: Int32?
+    var theme: Int32?
+    var syntaxEnabled: Bool?
+    var diagnosticsEnabled: Bool?
+    var diagTips: Bool?
+    var printSyntaxColors: Bool?
+    var printPageNumbers: Bool?
+    var printMarginXmm: Int32?
+    var printMarginYmm: Int32?
+    var vspaceSet: [String: Bool] = [:]
+    var vspaceRemove: Set<String> = []
+    var syntaxSet: [String: Int32] = [:]
+    var syntaxRemove: Set<String> = []
+    var diagSet: [String: Int32] = [:]
+    var diagRemove: Set<String> = []
+
+    init() {}
+
+    init(from old: MacSettings, to new: MacSettings) {
+        if old.lineNumbers != new.lineNumbers { lineNumbers = new.lineNumbers }
+        if old.invisibles != new.invisibles { invisibles = new.invisibles }
+        if old.crosshair != new.crosshair { crosshair = new.crosshair }
+        if old.highlightBrackets != new.highlightBrackets {
+            highlightBrackets = new.highlightBrackets
+        }
+        if old.wrap != new.wrap { wrap = new.wrap }
+        if old.fontPt != new.fontPt { fontPt = new.fontPt }
+        if old.theme != new.theme { theme = new.theme }
+        if old.syntaxEnabled != new.syntaxEnabled {
+            syntaxEnabled = new.syntaxEnabled
+        }
+        if old.diagnosticsEnabled != new.diagnosticsEnabled {
+            diagnosticsEnabled = new.diagnosticsEnabled
+        }
+        if old.diagTips != new.diagTips { diagTips = new.diagTips }
+        if old.printSyntaxColors != new.printSyntaxColors {
+            printSyntaxColors = new.printSyntaxColors
+        }
+        if old.printPageNumbers != new.printPageNumbers {
+            printPageNumbers = new.printPageNumbers
+        }
+        if old.printMarginXmm != new.printMarginXmm {
+            printMarginXmm = new.printMarginXmm
+        }
+        if old.printMarginYmm != new.printMarginYmm {
+            printMarginYmm = new.printMarginYmm
+        }
+        for (key, value) in new.vspaceOverrides
+            where old.vspaceOverrides[key] != value {
+            vspaceSet[key] = value
+        }
+        for key in old.vspaceOverrides.keys
+            where new.vspaceOverrides[key] == nil {
+            vspaceRemove.insert(key)
+        }
+        for (key, value) in new.syntaxOverrides
+            where old.syntaxOverrides[key] != value {
+            syntaxSet[key] = value
+        }
+        for key in old.syntaxOverrides.keys
+            where new.syntaxOverrides[key] == nil {
+            syntaxRemove.insert(key)
+        }
+        for (key, value) in new.diagOverrides
+            where old.diagOverrides[key] != value {
+            diagSet[key] = value
+        }
+        for key in old.diagOverrides.keys
+            where new.diagOverrides[key] == nil {
+            diagRemove.insert(key)
+        }
+    }
+
+    var isEmpty: Bool {
+        lineNumbers == nil && invisibles == nil && crosshair == nil
+            && highlightBrackets == nil && wrap == nil && fontPt == nil
+            && theme == nil && syntaxEnabled == nil
+            && diagnosticsEnabled == nil && diagTips == nil
+            && printSyntaxColors == nil && printPageNumbers == nil
+            && printMarginXmm == nil && printMarginYmm == nil
+            && vspaceSet.isEmpty && vspaceRemove.isEmpty
+            && syntaxSet.isEmpty && syntaxRemove.isEmpty
+            && diagSet.isEmpty && diagRemove.isEmpty
+    }
+
+    mutating func merge(_ newer: SettingsPatch) {
+        if let value = newer.lineNumbers { lineNumbers = value }
+        if let value = newer.invisibles { invisibles = value }
+        if let value = newer.crosshair { crosshair = value }
+        if let value = newer.highlightBrackets { highlightBrackets = value }
+        if let value = newer.wrap { wrap = value }
+        if let value = newer.fontPt { fontPt = value }
+        if let value = newer.theme { theme = value }
+        if let value = newer.syntaxEnabled { syntaxEnabled = value }
+        if let value = newer.diagnosticsEnabled {
+            diagnosticsEnabled = value
+        }
+        if let value = newer.diagTips { diagTips = value }
+        if let value = newer.printSyntaxColors { printSyntaxColors = value }
+        if let value = newer.printPageNumbers { printPageNumbers = value }
+        if let value = newer.printMarginXmm { printMarginXmm = value }
+        if let value = newer.printMarginYmm { printMarginYmm = value }
+        for (key, value) in newer.vspaceSet {
+            vspaceRemove.remove(key)
+            vspaceSet[key] = value
+        }
+        for key in newer.vspaceRemove {
+            vspaceSet.removeValue(forKey: key)
+            vspaceRemove.insert(key)
+        }
+        for (key, value) in newer.syntaxSet {
+            syntaxRemove.remove(key)
+            syntaxSet[key] = value
+        }
+        for key in newer.syntaxRemove {
+            syntaxSet.removeValue(forKey: key)
+            syntaxRemove.insert(key)
+        }
+        for (key, value) in newer.diagSet {
+            diagRemove.remove(key)
+            diagSet[key] = value
+        }
+        for key in newer.diagRemove {
+            diagSet.removeValue(forKey: key)
+            diagRemove.insert(key)
+        }
+    }
+
+    func apply(to settings: inout MacSettings) {
+        if let value = lineNumbers { settings.lineNumbers = value }
+        if let value = invisibles { settings.invisibles = value }
+        if let value = crosshair { settings.crosshair = value }
+        if let value = highlightBrackets { settings.highlightBrackets = value }
+        if let value = wrap { settings.wrap = value }
+        if let value = fontPt { settings.fontPt = value }
+        if let value = theme { settings.theme = value }
+        if let value = syntaxEnabled { settings.syntaxEnabled = value }
+        if let value = diagnosticsEnabled {
+            settings.diagnosticsEnabled = value
+        }
+        if let value = diagTips { settings.diagTips = value }
+        if let value = printSyntaxColors { settings.printSyntaxColors = value }
+        if let value = printPageNumbers { settings.printPageNumbers = value }
+        if let value = printMarginXmm { settings.printMarginXmm = value }
+        if let value = printMarginYmm { settings.printMarginYmm = value }
+        for (key, value) in vspaceSet {
+            settings.vspaceOverrides[key] = value
+        }
+        for key in vspaceRemove {
+            settings.vspaceOverrides.removeValue(forKey: key)
+        }
+        for (key, value) in syntaxSet {
+            settings.syntaxOverrides[key] = value
+        }
+        for key in syntaxRemove {
+            settings.syntaxOverrides.removeValue(forKey: key)
+        }
+        for (key, value) in diagSet {
+            settings.diagOverrides[key] = value
+        }
+        for key in diagRemove {
+            settings.diagOverrides.removeValue(forKey: key)
+        }
+    }
+}
+
 final class SettingsStore {
     private(set) var values = MacSettings()
     private let fileURL: URL
+    private let lockURL: URL
+    private var pending = SettingsPatch()
 
     init?(fileURL: URL? = nil) {
         if let fileURL = fileURL {
@@ -41,13 +219,20 @@ final class SettingsStore {
                 .appendingPathComponent("Bred4", isDirectory: true)
                 .appendingPathComponent("settings.ini")
         }
-        load()
+        lockURL = self.fileURL.appendingPathExtension("lock")
+        values = Self.readSettings(from: self.fileURL) ?? MacSettings()
     }
 
     func update(_ mutate: (inout MacSettings) -> Void) {
+        let before = values
         mutate(&values)
-        clamp()
-        save()
+        Self.clamp(&values)
+        let patch = SettingsPatch(from: before, to: values)
+        guard !patch.isEmpty else {
+            if !pending.isEmpty { save(SettingsPatch()) }
+            return
+        }
+        save(patch)
     }
 
     private static func extKey(forPath path: String?) -> String {
@@ -155,31 +340,32 @@ final class SettingsStore {
         }
     }
 
-    private func clamp() {
-        values.fontPt = min(max(values.fontPt, 6), 72)
-        values.theme = min(max(values.theme, 0), 2)
-        values.printMarginXmm = PrintMargins.clamp(values.printMarginXmm)
-        values.printMarginYmm = PrintMargins.clamp(values.printMarginYmm)
+    private static func clamp(_ settings: inout MacSettings) {
+        settings.fontPt = min(max(settings.fontPt, 6), 72)
+        settings.theme = min(max(settings.theme, 0), 2)
+        settings.printMarginXmm = PrintMargins.clamp(settings.printMarginXmm)
+        settings.printMarginYmm = PrintMargins.clamp(settings.printMarginYmm)
         let langMax = Int32(BRD_LANG_COUNT.rawValue)
-        values.vspaceOverrides = values.vspaceOverrides.filter {
+        settings.vspaceOverrides = settings.vspaceOverrides.filter {
             Self.storedExtension($0.key) != nil
         }
-        values.syntaxOverrides = values.syntaxOverrides.filter {
+        settings.syntaxOverrides = settings.syntaxOverrides.filter {
             Self.storedExtension($0.key) != nil
                 && $0.value >= 0 && $0.value < langMax
         }
-        values.diagOverrides = values.diagOverrides.filter {
+        settings.diagOverrides = settings.diagOverrides.filter {
             Self.storedExtension($0.key) != nil
                 && $0.value >= 0 && $0.value <= 2
         }
     }
 
-    private func load() {
-        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty,
-              let base = data.withUnsafeBytes({ $0.baseAddress }) else { return }
+    private static func readSettings(from url: URL) -> MacSettings? {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty,
+              let base = data.withUnsafeBytes({ $0.baseAddress }) else { return nil }
+        var settings = MacSettings()
         var reader = BrdIniReader()
         guard brd_ini_r_init(&reader, base.assumingMemoryBound(to: CChar.self),
-                             data.count, 1) else { return }
+                             data.count, 1) else { return nil }
         var line = BrdIniLine()
         while brd_ini_r_next(&reader, &line) {
             guard let key = line.key else { continue }
@@ -192,65 +378,66 @@ final class SettingsStore {
             }
             if name.hasPrefix("vspace.") {
                 if let ext = Self.storedExtension(String(name.dropFirst(7))) {
-                    values.vspaceOverrides[ext] = value != 0
+                    settings.vspaceOverrides[ext] = value != 0
                 }
                 continue
             }
             if name.hasPrefix("syntax.") {
                 if let ext = Self.storedExtension(String(name.dropFirst(7))) {
-                    values.syntaxOverrides[ext] = value
+                    settings.syntaxOverrides[ext] = value
                 }
                 continue
             }
             if name.hasPrefix("diag.") {
                 if let ext = Self.storedExtension(String(name.dropFirst(5))) {
-                    values.diagOverrides[ext] = value
+                    settings.diagOverrides[ext] = value
                 }
                 continue
             }
             switch name {
-            case "line_numbers": values.lineNumbers = value != 0
-            case "invisibles": values.invisibles = value != 0
-            case "crosshair": values.crosshair = value != 0
-            case "highlight_brackets": values.highlightBrackets = value != 0
-            case "wrap": values.wrap = value != 0
-            case "font_pt": values.fontPt = value
-            case "theme": values.theme = value
-            case "syntax": values.syntaxEnabled = value != 0
-            case "diagnostics": values.diagnosticsEnabled = value != 0
-            case "diag_tips": values.diagTips = value != 0
-            case "print_syntax_colors": values.printSyntaxColors = value != 0
-            case "print_page_numbers": values.printPageNumbers = value != 0
+            case "line_numbers": settings.lineNumbers = value != 0
+            case "invisibles": settings.invisibles = value != 0
+            case "crosshair": settings.crosshair = value != 0
+            case "highlight_brackets": settings.highlightBrackets = value != 0
+            case "wrap": settings.wrap = value != 0
+            case "font_pt": settings.fontPt = value
+            case "theme": settings.theme = value
+            case "syntax": settings.syntaxEnabled = value != 0
+            case "diagnostics": settings.diagnosticsEnabled = value != 0
+            case "diag_tips": settings.diagTips = value != 0
+            case "print_syntax_colors": settings.printSyntaxColors = value != 0
+            case "print_page_numbers": settings.printPageNumbers = value != 0
             case "print_margin_x_mm":
                 if value >= 0 && value <= PrintMargins.maxMM {
-                    values.printMarginXmm = value
+                    settings.printMarginXmm = value
                 }
             case "print_margin_y_mm":
                 if value >= 0 && value <= PrintMargins.maxMM {
-                    values.printMarginYmm = value
+                    settings.printMarginYmm = value
                 }
             default: break
             }
         }
-        clamp()
+        clamp(&settings)
+        return settings
     }
 
-    private func save() {
+    private static func write(_ settings: MacSettings, to url: URL) -> Bool {
         var writer = BrdIniWriter()
         brd_ini_w_init(&writer)
         brd_ini_w_header(&writer, 1)
         brd_ini_w_section(&writer, "view")
-        brd_ini_w_key_i32(&writer, "line_numbers", values.lineNumbers ? 1 : 0)
-        brd_ini_w_key_i32(&writer, "invisibles", values.invisibles ? 1 : 0)
-        brd_ini_w_key_i32(&writer, "crosshair", values.crosshair ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "line_numbers", settings.lineNumbers ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "invisibles", settings.invisibles ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "crosshair", settings.crosshair ? 1 : 0)
         brd_ini_w_key_i32(&writer, "highlight_brackets",
-                          values.highlightBrackets ? 1 : 0)
-        brd_ini_w_key_i32(&writer, "wrap", values.wrap ? 1 : 0)
-        brd_ini_w_key_i32(&writer, "font_pt", values.fontPt)
-        brd_ini_w_key_i32(&writer, "theme", values.theme)
-        if !values.vspaceOverrides.isEmpty {
+                          settings.highlightBrackets ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "wrap", settings.wrap ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "font_pt", settings.fontPt)
+        brd_ini_w_key_i32(&writer, "theme", settings.theme)
+        if !settings.vspaceOverrides.isEmpty {
             brd_ini_w_section(&writer, "indent")
-            for (ext, on) in values.vspaceOverrides.sorted(by: { $0.key < $1.key })
+            for (ext, on) in settings.vspaceOverrides.sorted(by: { $0.key < $1.key })
                 where Self.storedExtension(ext) != nil {
                 ("vspace." + ext).withCString {
                     brd_ini_w_key_i32(&writer, $0, on ? 1 : 0)
@@ -258,17 +445,17 @@ final class SettingsStore {
             }
         }
         brd_ini_w_section(&writer, "syntax")
-        brd_ini_w_key_i32(&writer, "syntax", values.syntaxEnabled ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "syntax", settings.syntaxEnabled ? 1 : 0)
         brd_ini_w_key_i32(&writer, "diagnostics",
-                         values.diagnosticsEnabled ? 1 : 0)
-        brd_ini_w_key_i32(&writer, "diag_tips", values.diagTips ? 1 : 0)
-        for (ext, lang) in values.syntaxOverrides.sorted(by: { $0.key < $1.key })
+                         settings.diagnosticsEnabled ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "diag_tips", settings.diagTips ? 1 : 0)
+        for (ext, lang) in settings.syntaxOverrides.sorted(by: { $0.key < $1.key })
             where Self.storedExtension(ext) != nil {
             ("syntax." + ext).withCString {
                 brd_ini_w_key_i32(&writer, $0, lang)
             }
         }
-        for (ext, mode) in values.diagOverrides.sorted(by: { $0.key < $1.key })
+        for (ext, mode) in settings.diagOverrides.sorted(by: { $0.key < $1.key })
             where Self.storedExtension(ext) != nil {
             ("diag." + ext).withCString {
                 brd_ini_w_key_i32(&writer, $0, mode)
@@ -276,21 +463,75 @@ final class SettingsStore {
         }
         brd_ini_w_section(&writer, "print")
         brd_ini_w_key_i32(&writer, "print_syntax_colors",
-                          values.printSyntaxColors ? 1 : 0)
+                          settings.printSyntaxColors ? 1 : 0)
         brd_ini_w_key_i32(&writer, "print_page_numbers",
-                          values.printPageNumbers ? 1 : 0)
-        brd_ini_w_key_i32(&writer, "print_margin_x_mm", values.printMarginXmm)
-        brd_ini_w_key_i32(&writer, "print_margin_y_mm", values.printMarginYmm)
+                          settings.printPageNumbers ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "print_margin_x_mm",
+                          settings.printMarginXmm)
+        brd_ini_w_key_i32(&writer, "print_margin_y_mm",
+                          settings.printMarginYmm)
         var len = 0
         guard let raw = brd_ini_w_finish(&writer, &len) else {
             brd_ini_w_free(&writer)
-            return
+            return false
         }
         let data = Data(bytes: raw, count: len)
         free(raw)
+        do {
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(),
+                withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /* Merge only this instance's changed fields into the file under the
+     * shared lock, so two app instances changing different settings do not
+     * overwrite each other. A failed lock/write keeps the patch pending for
+     * the next successful save; memory already reflects the change. */
+    private func save(_ patch: SettingsPatch) {
+        var all = pending
+        all.merge(patch)
+        let result = withStateLock { () -> Bool in
+            var disk = Self.readSettings(from: fileURL) ?? MacSettings()
+            all.apply(to: &disk)
+            Self.clamp(&disk)
+            guard Self.write(disk, to: fileURL) else { return false }
+            values = disk
+            return true
+        }
+        if let ok = result, ok {
+            pending = SettingsPatch()
+        } else {
+            pending = all
+            MacLog.event(result == nil
+                         ? "settings: lock unavailable, memory only"
+                         : "settings: save failed")
+        }
+    }
+
+    private func withStateLock<T>(_ body: () -> T?) -> T? {
         try? FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true)
-        try? data.write(to: fileURL, options: .atomic)
+        let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard acquire(fd) else { return nil }
+        defer { flock(fd, LOCK_UN) }
+        return body()
+    }
+
+    private func acquire(_ fd: Int32) -> Bool {
+        let deadline = DispatchTime.now().uptimeNanoseconds + 250_000_000
+        while true {
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return true }
+            if errno != EWOULDBLOCK && errno != EAGAIN { return false }
+            if DispatchTime.now().uptimeNanoseconds >= deadline { return false }
+            usleep(10_000)
+        }
     }
 }

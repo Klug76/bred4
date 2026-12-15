@@ -45,6 +45,7 @@ struct TestSessionMac {
         testOpenRegistryPolicy()
         testPathBrief()
         testSettingsStore(dir)
+        testSettingsMerge(dir)
         testLanguagePolicy(dir)
         MacTest.finish()
     }
@@ -1554,6 +1555,103 @@ struct TestSessionMac {
         }
         MacTest.expectEq(defaults.values.fontPt, Int32(13),
                          "broken settings fall back to defaults")
+    }
+
+    /* Two instances loaded before either writes must merge their fields
+     * instead of replacing the whole file. */
+    private static func testSettingsMerge(_ dir: URL) {
+        let file = url(dir, "settings-merge.ini")
+        guard let a = SettingsStore(fileURL: file),
+              let b = SettingsStore(fileURL: file),
+              let stale = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings merge stores")
+            return
+        }
+        a.update { $0.theme = 2 }
+        b.update {
+            $0.fontPt = 24
+            $0.printMarginXmm = 40
+            $0.printMarginYmm = 30
+        }
+        guard let merged = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings merge reload")
+            return
+        }
+        MacTest.expectEq(merged.values.theme, Int32(2),
+                         "other instance theme survives")
+        MacTest.expectEq(merged.values.fontPt, Int32(24),
+                         "other instance font survives")
+        MacTest.expectEq(merged.values.printMarginXmm, Int32(40),
+                         "other instance margin x survives")
+        MacTest.expectEq(merged.values.printMarginYmm, Int32(30),
+                         "other instance margin y survives")
+
+        a.update { $0.theme = 1 }
+        stale.update { $0.theme = 2 }
+        guard let last = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings last writer reload")
+            return
+        }
+        MacTest.expectEq(last.values.theme, Int32(2),
+                         "last writer wins one field")
+
+        a.setVspace(true, forPath: "/tmp/settings-merge.txt")
+        b.setSyntax(Int32(BRD_LANG_JSON.rawValue), forExtension: "json")
+        guard let dicts = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings dictionary reload")
+            return
+        }
+        MacTest.expect(dicts.values.vspaceOverrides["txt"] == true,
+                       "vspace override survives another field")
+        MacTest.expectEq(dicts.syntaxValue(forExtension: "json"),
+                         Int32(BRD_LANG_JSON.rawValue),
+                         "syntax override survives another field")
+
+        guard let remove = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings removal store")
+            return
+        }
+        remove.setSyntax(nil, forExtension: "json")
+        guard let removed = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings removal reload")
+            return
+        }
+        MacTest.expect(removed.syntaxValue(forExtension: "json") == nil,
+                       "removed override stays removed")
+
+        guard let noop = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings no-op store")
+            return
+        }
+        let before = try? Data(contentsOf: file)
+        let font = noop.values.fontPt
+        noop.update { $0.fontPt = font }
+        let after = try? Data(contentsOf: file)
+        MacTest.expect(before == after, "no-op update does not rewrite the file")
+
+        let lockFile = url(dir, "settings-lock.ini")
+        guard let locked = SettingsStore(fileURL: lockFile) else {
+            MacTest.expect(false, "settings lock store")
+            return
+        }
+        let lockDir = lockFile.appendingPathExtension("lock")
+        try? FileManager.default.createDirectory(
+            at: lockDir, withIntermediateDirectories: true)
+        locked.update { $0.theme = 2 }
+        MacTest.expectEq(locked.values.theme, Int32(2),
+                         "lock failure keeps the change in memory")
+        MacTest.expect(!FileManager.default.fileExists(atPath: lockFile.path),
+                       "lock failure does not write the file")
+        try? FileManager.default.removeItem(at: lockDir)
+        locked.update { $0.fontPt = 24 }
+        guard let flushed = SettingsStore(fileURL: lockFile) else {
+            MacTest.expect(false, "settings flush reload")
+            return
+        }
+        MacTest.expectEq(flushed.values.theme, Int32(2),
+                         "pending theme flushes on the next save")
+        MacTest.expectEq(flushed.values.fontPt, Int32(24),
+                         "next change flushes with the pending one")
     }
 
     private static func scanDiagnostics(_ session: MacSession) {
