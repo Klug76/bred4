@@ -1320,4 +1320,113 @@ UTEST(PrintGeomFit, MinimumOneAndCap)
     ASSERT_EQ(BRD_PRINT_FIT_MAX, huge.rows_per_page);
 }
 
+/* ── margins clamp (brd_print_margins_fit) ─────────────────────────── */
+
+UTEST(PrintMargins, ZeroKeepsTheFit)
+{
+    const BrdPrintInsets none = brd_print_margins_fit(5100.0, 6600.0, 46.0,
+                                                      97.0, 50.0, 0.0, 0.0);
+    ASSERT_EQ(0.0, none.x);
+    ASSERT_EQ(0.0, none.y);
+
+    const BrdPrintGeom plain = brd_print_geom_fit(5100.0, 6600.0, 46.0,
+                                                  97.0, 50.0, 4u);
+    ASSERT_EQ(110u, plain.columns);
+    ASSERT_EQ(66u, plain.rows_per_page);
+
+    /* a typical margin shrinks both axes of the grid */
+    const BrdPrintInsets m = brd_print_margins_fit(5100.0, 6600.0, 46.0,
+                                                   97.0, 50.0, 460.0, 970.0);
+    ASSERT_EQ(460.0, m.x);
+    ASSERT_EQ(970.0, m.y);
+    const BrdPrintGeom inset = brd_print_geom_fit(5100.0 - 2.0 * m.x,
+                                                  6600.0 - 2.0 * m.y, 46.0,
+                                                  97.0, 50.0, 4u);
+    ASSERT_EQ(90u, inset.columns);
+    ASSERT_EQ(46u, inset.rows_per_page);
+}
+
+UTEST(PrintMargins, ClampsToLeaveOneCellAndRow)
+{
+    const double w = 5100.0, h = 6600.0, cw = 46.0, lh = 97.0, gap = 50.0;
+    const BrdPrintInsets m = brd_print_margins_fit(w, h, cw, lh, gap, 1.0e9,
+                                                   1.0e9);
+    ASSERT_EQ((w - cw) / 2.0, m.x);
+    ASSERT_EQ((h - 2.0 * lh - gap) / 2.0, m.y);
+    const BrdPrintGeom g = brd_print_geom_fit(w - 2.0 * m.x, h - 2.0 * m.y,
+                                              cw, lh, gap, 4u);
+    ASSERT_EQ(1u, g.columns);
+    ASSERT_EQ(1u, g.rows_per_page);
+}
+
+/* At the clamp the body row ends before the footer band starts: the
+ * band keeps its line_h and the gap, not just the forced minimum row. */
+UTEST(PrintMargins, BodyAndFooterDoNotOverlapAtTheClamp)
+{
+    const double w = 5100.0, h = 6600.0, cw = 46.0, lh = 97.0, gap = 50.0;
+    const BrdPrintInsets m = brd_print_margins_fit(w, h, cw, lh, gap, 1.0e9,
+                                                   1.0e9);
+    const double text_h = h - 2.0 * m.y;
+    const BrdPrintGeom g = brd_print_geom_fit(w - 2.0 * m.x, text_h, cw, lh,
+                                              gap, 4u);
+    ASSERT_EQ(1u, g.rows_per_page);
+    const double body_bottom = (double)g.rows_per_page * lh;
+    const double footer_top = text_h - lh;
+    ASSERT_TRUE(body_bottom <= footer_top);
+    ASSERT_TRUE(footer_top + lh <= text_h + 1.0e-9);
+}
+
+UTEST(PrintMargins, DegenerateRectKeepsZeroInsets)
+{
+    const BrdPrintInsets narrow = brd_print_margins_fit(40.0, 6600.0, 46.0,
+                                                        97.0, 50.0, 10.0,
+                                                        10.0);
+    ASSERT_EQ(0.0, narrow.x);   /* no room for a cell */
+    ASSERT_EQ(10.0, narrow.y);  /* the axes are independent */
+
+    const BrdPrintInsets low = brd_print_margins_fit(5100.0, 200.0, 46.0,
+                                                     97.0, 50.0, 10.0, 10.0);
+    ASSERT_EQ(10.0, low.x);
+    ASSERT_EQ(0.0, low.y);      /* 2*line_h + footer_gap exceeds the height */
+}
+
+UTEST(PrintMargins, NonFiniteAndNegativeReadAsZero)
+{
+    const BrdPrintInsets nan = brd_print_margins_fit(5100.0, 6600.0, 46.0,
+                                                     97.0, 50.0, NAN,
+                                                     INFINITY);
+    ASSERT_EQ(0.0, nan.x);
+    ASSERT_EQ(0.0, nan.y);
+
+    const BrdPrintInsets negative = brd_print_margins_fit(5100.0, 6600.0,
+                                                          46.0, 97.0, 50.0,
+                                                          -5.0, -7.0);
+    ASSERT_EQ(0.0, negative.x);
+    ASSERT_EQ(0.0, negative.y);
+
+    const double bad[][5] = {
+        { NAN, 6600.0, 46.0, 97.0, 50.0 },
+        { 5100.0, INFINITY, 46.0, 97.0, 50.0 },
+        { 5100.0, 6600.0, 0.0, 97.0, 50.0 },
+        { 5100.0, 6600.0, -46.0, 97.0, 50.0 },
+        { 5100.0, 6600.0, 46.0, 0.0, 50.0 },
+        { 5100.0, 6600.0, 46.0, 97.0, -1.0 },
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        const BrdPrintInsets m = brd_print_margins_fit(
+            bad[i][0], bad[i][1], bad[i][2], bad[i][3], bad[i][4], 10.0,
+            10.0);
+        ASSERT_EQ(0.0, m.x);
+        ASSERT_EQ(0.0, m.y);
+    }
+}
+
+UTEST(PrintMargins, FractionalUnitsPassThrough)
+{
+    const BrdPrintInsets m = brd_print_margins_fit(793.7, 1122.5, 8.25,
+                                                   22.5, 8.0, 56.7, 42.5);
+    ASSERT_TRUE(fabs(m.x - 56.7) < 1.0e-12);
+    ASSERT_TRUE(fabs(m.y - 42.5) < 1.0e-12);
+}
+
 UTEST_MAIN();

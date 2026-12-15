@@ -140,6 +140,21 @@ BrdPrintGeom brd_print_geom_fit(double img_w, double img_h, double cell_w,
                                 double line_h, double footer_gap,
                                 uint32_t tab_size);
 
+/* Effective per-side margins inside an imageable rect of img_w x img_h in
+ * the caller's units: each margin is clamped to [0, (img_w - cell_w)/2] or
+ * [0, (img_h - 2*line_h - footer_gap)/2], so one body row and the footer
+ * band always fit without overlapping. Negative, NaN and infinite margins
+ * read as 0; unusable inputs (non-finite sizes, non-positive cell or line,
+ * negative footer gap) give zero insets. No rounding. */
+typedef struct {
+    double x, y;
+} BrdPrintInsets;
+
+BrdPrintInsets brd_print_margins_fit(double img_w, double img_h,
+                                     double cell_w, double line_h,
+                                     double footer_gap, double margin_x,
+                                     double margin_y);
+
 /* page is 1-based, index < rows_per_page; false past the end (the last
  * page holds only ceil-remainder rows). */
 bool     brd_print_row_at(BrdPrintLayout *l, uint64_t page,

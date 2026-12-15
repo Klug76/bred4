@@ -324,6 +324,29 @@ BrdPrintGeom brd_print_geom_fit(double img_w, double img_h, double cell_w,
     return g;
 }
 
+BrdPrintInsets brd_print_margins_fit(double img_w, double img_h,
+                                     double cell_w, double line_h,
+                                     double footer_gap, double margin_x,
+                                     double margin_y)
+{
+    BrdPrintInsets insets = { 0.0, 0.0 };
+    if (!isfinite(img_w) || !isfinite(img_h) || !isfinite(cell_w)
+        || !isfinite(line_h) || !isfinite(footer_gap) || cell_w <= 0.0
+        || line_h <= 0.0 || footer_gap < 0.0)
+        return insets;
+    if (isfinite(margin_x) && margin_x > 0.0) {
+        const double bound = (img_w - cell_w) / 2.0;
+        insets.x = margin_x < bound ? margin_x : bound;
+        if (insets.x < 0.0) insets.x = 0.0;
+    }
+    if (isfinite(margin_y) && margin_y > 0.0) {
+        const double bound = (img_h - 2.0 * line_h - footer_gap) / 2.0;
+        insets.y = margin_y < bound ? margin_y : bound;
+        if (insets.y < 0.0) insets.y = 0.0;
+    }
+    return insets;
+}
+
 bool brd_print_row_at(BrdPrintLayout *l, uint64_t page,
                       uint32_t index, BrdWrapRow *out)
 {
