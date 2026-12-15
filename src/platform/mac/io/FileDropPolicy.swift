@@ -9,7 +9,7 @@ enum FileDropPolicy {
         }
 
         var files: [URL] = []
-        var folders: Int = 0
+        var folders: [URL] = []
         var refusal: Refusal?
 
         var file: URL? { files.first }
@@ -43,7 +43,7 @@ enum FileDropPolicy {
                 continue
             }
             if MacFileStat.isDirectory(url.path) {
-                pick.folders += 1
+                pick.folders.append(url)
             } else {
                 pick.files.append(url)
             }

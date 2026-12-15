@@ -637,7 +637,7 @@ struct TestViewMac {
         MacTest.expect(view.acceptDropURLs([folder]),
                        "drop accepts a folder-only selection")
         MacTest.expectEq(picks.count, 1, "folder-only callback once")
-        MacTest.expectEq(picks.last?.folders ?? -1, 1,
+        MacTest.expectEq(picks.last?.folders.count ?? -1, 1,
                          "folder-only counts the folder")
         MacTest.expect(picks.last?.file == nil, "folder-only has no file")
         MacTest.expect(view.acceptDropURLs([folder, file1]),
@@ -645,13 +645,13 @@ struct TestViewMac {
         MacTest.expectEq(picks.count, 2, "folder and file callback once")
         MacTest.expectEq(picks.last?.file?.path ?? "", file1.path,
                          "folder and file opens the file")
-        MacTest.expectEq(picks.last?.folders ?? -1, 1,
+        MacTest.expectEq(picks.last?.folders.count ?? -1, 1,
                          "folder and file counts the folder")
         MacTest.expect(view.acceptDropURLs([file1, folder]),
                        "drop accepts a file and a folder")
         MacTest.expectEq(picks.last?.file?.path ?? "", file1.path,
                          "file before folder keeps the file")
-        MacTest.expectEq(picks.last?.folders ?? -1, 1,
+        MacTest.expectEq(picks.last?.folders.count ?? -1, 1,
                          "file before folder still counts the folder")
         MacTest.expect(view.acceptDropURLs([file1, file2]),
                        "drop accepts multiple files")
@@ -659,7 +659,7 @@ struct TestViewMac {
                          "drop picks the first of multiple files")
         MacTest.expectEq(picks.last?.files.count ?? -1, 2,
                          "drop keeps both files")
-        MacTest.expectEq(picks.last?.folders ?? -1, 0,
+        MacTest.expectEq(picks.last?.folders.count ?? -1, 0,
                          "multiple files have no folders")
         MacTest.expect(!view.acceptDropURLs([]), "drop rejects an empty list")
         MacTest.expect(!view.acceptDropURLs(

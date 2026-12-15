@@ -654,7 +654,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
               !printController.isActive, NSApp.modalWindow == nil else {
             return
         }
-        if pick.folders > 0 { showDroppedFolders(pick.folders) }
+        if !pick.folders.isEmpty {
+            showDroppedFolders(pick.folders.count)
+        }
         if let file = pick.file { openDroppedFile(file) }
     }
 

@@ -34,6 +34,7 @@ struct TestSessionMac {
         testCloseIdempotent(dir)
         testCoreDiagnostics(dir)
         testMruStore(dir)
+        testMruBatch(dir)
         testMruEncoding(dir)
         testDiskPolicy()
         testFileDropPolicy(dir)
@@ -117,20 +118,21 @@ struct TestSessionMac {
                          FileDropPolicy.Selection(files: [file1, file2]),
                          "drop keeps both files in order")
         MacTest.expectEq(pick([folder, file1]),
-                         FileDropPolicy.Selection(files: [file1], folders: 1),
+                         FileDropPolicy.Selection(files: [file1], folders: [folder]),
                          "drop counts the leading folder")
         MacTest.expectEq(pick([file1, folder]),
-                         FileDropPolicy.Selection(files: [file1], folders: 1),
+                         FileDropPolicy.Selection(files: [file1], folders: [folder]),
                          "drop counts a trailing folder")
         MacTest.expectEq(pick([file1, folder, file2]),
                          FileDropPolicy.Selection(files: [file1, file2],
-                                                  folders: 1),
+                                                  folders: [folder]),
                          "drop keeps file order around a folder")
         MacTest.expectEq(pick([folder, file2, folder2]),
-                         FileDropPolicy.Selection(files: [file2], folders: 2),
+                         FileDropPolicy.Selection(files: [file2],
+                                                  folders: [folder, folder2]),
                          "drop collects the file and both folders")
         MacTest.expectEq(pick([folder, folder2]),
-                         FileDropPolicy.Selection(folders: 2),
+                         FileDropPolicy.Selection(folders: [folder, folder2]),
                          "drop folder-only counts folders")
         MacTest.expectEq(pick([file1, file1]),
                          FileDropPolicy.Selection(files: [file1]),
@@ -170,7 +172,7 @@ struct TestSessionMac {
         try? FileManager.default.createSymbolicLink(
             atPath: fileLink.path, withDestinationPath: file1.path)
         MacTest.expectEq(pick([folderLink]),
-                         FileDropPolicy.Selection(folders: 1),
+                         FileDropPolicy.Selection(folders: [folderLink]),
                          "drop symlink to folder counted as folder")
         MacTest.expectEq(pick([fileLink]),
                          FileDropPolicy.Selection(files: [fileLink]),
@@ -189,7 +191,8 @@ struct TestSessionMac {
 
         MacTest.expectEq(
             pick([URL(string: folder.absoluteString + "/")!]),
-            FileDropPolicy.Selection(folders: 1),
+            FileDropPolicy.Selection(
+                folders: [URL(string: folder.absoluteString + "/")!]),
             "drop folder with trailing slash counted")
 
         let overflow = (0...FileDropPolicy.itemLimit).map {
@@ -1071,6 +1074,40 @@ struct TestSessionMac {
             $0 == link.path || $0 == target.path
         }
         MacTest.expectEq(aliases.count, 2, "mru keeps a link and its target apart")
+    }
+
+    private static func testMruBatch(_ dir: URL) {
+        let file = url(dir, "mru-batch.ini")
+        guard let first = MruStore(fileURL: file),
+              let second = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru batch stores")
+            return
+        }
+        first.touchBatch(paths: ["/tmp/b1.txt", "/tmp/b2.txt",
+                                 "/tmp/b3.txt"])
+        MacTest.expectEq(first.paths,
+                         ["/tmp/b1.txt", "/tmp/b2.txt", "/tmp/b3.txt"],
+                         "mru batch leaves the first path on top")
+
+        second.touch(path: "/tmp/b4.txt")
+        guard let reread = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru batch reread")
+            return
+        }
+        MacTest.expectEq(reread.paths,
+                         ["/tmp/b4.txt", "/tmp/b1.txt", "/tmp/b2.txt",
+                          "/tmp/b3.txt"],
+                         "mru merge keeps a concurrent writer")
+
+        first.touch(path: "/tmp/b5.txt")
+        guard let after = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru merge reread")
+            return
+        }
+        MacTest.expectEq(after.paths.first, "/tmp/b5.txt",
+                         "mru merge lifts the newest local touch")
+        MacTest.expect(after.paths.contains("/tmp/b4.txt"),
+                       "mru merge keeps the other writer's entry")
     }
 
     private static func testMruEncoding(_ dir: URL) {
