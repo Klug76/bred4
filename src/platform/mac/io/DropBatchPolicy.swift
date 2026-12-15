@@ -43,10 +43,12 @@ struct DropSelectionModel {
     var openCount: Int { checked.lazy.filter { $0 }.count }
     var canOpen: Bool { openCount > 0 }
     var warning: Bool { openCount >= DropBatchPolicy.warningAt }
+    var allChecked: Bool {
+        openCount == min(count, DropBatchPolicy.checkedLimit)
+    }
 
     var selectAllTitle: String {
-        openCount == min(count, DropBatchPolicy.checkedLimit)
-            ? "Clear All" : "Select All"
+        allChecked ? "Clear All" : "Select All"
     }
 
     mutating func toggle(_ index: Int) {

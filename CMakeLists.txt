@@ -432,6 +432,7 @@ if (BRED4_MAC_SWIFT)
   add_executable(bred4_mac MACOSX_BUNDLE
     src/platform/mac/app/main.swift
     src/platform/mac/app/AppController.swift
+    src/platform/mac/app/DropListSheet.swift
     src/platform/mac/app/FileDropView.swift
     src/platform/mac/app/MacSession.swift
     src/platform/mac/app/MacLog.swift
