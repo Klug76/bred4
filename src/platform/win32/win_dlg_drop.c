@@ -73,10 +73,11 @@ static void update_buttons(HWND hdlg, const DropDlg *d)
     int folders = d->count - d->checkable;
     if (folders > 0)
         swprintf(text, ARRAYSIZE(text),
-                 L"%d selected of %d file(s); %d folder(s) skipped",
+                 L"Files to open - %d selected of %d file(s); %d folder(s) skipped",
                  n, d->checkable, folders);
     else
-        swprintf(text, ARRAYSIZE(text), L"%d selected of %d file(s)",
+        swprintf(text, ARRAYSIZE(text),
+                 L"Files to open - %d selected of %d file(s)",
                  n, d->checkable);
     SetDlgItemTextW(hdlg, IDC_DROP_COUNT, text);
 }
