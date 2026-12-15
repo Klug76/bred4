@@ -1108,6 +1108,15 @@ struct TestSessionMac {
                          "mru merge lifts the newest local touch")
         MacTest.expect(after.paths.contains("/tmp/b4.txt"),
                        "mru merge keeps the other writer's entry")
+
+        let nested = dir.appendingPathComponent("nested/mru.ini")
+        guard let fresh = MruStore(fileURL: nested) else {
+            MacTest.expect(false, "mru nested store")
+            return
+        }
+        fresh.touch(path: "/tmp/nested.txt")
+        MacTest.expectEq(fresh.paths, ["/tmp/nested.txt"],
+                         "mru creates its directory before the lock")
     }
 
     private static func testMruEncoding(_ dir: URL) {

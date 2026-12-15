@@ -63,6 +63,9 @@ final class OpenFileRegistry {
     }
 
     private func withLock<T>(_ body: ([OpenRegistryPolicy.Entry]) -> T?) -> T? {
+        try? FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
         let fd = open(lockURL.path, O_CREAT | O_RDWR, 0o600)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
