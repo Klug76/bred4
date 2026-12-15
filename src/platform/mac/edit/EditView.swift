@@ -1176,16 +1176,24 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         } else {
             return
         }
+        showNotice(text)
+    }
+
+    /* One transient status notice; a newer one wins and resets the timer. */
+    func showNotice(_ text: String) {
         noticeGeneration += 1
         let generation = noticeGeneration
         noticeText = text
         updateStatus()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.noticeSeconds) {
+            [weak self] in
             guard let self, self.noticeGeneration == generation else { return }
             self.noticeText = nil
             self.updateStatus()
         }
     }
+
+    private static let noticeSeconds = 7.0
 
     @objc func nextProblem(_ sender: Any?) { gotoProblem(backward: false) }
 

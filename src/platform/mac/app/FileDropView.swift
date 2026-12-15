@@ -1,7 +1,7 @@
 import AppKit
 
 final class FileDropView: NSView {
-    var onDropFile: ((URL) -> Void)?
+    var onDrop: ((FileDropPolicy.Selection) -> Void)?
     var canAcceptDrop: (() -> Bool)?
 
     override init(frame frameRect: NSRect) {
@@ -29,7 +29,7 @@ final class FileDropView: NSView {
 
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard canAcceptDrop?() ?? true else { return false }
-        return FileDropPolicy.firstDropURL(from: draggedURLs(sender)) != nil
+        return FileDropPolicy.hasLocalFileURL(in: draggedURLs(sender))
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -38,10 +38,10 @@ final class FileDropView: NSView {
 
     @discardableResult
     func acceptDropURLs(_ urls: [URL]) -> Bool {
-        guard canAcceptDrop?() ?? true,
-              let url = FileDropPolicy.firstDropURL(from: urls),
-              let handler = onDropFile else { return false }
-        handler(url)
+        guard canAcceptDrop?() ?? true, let handler = onDrop else { return false }
+        let pick = FileDropPolicy.select(from: urls)
+        guard pick.file != nil || pick.folders > 0 else { return false }
+        handler(pick)
         return true
     }
 

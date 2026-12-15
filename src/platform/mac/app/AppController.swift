@@ -149,9 +149,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return self.session != nil && self.window?.isVisible == true
                 && !self.printController.isActive && NSApp.modalWindow == nil
         }
-        container.onDropFile = { [weak self] url in
+        container.onDrop = { [weak self] pick in
             DispatchQueue.main.async { [weak self] in
-                self?.openDroppedFile(url)
+                self?.handleDrop(pick)
             }
         }
         win.isReleasedWhenClosed = false
@@ -317,27 +317,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
         case .askClean:
             setDiskNotice(current, for: session)
-            let alert = NSAlert()
-            alert.alertStyle = .informational
-            alert.messageText = "The file has changed on disk."
-            alert.informativeText = "Reload it now? "
-                + "The editor has no unsaved changes."
-            _ = alert.addButton(withTitle: "Cancel")
-            _ = alert.addButton(withTitle: "Reload")
-            if alert.runModal() == .alertSecondButtonReturn {
+            if runDiskPrompt(style: .informational,
+                             message: "The file has changed on disk.",
+                             informative: "Reload it now? "
+                                 + "The editor has no unsaved changes.",
+                             keep: "Cancel", action: "Reload") {
                 _ = reloadDocument(encoding: session.encoding,
                                    confirmDirty: false)
             }
         case .askDirty:
             setDiskNotice(current, for: session)
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "The file has changed on disk."
-            alert.informativeText = "Reload and discard your unsaved changes?"
-            _ = alert.addButton(withTitle: "Keep Changes")
-            let reload = alert.addButton(withTitle: "Reload and Discard")
-            reload.hasDestructiveAction = true
-            if alert.runModal() == .alertSecondButtonReturn {
+            if runDiskPrompt(style: .warning,
+                             message: "The file has changed on disk.",
+                             informative: "Reload and discard your unsaved changes?",
+                             keep: "Keep Changes",
+                             action: "Reload and Discard",
+                             destructive: true) {
                 _ = reloadDocument(encoding: session.encoding,
                                    confirmDirty: false)
             }
@@ -654,6 +649,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    private func handleDrop(_ pick: FileDropPolicy.Selection) {
+        guard session != nil, window?.isVisible == true,
+              !printController.isActive, NSApp.modalWindow == nil else {
+            return
+        }
+        if pick.folders > 0 { showDroppedFolders(pick.folders) }
+        if let file = pick.file { openDroppedFile(file) }
+    }
+
+    private func showDroppedFolders(_ count: Int) {
+        MacLog.event("drop: \(count) folder(s) skipped")
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        (activePane ?? view)?.showNotice(count == 1
+            ? "folder skipped" : "\(count) folders skipped")
+    }
+
     private func openDroppedFile(_ url: URL) {
         guard session != nil, window?.isVisible == true,
               !printController.isActive, NSApp.modalWindow == nil else {
@@ -663,7 +674,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let path = url.path
         if FileDropPolicy.targetsCurrent(path: path,
                                          currentPath: session?.path) {
-            _ = reloadDocument(encoding: session?.encoding, confirmDirty: true)
+            sameFileDrop(path: path)
             return
         }
         let opened = openRequested(path: path, encoding: nil,
@@ -672,6 +683,80 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             MacLog.event("open dropped: \(PathBrief.brief(path, maxChars: 60))"
                          + " enc \(String(cString: brd_enc_name(session.encoding)))")
         }
+    }
+
+    /* A drop of the already-open file keeps the buffer authoritative: an
+     * unchanged disk copy only informs, a changed one asks before reload. */
+    private func sameFileDrop(path: String) {
+        guard let session = session else { return }
+        let current = MacFileStat.capture(path)
+        let dirty = documentDirty
+        switch MacDropSameFileAlert.action(diskMatches: current == session.disk,
+                                           dirty: dirty) {
+        case .unchangedClean:
+            showDropInfo("This file is already open.",
+                         "The disk copy is unchanged.")
+        case .unchangedDirty:
+            showDropInfo("This file is already open with unsaved changes.",
+                         "The disk copy is unchanged; your edits are kept.")
+        case .changedClean:
+            setDiskNotice(current, for: session)
+            if runDiskPrompt(style: .informational,
+                             message: "The file has changed on disk.",
+                             informative: "Reload it now?",
+                             keep: "Keep Current", action: "Reload") {
+                reloadDroppedFile(path: path)
+            }
+        case .changedDirty:
+            setDiskNotice(current, for: session)
+            if runDiskPrompt(style: .warning,
+                             message: "The file has changed on disk.",
+                             informative: "Reload and discard your unsaved changes?",
+                             keep: "Keep Current",
+                             action: "Reload and Discard",
+                             destructive: true) {
+                reloadDroppedFile(path: path)
+            }
+        }
+    }
+
+    private func reloadDroppedFile(path: String) {
+        guard let session = session else { return }
+        if reloadDocument(encoding: session.encoding, confirmDirty: false,
+                          recordRecent: false) {
+            MacLog.event("drop: same file reloaded: "
+                         + PathBrief.brief(path, maxChars: 60))
+        } else {
+            MacLog.event("drop: same file reload failed: "
+                         + PathBrief.brief(path, maxChars: 60))
+        }
+    }
+
+    private func showDropInfo(_ message: String, _ informative: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = message
+        alert.informativeText = informative
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    /* Escape is the second NSAlert button by default; a disk prompt must
+     * not reload or discard on it. */
+    @discardableResult
+    private func runDiskPrompt(style: NSAlert.Style, message: String,
+                               informative: String, keep: String,
+                               action: String,
+                               destructive: Bool = false) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = style
+        alert.messageText = message
+        alert.informativeText = informative
+        _ = alert.addButton(withTitle: keep)
+        let proceed = alert.addButton(withTitle: action)
+        proceed.keyEquivalent = ""
+        proceed.hasDestructiveAction = destructive
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     @objc func saveDocument(_ sender: Any?) {
@@ -749,7 +834,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @discardableResult
     private func reloadDocument(encoding: BrdEncoding?,
-                                confirmDirty: Bool) -> Bool {
+                                confirmDirty: Bool,
+                                recordRecent: Bool = true) -> Bool {
         guard let session = session, let path = session.path else {
             NSSound.beep()
             return false
@@ -783,7 +869,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         cancelRecoveryTimer()
         old.discardRecovery(recovery)
-        install(fresh, restoreViews: views, activeIndex: activeIndex)
+        install(fresh, restoreViews: views, activeIndex: activeIndex,
+                recordRecent: recordRecent)
         MacLog.event("reload: \(PathBrief.brief(path, maxChars: 60))"
                      + " enc \(String(cString: brd_enc_name(fresh.encoding)))")
         return true
@@ -1619,10 +1706,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
      * keeps the pane the user was editing. */
     private func install(_ fresh: MacSession,
                          restoreViews: [BrdViewPersist?]? = nil,
-                         activeIndex: Int? = nil) {
+                         activeIndex: Int? = nil,
+                         recordRecent: Bool = true) {
         printController.abort()
         cancelRecoveryTimer()
-        saveViewState()
+        /* A dropped same-file reload must not reorder the MRU; its view
+         * entry is refreshed by the next Save/Open. */
+        if recordRecent { saveViewState() }
         for pane in panes {
             pane.state?.onDocNote = nil
             pane.detachSession()
@@ -1679,7 +1769,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 view?.restorePersist(persist)
             }
         }
-        if fresh.path != nil {
+        if recordRecent, fresh.path != nil {
             saveViewState()
         }
         rebuildRecentMenu()

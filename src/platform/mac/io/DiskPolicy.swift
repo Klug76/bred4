@@ -16,6 +16,20 @@ enum MacDiskAction: Equatable {
     case inaccessible
 }
 
+/* Which same-file drop alert the controller shows. `diskMatches` is the
+ * literal snapshot comparison against the session baseline. */
+enum MacDropSameFileAlert: Equatable {
+    case unchangedClean
+    case unchangedDirty
+    case changedClean
+    case changedDirty
+
+    static func action(diskMatches: Bool, dirty: Bool) -> Self {
+        if diskMatches { return dirty ? .unchangedDirty : .unchangedClean }
+        return dirty ? .changedDirty : .changedClean
+    }
+}
+
 enum MacDiskPolicy {
     /* `lastNotice` is the snapshot the user was already told about (Keep,
      * Not Now, a missing-file alert, or an unreadable file); the same
