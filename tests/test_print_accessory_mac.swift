@@ -88,7 +88,9 @@ struct TestPrintAccessoryMac {
             MacTest.expect(row.frame.maxX <= host.bounds.maxX + 0.01,
                            "row fits the view width")
         }
-        MacTest.expect(host.bounds.height >= 48 && host.bounds.height <= 64,
-                       "view height covers the two rows")
+        /* The initial print sheet clips about 29 pt above the view's
+         * bottom; the slack in loadView keeps both rows above that fold. */
+        MacTest.expect(host.bounds.height >= 78,
+                       "view leaves room for the initial sheet fold")
     }
 }

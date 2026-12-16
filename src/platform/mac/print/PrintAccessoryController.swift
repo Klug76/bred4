@@ -71,12 +71,15 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
         toggles.translatesAutoresizingMaskIntoConstraints = false
         margins.translatesAutoresizingMaskIntoConstraints = false
 
-        /* The print panel sizes its accessory area from this view's frame,
-         * so the height is the stacked content, not a fixed strip. */
+        /* The panel sizes its sheet from this view's frame, but the
+         * accessory section clips about 29 pt above the view's bottom on
+         * the first layout: the slack keeps both rows above that fold
+         * instead of letting Margins open hidden. */
         let inset: CGFloat = 2
         let gap: CGFloat = 6
+        let foldSlack: CGFloat = 36
         let height = inset * 2 + toggles.fittingSize.height
-            + gap + margins.fittingSize.height
+            + gap + margins.fittingSize.height + foldSlack
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: height))
         root.addSubview(toggles)
         root.addSubview(margins)
