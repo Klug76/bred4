@@ -1305,6 +1305,60 @@ UTEST(Edit, ColumnPasteUnderWrap)
     win_edit_set_wrap(g_edit, false);
 }
 
+/* §4 two-stage Home/End under wrap: the first press lands on the visual
+ * row boundary, the repeat goes to the real line edge. The viewport in
+ * tests is narrower than a 400-char line, so the row always wraps. */
+UTEST(Edit, LineEndHomeTwoStageUnderWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { LEN = 400 };
+    char *text = (char *)malloc((size_t)LEN + 4);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', LEN);
+    memcpy(text + LEN, "\r\nz", 4);
+    open_text(text);
+    free(text);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_set_selection(g_edit, 0, 150, 0, 150);
+
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    int boundary = v.caret_col;
+    ASSERT_TRUE(boundary > 150 && boundary < LEN);
+    exec(BRED4CMD_LINE_END, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(LEN, v.caret_col);
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ(LEN, cur_view().caret_col);
+
+    exec(BRED4CMD_LINE_START, false);
+    v = cur_view();
+    int start = v.caret_col;
+    ASSERT_TRUE(start > 0 && start < LEN);
+    exec(BRED4CMD_LINE_START, false);
+    ASSERT_EQ(0, cur_view().caret_col);
+    exec(BRED4CMD_LINE_START, false);
+    ASSERT_EQ(0, cur_view().caret_col);
+
+    /* any other move disarms the stage */
+    win_edit_debug_set_selection(g_edit, 0, 150, 0, 150);
+    exec(BRED4CMD_LINE_END, false);
+    boundary = cur_view().caret_col;
+    ASSERT_TRUE(boundary < LEN);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_LINE_END, false);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_col < LEN);
+
+    /* non-wrap keeps the one-press logical end */
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_selection(g_edit, 0, 150, 0, 150);
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ(LEN, cur_view().caret_col);
+}
+
 UTEST(Edit, PlainPasteForcesFull)
 {
     ASSERT_TRUE(env_ensure());
