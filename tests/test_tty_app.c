@@ -2279,6 +2279,46 @@ UTEST(TtyApp, ColumnPasteAfterEscClearMatchesArrowCollapse)
     tty_app_close(&a);
 }
 
+/* Regression guard for the live acceptance flake: after a goto the whole
+ * viewport must be painted (no blank tail rows) and the target line must
+ * be on screen. */
+UTEST(TtyApp, GotoPaintsWholeViewport)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[64 * 8];
+    size_t n = 0;
+    for (int i = 1; i <= 60; i++)
+        n += (size_t)snprintf(big + n, sizeof big - n, "line%02d\n", i);
+    td_write(&td, "many.txt", big);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "many.txt",
+                                         (char[300]){0}, 300)));
+    app_step(&a);
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    app_step(&a);
+
+    app_feed(&a, "\x07");        /* Ctrl+G: go to line */
+    app_step(&a);
+    app_feed(&a, "45\r");
+    app_step(&a);
+
+    ASSERT_EQ(44, a.edit[0].view.caret_row);
+    ASSERT_TRUE(a.edit[0].view.caret_row >= a.edit[0].view.v_scroll);
+    ASSERT_TRUE(a.edit[0].view.caret_row < a.edit[0].view.v_scroll
+                                              + a.vp[0].rows);
+    for (int row = 1; row <= a.vp[0].rows; row++)
+        ASSERT_TRUE(cell_is(&a, row, 0, 'l'));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, QuitConfirmUnnamedOpensSaveAs)
 {
     FakeOps f;
