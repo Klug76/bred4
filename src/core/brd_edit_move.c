@@ -120,6 +120,8 @@ void brd_edit_set_caret(BrdEditState *st, int row, int col, bool update_goal)
     v->caret_col  = col;
     v->caret_cell = -1;
     v->caret_voff = 0;
+    st->line_end_armed = false;
+    st->line_start_armed = false;
     if (update_goal) es_goal_of_caret(st);
     es_bracket_refresh(st);
 }
@@ -542,6 +544,7 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return false;
+    bool end_stage = false, home_stage = false;
 
     switch (cmd) {
     case BRD_EDIT_MOVE_BLOCK_CHAR_LEFT:
@@ -792,8 +795,18 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
             BrdWrapRow wr;
             if (brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr)) {
                 int c = es_col_of_cell(st, wr.line, (int32_t)wr.start_cell);
-                row = wr.line;
-                col = c >= 0 ? c : (int)wr.start_byte;
+                if (c < 0) c = (int)wr.start_byte;
+                if (st->line_start_armed || c == 0) {
+                    /* second Home (or the visual start is the real one):
+                     * the real line start */
+                    row = wr.line;
+                    col = 0;
+                    home_stage = false;
+                } else {
+                    row = wr.line;
+                    col = c;
+                    home_stage = true;
+                }
             }
         } else {
             col = 0;
@@ -807,8 +820,19 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
             BrdWrapRow wr;
             if (brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr)) {
                 int c = es_col_of_cell(st, wr.line, (int32_t)wr.end_cell);
-                row = wr.line;
-                col = c >= 0 ? c : (int)wr.end_byte;
+                if (c < 0) c = (int)wr.end_byte;
+                int len = line_len_of(st, wr.line);
+                if (st->line_end_armed || c >= len) {
+                    /* second End (or the visual end is the real one):
+                     * the real line end */
+                    row = wr.line;
+                    col = len;
+                    end_stage = false;
+                } else {
+                    row = wr.line;
+                    col = c;
+                    end_stage = true;
+                }
                 v->caret_affinity = (uint8_t)(wr.end_cell > wr.start_cell
                                               ? BRD_WRAP_AFFINITY_END
                                               : BRD_WRAP_AFFINITY_START);
@@ -850,6 +874,8 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
     } else {
         brd_edit_set_caret(st, row, col, !vertical);
     }
+    st->line_end_armed = cmd == BRD_EDIT_MOVE_LINE_END && end_stage;
+    st->line_start_armed = cmd == BRD_EDIT_MOVE_LINE_START && home_stage;
     if (extend)
         brd_view_set_stream(v, st->anchor_row, st->anchor_col,
                             row, v->caret_col);

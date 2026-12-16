@@ -65,6 +65,10 @@ typedef struct {
      * fired by brd_edit_tick; a doc switch does NOT disarm (win parity). */
     bool     seal_armed;
     uint64_t seal_deadline;
+    /* Two-stage Home/End under wrap (§4): armed when the move landed on
+     * the visual row boundary; the repeat goes to the real line edge.
+     * Cleared by any other move, edit, or caret set. */
+    bool     line_end_armed, line_start_armed;
     /* Last applied search hit (win find_hit/find_total/find_rank); stale
      * once the doc version moves on. The total is valid only for the
      * document version it was counted on: a fast navigation keeps it when
