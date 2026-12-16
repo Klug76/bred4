@@ -34,7 +34,6 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 48))
         let syntax = NSButton(checkboxWithTitle: "Syntax colors",
                              target: self, action: #selector(syntaxToggled(_:)))
         syntax.state = syntaxColors ? .on : .off
@@ -58,17 +57,36 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
 
         /* A label draws its text from its cell's top, a bezeled field
          * draws it lower: hand-placed frames leave the captions above
-         * the field text, first-baseline alignment cannot. */
-        let row = NSStackView(views: [syntax, numbers, caption, xLabel,
-                                      marginXField, yLabel, marginYField])
-        row.orientation = .horizontal
-        row.alignment = .firstBaseline
-        row.spacing = 6
-        row.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(row)
+         * the field text, first-baseline alignment cannot. Two rows keep
+         * the margins from reading as a continuation of the toggles. */
+        let toggles = NSStackView(views: [syntax, numbers])
+        toggles.orientation = .horizontal
+        toggles.alignment = .firstBaseline
+        toggles.spacing = 6
+        let margins = NSStackView(views: [caption, xLabel, marginXField,
+                                          yLabel, marginYField])
+        margins.orientation = .horizontal
+        margins.alignment = .firstBaseline
+        margins.spacing = 6
+        toggles.translatesAutoresizingMaskIntoConstraints = false
+        margins.translatesAutoresizingMaskIntoConstraints = false
+
+        /* The print panel sizes its accessory area from this view's frame,
+         * so the height is the stacked content, not a fixed strip. */
+        let inset: CGFloat = 2
+        let gap: CGFloat = 6
+        let height = inset * 2 + toggles.fittingSize.height
+            + gap + margins.fittingSize.height
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: height))
+        root.addSubview(toggles)
+        root.addSubview(margins)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            row.topAnchor.constraint(equalTo: root.topAnchor, constant: 2),
+            toggles.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            toggles.topAnchor.constraint(equalTo: root.topAnchor,
+                                         constant: inset),
+            margins.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            margins.topAnchor.constraint(equalTo: toggles.bottomAnchor,
+                                         constant: gap),
         ])
         view = root
     }

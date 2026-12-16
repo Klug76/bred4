@@ -329,12 +329,18 @@ ctest --test-dir build -LE perf --output-on-failure
   `PrintAccessoryController` (ввод обновляет job/settings сразу,
   пересборка превью по Enter/kill focus, Return не запускает печать) и в
   Settings; при Page Setup scale ≠ 100% поля масштабируются вместе с
-  контентом. Accessory — один ряд 460×48 у верхнего края (панель обрезает
-  низ области accessory, два ряда/высокий view делают поля недоступными);
-  ряд с 16.12 — `NSStackView` с `alignment = .firstBaseline` и
-  `spacing = 6`, поля шириной 34 pt: лейбл рисует текст от верха ячейки, а
-  bezel-поле ниже, поэтому ручные frame'ы ставили подписи на ~4 pt выше
-  текста полей (и обрезали ':' в «Margins (mm):»). Тесты: `testMarginsParse`, `testGeometryWithMargins`,
+  контентом. Accessory с 16.12 — два ряда, по `NSStackView` на ряд с
+  `alignment = .firstBaseline` и `spacing = 6`: чекбоксы сверху, Margins
+  отдельной строкой; высота view считается из контента
+  (2+16+6+24+2 = 50 pt), поля шириной 34 pt. Панель растит область под
+  высоту view (замер: view 48 → лист 493, view 84 → 529, view 50 → 530 в
+  стабильном состоянии); первый кадр сразу после открытия бывает меньше
+  (495, вторая строка ещё обрезана) — секция досчитывает раскрытие позже,
+  живую приёмку снимать после стабилизации. AX-рамки у обрезанного
+  контента существуют, видимость доказывает только пиксель-скрин.
+  Лейбл рисует текст от верха ячейки, bezel-поле ниже, поэтому только
+  baseline-выравнивание держит подписи на линии текста полей (ручные
+  frame'ы давали +4 pt и резали ':' в «Margins (mm):»). Тесты: `testMarginsParse`, `testGeometryWithMargins`,
   `testMarginsClamp`, `testJobLRUInsets`, `testPageCountGrowsWithMargins`,
   `testPainterMargins`, `testFooterSkip`, `testViewContractMargins`,
   `test_print_accessory_mac`,

@@ -1,34 +1,36 @@
 import AppKit
 import Bred4Core
 
-/* The print panel accessory keeps its single row on one baseline: a plain
- * label draws its text from its cell's top while a bezeled field draws it
- * lower, so hand-placed frames leave the margin captions above the field
+/* The print panel accessory stacks its controls in two rows: the toggles
+ * and then the margins, each row on one text baseline. A plain label
+ * draws its text from its cell's top while a bezeled field draws it
+ * lower, so hand-placed frames put the margin captions above the field
  * text. No NSApplication, no window. */
 @main
 struct TestPrintAccessoryMac {
     static func main() {
-        testRowSharesOneBaseline()
-        testRowStaysInPanelStrip()
+        testRowsShareBaselines()
+        testRowsFitTheView()
         MacTest.finish()
     }
 
-    private static func makeAccessory() -> (NSView, NSStackView) {
+    private static func makeAccessory() -> (NSView, [NSStackView]) {
         let controller = PrintAccessoryController(
             style: BrdPrintStyle(syntax_colors: true, page_numbers: true),
             margins: .standard)
         let host = controller.view
         host.layoutSubtreeIfNeeded()
-        guard let row = host.subviews.compactMap({ $0 as? NSStackView }).first
-        else {
-            MacTest.expect(false, "accessory view holds a stack row")
+        let rows = host.subviews.compactMap { $0 as? NSStackView }
+            .sorted { $0.frame.minY > $1.frame.minY }
+        guard rows.count == 2 else {
+            MacTest.expect(false, "accessory view holds two stack rows")
             MacTest.finish()
         }
-        return (host, row)
+        return (host, rows)
     }
 
     /* Resolves a control's first baseline through a zero-height probe:
-     * the constraint anchors are the same ones the row aligns with. */
+     * the constraint anchors are the same ones the rows align with. */
     private static func baseline(of control: NSView, in host: NSView) -> CGFloat {
         let probe = NSView()
         probe.translatesAutoresizingMaskIntoConstraints = false
@@ -45,35 +47,48 @@ struct TestPrintAccessoryMac {
         return y
     }
 
-    private static func testRowSharesOneBaseline() {
-        let (host, row) = makeAccessory()
-        MacTest.expectEq(row.alignment, .firstBaseline,
-                         "accessory row uses baseline alignment")
-        let controls = row.arrangedSubviews
-        MacTest.expectEq(controls.count, 7, "accessory row control count")
-        let reference = baseline(of: controls[0], in: host)
-        for control in controls {
-            let y = baseline(of: control, in: host)
-            MacTest.expect(abs(y - reference) < 0.01,
-                           "\(type(of: control)) sits on the row baseline")
-        }
-        for label in controls.compactMap({ $0 as? NSTextField })
-            where !label.isEditable {
-            MacTest.expect(label.frame.width + 0.5
-                           >= label.intrinsicContentSize.width,
-                           "label \"\(label.stringValue)\" is not truncated")
+    private static func testRowsShareBaselines() {
+        let (host, rows) = makeAccessory()
+        MacTest.expectEq(rows[0].arrangedSubviews.count, 2,
+                         "toggle row control count")
+        MacTest.expectEq(rows[1].arrangedSubviews.count, 5,
+                         "margin row control count")
+        for row in rows {
+            MacTest.expectEq(row.alignment, .firstBaseline,
+                             "row uses baseline alignment")
+            let controls = row.arrangedSubviews
+            let reference = baseline(of: controls[0], in: host)
+            for control in controls {
+                let y = baseline(of: control, in: host)
+                MacTest.expect(abs(y - reference) < 0.01,
+                               "\(type(of: control)) sits on the row baseline")
+            }
+            for label in controls.compactMap({ $0 as? NSTextField })
+                where !label.isEditable {
+                MacTest.expect(label.frame.width + 0.5
+                               >= label.intrinsicContentSize.width,
+                               "label \"\(label.stringValue)\" is not truncated")
+            }
         }
     }
 
-    private static func testRowStaysInPanelStrip() {
-        let (host, row) = makeAccessory()
-        MacTest.expect(row.frame.maxX <= host.bounds.maxX + 0.01,
-                       "accessory row fits the view width")
-        MacTest.expect(row.frame.maxY <= host.bounds.maxY + 0.01,
-                       "accessory row starts below the view top")
-        /* The panel clips the accessory area from below: the row has to
-         * stay in its visible top strip. */
-        MacTest.expect(row.frame.minY >= 20,
-                       "accessory row stays in the visible strip")
+    private static func testRowsFitTheView() {
+        let (host, rows) = makeAccessory()
+        let toggles = rows[0]
+        let margins = rows[1]
+        print("accessory layout: view=\(host.bounds.size) "
+              + "toggles=\(toggles.frame) margins=\(margins.frame)")
+        MacTest.expect(toggles.frame.maxY <= host.bounds.maxY + 0.01,
+                       "toggle row starts below the view top")
+        MacTest.expect(toggles.frame.minY >= margins.frame.maxY,
+                       "rows do not overlap")
+        MacTest.expect(margins.frame.minY >= -0.01,
+                       "margin row stays inside the view")
+        for row in rows {
+            MacTest.expect(row.frame.maxX <= host.bounds.maxX + 0.01,
+                           "row fits the view width")
+        }
+        MacTest.expect(host.bounds.height >= 48 && host.bounds.height <= 64,
+                       "view height covers the two rows")
     }
 }
