@@ -103,3 +103,10 @@ fg» исправлен в плане/требованиях/keys. Startup-promp
 
 **Осталось.** WSL — на Windows-машине (параллельно, за автором);
 Release не собирался (только по указанию).
+## 2026-12-16 — Базовая линия ряда print accessory и Settings
+
+**Причина:** `NSTextField(labelWithString:)` рисует текст от верха ячейки, а bezel-поле — ниже; ручные frame'ы в `PrintAccessoryController` (лейблы y=25/h=20 против полей y=22/h=22) давали подписи «Margins (mm):», «L/R», «T/B» на ~4 pt выше текста полей, заголовки чекбоксов — на 1.5 pt. Замер offscreen-рендером 2x: базовые линии 32.8 у лейблов, 29.8 у чекбоксов, 28.3 у текста полей.
+
+**Правка:** ряд собран `NSStackView` (`alignment = .firstBaseline`, `spacing = 6`, поля `widthAnchor = 34`), стек прижат leading и top +2 (в AppKit положительная константа у `topAnchor` идёт вниз); корень остался 460×48 — панель обрезает низ accessory. Все базовые линии теперь на 29.4, intrinsic лейбла 92 pt больше не режет ':' в «Margins (mm):». В `SettingsWindow` строки margin/font/columns переведены с `.centerY` на `.firstBaseline`: аудит показал, что расхождения там не было (все контролы intrinsic-высоты, базовая линия 35.0 у лейблов, полей, popup и push-кнопки), смена — семантика, не визуальная правка.
+
+**Тест:** новый `tests/test_print_accessory_mac.swift` (исходник контроллера добавлен в `BRED4_MAC_TEST_SOURCES`): собирает настоящий `PrintAccessoryController` без `NSApplication`/окна, probe-view'ом на `firstBaselineAnchor` проверяет совпадение базовых линий всех 7 контролов (≤0.01 pt), отсутствие обрезки лейблов, влезание ряда в 460×48 и полосу `minY ≥ 20`. Полный прогон `ctest -LE perf` — 78/78. Живая приёмка панели ⌘P не проводилась (нужен запуск exe по разрешению).

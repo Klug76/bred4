@@ -108,7 +108,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         ])
         marginRow.orientation = .horizontal
         marginRow.spacing = 6
-        marginRow.alignment = .centerY
+        marginRow.alignment = .firstBaseline
 
         let marginHint = NSTextField(labelWithString:
             "Margins count from the printable area; the paper margin is the "
@@ -129,7 +129,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         ])
         columns.orientation = .horizontal
         columns.spacing = 6
-        columns.alignment = .centerY
+        columns.alignment = .firstBaseline
         extField.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
         let fontRow = NSStackView(views: [
@@ -137,7 +137,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         ])
         fontRow.orientation = .horizontal
         fontRow.spacing = 6
-        fontRow.alignment = .centerY
+        fontRow.alignment = .firstBaseline
         let stack = NSStackView(views: [
             NSStackView(views: [syntaxBox]),
             NSStackView(views: [diagBox]),

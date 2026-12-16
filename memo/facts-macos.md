@@ -329,11 +329,15 @@ ctest --test-dir build -LE perf --output-on-failure
   `PrintAccessoryController` (ввод обновляет job/settings сразу,
   пересборка превью по Enter/kill focus, Return не запускает печать) и в
   Settings; при Page Setup scale ≠ 100% поля масштабируются вместе с
-  контентом. Accessory — один ряд 460×48 у верхнего края: панель обрезает
-  низ области accessory, два ряда/высокий view делают поля недоступными.
-  Тесты: `testMarginsParse`, `testGeometryWithMargins`,
+  контентом. Accessory — один ряд 460×48 у верхнего края (панель обрезает
+  низ области accessory, два ряда/высокий view делают поля недоступными);
+  ряд с 16.12 — `NSStackView` с `alignment = .firstBaseline` и
+  `spacing = 6`, поля шириной 34 pt: лейбл рисует текст от верха ячейки, а
+  bezel-поле ниже, поэтому ручные frame'ы ставили подписи на ~4 pt выше
+  текста полей (и обрезали ':' в «Margins (mm):»). Тесты: `testMarginsParse`, `testGeometryWithMargins`,
   `testMarginsClamp`, `testJobLRUInsets`, `testPageCountGrowsWithMargins`,
   `testPainterMargins`, `testFooterSkip`, `testViewContractMargins`,
+  `test_print_accessory_mac`,
   `testSettingsPrint`. План/аудит —
   `docs/notes/{plan,audit_plan}_print_margins_mac_2026-12-15.md`; живая
   приёмка 15.12: 40/30 и 0/0 совпали с imageable + заданное, «ввёл и

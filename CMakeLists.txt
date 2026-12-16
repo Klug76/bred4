@@ -551,6 +551,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/print/PrintPainter.swift
     src/platform/mac/print/PrintJob.swift
     src/platform/mac/print/PrintView.swift
+    src/platform/mac/print/PrintAccessoryController.swift
     src/platform/mac/mac_vmem.c
     tests/posix_vmem.c)
 
@@ -573,6 +574,7 @@ if (BRED4_MAC_SWIFT)
 
   bred4_add_test_mac(test_render_mac)
   bred4_add_test_mac(test_print_mac)
+  bred4_add_test_mac(test_print_accessory_mac)
   bred4_add_test_mac(test_edit_mac)
   bred4_add_test_mac(test_session_mac)
   bred4_add_test_mac(test_file_errors_mac)

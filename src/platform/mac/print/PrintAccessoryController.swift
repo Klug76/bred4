@@ -37,11 +37,9 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 48))
         let syntax = NSButton(checkboxWithTitle: "Syntax colors",
                              target: self, action: #selector(syntaxToggled(_:)))
-        syntax.frame = NSRect(x: 0, y: 24, width: 124, height: 20)
         syntax.state = syntaxColors ? .on : .off
         let numbers = NSButton(checkboxWithTitle: "Page numbers",
                                target: self, action: #selector(numbersToggled(_:)))
-        numbers.frame = NSRect(x: 128, y: 24, width: 116, height: 20)
         numbers.state = pageNumbers ? .on : .off
 
         for field in [marginXField, marginYField] {
@@ -49,26 +47,29 @@ final class PrintAccessoryController: NSViewController, NSPrintPanelAccessorizin
             field.target = self
             field.action = #selector(marginFieldAction(_:))
             field.alignment = .right
+            field.widthAnchor.constraint(equalToConstant: 34).isActive = true
         }
         marginXField.stringValue = String(marginXMM)
         marginYField.stringValue = String(marginYMM)
 
         let caption = NSTextField(labelWithString: "Margins (mm):")
-        caption.frame = NSRect(x: 248, y: 25, width: 84, height: 20)
         let xLabel = NSTextField(labelWithString: "L/R")
-        xLabel.frame = NSRect(x: 334, y: 25, width: 22, height: 20)
-        marginXField.frame = NSRect(x: 358, y: 22, width: 34, height: 22)
         let yLabel = NSTextField(labelWithString: "T/B")
-        yLabel.frame = NSRect(x: 396, y: 25, width: 22, height: 20)
-        marginYField.frame = NSRect(x: 420, y: 22, width: 34, height: 22)
 
-        root.addSubview(syntax)
-        root.addSubview(numbers)
-        root.addSubview(caption)
-        root.addSubview(xLabel)
-        root.addSubview(marginXField)
-        root.addSubview(yLabel)
-        root.addSubview(marginYField)
+        /* A label draws its text from its cell's top, a bezeled field
+         * draws it lower: hand-placed frames leave the captions above
+         * the field text, first-baseline alignment cannot. */
+        let row = NSStackView(views: [syntax, numbers, caption, xLabel,
+                                      marginXField, yLabel, marginYField])
+        row.orientation = .horizontal
+        row.alignment = .firstBaseline
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            row.topAnchor.constraint(equalTo: root.topAnchor, constant: 2),
+        ])
         view = root
     }
 
