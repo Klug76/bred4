@@ -885,7 +885,7 @@ void tty_render_paint(BrdTtyApp *a)
         fill_row(a, 0, top + r, (int64_t)a->edit[0].view.v_scroll + r);
     int32_t sep_row = top + a->vp[0].rows;
     if (a->split) {
-        /* the visible divider costs pane1 one row (author's call) */
+        /* the visible divider takes one row from the text area */
         for (int32_t c = 0; c < a->cur.cols; c++)
             cell_put(a, sep_row, c, 0, BRD_TTY_COLOR_DEFAULT,
                      BRD_TTY_CF_REVERSE, 1, NULL, 0);

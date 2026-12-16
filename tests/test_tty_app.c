@@ -5670,7 +5670,7 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     ASSERT_EQ(1, a.pane);
     ASSERT_EQ(1, a.edit[1].view.caret_col);  /* the active view is copied */
     ASSERT_EQ(10, a.vp[0].rows);
-    ASSERT_EQ(10, a.vp[1].rows);             /* one row → the separator */
+    ASSERT_EQ(11, a.vp[1].rows);             /* the separator took one row */
     ASSERT_TRUE(cell_flags(&a, 11, 0, BRD_TTY_CF_REVERSE));  /* separator */
     /* pane0 is inactive: its caret is an underline, not a cursor cell */
     ASSERT_TRUE(cell_is(&a, 1, 1, 'b'));
@@ -5702,6 +5702,51 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     ASSERT_EQ(22, a.vp[0].rows);
     ASSERT_EQ(4, a.edit[0].view.caret_col);
     ASSERT_EQ(1, a.caret_row);   /* the cursor stays in the text area */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SplitCoversRowAboveStatus)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1f");        /* split */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    /* menu bar + both panes + separator + status fill every row */
+    ASSERT_EQ(a.cur.rows - 1,
+              TTY_MENU_BAR_ROWS + a.vp[0].rows + 1 + a.vp[1].rows);
+
+    /* a long dropdown paints over the last pane row; closing it must clear
+     * that row rather than leaving the menu's reverse cells behind */
+    app_feed(&a, "\x1b[20~");                   /* F9 → File */
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");         /* Edit, Search, View */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");  /* → Syntax */
+    app_feed(&a, "\r");                         /* Syntax submenu */
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+
+    app_feed(&a, "\x1b");                       /* close the submenu */
+    app_step(&a);
+    app_feed(&a, "\x1b");                       /* close the menu */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    int32_t last = a.cur.rows - 2;
+    for (int32_t c = 0; c < a.cur.cols; c++)
+        ASSERT_FALSE(cell_flags(&a, last, c, BRD_TTY_CF_REVERSE));
 
     tty_app_close(&a);
 }

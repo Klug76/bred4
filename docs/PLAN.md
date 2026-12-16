@@ -20,8 +20,10 @@ M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
 16.12 — принтера нет), live GDI `--out`, ручная печать/отмена.
 TUI-приёмка `br4` и tty-recovery пройдены 16.12 в Terminal.app и WSL
 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP+`fg`, закрытие окна Terminal, два инстанса;
-WSL-находки — `memo/log-windows.md`); реальный logout/shutdown mac закрыт
-16.12 (контейнер пережил выход, Restore → Save); живая приёмка `lp` на
+WSL-находки — `memo/log-windows.md`); WT-direct 16.12 (Windows Terminal 1.25:
+реальная мышь, OSC52 → буфер Windows, SIGWINCH, клавиши) — найденный дефект
+сплита (мёртвая строка над статусом) исправлен; реальный logout/shutdown mac
+закрыт 16.12 (контейнер пережил выход, Restore → Save); живая приёмка `lp` на
 CentOS 7 отложена в backlog 16.12 (нет Linux-машины с принтером). Реальный запуск
 release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в

@@ -279,14 +279,16 @@ void tty_app_focus_pane(BrdTtyApp *a, int pane)
  * gutter width changes with the document shape (a new digit). */
 static void app_layout(BrdTtyApp *a)
 {
-    int32_t chrome = TTY_MENU_BAR_ROWS + 1 + (a->split ? 1 : 0);
+    int32_t chrome = TTY_MENU_BAR_ROWS + 1;
     int32_t text_rows = a->cur.rows > chrome ? a->cur.rows - chrome : 1;
     a->layout_gutter = a->gutter ? tty_render_gutter_width(a) : 0;
     for (int i = 0; i < 2; i++) {
         if (a->split) {
-            /* pane1 loses a row to the visible separator */
-            a->vp[i].rows = i == 0 ? text_rows / 2
-                                   : text_rows - text_rows / 2 - 1;
+            /* the separator is taken out of the text area once, then the
+             * rest is split; both halves must cover every remaining row */
+            int32_t body = text_rows - 1;
+            if (body < 2) body = 2;
+            a->vp[i].rows = i == 0 ? body / 2 : body - body / 2;
         } else {
             a->vp[i].rows = text_rows;
         }
