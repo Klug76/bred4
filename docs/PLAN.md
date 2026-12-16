@@ -16,11 +16,12 @@ snapshot v2, тест-инфраструктура/Release mac, Win32, доку�
 TTY `br4` (T1–T6, паритетные хвосты Т18 15.12, recovery Т19 16.12), печать
 M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
 04.12, tty 09.12). Открыты только живые приёмки: Win7 VM ×2, физические
-принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена, CentOS `lp`.
+принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена.
 TUI-приёмка `br4` и tty-recovery пройдены 16.12 в Terminal.app и WSL
 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP+`fg`, закрытие окна Terminal, два инстанса;
 WSL-находки — `memo/log-windows.md`); реальный logout/shutdown mac закрыт
-16.12 (контейнер пережил выход, Restore → Save). Реальный запуск
+16.12 (контейнер пережил выход, Restore → Save); живая приёмка `lp` на
+CentOS 7 отложена в backlog 16.12 (нет Linux-машины с принтером). Реальный запуск
 release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».
@@ -1043,6 +1044,14 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
 разрешению автора); физический Win7 — у тестера.
 
 ## Backlog (после v1)
+
+- **tty-печать: живая приёмка `lp` на CentOS 7 — отложено 16.12.** Linux-
+  машины с бумажным принтером нет ни у автора, ни у тестеров. Связка
+  CUPS 1.6 + cups-filters/gs 9.07 проверена только пробой PDF-фильтра на mac
+  (`docs/notes/print_probe_tty_2026-12-09.md`); при появлении железа прогнать
+  `lp` на реальный принтер и отдельно машину без cups-filters (ожидается
+  внятный отказ `TTY_PRINT_SUBMIT`, без зависания). До тех пор — рассчитываем
+  на GitHub issue от тестеров; код пути `tty_print`/`tty_print_exec` готов.
 
 - ~~**Живая GUI-приёмка этапа памяти (20.11, Windows)**~~ — СДЕЛАНО 20.11
   (CUA): 3.6М-строчный tier-A файл, split, прокрутка ~19К строк — 98 строк
