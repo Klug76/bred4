@@ -2061,6 +2061,224 @@ UTEST(TtyApp, PasteFallsBackToExecOnSilence)
     tty_app_close(&a);
 }
 
+/* Regression (WSL live acceptance 2026-12-16): pasting a column clip at a
+ * bare caret corrupted the target lines and the undo stack could not
+ * restore them. Byte-level repro of the full chain: block copy, caret
+ * move, paste, one undo. */
+UTEST(TtyApp, ColumnPasteAtBareCaretThenUndoRestores)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "r1aaaa\rr2bbbb\rr3cccc\rr4dddd\r"
+                 "r5eeee\rr6ffff\rr7gggg\rr8hhhh");
+    app_step(&a);
+    ASSERT_EQ(8, a.sess.doc->line_count);
+
+    /* block over 0-based rows 1-3 (= lines 2-4), cols 1-6 (whole
+     * six-char lines) */
+    app_feed(&a, "\x1b[H\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4B\x1b[1;4B");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C");
+    app_step(&a);
+    app_feed(&a, "\x03");                    /* Ctrl+C: column copy */
+    app_step(&a);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_TRUE(a.clip.column);
+
+    /* collapse, park the caret mid-document at line 5 col 1 */
+    app_feed(&a, "\x1b[B\x1b[H");
+    app_step(&a);
+
+    /* one undo step after the paste must restore these bytes exactly */
+    char pre[8][64];
+    uint32_t pre_len[8];
+    for (int r = 0; r < 8; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_TRUE(lb.len < sizeof pre[0]);
+        memcpy(pre[r], lb.ptr, lb.len);
+        pre_len[r] = lb.len;
+    }
+
+    app_feed(&a, "\x16");                    /* Ctrl+V: column paste */
+    app_step(&a);
+
+    ASSERT_EQ(8, a.sess.doc->line_count);
+    const char *want[8] = {
+        "r1aaaa", "r2bbbb", "r3cccc", "r4dddd",
+        "r2bbbr5eeee", "r3cccr6ffff", "r4dddr7gggg", "r8hhhh",
+    };
+    for (int r = 0; r < 8; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_EQ((uint32_t)strlen(want[r]), lb.len);
+        ASSERT_TRUE(memcmp(lb.ptr, want[r], lb.len) == 0);
+    }
+
+    app_feed(&a, "\x1a");                    /* Ctrl+Z: undo the paste */
+    app_step(&a);
+    ASSERT_EQ(8, a.sess.doc->line_count);
+    for (int r = 0; r < 8; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_EQ(pre_len[r], lb.len);
+        ASSERT_TRUE(memcmp(lb.ptr, pre[r], lb.len) == 0);
+    }
+
+    tty_app_close(&a);
+}
+
+/* Byte-level mirror of the live acceptance E5+E6 flow on a b_table-shaped
+ * document: block ops at the document tail, then a column paste whose
+ * cells fall past the last line. The tail paste extends EOF, prefixes the
+ * tail rows with the captured cells, and one undo restores everything. */
+UTEST(TtyApp, ColumnPasteTailCellsExtendEofThenUndo)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "ROW-1     |item_1\rROW-2     |item_2\rROW-3     |item_3\r"
+                 "ROW-4     |item_4\rROW-5     |item_5\rROW-6     |item_6\r"
+                 "ROW-7     |item_7\rROW-8     |item_8\rROW-9     |item_9\r"
+                 "ROW-10    |item_10\rROW-11   |item_11");
+    app_step(&a);
+    ASSERT_EQ(11, a.sess.doc->line_count);
+
+    /* E5: block rows 1-3 cells [0,5), Tab replaces the rectangle, undo */
+    app_feed(&a, "\x1b[B");                  /* Down -> row 1 */
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4B\x1b[1;4B");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C");
+    app_step(&a);
+    app_feed(&a, "\t");                      /* Tab over the block */
+    app_step(&a);
+    app_feed(&a, "\x1a");                    /* Ctrl+Z */
+    app_step(&a);
+
+    /* E6: rebuild the block, copy, Esc-clear, four downs, Home, paste */
+    app_feed(&a, "\x1b[H\x1b[A\x1b[A");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4B\x1b[1;4B");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C");
+    app_step(&a);
+    app_feed(&a, "\x03");                    /* Ctrl+C */
+    app_step(&a);
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[H");
+    app_step(&a);                            /* caret parked at (10,0) */
+
+    char pre[11][64];
+    uint32_t pre_len[11];
+    for (int r = 0; r < 11; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_TRUE(lb.len < sizeof pre[0]);
+        memcpy(pre[r], lb.ptr, lb.len);
+        pre_len[r] = lb.len;
+    }
+
+    app_feed(&a, "\x16");                    /* Ctrl+V */
+    app_step(&a);
+
+    /* the caret never left the tail, so the paste extends EOF by the two
+     * cells that fall past the last line; every prefix matches the cell
+     * captured from the tail rows */
+    ASSERT_EQ(13, a.sess.doc->line_count);
+    const char *want[13] = {
+        "ROW-1     |item_1", "ROW-2     |item_2", "ROW-3     |item_3",
+        "ROW-4     |item_4", "ROW-5     |item_5", "ROW-6     |item_6",
+        "ROW-7     |item_7", "ROW-8     |item_8", "ROW-9     |item_9",
+        "ROW-10    |item_10", "ROW-9ROW-11   |item_11",
+        "ROW-1", "ROW-1",
+    };
+    for (int r = 0; r < 13; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_EQ((uint32_t)strlen(want[r]), lb.len);
+        ASSERT_TRUE(memcmp(lb.ptr, want[r], lb.len) == 0);
+    }
+
+    app_feed(&a, "\x1a");                    /* one undo restores */
+    app_step(&a);
+    ASSERT_EQ(11, a.sess.doc->line_count);
+    for (int r = 0; r < 11; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_EQ(pre_len[r], lb.len);
+        ASSERT_TRUE(memcmp(lb.ptr, pre[r], lb.len) == 0);
+    }
+
+    tty_app_close(&a);
+}
+
+/* Same chain but the selection is dismissed with Escape (as in the live
+ * acceptance flow) instead of an arrow collapse; the paste must behave
+ * identically. */
+UTEST(TtyApp, ColumnPasteAfterEscClearMatchesArrowCollapse)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "block.txt",
+             "ROW-1     |item_1\nROW-2     |item_2\nROW-3     |item_3\n"
+             "ROW-4     |item_4\nROW-5     |item_5\nROW-6     |item_6\n"
+             "ROW-7     |item_7\nROW-8     |item_8\nROW-9     |item_9\n"
+             "ROW-10    |item_10\nROW-11   |item_11");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "block.txt",
+                                         (char[300]){0}, 300)));
+    app_step(&a);
+
+    /* build block rows 1-3 cells [0,5), copy */
+    app_feed(&a, "\x1b[B");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4B\x1b[1;4B");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C\x1b[1;4C");
+    app_step(&a);
+    app_feed(&a, "\x03");
+    app_step(&a);
+
+    /* Esc-clear instead of arrow collapse, then park at (7,0) */
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[H");
+    app_step(&a);
+
+    app_feed(&a, "\x16");                    /* Ctrl+V */
+    app_step(&a);
+
+    ASSERT_EQ(11, a.sess.doc->line_count);
+    /* the block covered 0-based rows 1-3 (lines 2-4, cells "ROW-2",
+     * "ROW-3", "ROW-4"); the paste prefixes the caret row and the two
+     * below it */
+    const char *want[11] = {
+        "ROW-1     |item_1", "ROW-2     |item_2", "ROW-3     |item_3",
+        "ROW-4     |item_4", "ROW-5     |item_5", "ROW-6     |item_6",
+        "ROW-7     |item_7", "ROW-2ROW-8     |item_8",
+        "ROW-3ROW-9     |item_9", "ROW-4ROW-10    |item_10",
+        "ROW-11   |item_11",
+    };
+    for (int r = 0; r < 11; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, r);
+        ASSERT_EQ((uint32_t)strlen(want[r]), lb.len);
+        ASSERT_TRUE(memcmp(lb.ptr, want[r], lb.len) == 0);
+    }
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, QuitConfirmUnnamedOpensSaveAs)
 {
     FakeOps f;
