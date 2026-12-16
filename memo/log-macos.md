@@ -126,3 +126,12 @@ Release не собирался (только по указанию).
 **Правка.** В `PrintAccessoryController.loadView` к высоте view добавлен `foldSlack = 36` pt (контент 48 pt + слак; view 460×86). Лист открывается сразу 780×530, оба ряда выше фолда; пустой слак лежит ниже фолда и в первом кадре не виден. Тест дополнен: высота view ≥ 78 (иначе второй ряд снова уедет под фолд), фактические рамки печатаются (`view=(460,86) toggles=(0,68,219,16) margins=(0,38,220,24)`).
 
 **Приёмка.** `open build/bred4.app --args print_sample.txt`, ⌘P без ручного раздвига: лист 780×530, в секции bred4 сразу обе строки — «Syntax colors / Page numbers» и «Margins (mm): L/R 20 T/B 15» на одной базовой линии; Cancel, ⌘Q штатно. Полный `ctest -LE perf` — 78/78. Проверено и на временном probe-приложении (view 84, лист 529): оба ряда в первом кадре видимы, без ручного растяжения.
+## 2026-12-16 — Живая приёмка logout на текущей сборке
+
+**Стенд.** `build/bred4.app` открыт с `~/bred4_accept/logout_sample.txt` (persistent-каталог, не `/tmp` — macOS 27 чистит `/tmp` при загрузке), в буфер введён маркер `LOGOUT-ACCEPT-161216`; dirty, через 3 с debounce появился контейнер `rec-4462-1797430265.brd` (286 байт, 0600) в `~/Library/Application Support/Bred4/Recovery`.
+
+**Logout.** Apple → Log Out → диалог loginwindow (галочка «Reopen windows» снята) → подтверждение: bred4 завершился без диалога, контейнер пережил выход; после входа `who` — console 18:12, на диске файл без маркера.
+
+**Restore.** Старт без аргумента → prompt `Restore / Discard / Cancel` (одиночный контейнер, как в дизайне). Restore вернул буфер: окно `logout_sample.txt`, каретка Ln 2 Col 3, текст с маркером; лог `recovery: restored untitled` — это no-arg ветка `startupUntitled` (путь берётся из метаданных контейнера), не дефект. Save записал файл (первая строка `LOGOUT-ACCEPT-161216`), контейнер удалён; Quit → `flo exit: 0 live blocks, 0 bytes`, exit 0.
+
+**План.** Пункт «реальный logout/shutdown mac» в шапке `PLAN.md` и строка про recovery-приёмку в разделе M9 были устаревшими (реальный logout/shutdown/restart и fast user switching пройдены 11.12/14.12, теперь повторены 16.12) — поправлены; закрытие — без правок кода.

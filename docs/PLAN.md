@@ -16,10 +16,11 @@ snapshot v2, тест-инфраструктура/Release mac, Win32, доку�
 TTY `br4` (T1–T6, паритетные хвосты Т18 15.12, recovery Т19 16.12), печать
 M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
 04.12, tty 09.12). Открыты только живые приёмки: Win7 VM ×2, физические
-принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена, реальный
-logout/shutdown mac, CentOS `lp`, TUI-приёмка `br4` и tty-recovery
+принтеры (Win Q10/mac), live GDI `--out`, ручная печать/отмена, CentOS `lp`.
+TUI-приёмка `br4` и tty-recovery пройдены 16.12 в Terminal.app и WSL
 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP+`fg`, закрытие окна Terminal, два инстанса;
-Terminal.app пройдена 16.12, WSL — за автором); реальный запуск
+WSL-находки — `memo/log-windows.md`); реальный logout/shutdown mac закрыт
+16.12 (контейнер пережил выход, Restore → Save). Реальный запуск
 release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».
@@ -1336,8 +1337,10 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   Не входит: split/выделение/undo в контейнере, fan-out нескольких recovery,
   NSDocument/autosave/Versions. Живая приёмка: автоматизируемая часть
   (Quit/Save/Don't Save, disk-changed, snapshot lifecycle, `quia`-шов)
-  пройдена 07.12; реальный logout/shutdown/restart, fast user switching и
-  реальный `kAEQuitAll` — за автором. План и отклонения:
+  пройдена 07.12; реальный logout/shutdown/restart и fast user switching
+  пройдены 11.12/14.12, logout повторён 16.12 на текущей сборке;
+  реальный `kAEQuitAll` не требуется — система не присылает
+  `kAEQuitReason` (см. `memo/facts-macos.md`). План и отклонения:
   `docs/notes/plan_mac_end_session_2026-11-30.md`.
 - Сохранение без прав: сейчас `Write failed: <путь>` и всё, права не повышаются (манифест
   `asInvoker`). Молча повышать права нельзя. Основной вариант — по явному действию
