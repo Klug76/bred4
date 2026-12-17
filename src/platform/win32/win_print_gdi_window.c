@@ -255,6 +255,7 @@ typedef struct {
     const BrdPrintColors *colors;
     HWND dlg;
     uint64_t first, last;
+    uint64_t *painted;
 } GdiJobPaint;
 
 /* Paints one page and throttles the progress message: the queue must
@@ -265,11 +266,13 @@ static bool job_paint(void *ud, uint64_t page)
     const bool ok = win_print_gdi_paint_page(p->canvas, p->painter,
                                              p->layout, page, p->setup,
                                              p->style, p->colors);
-    if (ok && p->dlg && p->last >= p->first
+    if (!ok) return false;
+    if (p->painted) (*p->painted)++;
+    if (p->dlg && p->last >= p->first
         && (page == p->last || ((page - p->first) & 15) == 0))
         PostMessageW(p->dlg, WM_APP_PRINT_PROGRESS, (WPARAM)page,
                      (LPARAM)p->last);
-    return ok;
+    return true;
 }
 
 static void job_arg_free(GdiJobArg *a)
@@ -288,20 +291,31 @@ static unsigned __stdcall job_thread(void *param)
     GdiJobArg *a = (GdiJobArg *)param;
     PrintSession *s = a->s;
     DWORD_PTR result = WIN_PRINT_JOB_FAILED;
+    WCHAR face[LF_FACESIZE];
+    face[0] = 0;
+    uint64_t painted = 0;
     WinGdiCanvas *canvas = win_gdi_canvas_create(a->hdc, NULL);
     WinGdiPagePainter *painter = win_gdi_page_painter_create();
     if (canvas && painter
         && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(a->font_px),
-                                   NULL)) {
+                                   face)) {
         GdiJobPaint paint = { canvas, painter, a->layout, &a->setup,
                               &a->style, &a->colors, a->dlg, a->first,
-                              a->last };
+                              a->last, &painted };
         WinPrintJobOps ops;
         win_print_gdi_dc_ops(&ops);
         ops.start_doc = job_start_doc;
         WinPrintJob job = { &ops, a->hdc, job_paint, &paint, &s->cancel };
         result = win_print_job_run(&job, a->job_name, NULL, a->first,
                                    a->last);
+        win_log(WIN_LOG_INFO,
+                "print: gdi: job pages %llu-%llu printed=%llu result=%ls "
+                "boxes=%u font=%ls",
+                (unsigned long long)a->first,
+                (unsigned long long)a->last,
+                (unsigned long long)painted,
+                win_print_gdi_job_result_name((WinPrintJobResult)result),
+                win_gdi_canvas_emoji_boxes(canvas), face);
     } else {
         win_log(WIN_LOG_ERROR, "print: gdi: job resources failed");
     }

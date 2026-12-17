@@ -25,13 +25,17 @@ bool win_print_gdi_setup_from_hdc(HDC hdc, float font_px, uint32_t tab_size,
 {
     if (!hdc || !setup || font_px <= 0.0f) return false;
     WinGdiPageGeom geom;
+    WCHAR face[LF_FACESIZE];
+    face[0] = 0;
     WinGdiCanvas *canvas = win_gdi_canvas_create(hdc, NULL);
     const bool ok = canvas
-        && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(font_px), NULL)
+        && win_gdi_canvas_set_font(canvas, win_print_gdi_pt_x10(font_px),
+                                   face)
         && win_gdi_geom_from_hdc(hdc, &geom)
         && win_gdi_page_setup(&geom, win_gdi_canvas_cell(canvas), tab_size,
                               margins, setup);
     win_gdi_canvas_destroy(canvas);
+    if (ok) win_log(WIN_LOG_INFO, "print: gdi: font %ls", face);
     return ok;
 }
 
@@ -164,6 +168,22 @@ HDC win_print_gdi_printer_dc(const WCHAR *printer)
     return hdc;
 }
 
+typedef struct {
+    WinPrintGdiPaint base;
+    uint64_t painted;
+} DirectPaint;
+
+static bool direct_paint_thunk(void *ud, uint64_t page)
+{
+    DirectPaint *d = (DirectPaint *)ud;
+    if (!win_print_gdi_paint_page(d->base.canvas, d->base.painter,
+                                  d->base.layout, page, d->base.setup,
+                                  d->base.style, d->base.colors))
+        return false;
+    d->painted++;
+    return true;
+}
+
 static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
                          const WinPrintParams *params, const WCHAR *out_path,
                          const BrdPrintPageRange *range)
@@ -174,6 +194,8 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
     WinGdiCanvas *canvas = NULL;
     WinGdiPagePainter *painter = NULL;
     WCHAR *job_name = NULL;
+    WCHAR face[LF_FACESIZE];
+    face[0] = 0;
     WinPrintJobResult result = WIN_PRINT_JOB_FAILED;
     const WinGdiMargins margins = { params->margins.x_mm,
                                     params->margins.y_mm };
@@ -210,19 +232,27 @@ static bool direct_on_dc(HDC hdc, BrdDoc *doc, const WCHAR *doc_name,
     if (!canvas || !painter || !job_name
         || !win_gdi_canvas_set_font(canvas,
                                     win_print_gdi_pt_x10(params->font_px),
-                                    NULL)) {
+                                    face)) {
         win_log(WIN_LOG_ERROR, "print: gdi: job resources failed");
         goto done;
     }
     {
-        WinPrintGdiPaint paint = { canvas, painter, layout, &setup,
-                                   &params->style, &params->colors };
+        DirectPaint paint = { { canvas, painter, layout, &setup,
+                                &params->style, &params->colors }, 0 };
         WinPrintJobOps ops;
         win_print_gdi_dc_ops(&ops);
-        WinPrintJob job = { &ops, hdc, win_print_gdi_paint_thunk,
+        WinPrintJob job = { &ops, hdc, direct_paint_thunk,
                             &paint, NULL };
         result = win_print_job_run(&job, job_name, out_path, first_page,
                                    last_page);
+        win_log(WIN_LOG_INFO,
+                "print: gdi: job pages %llu-%llu printed=%llu result=%ls "
+                "boxes=%u font=%ls",
+                (unsigned long long)first_page,
+                (unsigned long long)last_page,
+                (unsigned long long)paint.painted,
+                win_print_gdi_job_result_name(result),
+                win_gdi_canvas_emoji_boxes(canvas), face);
         if (result != WIN_PRINT_JOB_DONE)
             win_toast_show(L"Printing failed (see bred4_dbg.log).");
     }

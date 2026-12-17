@@ -73,6 +73,9 @@ WinPrintJobResult win_print_job_run(const WinPrintJob *job,
                                     const WCHAR *output,
                                     uint64_t first_page, uint64_t last_page);
 
+/* Job result name for the log: done / canceled / failed. */
+const WCHAR *win_print_gdi_job_result_name(WinPrintJobResult result);
+
 /* The document calls on a printer DC: StartDocW, StartPage, EndPage,
  * EndDoc, AbortDoc, each failure logged; ops_ud is the HDC. */
 void win_print_gdi_dc_ops(WinPrintJobOps *ops);

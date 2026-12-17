@@ -71,6 +71,19 @@ uint32_t win_gdi_sanitize(const uint16_t *text, const uint16_t *adv,
                           uint32_t len, uint16_t *out_text,
                           uint16_t *out_adv);
 
+/* Same as win_gdi_sanitize; boxes (may be NULL) receives the number of
+ * non-BMP clusters replaced by U+25A1. */
+uint32_t win_gdi_sanitize_ex(const uint16_t *text, const uint16_t *adv,
+                             uint32_t len, uint16_t *out_text,
+                             uint16_t *out_adv, uint32_t *boxes);
+
+/* Non-BMP clusters this canvas has replaced with boxes so far. */
+uint32_t win_gdi_canvas_emoji_boxes(const WinGdiCanvas *c);
+
+/* True once the canvas has selected a symbol fallback face for a glyph
+ * the base face lacks (the glyph keeps the cell grid through lpDx). */
+bool win_gdi_canvas_debug_fallback(const WinGdiCanvas *c);
+
 /* Test seams: the fonts and brushes the canvases own (both zero once
  * every canvas is destroyed), the brush a color is cached under (NULL
  * when it is not), and the count and last length of the ExtTextOutW

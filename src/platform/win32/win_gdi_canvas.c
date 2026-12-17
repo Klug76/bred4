@@ -11,18 +11,22 @@ struct WinGdiCanvas {
     int dpi_x, dpi_y;
     int force_cell_w, force_line_h;
     HFONT font;
+    HFONT fallback_font;
     HGDIOBJ saved_font;   /* the DC object to put back before the font dies */
+    int font_pt_x10;
+    bool fallback_resolved;
     WinGdiCell cell;
     bool color_valid;
     COLORREF color;
     HBRUSH brushes[WIN_GDI_BRUSH_CACHE];
     COLORREF brush_colors[WIN_GDI_BRUSH_CACHE];
     uint32_t brush_count, brush_next;
-    void *run_buf;        /* sanitized text, its adv, then lpDx: 8 bytes a unit */
-    uint16_t *run_text, *run_adv;
+    void *run_buf;        /* sanitized text, adv, glyphs, then lpDx */
+    uint16_t *run_text, *run_adv, *run_glyphs;
     int *run_dx;
     uint32_t run_cap;
     uint32_t textout_calls, textout_last_len;   /* debug seams */
+    uint32_t emoji_boxes;                       /* non-BMP clusters boxed */
 };
 
 /* Canvases live on several threads (preview on the UI thread, a job on
@@ -54,6 +58,16 @@ static void release_font(WinGdiCanvas *c)
     DeleteObject(c->font);
     c->font = NULL;
     InterlockedDecrement(&g_live_fonts);
+}
+
+static void release_fallback(WinGdiCanvas *c)
+{
+    if (c->fallback_font) {
+        DeleteObject(c->fallback_font);
+        c->fallback_font = NULL;
+        InterlockedDecrement(&g_live_fonts);
+    }
+    c->fallback_resolved = false;
 }
 
 static HFONT create_font(const WCHAR *face, int pt_x10, int dpi_y)
@@ -97,6 +111,8 @@ bool win_gdi_canvas_set_font(WinGdiCanvas *c, int pt_x10, WCHAR *actual)
     if (actual) actual[0] = 0;
     if (!c || pt_x10 <= 0) return false;
     release_font(c);
+    release_fallback(c);
+    c->font_pt_x10 = pt_x10;
     c->color_valid = false;
 
     int i = 0;
@@ -138,6 +154,16 @@ WinGdiCell win_gdi_canvas_cell(const WinGdiCanvas *c)
 {
     WinGdiCell none = { 0, 0, 0 };
     return c ? c->cell : none;
+}
+
+uint32_t win_gdi_canvas_emoji_boxes(const WinGdiCanvas *c)
+{
+    return c ? c->emoji_boxes : 0u;
+}
+
+bool win_gdi_canvas_debug_fallback(const WinGdiCanvas *c)
+{
+    return c && c->fallback_font != NULL;
 }
 
 void win_gdi_canvas_begin_page(WinGdiCanvas *c)
@@ -182,11 +208,11 @@ void win_gdi_canvas_fill_rect(WinGdiCanvas *c, int x, int y, int w, int h,
     FillRect(c->hdc, &rc, brush);
 }
 
-uint32_t win_gdi_sanitize(const uint16_t *text, const uint16_t *adv,
-                          uint32_t len, uint16_t *out_text,
-                          uint16_t *out_adv)
+uint32_t win_gdi_sanitize_ex(const uint16_t *text, const uint16_t *adv,
+                             uint32_t len, uint16_t *out_text,
+                             uint16_t *out_adv, uint32_t *boxes)
 {
-    uint32_t i = 0, n = 0;
+    uint32_t i = 0, n = 0, nboxes = 0;
     while (i < len) {
         uint32_t end = i;   /* the unit that carries the cluster width */
         while (end + 1 < len && adv[end] == 0) end++;
@@ -201,6 +227,7 @@ uint32_t win_gdi_sanitize(const uint16_t *text, const uint16_t *adv,
             out_text[n] = 0x25A1;
             out_adv[n] = (uint16_t)cells;
             n++;
+            nboxes++;
         } else {
             const uint32_t first = n;
             for (uint32_t k = i; k <= end; k++) {
@@ -221,20 +248,93 @@ uint32_t win_gdi_sanitize(const uint16_t *text, const uint16_t *adv,
         }
         i = end + 1;
     }
+    if (boxes) *boxes = nboxes;
     return n;
+}
+
+uint32_t win_gdi_sanitize(const uint16_t *text, const uint16_t *adv,
+                          uint32_t len, uint16_t *out_text,
+                          uint16_t *out_adv)
+{
+    return win_gdi_sanitize_ex(text, adv, len, out_text, out_adv, NULL);
 }
 
 static bool run_reserve(WinGdiCanvas *c, uint32_t cap)
 {
     if (c->run_cap >= cap) return true;
     const uint32_t want = cap > 1024u ? cap : 1024u;
-    void *buf = realloc(c->run_buf, (size_t)want * 8u);
+    const size_t words_bytes = (size_t)want * 2u * 3u;   /* text, adv, glyphs */
+    const size_t dx_off = (words_bytes + 3u) & ~(size_t)3u;
+    void *buf = realloc(c->run_buf, dx_off + (size_t)want * sizeof(int));
     if (!buf) return false;
     c->run_buf = buf;
     c->run_text = (uint16_t *)buf;
     c->run_adv = c->run_text + want;
-    c->run_dx = (int *)(c->run_adv + want);
+    c->run_glyphs = c->run_adv + want;
+    c->run_dx = (int *)((uint8_t *)buf + dx_off);
     c->run_cap = want;
+    return true;
+}
+
+/* Faces carrying symbols the grid face lacks (Win7's Consolas has no
+ * U+26A0 and the like); the first face with the glyph wins. */
+static const WCHAR *const k_symbol_fonts[] = {
+    L"Segoe UI Symbol",
+    L"Segoe UI Emoji",
+    NULL,
+};
+
+/* The fallback face that has unit, or NULL; resolved once per font. */
+static HFONT fallback_for(WinGdiCanvas *c, uint16_t unit)
+{
+    if (!c->fallback_resolved) {
+        c->fallback_resolved = true;
+        for (int i = 0; k_symbol_fonts[i]; i++) {
+            HFONT f = create_font(k_symbol_fonts[i], c->font_pt_x10, c->dpi_y);
+            if (!f) continue;
+            HGDIOBJ old = SelectObject(c->hdc, f);
+            WORD g = 0xFFFF;
+            GetGlyphIndicesW(c->hdc, (LPCWSTR)&unit, 1, &g,
+                             GGI_MARK_NONEXISTING_GLYPHS);
+            if (old && old != HGDI_ERROR) SelectObject(c->hdc, old);
+            if (g != 0xFFFF) {
+                c->fallback_font = f;
+                InterlockedIncrement(&g_live_fonts);
+                break;
+            }
+            DeleteObject(f);
+        }
+    }
+    if (!c->fallback_font) return NULL;
+    HGDIOBJ old = SelectObject(c->hdc, c->fallback_font);
+    WORD g = 0xFFFF;
+    GetGlyphIndicesW(c->hdc, (LPCWSTR)&unit, 1, &g,
+                     GGI_MARK_NONEXISTING_GLYPHS);
+    if (old && old != HGDI_ERROR) SelectObject(c->hdc, old);
+    return g != 0xFFFF ? c->fallback_font : NULL;
+}
+
+/* The cluster holding start: its last unit carries the cell width. */
+static uint32_t cluster_end(const WinGdiCanvas *c, uint32_t start, uint32_t n)
+{
+    uint32_t end = start;
+    while (end + 1 < n && c->run_adv[end] == 0) end++;
+    return end;
+}
+
+/* A cluster the base face cannot draw, but the fallback face covers
+ * completely; the cells stay the base font's through lpDx. */
+static bool cluster_uses_fallback(WinGdiCanvas *c, uint32_t start,
+                                  uint32_t end)
+{
+    bool missing = false;
+    for (uint32_t k = start; k <= end; k++)
+        if (c->run_glyphs[k] == 0xFFFF) { missing = true; break; }
+    if (!missing) return false;
+    for (uint32_t k = start; k <= end; k++) {
+        if (c->run_glyphs[k] != 0xFFFF) continue;
+        if (!fallback_for(c, c->run_text[k])) return false;
+    }
     return true;
 }
 
@@ -244,14 +344,18 @@ void win_gdi_canvas_draw_run(WinGdiCanvas *c, int x, int y,
 {
     if (!c || !c->font || !text || !adv || !len) return;
     if (!run_reserve(c, len)) return;
-    const uint32_t n = win_gdi_sanitize(text, adv, len,
-                                        c->run_text, c->run_adv);
+    uint32_t boxes = 0;
+    const uint32_t n = win_gdi_sanitize_ex(text, adv, len,
+                                           c->run_text, c->run_adv, &boxes);
+    c->emoji_boxes += boxes;
     if (!n) return;
     if (!c->color_valid || c->color != color) {
         SetTextColor(c->hdc, color);
         c->color = color;
         c->color_valid = true;
     }
+    GetGlyphIndicesW(c->hdc, (LPCWSTR)c->run_text, (int)n, c->run_glyphs,
+                     GGI_MARK_NONEXISTING_GLYPHS);
     uint32_t done = 0;
     while (done < n) {
         uint32_t take = n - done;
@@ -260,18 +364,33 @@ void win_gdi_canvas_draw_run(WinGdiCanvas *c, int x, int y,
             while (take > 0 && c->run_adv[done + take - 1] == 0) take--;
             if (!take) take = WIN_GDI_EXTTEXTOUT_MAX;   /* one cluster over the limit */
         }
-        int total = 0;
-        for (uint32_t i = 0; i < take; i++) {
+        for (uint32_t i = 0; i < take; i++)
             c->run_dx[i] = c->run_adv[done + i] * c->cell.cell_w;
-            total += c->run_dx[i];
+        uint32_t pos = 0;
+        while (pos < take) {
+            const uint32_t cs = done + pos;
+            const uint32_t ce = cluster_end(c, cs, n);
+            uint32_t seg_end = (ce - done < take) ? ce - done + 1 : take;
+            const bool fb = cluster_uses_fallback(c, cs, ce);
+            while (seg_end < take) {
+                const uint32_t ns = done + seg_end;
+                const uint32_t ne = cluster_end(c, ns, n);
+                if (cluster_uses_fallback(c, ns, ne) != fb) break;
+                seg_end = (ne - done < take) ? ne - done + 1 : take;
+            }
+            if (fb) SelectObject(c->hdc, c->fallback_font);
+            /* lpDx keeps the grid step whatever the driver rounds the
+             * natural advance to. */
+            ExtTextOutW(c->hdc, x, y, 0, NULL, c->run_text + cs,
+                        (UINT)(seg_end - pos), c->run_dx + pos);
+            c->textout_calls++;
+            c->textout_last_len = seg_end - pos;
+            if (fb) SelectObject(c->hdc, c->font);
+            int total = 0;
+            for (uint32_t i = pos; i < seg_end; i++) total += c->run_dx[i];
+            x += total;
+            pos = seg_end;
         }
-        /* lpDx keeps the grid step whatever the driver rounds the
-         * natural advance to. */
-        ExtTextOutW(c->hdc, x, y, 0, NULL, c->run_text + done,
-                    (UINT)take, c->run_dx);
-        c->textout_calls++;
-        c->textout_last_len = take;
-        x += total;
         done += take;
     }
 }
@@ -280,6 +399,7 @@ void win_gdi_canvas_destroy(WinGdiCanvas *c)
 {
     if (!c) return;
     release_font(c);
+    release_fallback(c);
     for (uint32_t i = 0; i < c->brush_count; i++) {
         DeleteObject(c->brushes[i]);
         InterlockedDecrement(&g_live_brushes);

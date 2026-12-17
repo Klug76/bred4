@@ -283,6 +283,99 @@ UTEST(Sanitize, EmptyRun)
     ASSERT_EQ(0u, win_gdi_sanitize(NULL, NULL, 0, NULL, NULL));
 }
 
+UTEST(Sanitize, CountsOnlyReplacedNonBmpClusters)
+{
+    uint16_t out_text[16], out_adv[16];
+    uint32_t boxes = 7;
+    /* rocket, literal U+25A1, ZWJ family, e+acute, warning+VS16 */
+    const uint16_t text[] = {
+        0xD83D, 0xDE80, 0x25A1, 0xD83D, 0xDC68, 0x200D, 0xD83D, 0xDC69,
+        0x65, 0x0301, 0x26A0, 0xFE0F };
+    const uint16_t adv[] = { 0, 2, 2, 0, 0, 0, 0, 2, 0, 1, 0, 1 };
+    const uint32_t n = win_gdi_sanitize_ex(text, adv, 12, out_text, out_adv,
+                                           &boxes);
+    ASSERT_EQ(6u, n);
+    ASSERT_EQ(2u, boxes);          /* the rocket and the joined family */
+    ASSERT_EQ(0x25A1, out_text[0]);
+    ASSERT_EQ(0x25A1, out_text[1]);   /* the literal box stays a literal */
+    ASSERT_EQ(0x25A1, out_text[2]);
+    boxes = 7;
+    ASSERT_EQ(6u, win_gdi_sanitize_ex(text, adv, 12, out_text, out_adv,
+                                      NULL));
+    ASSERT_EQ(7u, boxes);             /* no counter requested: untouched */
+}
+
+UTEST(Canvas, counts_emoji_boxes_drawn)
+{
+    LIVE_ZERO();
+    Dib d;
+    ASSERT_TRUE(dib_open(&d, 64, 64));
+    WinGdiCanvas *c = font_canvas(&d);
+    ASSERT_TRUE(c != NULL);
+    const COLORREF black = RGB(0, 0, 0);
+    const uint16_t rocket[] = { 0xD83D, 0xDE80 };
+    const uint16_t radv[] = { 0, 2 };
+    win_gdi_canvas_draw_run(c, 0, 0, rocket, 2, radv, black);
+    ASSERT_EQ(1u, win_gdi_canvas_emoji_boxes(c));
+    const uint16_t box[] = { 0x25A1 };
+    const uint16_t two[] = { 2 };
+    win_gdi_canvas_draw_run(c, 0, 0, box, 1, two, black);
+    ASSERT_EQ(1u, win_gdi_canvas_emoji_boxes(c));   /* a literal box is not one */
+    win_gdi_canvas_draw_run(c, 0, 0, rocket, 2, radv, black);
+    ASSERT_EQ(2u, win_gdi_canvas_emoji_boxes(c));
+    ASSERT_EQ(0u, win_gdi_canvas_emoji_boxes(NULL));
+    win_gdi_canvas_destroy(c);
+    dib_close(&d);
+    LIVE_ZERO();
+}
+
+/* A code point the grid face lacks (U+26A0 in Consolas) is drawn by the
+ * symbol fallback face; the cell grid stays the base font's through lpDx. */
+UTEST(Canvas, missing_symbol_uses_the_fallback_face)
+{
+    LIVE_ZERO();
+    Dib d;
+    ASSERT_TRUE(dib_open(&d, 64, 64));
+    WinGdiCanvas *c = font_canvas(&d);
+    ASSERT_TRUE(c != NULL);
+    const uint16_t warn[] = { 0x26A0 };
+    const uint16_t one[] = { 1 };
+    const WCHAR unit[2] = { 0x26A0, 0 };
+    WORD g = 0;
+    GetGlyphIndicesW(d.hdc, unit, 1, &g, GGI_MARK_NONEXISTING_GLYPHS);
+    const bool own_glyph = g != 0xFFFF;
+    if (!own_glyph) {
+        HDC probe = CreateCompatibleDC(NULL);
+        HFONT fb = CreateFontW(-18, 0, 0, 0, 400, 0, 0, 0, DEFAULT_CHARSET,
+                               0, 0, 0, 0, L"Segoe UI Symbol");
+        WORD fg = 0xFFFF;
+        if (probe && fb) {
+            HGDIOBJ old = SelectObject(probe, fb);
+            GetGlyphIndicesW(probe, unit, 1, &fg,
+                             GGI_MARK_NONEXISTING_GLYPHS);
+            SelectObject(probe, old);
+        }
+        if (fb) DeleteObject(fb);
+        if (probe) DeleteDC(probe);
+        if (fg == 0xFFFF) {
+            win_gdi_canvas_destroy(c);
+            dib_close(&d);
+            LIVE_ZERO();
+            UTEST_SKIP("no symbol fallback face on this machine");
+        }
+    }
+    dib_clear(&d);
+    win_gdi_canvas_draw_run(c, 8, 8, warn, 1, one, RGB(0, 0, 0));
+    const Box ink = ink_box(&d, 0, 0, d.w, d.h);
+    ASSERT_TRUE(ink.count > 0);
+    ASSERT_EQ(own_glyph ? 0 : 1,
+              win_gdi_canvas_debug_fallback(c) ? 1 : 0);
+    ASSERT_EQ(1u, win_gdi_canvas_debug_textout_calls(c));
+    win_gdi_canvas_destroy(c);
+    dib_close(&d);
+    LIVE_ZERO();
+}
+
 /* ── canvas ────────────────────────────────────────────────────────── */
 
 struct CanvasFx { Dib dib; WinGdiCanvas *c; };

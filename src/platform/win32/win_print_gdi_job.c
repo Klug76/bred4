@@ -39,6 +39,15 @@ WinPrintJobResult win_print_job_run(const WinPrintJob *job,
     return result;
 }
 
+const WCHAR *win_print_gdi_job_result_name(WinPrintJobResult result)
+{
+    switch (result) {
+    case WIN_PRINT_JOB_DONE: return L"done";
+    case WIN_PRINT_JOB_CANCELED: return L"canceled";
+    default: return L"failed";
+    }
+}
+
 /* ── the document calls of production ──────────────────────────────── */
 
 bool win_print_gdi_dc_start_doc(HDC hdc, const WCHAR *doc_name,

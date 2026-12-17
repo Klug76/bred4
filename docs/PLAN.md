@@ -14,10 +14,13 @@ snapshot v2, тест-инфраструктура/Release mac, Win32, доку�
 ассетом Linux-сборку `br4` (ubuntu-22.04, glibc 2.35+).
 Реализованы и сданы: Win32 GUI (M0–M8, D3D-бэкенд 19.11), mac GUI (M9),
 TTY `br4` (T1–T6, паритетные хвосты Т18 15.12, recovery Т19 16.12), печать
-M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI
-04.12, tty 09.12). Открыты только живые приёмки: Win7 VM ×2, физический
-принтер (Win Q10 — у тестера; mac-приёмка принтера отложена в backlog
-16.12 — принтера нет), live GDI `--out`, ручная печать/отмена.
+M8.5/M8.6 (Win 02.12, mac 03.12, Win7 GDI 04.12, tty 09.12). Win7 VM ×2
+принята 18.12 (GDI-бэкенд, ReleaseStatic, XPS Document Writer: A4/Letter/
+landscape/range/color-monо/отмена/1000 стр.; отчёт
+`docs/notes/acceptance_win7_print_2026-12-18.md`, стенд `tools/accept_win7`).
+Открыты живые приёмки: физический принтер (Win Q10 — у тестера; mac-приёмка
+принтера отложена в backlog 16.12 — принтера нет), copies/collate на реальном
+принтере, live GDI `--out`, ручная печать/отмена.
 TUI-приёмка `br4` и tty-recovery пройдены 16.12 в Terminal.app и WSL
 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP+`fg`, закрытие окна Terminal, два инстанса;
 WSL-находки — `memo/log-windows.md`); WT-direct 16.12 (Windows Terminal 1.25:
