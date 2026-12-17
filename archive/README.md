@@ -18,3 +18,4 @@
 <!-- LOG -->; далее 2026-11-17 (E6: блочные операции в cell-first модели): `archive/memo-full-2026-11-17c.md`
 <!-- LOG -->; далее 2026-11-17 (paste-конверсия отступов, handoff после E6/paste): `archive/memo-full-2026-11-17d.md`
 <!-- LOG -->; далее 2026-11-17 (handoff Т14, очистка приватных ассетов): `archive/memo-full-2026-11-17f.md`
+<!-- LOG -->; далее 2026-12-15…12-18 (скриншоты статьи, Bred3/UTF-8, Open/Save, техническая вычитка): `archive/memo-log-windows-2026-12-18.md`
