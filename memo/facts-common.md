@@ -81,6 +81,8 @@
 
 **Репозиторий статей (17.12):** `Klug76/bred4-articles` — публичные статьи о проекте и обезличенные скиллы для AI-агентов (первый — `vm-ui-test`); локальная копия `E:\cpp\work\bred4-articles`. Источник правды статьи — `articles/<slug>/article.md`, Habr — опубликованная копия (кат, спойлеры и обложка вставляются в редакторе Habr, в исходнике их нет; картинки — относительные ссылки `images/NN-слаг.png`, при публикации загружаются в Habr). Лицензии: текст и изображения — CC BY-SA 4.0, код/данные/скиллы — MIT. Ссылки на код bred4 — permalink на коммит.
 
+**Старый редактор Bred3 (17.12):** публичное имя — Bred3 (внутренний code name Literal), исходники `E:\cpp\bred3_r1` (VS2003→VS2005, Win32 C++, ~7,7k строк, Colorer take5, слепок 2015-06-12), старый сайт `astonshell.ru/freeware/bred3/`; в статьях используется только Bred3.
+
 **Kind у BrdEditInfo (07.12, C2b):** `BrdEditInfo.kind`
 (`BRD_EI_LEGACY/SINGLE/RANGE/PREFIX/SERIES/BLOCK`) и конструкторы
 `brd_ei_single[_len]`/`brd_ei_range[_len]`/`brd_ei_prefix`/
