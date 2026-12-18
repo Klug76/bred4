@@ -759,6 +759,10 @@ const char *brd_diag_message(uint16_t code)
         return "Trailing comma";
     case BRD_DIAG_SV_MISSING_COMMA:
         return "Missing comma";
+    case BRD_DIAG_SV_MISSING_SEMICOLON:
+        return "Missing semicolon";
+    case BRD_DIAG_SV_MISSING_SEPARATOR:
+        return "Missing ',' or ';'";
     case BRD_DIAG_TCL_UNCLOSED_BRACE:
         return "Unclosed brace";
     case BRD_DIAG_TCL_UNCLOSED_BRACKET:

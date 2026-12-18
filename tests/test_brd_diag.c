@@ -2572,6 +2572,144 @@ UTEST_F(DiagFixture, sv_trailing_comma_budget_matches)
     free(s2);
 }
 
+UTEST_F(DiagFixture, sv_missing_semicolon_decl)
+{
+    const char *text =
+        "module m;\n"
+        "  wire [3:0] sound\n"
+        "  assign x = sound;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_SEMICOLON));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_SV_MISSING_SEMICOLON));
+}
+
+UTEST_F(DiagFixture, sv_missing_semicolon_assign)
+{
+    const char *text =
+        "module m;\n"
+        "  assign q = d\n"
+        "  assign r = q;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_SV_MISSING_SEMICOLON));
+}
+
+UTEST_F(DiagFixture, sv_missing_semicolon_localparam)
+{
+    const char *text =
+        "module m;\n"
+        "  localparam A = 1,\n"
+        "             B = 2\n"
+        "  wire x;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_SEMICOLON));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2,
+                           BRD_DIAG_SV_MISSING_SEMICOLON));
+}
+
+UTEST_F(DiagFixture, sv_missing_semicolon_before_localparam)
+{
+    const char *text =
+        "module m;\n"
+        "  localparam A = 1\n"
+        "  localparam B = 2;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_SEMICOLON));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_SV_MISSING_SEMICOLON));
+}
+
+UTEST_F(DiagFixture, sv_missing_semicolon_before_endmodule)
+{
+    const char *text =
+        "module m;\n"
+        "  wire x\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_SV_MISSING_SEMICOLON));
+}
+
+UTEST_F(DiagFixture, sv_localparam_missing_separator)
+{
+    const char *text =
+        "module m;\n"
+        "  localparam A = 1\n"
+        "             B = 2,\n"
+        "             C = 3;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_SEPARATOR));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2,
+                           BRD_DIAG_SV_MISSING_SEPARATOR));
+}
+
+UTEST_F(DiagFixture, sv_statement_valid)
+{
+    const char *text =
+        "module m;\n"
+        "  localparam int A = 1, B = 2;\n"
+        "  localparam logic [3:0] C = '0;\n"
+        "  wire [3:0] x, y;\n"
+        "  assign x = y + 1;\n"
+        "  assign #(1) x = y;\n"
+        "  assign q = f(x);\n"
+        "  typedef enum logic [1:0] { IDLE, RUN } state_t;\n"
+        "  wire [3:0] a = '{default: 0};\n"
+        "  `ifdef FOO\n"
+        "  assign z = x;\n"
+        "  `endif\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, sv_missing_semicolon_budget_matches)
+{
+    const char *text =
+        "module m;\n"
+        "  assign q = d\n"
+        "  assign r = q;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
 UTEST_F(DiagFixture, tcl_valid)
 {
     const char *text =

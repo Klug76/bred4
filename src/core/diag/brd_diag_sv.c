@@ -7,7 +7,7 @@
  * escaped identifiers are skipped; declarations are not parsed.
  */
 
-#define SV_CKPT_HDR 48
+#define SV_CKPT_HDR 64
 #define SV_CKPT_OPEN_MAX 80
 #define SV_DEPTH_MAX 256
 
@@ -54,6 +54,12 @@ typedef struct {
     uint8_t  last_tok;
     uint8_t  sel_active;
     uint8_t  pending_param;
+    uint8_t  stmt_active;
+    uint8_t  stmt_kind;
+    uint8_t  stmt_phase;
+    uint8_t  stmt_last_tok;
+    uint8_t  stmt_sel_active;
+    uint8_t  stmt_last_len;
     uint8_t  ident_active;
     uint8_t  ident_overflow;
     uint8_t  ident_len;
@@ -64,6 +70,9 @@ typedef struct {
     uint32_t comma_row, comma_off;
     uint16_t list_depth;
     uint16_t sel_depth;
+    uint16_t stmt_sel_depth;
+    uint16_t br_depth;
+    uint32_t stmt_last_row, stmt_last_off;
     int      depth;
     SvFrame  stack[SV_DEPTH_MAX];
 } SvState;
@@ -218,8 +227,6 @@ static void report_unclosed_above(SvState *s, int keep, bool emit, BrdDiag *d)
     }
 }
 
-/* ── `#(...)` parameter list: missing comma ───────────────────────────── */
-
 enum {
     SV_ELEM_START = 0,
     SV_ELEM_NAME,
@@ -231,6 +238,288 @@ enum {
     SV_TOK_VALUE,
     SV_TOK_OP,
 };
+
+/* ── statement termination and declaration separators ────────────────── */
+
+enum {
+    SV_STMT_GENERIC = 0,
+    SV_STMT_LOCALPARAM,
+};
+
+static bool stmt_is_type(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "bit", "logic", "reg", "byte", "shortint", "int", "longint",
+        "integer", "time", "real", "realtime", "shortreal", "string",
+        "var", "wire", "wand", "wor", "tri", "triand", "trior", "trireg",
+        "tri0", "tri1", "supply0", "supply1", "uwire", "interconnect",
+        "chandle", "event", "void", "genvar", "signed", "unsigned",
+        "packed", "struct", "enum", "union",
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static bool stmt_is_start(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "assign", "typedef", "import", "export", "return", "break",
+        "continue", "localparam", "parameter",
+    };
+    if (stmt_is_type(p, n)) return true;
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static bool stmt_is_block(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "end", "endmodule", "endinterface", "endprogram", "endchecker",
+        "endclass", "endpackage", "endconfig", "endfunction", "endtask",
+        "endproperty", "endsequence", "endgroup", "endprimitive",
+        "endclocking", "endgenerate", "endcase", "join", "join_any",
+        "join_none", "begin", "else", "case", "casex", "casez", "randcase",
+        "if", "for", "while", "repeat", "forever", "do", "always",
+        "always_comb", "always_ff", "always_latch", "initial", "final",
+        "generate", "module", "interface", "package", "program", "class",
+        "function", "task", "property", "sequence", "checker", "covergroup",
+        "fork", "specify", "endspecify", "clocking", "endclocking",
+        "primitive", "endprimitive", "config", "endconfig", "table",
+        "endtable", "default",
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static bool stmt_is_opword(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "inside", "with", "dist", "matches", "iff", "and", "or", "not",
+        "intersect", "throughout", "within", "before", "after", "until",
+        "until_with", "implies", "nexttime",
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static void stmt_reset(SvState *s)
+{
+    s->stmt_active = 0;
+    s->stmt_kind = SV_STMT_GENERIC;
+    s->stmt_phase = SV_ELEM_START;
+    s->stmt_last_tok = SV_TOK_OP;
+    s->stmt_sel_active = 0;
+    s->stmt_last_len = 0;
+}
+
+static void stmt_start(SvState *s, uint8_t kind)
+{
+    s->stmt_active = 1;
+    s->stmt_kind = kind;
+    s->stmt_phase = SV_ELEM_START;
+    s->stmt_last_tok = SV_TOK_OP;
+    s->stmt_sel_active = 0;
+    s->stmt_last_len = 0;
+}
+
+static void stmt_set_last(SvState *s, int row, uint32_t off, uint32_t n)
+{
+    s->stmt_last_row = (uint32_t)row;
+    s->stmt_last_off = off;
+    s->stmt_last_len = n > 255 ? 255 : (uint8_t)n;
+}
+
+static void stmt_missing_semi(SvState *s, bool emit, BrdDiag *d)
+{
+    if (emit && s->stmt_last_len)
+        brd_diag_add(d, s->stmt_last_row, s->stmt_last_off,
+                     s->stmt_last_off + s->stmt_last_len,
+                     BRD_DIAG_SV_MISSING_SEMICOLON);
+}
+
+static void stmt_missing_sep(int row, uint32_t off, uint32_t n, bool emit,
+                             BrdDiag *d)
+{
+    if (emit)
+        brd_diag_add(d, (uint32_t)row, off, off + n,
+                     BRD_DIAG_SV_MISSING_SEPARATOR);
+}
+
+static void stmt_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
+                       uint32_t off, bool emit, BrdDiag *d)
+{
+    if (s->br_depth != 0) return;
+    if (stmt_is_block(p, n)) {
+        if (s->stmt_active) {
+            stmt_missing_semi(s, emit, d);
+            stmt_reset(s);
+        }
+        return;
+    }
+    if (!s->stmt_active) {
+        if (!stmt_is_start(p, n)) return;
+        stmt_start(s, tok_eq(p, n, "localparam") || tok_eq(p, n, "parameter")
+                      ? SV_STMT_LOCALPARAM : SV_STMT_GENERIC);
+        stmt_set_last(s, row, off, n);
+        return;
+    }
+    if (stmt_is_type(p, n)) {
+        if (s->stmt_phase == SV_ELEM_START) {
+            s->stmt_last_tok = SV_TOK_OP;
+            stmt_set_last(s, row, off, n);
+        } else if (s->stmt_last_tok == SV_TOK_VALUE) {
+            stmt_missing_semi(s, emit, d);
+            stmt_start(s, SV_STMT_GENERIC);
+            stmt_set_last(s, row, off, n);
+        } else {
+            s->stmt_phase = SV_ELEM_EXPR;
+            s->stmt_last_tok = SV_TOK_VALUE;
+            stmt_set_last(s, row, off, n);
+        }
+        return;
+    }
+    if (tok_eq(p, n, "parameter") || tok_eq(p, n, "localparam")) {
+        if (s->stmt_last_tok == SV_TOK_VALUE) {
+            /* A new declaration keyword after a completed value means the
+             * previous declaration never ended; a repeated keyword inside
+             * one declaration list is preceded by a comma. */
+            stmt_missing_semi(s, emit, d);
+            stmt_start(s, SV_STMT_LOCALPARAM);
+        } else {
+            s->stmt_phase = SV_ELEM_START;
+            s->stmt_last_tok = SV_TOK_OP;
+        }
+        stmt_set_last(s, row, off, n);
+        return;
+    }
+    if (stmt_is_start(p, n)) {
+        if (s->stmt_last_tok == SV_TOK_VALUE) {
+            stmt_missing_semi(s, emit, d);
+            stmt_start(s, SV_STMT_GENERIC);
+        }
+        s->stmt_last_tok = SV_TOK_OP;
+        stmt_set_last(s, row, off, n);
+        return;
+    }
+    if (stmt_is_opword(p, n)) {
+        s->stmt_phase = SV_ELEM_EXPR;
+        s->stmt_last_tok = SV_TOK_OP;
+        stmt_set_last(s, row, off, n);
+        return;
+    }
+    switch (s->stmt_phase) {
+    case SV_ELEM_START:
+        s->stmt_phase = SV_ELEM_NAME;
+        s->stmt_last_tok = SV_TOK_VALUE;
+        break;
+    case SV_ELEM_NAME:
+        s->stmt_last_tok = SV_TOK_VALUE;
+        break;
+    default:
+        if (s->stmt_last_tok == SV_TOK_VALUE) {
+            if (s->stmt_kind == SV_STMT_LOCALPARAM)
+                stmt_missing_sep(row, off, n, emit, d);
+            s->stmt_phase = SV_ELEM_NAME;
+        }
+        s->stmt_last_tok = SV_TOK_VALUE;
+        break;
+    }
+    stmt_set_last(s, row, off, n);
+}
+
+static void stmt_value(SvState *s, int row, uint32_t off, uint32_t n,
+                       bool emit, BrdDiag *d)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, n);
+    if (s->stmt_kind == SV_STMT_LOCALPARAM) {
+        if (s->stmt_phase == SV_ELEM_NAME && s->stmt_last_tok == SV_TOK_VALUE)
+            stmt_missing_sep(row, off, n, emit, d);
+        s->stmt_phase = SV_ELEM_EXPR;
+        s->stmt_last_tok = SV_TOK_VALUE;
+    } else {
+        if (s->stmt_phase == SV_ELEM_START) s->stmt_phase = SV_ELEM_EXPR;
+        s->stmt_last_tok = SV_TOK_VALUE;
+    }
+}
+
+static void stmt_comma(SvState *s, int row, uint32_t off)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, 1);
+    s->stmt_phase = SV_ELEM_START;
+    s->stmt_last_tok = SV_TOK_OP;
+    s->stmt_sel_active = 0;
+}
+
+static void stmt_open(SvState *s, uint8_t c, int row, uint32_t off)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, 1);
+    if (s->stmt_kind == SV_STMT_LOCALPARAM) {
+        if (c == '[' && (s->stmt_phase == SV_ELEM_START
+                         || s->stmt_phase == SV_ELEM_NAME)) {
+            s->stmt_sel_active = 1;
+            s->stmt_sel_depth = (uint16_t)(s->depth + 1);
+        } else {
+            s->stmt_phase = SV_ELEM_EXPR;
+            s->stmt_last_tok = SV_TOK_OP;
+        }
+    } else {
+        s->stmt_last_tok = SV_TOK_OP;
+    }
+}
+
+static void stmt_close(SvState *s, int row, uint32_t off, uint32_t pre)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, 1);
+    if (s->stmt_kind == SV_STMT_LOCALPARAM) {
+        if (s->stmt_sel_active && pre == (uint32_t)s->stmt_sel_depth) {
+            s->stmt_sel_active = 0;
+            s->stmt_last_tok = s->stmt_phase == SV_ELEM_NAME
+                ? SV_TOK_VALUE : SV_TOK_OP;
+        } else {
+            s->stmt_last_tok = SV_TOK_VALUE;
+            if (s->stmt_phase == SV_ELEM_START)
+                s->stmt_phase = SV_ELEM_EXPR;
+        }
+    } else {
+        s->stmt_last_tok = SV_TOK_VALUE;
+    }
+}
+
+static void stmt_op(SvState *s, uint8_t c, int row, uint32_t off, uint32_t n)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, n);
+    if (s->stmt_kind == SV_STMT_LOCALPARAM) {
+        if (c == '=' && (s->stmt_phase == SV_ELEM_START
+                         || s->stmt_phase == SV_ELEM_NAME))
+            s->stmt_phase = SV_ELEM_EXPR;
+        else if (s->stmt_phase == SV_ELEM_NAME)
+            s->stmt_phase = SV_ELEM_EXPR;
+    }
+    s->stmt_last_tok = SV_TOK_OP;
+}
+
+static void stmt_scope(SvState *s, int row, uint32_t off)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, 2);
+    s->stmt_last_tok = SV_TOK_OP;
+}
+
+static void stmt_hash(SvState *s, int row, uint32_t off)
+{
+    if (s->br_depth != 0 || !s->stmt_active) return;
+    stmt_set_last(s, row, off, 1);
+    s->stmt_last_tok = SV_TOK_OP;
+}
 
 static bool list_type_word(const uint8_t *p, uint32_t n)
 {
@@ -373,6 +662,14 @@ static void push_frame(SvState *s, int kind, int open, int row, uint32_t off,
     f->kind = (uint8_t)kind;
     f->open = (uint8_t)open;
     f->pad = 0;
+    if (kind == 0) s->br_depth++;
+}
+
+static void pop_to(SvState *s, int new_depth)
+{
+    for (int i = new_depth; i < s->depth; i++)
+        if (s->stack[i].kind == 0 && s->br_depth > 0) s->br_depth--;
+    s->depth = new_depth;
 }
 
 static void handle_close(SvState *s, uint8_t c, int row, uint32_t off,
@@ -383,7 +680,7 @@ static void handle_close(SvState *s, uint8_t c, int row, uint32_t off,
     int mi = find_bracket_frame(s, c);
     if (mi >= 0) {
         report_unclosed_above(s, mi, emit, d);
-        s->depth = mi;
+        pop_to(s, mi);
         return;
     }
     if (emit)
@@ -394,6 +691,7 @@ static void handle_close(SvState *s, uint8_t c, int row, uint32_t off,
 static void handle_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
                          uint32_t off, bool emit, BrdDiag *d)
 {
+    stmt_ident(s, p, n, row, off, emit, d);
     list_ident(s, p, n, row, off, emit, d);
     int open = block_open_id(p, n);
     if (open >= 0) {
@@ -404,7 +702,7 @@ static void handle_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
     int mi = find_block_frame(s, p, n);
     if (mi >= 0) {
         report_unclosed_above(s, mi, emit, d);
-        s->depth = mi;
+        pop_to(s, mi);
         return;
     }
     if (emit) {
@@ -557,6 +855,7 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
         }
         if (c == '"') {
             s->comma_pending = 0;
+            stmt_value(s, row, off + i, 1, emit, d);
             if (s->list_active && s->depth == (int)s->list_depth) {
                 if (s->elem_phase == SV_ELEM_NAME
                     && s->last_tok == SV_TOK_VALUE)
@@ -578,6 +877,7 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             continue;
         }
         if (c == '#') {
+            stmt_hash(s, row, off + i);
             if (s->list_active && s->depth == (int)s->list_depth)
                 s->last_tok = SV_TOK_OP;
             if (!s->list_active)
@@ -593,6 +893,7 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 i++;
                 continue;
             }
+            stmt_open(s, c, row, off + i);
             if (s->list_active && s->depth == (int)s->list_depth) {
                 if (c == '[' && (s->elem_phase == SV_ELEM_START
                                  || s->elem_phase == SV_ELEM_NAME)) {
@@ -621,6 +922,7 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             bool list_close = s->list_active
                 && pre == (uint32_t)s->list_depth;
             handle_close(s, c, row, off + i, emit, d);
+            stmt_close(s, row, off + i, pre);
             if (list_close) {
                 list_reset(s);
             } else if (s->list_active) {
@@ -641,7 +943,18 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             i++;
             continue;
         }
+        if (c == ';') {
+            s->comma_pending = 0;
+            s->pending_param = 0;
+            if (s->list_active && s->depth == (int)s->list_depth)
+                list_reset(s);
+            if (s->stmt_active && s->br_depth == 0)
+                stmt_reset(s);
+            i++;
+            continue;
+        }
         if (c == ',') {
+            stmt_comma(s, row, off + i);
             if (s->list_active && s->depth == (int)s->list_depth) {
                 s->elem_phase = SV_ELEM_START;
                 s->last_tok = SV_TOK_OP;
@@ -654,6 +967,9 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             continue;
         }
         if (c >= '0' && c <= '9') {
+            uint32_t k = i + 1;
+            while (k < len && (ident_char(p[k]) || p[k] == '.')) k++;
+            stmt_value(s, row, off + i, k - i, emit, d);
             if (s->list_active && s->depth == (int)s->list_depth) {
                 if (s->elem_phase == SV_ELEM_NAME
                     && s->last_tok == SV_TOK_VALUE)
@@ -661,12 +977,11 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 s->elem_phase = SV_ELEM_EXPR;
                 s->last_tok = SV_TOK_VALUE;
             }
-            uint32_t k = i + 1;
-            while (k < len && (ident_char(p[k]) || p[k] == '.')) k++;
             i = k;
             continue;
         }
         if (c == ':' && i + 1 < len && p[i + 1] == ':') {
+            stmt_scope(s, row, off + i);
             if (s->list_active && s->depth == (int)s->list_depth)
                 s->last_tok = SV_TOK_OP;
             i += 2;
@@ -684,14 +999,11 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
         }
         s->comma_pending = 0;
         s->pending_param = 0;
+        stmt_op(s, c, row, off + i, 1);
         if (s->list_active && s->depth == (int)s->list_depth) {
-            if (c == ';') {
-                list_reset(s);
-            } else {
-                if (s->elem_phase == SV_ELEM_NAME)
-                    s->elem_phase = SV_ELEM_EXPR;
-                s->last_tok = SV_TOK_OP;
-            }
+            if (s->elem_phase == SV_ELEM_NAME)
+                s->elem_phase = SV_ELEM_EXPR;
+            s->last_tok = SV_TOK_OP;
         }
         i++;
     }
@@ -753,6 +1065,8 @@ static void sv_eof(BrdDiag *d, int row, uint32_t col, bool emit)
     if (s->phase == SV_STRING || s->phase == SV_STRING_ESC)
         add_eof_span(d, s->quote_row, s->quote_off, s->quote_off + 1,
                      BRD_DIAG_SV_UNTERMINATED_STRING, emit);
+    if (s->stmt_active)
+        stmt_missing_semi(s, emit, d);
 
     for (int i = 0; i < s->depth && i < SV_DEPTH_MAX; i++) {
         const SvFrame *f = &s->stack[i];
@@ -817,6 +1131,16 @@ static uint16_t sv_state_save(const BrdDiag *d, uint8_t *out)
     out[45] = 0;
     out[46] = 0;
     out[47] = 0;
+    out[48] = s->stmt_active;
+    out[49] = s->stmt_kind;
+    out[50] = s->stmt_phase;
+    out[51] = s->stmt_last_tok;
+    out[52] = s->stmt_sel_active;
+    out[53] = s->stmt_last_len;
+    out[54] = (uint8_t)(s->stmt_sel_depth & 0xFF);
+    out[55] = (uint8_t)((s->stmt_sel_depth >> 8) & 0xFF);
+    wr32(out + 56, s->stmt_last_row);
+    wr32(out + 60, s->stmt_last_off);
     uint32_t n = SV_CKPT_HDR;
     uint8_t stored = 0;
     for (int i = 0; i < s->depth && i < SV_CKPT_OPEN_MAX; i++) {
@@ -859,6 +1183,15 @@ static void sv_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     s->sel_active = blob[39] != 0;
     s->list_depth = (uint16_t)((uint16_t)blob[40] | ((uint16_t)blob[41] << 8));
     s->sel_depth = (uint16_t)((uint16_t)blob[42] | ((uint16_t)blob[43] << 8));
+    s->stmt_active = blob[48] != 0;
+    s->stmt_kind = blob[49] <= SV_STMT_LOCALPARAM ? blob[49] : SV_STMT_GENERIC;
+    s->stmt_phase = blob[50] <= SV_ELEM_EXPR ? blob[50] : SV_ELEM_START;
+    s->stmt_last_tok = blob[51] <= SV_TOK_OP ? blob[51] : SV_TOK_OP;
+    s->stmt_sel_active = blob[52] != 0;
+    s->stmt_last_len = blob[53];
+    s->stmt_sel_depth = (uint16_t)((uint16_t)blob[54] | ((uint16_t)blob[55] << 8));
+    s->stmt_last_row = rd32(blob + 56);
+    s->stmt_last_off = rd32(blob + 60);
     if (s->depth > SV_DEPTH_MAX) s->depth = SV_DEPTH_MAX;
     int stored = blob[7];
     uint16_t p = SV_CKPT_HDR;
@@ -878,6 +1211,9 @@ static void sv_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
         }
         f->pad = 0;
     }
+    s->br_depth = 0;
+    for (int i = 0; i < s->depth; i++)
+        if (s->stack[i].kind == 0) s->br_depth++;
 }
 
 static const BrdDiagImpl k_sv_impl = {
