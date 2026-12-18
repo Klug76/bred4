@@ -1139,6 +1139,11 @@ bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 set_tests_properties(test_render_win32 PROPERTIES
   TIMEOUT 120 LABELS "fast;win32")
+# Same suite on the D3D flip target: the resize-failure/clamp case needs it.
+add_test(NAME test_render_d3d_win32 COMMAND test_render_win32)
+set_tests_properties(test_render_d3d_win32 PROPERTIES
+  TIMEOUT 120 LABELS "fast;win32"
+  ENVIRONMENT "BRED4_RENDERER=d3d")
 add_test(NAME test_render_win32_perf COMMAND test_render_win32 "--filter=render.sample_minified*"
          "--fail-on-empty")
 add_test(NAME test_render_win32_perf_big COMMAND test_render_win32 "--filter=render.big_file*"

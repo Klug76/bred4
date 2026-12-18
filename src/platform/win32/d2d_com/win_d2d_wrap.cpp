@@ -63,6 +63,7 @@ struct BrdRenderTarget {
     DXGI_FORMAT          format;
     UINT32               width;
     UINT32               height;
+    UINT32               max_dim;   /* D3D feature-level side limit */
 };
 
 static int g_backend = BRD_RENDER_BACKEND_D2D;
@@ -1157,7 +1158,8 @@ static HRESULT d3d_bind_target(BrdRenderTarget *t)
 }
 
 static HRESULT create_d3d_device(UINT32 flags, ID3D11Device **out_dev,
-                                  ID3D11DeviceContext **out_ctx)
+                                  ID3D11DeviceContext **out_ctx,
+                                  D3D_FEATURE_LEVEL *out_level)
 {
     static const D3D_FEATURE_LEVEL levels[] = {
         D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
@@ -1181,7 +1183,24 @@ static HRESULT create_d3d_device(UINT32 flags, ID3D11Device **out_dev,
                                levels + 1, count - 1, D3D11_SDK_VERSION,
                                out_dev, &got, out_ctx);
     }
+    if (out_level) *out_level = got;
     return hr;
+}
+
+static UINT32 d3d_max_dim(D3D_FEATURE_LEVEL level)
+{
+    switch (level) {
+    case D3D_FEATURE_LEVEL_11_1:
+    case D3D_FEATURE_LEVEL_11_0:
+        return 16384;
+    case D3D_FEATURE_LEVEL_10_1:
+    case D3D_FEATURE_LEVEL_10_0:
+        return 8192;
+    case D3D_FEATURE_LEVEL_9_3:
+        return 4096;
+    default:
+        return 2048;
+    }
 }
 
 static HRESULT create_d3d_target(BrdD2DFactory *f, BrdDWFactory *dw,
@@ -1201,6 +1220,7 @@ static HRESULT create_d3d_target(BrdD2DFactory *f, BrdDWFactory *dw,
     ID2D1DeviceContext *d2d_ctx = NULL;
     ID2D1DeviceContext4 *dc4 = NULL;
     ID2D1Bitmap1 *bitmap = NULL;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_9_1;
 
     HRESULT hr = f->QueryInterface(BRD_IID(ID2D1Factory1),
                                     reinterpret_cast<void **>(&factory1));
@@ -1217,8 +1237,24 @@ static HRESULT create_d3d_target(BrdD2DFactory *f, BrdDWFactory *dw,
     }
 
     hr = create_d3d_device(D3D11_CREATE_DEVICE_BGRA_SUPPORT, &device,
-                            &d3d_ctx);
+                            &d3d_ctx, &fl);
     if (FAILED(hr) || !device) goto fail;
+
+    const UINT32 max_dim = d3d_max_dim(fl);
+    if (w > max_dim) {
+        win_log(WIN_LOG_WARN,
+                "d2d: target width %lu clamped to %lu (feature limit)",
+                (unsigned long)w, (unsigned long)max_dim);
+        w = max_dim;
+    }
+    if (h > max_dim) {
+        win_log(WIN_LOG_WARN,
+                "d2d: target height %lu clamped to %lu (feature limit)",
+                (unsigned long)h, (unsigned long)max_dim);
+        h = max_dim;
+    }
+    if (!w) w = 1;
+    if (!h) h = 1;
     hr = device->QueryInterface(BRD_IID(IDXGIDevice),
                                 reinterpret_cast<void **>(&dxgi));
     if (FAILED(hr) || !dxgi) goto fail;
@@ -1283,6 +1319,7 @@ static HRESULT create_d3d_target(BrdD2DFactory *f, BrdDWFactory *dw,
         t->format = DXGI_FORMAT_B8G8R8A8_UNORM;
         t->width = w;
         t->height = h;
+        t->max_dim = max_dim;
         *out = t;
     }
     factory1->Release();
@@ -1412,18 +1449,56 @@ HRESULT brd_d2d_cmdlist_target_close(BrdRenderTarget *rt, BrdDCmdList **out)
     return hr;
 }
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
+static HRESULT g_fail_next_resize;
+
+void brd_d2d_test_fail_next_resize(HRESULT hr)
+{
+    g_fail_next_resize = hr;
+}
+
+bool brd_d2d_debug_target_alive(BrdRenderTarget *rt)
+{
+    return rt && rt->kind == TargetKind::D3D && rt->target_bitmap != NULL;
+}
+#endif
+
 HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)
 {
     if (!rt) return E_POINTER;
     if (rt->kind == TargetKind::D3D) {
         if (!w || !h) return S_OK;      /* minimized: keep buffers */
+        if (rt->max_dim && (w > rt->max_dim || h > rt->max_dim)) {
+            const UINT32 rw = w, rh = h;
+            if (w > rt->max_dim) w = rt->max_dim;
+            if (h > rt->max_dim) h = rt->max_dim;
+            static ULONGLONG last_clamp_log;
+            const ULONGLONG now = GetTickCount64();
+            if (now - last_clamp_log > 1000) {
+                last_clamp_log = now;
+                win_log(WIN_LOG_WARN,
+                        "d2d: resize %lux%lu clamped to %lux%lu "
+                        "(feature limit)",
+                        (unsigned long)rw, (unsigned long)rh,
+                        (unsigned long)w, (unsigned long)h);
+            }
+        }
         ID2D1Bitmap1 *old = rt->target_bitmap;
         if (old) {
             rt->d2d_ctx->SetTarget(NULL);
             old->Release();
             rt->target_bitmap = NULL;
         }
-        HRESULT hr = rt->swap->ResizeBuffers(0, w, h, rt->format, 0);
+        HRESULT hr;
+#ifdef BRED4_RENDER_DIAGNOSTICS
+        if (g_fail_next_resize != S_OK) {
+            hr = g_fail_next_resize;
+            g_fail_next_resize = S_OK;
+        } else
+#endif
+        {
+            hr = rt->swap->ResizeBuffers(0, w, h, rt->format, 0);
+        }
         if (FAILED(hr)) return hr;
         rt->width  = w;
         rt->height = h;
@@ -1440,6 +1515,13 @@ void brd_d2d_target_release(BrdRenderTarget *rt)
      * borrows it while dumping a PNG. */
     if (rt && rt->kind == TargetKind::Wic) return;
     target_free(rt);
+}
+
+void brd_d2d_target_size(const BrdRenderTarget *rt, UINT32 *out_w,
+                         UINT32 *out_h)
+{
+    if (out_w) *out_w = rt ? rt->width : 0;
+    if (out_h) *out_h = rt ? rt->height : 0;
 }
 
 void brd_d2d_target_begin_draw(BrdRenderTarget *rt)

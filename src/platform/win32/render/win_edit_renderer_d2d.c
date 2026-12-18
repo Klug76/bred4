@@ -399,6 +399,12 @@ static bool create_device_resources(EditRenderer *r)
         r->d2d, r->dw, r->hwnd, (UINT32)rc.right, (UINT32)rc.bottom, r->rp,
         &r->rt);
     if (FAILED(hr)) return false;
+    UINT32 tw = 0, th = 0;
+    brd_d2d_target_size(r->rt, &tw, &th);
+    if (tw && th) {
+        r->width = tw;
+        r->height = th;
+    }
     bool color = brd_d2d_target_color(r->rt) != 0;
     win_log(WIN_LOG_INFO, "render: target=%s", color ? "d3d" : "d2d");
     if (r->fmt[FONT_BASE] && color != r->color_glyphs) {
@@ -2417,13 +2423,24 @@ static void d2d_resize(EditRenderer *r, UINT width, UINT height)
     if (r->rt) {
         HRESULT hr = brd_d2d_target_resize(r->rt, width, height);
         if (FAILED(hr)) {
+            /* Any failure after the buffers were released leaves the
+             * target half-dead: drop it so the next paint recreates a
+             * full one instead of presenting an invalid context. */
             if (brd_d2d_hresult_is_recreate(hr)) {
-                release_device_resources(r);
-                InvalidateRect(r->hwnd, NULL, FALSE);
                 win_log(WIN_LOG_WARN, "device lost: resize");
             } else {
-                win_log(WIN_LOG_ERROR, "resize failed: hr=0x%08lX",
+                win_log(WIN_LOG_WARN,
+                        "resize failed: hr=0x%08lX; recreating the target",
                         (unsigned long)hr);
+            }
+            release_device_resources(r);
+            InvalidateRect(r->hwnd, NULL, FALSE);
+        } else {
+            UINT32 tw = 0, th = 0;
+            brd_d2d_target_size(r->rt, &tw, &th);
+            if (tw && th) {
+                r->width = tw;
+                r->height = th;
             }
         }
     }

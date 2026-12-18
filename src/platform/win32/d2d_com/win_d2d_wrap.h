@@ -147,6 +147,9 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
                                    UINT32 w, UINT32 h, BrdRenderParams *rp,
                                    BrdRenderTarget **out);
 HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h);
+/* Effective backing-store size after the feature-level clamp. */
+void    brd_d2d_target_size(const BrdRenderTarget *rt, UINT32 *out_w,
+                            UINT32 *out_h);
 void    brd_d2d_target_release(BrdRenderTarget *rt);
 
 /* Command-list record target: the device context draws into the list.
@@ -230,6 +233,11 @@ void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
 #include "platform/win32/render/win_edit_renderer_types.h"
 
 #ifdef BRED4_RENDER_DIAGNOSTICS
+/* The next D3D ResizeBuffers call fails with `hr` (fault injection). */
+void    brd_d2d_test_fail_next_resize(HRESULT hr);
+/* True when the D3D target still has a bound backing bitmap. */
+bool    brd_d2d_debug_target_alive(BrdRenderTarget *rt);
+
 /* Same rewrite as brd_dw_draw_grid_text, but nothing is painted: every
  * glyph of every run lands in `out` (draw order), x and adv as they
  * would be drawn. rt may be NULL. Returns the glyph count written

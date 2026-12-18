@@ -3698,6 +3698,64 @@ UTEST(render, backend_targets_and_color_capability)
     brd_d2d_factory_release(d2d);
 }
 
+UTEST(render, d3d_resize_failure_recreates_and_clamps)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    BrdD2DFactory *d2d = NULL;
+    BrdDWFactory *dw = NULL;
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_factory_create(&d2d)));
+    ASSERT_TRUE(SUCCEEDED(brd_dw_factory_create(&dw)));
+    BrdRenderParams *rp = brd_dw_build_render_params(dw);
+
+    HWND child = CreateWindowExW(0, L"Bred4RenderTest", NULL,
+                                 WS_CHILD | WS_VISIBLE, 0, 0, 200, 100,
+                                 g_wnd, NULL, GetModuleHandleW(NULL), NULL);
+    ASSERT_TRUE(child != NULL);
+
+    brd_render_set_backend(BRD_RENDER_BACKEND_D3D);
+    BrdRenderTarget *t = NULL;
+    HRESULT hr = brd_d2d_create_target(d2d, dw, child, 200, 100, rp, &t);
+    if (FAILED(hr) || !t) {
+        /* no D3D target on this machine: the case is covered only there */
+        brd_render_set_backend(BRD_RENDER_BACKEND_D2D);
+        DestroyWindow(child);
+        brd_dw_render_params_release(rp);
+        brd_dw_factory_release(dw);
+        brd_d2d_factory_release(d2d);
+        return;
+    }
+
+    UINT32 cw = 0, ch = 0;
+    brd_d2d_target_size(t, &cw, &ch);
+    ASSERT_TRUE(cw == 200 && ch == 100);
+    ASSERT_TRUE(brd_d2d_debug_target_alive(t));
+
+    brd_d2d_test_fail_next_resize(E_OUTOFMEMORY);
+    hr = brd_d2d_target_resize(t, 240, 120);
+    ASSERT_TRUE(FAILED(hr));
+    ASSERT_FALSE(brd_d2d_debug_target_alive(t));
+
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_target_resize(t, 240, 120)));
+    ASSERT_TRUE(brd_d2d_debug_target_alive(t));
+    brd_d2d_target_size(t, &cw, &ch);
+    ASSERT_TRUE(cw == 240 && ch == 120);
+
+    /* an oversized request is clamped to the feature limit */
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_target_resize(t, 50000, 100)));
+    brd_d2d_target_size(t, &cw, &ch);
+    ASSERT_TRUE(cw >= 2048 && cw <= 16384);
+    ASSERT_TRUE(ch == 100);
+    ASSERT_TRUE(brd_d2d_debug_target_alive(t));
+
+    brd_d2d_target_release(t);
+    brd_render_set_backend(BRD_RENDER_BACKEND_D2D);
+    DestroyWindow(child);
+    brd_dw_render_params_release(rp);
+    brd_dw_factory_release(dw);
+    brd_d2d_factory_release(d2d);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
