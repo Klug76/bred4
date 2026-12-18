@@ -159,3 +159,11 @@ Release не собирался (только по указанию).
 **Гейт.** `ctest --test-dir build -LE perf --output-on-failure` — **78/78 passed**, 87.6 с (core 66, fast 75, policy 11, slow 3, tty 12). Число совпало с Windows-прогоном 18.12 (78 блокирующих). Core-правки на mac-линии чисты; блокер «mac-прогон до тега» снят.
 
 **Дальше.** Бамп 0.3.0, release notes, `gate.bat release`, `ReleaseStatic` + full, tty Release в WSL, `VersionInfo`, тег — на Windows-машине и только по явному указанию автора. Код после этого прогона не меняется.
+
+## 2026-12-18 — Отображаемое имя Bred4 (mac bundle) и tty About
+
+**Задача автора.** В отображаемых именах — `bred4` с большой буквы: `Bred4`. Название проекта, exe/ELF, идентификаторы, пути и имена файлов не трогать. Выбранные поверхности: имя приложения в mac-GUI (CFBundleName) и строка About-бокса в tty.
+
+**Правки.** `CMakeLists.txt` — `MACOSX_BUNDLE_BUNDLE_NAME bred4` → `Bred4` (шаблон `Info.plist.in` подставляет его и в `CFBundleName`, и в `CFBundleDisplayName`): меню app-меню теперь «About Bred4»/«Hide Bred4»/«Quit Bred4», так же About-панель и имя в Dock; `OUTPUT_NAME` остался `bred4`, поэтому бандл — `bred4.app`, исполняемый — `Contents/MacOS/bred4`. `AppController.swift` — фолбэк `appName` `"bred4"` → `"Bred4"` (срабатывает только если в бандле нет CFBundleName). `tty_settings.c` — строка About-бокса `br4 <ver> - bred4 terminal line` → `br4 <ver> - Bred4 terminal line`; `br4` в ней — имя ELF и оставлено.
+
+**Проверка.** `./build.sh Debug` — exit 0; в собранном `build/bred4.app/Contents/Info.plist` `CFBundleName`/`CFBundleDisplayName` = `Bred4`, `CFBundleExecutable` = `bred4`. `ctest -LE perf` — **78/78** (75.6 с), включая `TtyApp.AboutOverlayShowsVersionAndCloses`. Windows-линия не менялась: там титул уже `... - Bred4 <version>`, About-заголовок `About Bred4`.

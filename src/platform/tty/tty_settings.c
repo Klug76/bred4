@@ -420,7 +420,7 @@ void tty_about_render(BrdTtyApp *a)
     tty_render_text_out(a, y, x + 2, "About", BRD_TTY_COLOR_DEFAULT,
                         (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_BOLD));
     char line[64];
-    snprintf(line, sizeof line, "br4 %s - bred4 terminal line",
+    snprintf(line, sizeof line, "br4 %s - Bred4 terminal line",
              BRED4_APP_VERSION);
     tty_render_text_out(a, y + 2, x + 2, line, BRD_TTY_COLOR_DEFAULT,
                         BRD_TTY_CF_REVERSE);

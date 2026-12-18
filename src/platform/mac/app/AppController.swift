@@ -83,7 +83,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private var appName: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? "bred4"
+            ?? "Bred4"
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
