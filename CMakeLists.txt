@@ -793,6 +793,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
   src/platform/win32/win_main_layout.c
+  src/platform/win32/win_panes.c
   src/platform/win32/win_main_split.c
   src/platform/win32/win_toolbar.c
   src/platform/win32/win_statusbar.c
@@ -1352,6 +1353,15 @@ target_link_libraries(test_split_win32 PRIVATE bred4_core_test)
 bred4_warnings_as_errors(test_split_win32)
 add_test(NAME test_split_win32 COMMAND test_split_win32)
 set_tests_properties(test_split_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+
+# Editor pane promotion policy at startup.
+add_executable(test_panes_win32 tests/test_panes_win32.c
+  src/platform/win32/win_panes.c
+)
+target_link_libraries(test_panes_win32 PRIVATE bred4_core_test)
+bred4_warnings_as_errors(test_panes_win32)
+add_test(NAME test_panes_win32 COMMAND test_panes_win32)
+set_tests_properties(test_panes_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Find history: find.ini round-trip and cross-instance merge.
 add_executable(test_find_store_win32 tests/test_find_store_win32.c

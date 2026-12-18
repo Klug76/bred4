@@ -1,6 +1,7 @@
 #include "win_main_internal.h"
 #include "win_main_split.h"
 #include "win_cli.h"
+#include "win_panes.h"
 #include "win_drop.h"
 #include "win_dlg_settings.h"
 #include "win_dlg_goto.h"
@@ -1817,10 +1818,21 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
      * Ctrl+Divide */
     g_panes[0] = win_edit_create(g_main, inst);
     g_panes[1] = win_edit_create(g_main, inst);
-    if (!g_panes[0])
-        win_log(WIN_LOG_ERROR, "startup: edit pane create failed");
-    if (!g_panes[1])
-        win_log(WIN_LOG_WARN, "startup: sibling pane create failed");
+    switch (win_panes_resolve(g_panes)) {
+    case WIN_PANES_PROMOTED:
+        win_log(WIN_LOG_WARN,
+                "startup: pane 0 unavailable, pane 1 promoted");
+        win_toast_show(L"Only one editor pane is available.");
+        break;
+    case WIN_PANES_NONE:
+        win_log(WIN_LOG_ERROR, "startup: no editor pane");
+        MessageBoxW(g_main, L"Bred4 could not create the editor window.",
+                    L"Bred4", MB_OK | MB_ICONERROR);
+        app_shutdown();
+        return 1;
+    case WIN_PANES_OK:
+        break;
+    }
     if (g_panes[0]) win_edit_set_pane_index(g_panes[0], 0);
     if (g_panes[1]) win_edit_set_pane_index(g_panes[1], 1);
     g_active_pane = g_panes[0];
