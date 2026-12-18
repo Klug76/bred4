@@ -20,6 +20,7 @@
 typedef enum {
     BRD_BRACKET_NONE = 0,
     BRD_BRACKET_MATCH,
+    BRD_BRACKET_UNMATCHED,
 } BrdBracketKind;
 
 typedef enum {
@@ -52,8 +53,11 @@ typedef struct {
     int32_t  max_rows;   /* 0 = BRD_BRACKET_MAX_ROWS             */
 } BrdBracketOpts;
 
-/* Bracket at `col`, else at `col-1` (both bytes of the line). Returns
- * false and zeroes *out when there is no bracket or no pair within the
- * limits. Exceeding a limit is "no pair", not a partial result. */
+/* Bracket at `col`, else at `col-1` (both bytes of the line). With no
+ * bracket under the caret, the innermost enclosing ()[]{} pair is used.
+ * Returns false and zeroes *out when there is no pair, when the scan
+ * exceeds a limit, or when the enclosing opener has no closer. An
+ * unmatched bracket is reported with only one side valid: row0 >= 0 for
+ * an opener, row1 >= 0 for a closer; the other row is -1. */
 bool brd_bracket_match(BrdDoc *doc, int32_t row, uint32_t col,
                        const BrdBracketOpts *opts, BrdBracketMatch *out);

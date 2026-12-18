@@ -391,17 +391,20 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
     }
 
     const BrdView *v = &a->edit[pane].view;
-    if (v->brk_kind != 0) {
-        if (line == v->brk_row0)
+    if (v->brk_kind == BRD_BRACKET_MATCH
+        || v->brk_kind == BRD_BRACKET_UNMATCHED) {
+        uint32_t fg = v->brk_kind == BRD_BRACKET_UNMATCHED
+            ? a->theme.error : a->theme.bracket;
+        if (v->brk_row0 >= 0 && line == v->brk_row0)
             highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
                             (uint32_t)v->brk_col0,
                             (uint32_t)v->brk_col0 + v->brk_len0,
-                            a->theme.bracket, 0, x0);
-        if (line == v->brk_row1)
+                            fg, 0, x0);
+        if (v->brk_row1 >= 0 && line == v->brk_row1)
             highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
                             (uint32_t)v->brk_col1,
                             (uint32_t)v->brk_col1 + v->brk_len1,
-                            a->theme.bracket, 0, x0);
+                            fg, 0, x0);
     }
 }
 

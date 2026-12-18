@@ -36,6 +36,10 @@ UTEST_F_TEARDOWN(BracketFixture)
 
 static bool open_text(struct BracketFixture *fx, const char *text, size_t len)
 {
+    if (fx->doc) brd_doc_close(fx->doc);
+    if (fx->file) brd_file_close(fx->file);
+    fx->doc = NULL;
+    fx->file = NULL;
     uint8_t *buf = (uint8_t *)malloc(len + 2);
     if (!buf) return false;
     memcpy(buf, text, len);
@@ -144,10 +148,87 @@ UTEST_F(BracketFixture, multiline)
 UTEST_F(BracketFixture, no_pair)
 {
     ASSERT_TRUE(open_cstr(utest_fixture, "(a\nb\n"));
-    EXPECT_EQ(BRD_BRACKET_NONE, match(utest_fixture->doc, 0, 0,
-                                      BRD_LANG_JS).kind);
+    EXPECT_EQ(BRD_BRACKET_UNMATCHED, match(utest_fixture->doc, 0, 0,
+                                           BRD_LANG_JS).kind);
+    EXPECT_EQ(BRD_BRACKET_UNMATCHED, match(utest_fixture->doc, 0, 1,
+                                           BRD_LANG_JS).kind);
+}
+
+UTEST_F(BracketFixture, unmatched_sides)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "a)\n"));
+    BrdBracketMatch m = match(utest_fixture->doc, 0, 1, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_UNMATCHED, m.kind);
+    EXPECT_EQ(-1, m.row0);
+    EXPECT_EQ(0, m.row1);
+    EXPECT_EQ(1u, m.col1);
+    EXPECT_EQ(1u, m.len1);
+
+    ASSERT_TRUE(open_cstr(utest_fixture, "(a\n"));
+    m = match(utest_fixture->doc, 0, 1, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_UNMATCHED, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(-1, m.row1);
+}
+
+UTEST_F(BracketFixture, enclosing_pair)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(g(xyz), y)\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdBracketMatch m = match(doc, 0, 5, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(3u, m.col0);
+    EXPECT_EQ(7u, m.col1);
+
+    m = match(doc, 0, 10, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(1u, m.col0);
+    EXPECT_EQ(11u, m.col1);
+}
+
+UTEST_F(BracketFixture, enclosing_unmatched)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(g(x), y\n"));
+    BrdDoc *doc = utest_fixture->doc;
+    BrdBracketMatch m = match(doc, 0, 8, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_UNMATCHED, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(1u, m.col0);
+    EXPECT_EQ(-1, m.row1);
+
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(\n  x\n"));
+    m = match(utest_fixture->doc, 1, 2, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_UNMATCHED, m.kind);
+    EXPECT_EQ(0, m.row0);
+    EXPECT_EQ(1u, m.col0);
+}
+
+UTEST_F(BracketFixture, enclosing_respects_language)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "(a)\n"));
     EXPECT_EQ(BRD_BRACKET_NONE, match(utest_fixture->doc, 0, 1,
-                                      BRD_LANG_JS).kind);
+                                      BRD_LANG_JSON).kind);
+    EXPECT_EQ(BRD_BRACKET_NONE, match(utest_fixture->doc, 0, 1,
+                                      BRD_LANG_NONE).kind);
+}
+
+UTEST_F(BracketFixture, enclosing_limit)
+{
+    uint32_t n = BRD_BRACKET_MAX_BYTES + 64u;
+    char *text = (char *)malloc((size_t)n + 3u);
+    ASSERT_TRUE(text != NULL);
+    text[0] = '(';
+    memset(text + 1, 'a', n);
+    text[n + 1] = 0;
+
+    ASSERT_TRUE(open_text(utest_fixture, text, (size_t)n + 1u));
+    free(text);
+    /* caret deep inside the unclosed opener: the backward scan exceeds
+     * the byte cap, so this is a limit, not an unmatched marker */
+    EXPECT_EQ(BRD_BRACKET_NONE,
+              match(utest_fixture->doc, 0, n / 2u, BRD_LANG_JS).kind);
 }
 
 UTEST_F(BracketFixture, language_sets)

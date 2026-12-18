@@ -1509,8 +1509,9 @@ static void push_fill(BrdFillRect *out, uint32_t cap, uint32_t *n,
 
 /* One bracket cell; wrap mode resolves the visual row holding the byte. */
 static void push_bracket_cell(EditRenderer *r, const BrdView *view,
-                              int row, uint32_t col, int64_t first_v,
-                              int64_t last_v, BrdFillRect *out, uint32_t cap,
+                              int row, uint32_t col, uint8_t fill,
+                              int64_t first_v, int64_t last_v,
+                              BrdFillRect *out, uint32_t cap,
                               uint32_t *n, uint32_t *dropped)
 {
     if (row < 0) return;
@@ -1536,7 +1537,7 @@ static void push_bracket_cell(EditRenderer *r, const BrdView *view,
         y = row_top_y(r, view, row);
     }
     float x = origin_x(r, view) + row_col_x(r, view, row, c, col);
-    push_fill(out, cap, n, dropped, BRD_FILL_BRACKET, row, x, y,
+    push_fill(out, cap, n, dropped, fill, row, x, y,
               r->cell_w, r->line_h);
 }
 
@@ -1570,17 +1571,23 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
 
     float gw = gutter_w_on(r, view->doc);
 
-    if (view->brk_kind == BRD_BRACKET_MATCH && !view->has_selection) {
+    if ((view->brk_kind == BRD_BRACKET_MATCH
+         || view->brk_kind == BRD_BRACKET_UNMATCHED)
+        && !view->has_selection) {
+        uint8_t fill = view->brk_kind == BRD_BRACKET_UNMATCHED
+            ? BRD_FILL_BRACKET_ERR : BRD_FILL_BRACKET;
         uint8_t len0 = view->brk_len0 ? view->brk_len0 : (uint8_t)1;
         uint8_t len1 = view->brk_len1 ? view->brk_len1 : (uint8_t)1;
-        for (uint8_t i = 0; i < len0; i++)
-            push_bracket_cell(r, view, (int)view->brk_row0,
-                              (uint32_t)view->brk_col0 + i,
-                              first_v, last_v, out, cap, &n, dropped);
-        for (uint8_t i = 0; i < len1; i++)
-            push_bracket_cell(r, view, (int)view->brk_row1,
-                              (uint32_t)view->brk_col1 + i,
-                              first_v, last_v, out, cap, &n, dropped);
+        if (view->brk_row0 >= 0)
+            for (uint8_t i = 0; i < len0; i++)
+                push_bracket_cell(r, view, (int)view->brk_row0,
+                                  (uint32_t)view->brk_col0 + i, fill,
+                                  first_v, last_v, out, cap, &n, dropped);
+        if (view->brk_row1 >= 0)
+            for (uint8_t i = 0; i < len1; i++)
+                push_bracket_cell(r, view, (int)view->brk_row1,
+                                  (uint32_t)view->brk_col1 + i, fill,
+                                  first_v, last_v, out, cap, &n, dropped);
     }
 
     int64_t caret_v = wrap ? wrap_caret_vrow(view)
@@ -1833,6 +1840,12 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
         if (f->kind != BRD_FILL_BRACKET) continue;
         brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                  r->brush_bracket);
+    }
+    for (uint32_t i = 0; i < nf; i++) {
+        const BrdFillRect *f = &r->fills[i];
+        if (f->kind != BRD_FILL_BRACKET_ERR) continue;
+        brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                 r->brush_error);
     }
 
     for (int64_t v = first_v; v < last_v; v++) {

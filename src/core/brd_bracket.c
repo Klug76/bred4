@@ -8,6 +8,17 @@ typedef struct {
     uint8_t  len;
 } AtPair;
 
+typedef enum {
+    WALK_EOF = 0,
+    WALK_FOUND,
+    WALK_LIMIT,
+} Walk;
+
+typedef struct {
+    int32_t  row;
+    uint32_t col;
+} BracketPos;
+
 static bool lit_at(const uint8_t *p, uint32_t len, uint32_t pos,
                    const char *lit, uint8_t n)
 {
@@ -92,7 +103,7 @@ static bool code_at(const BrdBracketLex *lex, int32_t row, uint32_t col,
         || (allow_comment && kind == BRD_BRACKET_LEX_COMMENT);
 }
 
-static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
+static Walk match_forward(BrdDoc *doc, int32_t row, uint32_t start,
                           const BrdLangBracketPair *pair,
                           const BrdBracketLex *lex,
                           uint32_t max_bytes, int32_t max_rows,
@@ -101,13 +112,13 @@ static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
     int32_t depth = 0;
     uint32_t used = 0;
     int32_t rows_left = max_rows;
+    int32_t r = row;
 
-    for (int32_t r = row; r < doc->line_count && rows_left > 0;
-         r++, rows_left--) {
+    for (; r < doc->line_count && rows_left > 0; r++, rows_left--) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, r);
         uint32_t i = r == row ? start : 0u;
         while (i < lb.len) {
-            if (++used > max_bytes) return false;
+            if (++used > max_bytes) return WALK_LIMIT;
             uint8_t b = lb.ptr[i];
             if (b == (uint8_t)pair->open[0]
                 || b == (uint8_t)pair->close[0]) {
@@ -126,7 +137,7 @@ static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
                         out->row1 = r;
                         out->col1 = i;
                         out->len1 = pair->close_len;
-                        return true;
+                        return WALK_FOUND;
                     }
                     i += pair->close_len;
                     continue;
@@ -141,10 +152,10 @@ static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
             i++;
         }
     }
-    return false;
+    return r < doc->line_count ? WALK_LIMIT : WALK_EOF;
 }
 
-static bool match_backward(BrdDoc *doc, int32_t row, uint32_t start,
+static Walk match_backward(BrdDoc *doc, int32_t row, uint32_t start,
                            const BrdLangBracketPair *pair,
                            const BrdBracketLex *lex,
                            uint32_t max_bytes, int32_t max_rows,
@@ -153,15 +164,16 @@ static bool match_backward(BrdDoc *doc, int32_t row, uint32_t start,
     int32_t depth = 0;
     uint32_t used = 0;
     int32_t rows_left = max_rows;
+    int32_t r = row;
 
-    for (int32_t r = row; r >= 0 && rows_left > 0; r--, rows_left--) {
+    for (; r >= 0 && rows_left > 0; r--, rows_left--) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, r);
         if (lb.len == 0) continue;
         uint32_t from = r == row ? start + pair->close_len - 1u
                                  : lb.len - 1u;
         if (from >= lb.len) from = lb.len - 1u;
         for (uint32_t i = from + 1u; i-- > 0; ) {
-            if (++used > max_bytes) return false;
+            if (++used > max_bytes) return WALK_LIMIT;
             uint8_t b = lb.ptr[i];
             if (b != (uint8_t)pair->close[0]
                 && b != (uint8_t)pair->open[0])
@@ -184,12 +196,68 @@ static bool match_backward(BrdDoc *doc, int32_t row, uint32_t start,
                     out->row1 = row;
                     out->col1 = start;
                     out->len1 = pair->close_len;
-                    return true;
+                    return WALK_FOUND;
                 }
             }
         }
     }
-    return false;
+    return r >= 0 ? WALK_LIMIT : WALK_EOF;
+}
+
+/* Enclosing pairs are a local aid: cap their scan much tighter than the
+ * explicit bracket match so a caret move in a bracket-free run stays cheap. */
+#define ENCLOSE_MAX_BYTES (64u * 1024u)
+#define ENCLOSE_MAX_ROWS  512
+
+/* Nearest opener of one simple pair that is not balanced by a closer of
+ * the same type between it and the caret. */
+static Walk find_opener(BrdDoc *doc, int32_t row, uint32_t col,
+                        char open, char close, const BrdBracketLex *lex,
+                        uint32_t max_bytes, int32_t max_rows,
+                        BracketPos *out)
+{
+    int32_t depth = 0;
+    uint32_t used = 0;
+    int32_t rows_left = max_rows;
+    int32_t r = row;
+
+    for (; r >= 0 && rows_left > 0; r--, rows_left--) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        if (lb.len == 0) continue;
+        uint32_t from;
+        if (r == row) {
+            if (col == 0) continue;
+            from = col - 1u;
+            if (from >= lb.len) from = lb.len - 1u;
+        } else {
+            from = lb.len - 1u;
+        }
+        for (uint32_t i = from + 1u; i-- > 0; ) {
+            if (++used > max_bytes) return WALK_LIMIT;
+            uint8_t b = lb.ptr[i];
+            if (b != (uint8_t)open && b != (uint8_t)close) continue;
+            if (!code_at(lex, r, i, false)) continue;
+            if (b == (uint8_t)close) {
+                depth++;
+                continue;
+            }
+            if (depth == 0) {
+                out->row = r;
+                out->col = i;
+                return WALK_FOUND;
+            }
+            depth--;
+        }
+    }
+    return r >= 0 ? WALK_LIMIT : WALK_EOF;
+}
+
+static bool simple_pair(const BrdLangBracketPair *p)
+{
+    if (p->open_len != 1 || p->close_len != 1) return false;
+    if (p->open[0] == '(' && p->close[0] == ')') return true;
+    if (p->open[0] == '[' && p->close[0] == ']') return true;
+    return p->open[0] == '{' && p->close[0] == '}';
 }
 
 bool brd_bracket_match(BrdDoc *doc, int32_t row, uint32_t col,
@@ -219,17 +287,81 @@ bool brd_bracket_match(BrdDoc *doc, int32_t row, uint32_t col,
     if (nc == 0 && col > 0)
         nc = pair_candidates(&lb, col - 1u, pairs, count, cands, 16);
 
-    for (int i = 0; i < nc; i++) {
-        AtPair at = cands[i];
-        if (!code_at(lex, row, at.start,
-                     (at.pair->flags & BRD_BRACKET_PAIR_COMMENT) != 0))
-            continue;
-        bool ok = at.is_open
-            ? match_forward(doc, row, at.start, at.pair, lex, max_bytes,
-                            max_rows, out)
-            : match_backward(doc, row, at.start, at.pair, lex, max_bytes,
-                             max_rows, out);
-        if (ok) return true;
+    if (nc > 0) {
+        bool saw_limit = false;
+        AtPair eof = { 0 };
+        bool have_eof = false;
+        for (int i = 0; i < nc; i++) {
+            AtPair at = cands[i];
+            if (!code_at(lex, row, at.start,
+                         (at.pair->flags & BRD_BRACKET_PAIR_COMMENT) != 0))
+                continue;
+            Walk w = at.is_open
+                ? match_forward(doc, row, at.start, at.pair, lex, max_bytes,
+                                max_rows, out)
+                : match_backward(doc, row, at.start, at.pair, lex, max_bytes,
+                                 max_rows, out);
+            if (w == WALK_FOUND) return true;
+            if (w == WALK_LIMIT) {
+                saw_limit = true;
+            } else if (!have_eof) {
+                eof = at;
+                have_eof = true;
+            }
+        }
+        if (have_eof && !saw_limit) {
+            out->kind = BRD_BRACKET_UNMATCHED;
+            if (eof.is_open) {
+                out->row0 = row;
+                out->col0 = eof.start;
+                out->len0 = eof.len;
+                out->row1 = -1;
+            } else {
+                out->row0 = -1;
+                out->row1 = row;
+                out->col1 = eof.start;
+                out->len1 = eof.len;
+            }
+            return true;
+        }
+        return false;
     }
-    return false;
+
+    const BrdLangBracketPair *best_pair = NULL;
+    BracketPos best = { 0, 0 };
+    bool have = false;
+    uint32_t enc_bytes = max_bytes < ENCLOSE_MAX_BYTES
+        ? max_bytes : ENCLOSE_MAX_BYTES;
+    int32_t enc_rows = max_rows < ENCLOSE_MAX_ROWS ? max_rows : ENCLOSE_MAX_ROWS;
+    for (int i = 0; i < count; i++) {
+        const BrdLangBracketPair *p = &pairs[i];
+        if (!simple_pair(p)) continue;
+        BracketPos pos;
+        Walk w = find_opener(doc, row, col, p->open[0], p->close[0], lex,
+                             enc_bytes, enc_rows, &pos);
+        if (w != WALK_FOUND) continue;
+        if (!have || pos.row > best.row
+            || (pos.row == best.row && pos.col > best.col)) {
+            best = pos;
+            best_pair = p;
+            have = true;
+        }
+    }
+    if (!have || !best_pair) return false;
+
+    Walk w = match_forward(doc, best.row, best.col, best_pair, lex,
+                           max_bytes, max_rows, out);
+    if (w == WALK_FOUND) {
+        if (out->row1 > row || (out->row1 == row && out->col1 > col))
+            return true;
+        return false;
+    }
+    if (w == WALK_LIMIT) return false;
+
+    out->kind = BRD_BRACKET_UNMATCHED;
+    out->row0 = best.row;
+    out->col0 = best.col;
+    out->len0 = 1;
+    out->row1 = -1;
+    return true;
 }

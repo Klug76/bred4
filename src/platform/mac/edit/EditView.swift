@@ -399,6 +399,9 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         let currentRect = findRects.current
         let bracketFills = bracketRects(state: state, doc: doc, first: first,
                                         last: last, gutter: gutter, pxH: pxH)
+        let bracketErrors = bracketErrorRects(state: state, doc: doc,
+                                              first: first, last: last,
+                                              gutter: gutter, pxH: pxH)
 
         var caret: CGRect?
         var caretBlock: CGRect?
@@ -421,6 +424,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                         axisCarets: axisCarets,
                         matches: matchRects, currentMatch: currentRect,
                         brackets: bracketFills,
+                        bracketErrors: bracketErrors,
                         gutter: gutter,
                         visibleRows: vp.rows,
                         caretLine: Int(state.view.caret_row),
@@ -540,7 +544,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                       first: Int, last: Int, gutter: CGFloat,
                       pxH: CGFloat) -> [CGRect] {
         let view = state.view
-        guard view.brk_kind != 0, !view.has_selection else { return [] }
+        guard view.brk_kind == UInt8(BRD_BRACKET_MATCH.rawValue),
+              !view.has_selection else { return [] }
         let len0 = max(1, Int(view.brk_len0))
         let len1 = max(1, Int(view.brk_len1))
         let col0 = UInt32(max(0, view.brk_col0))
@@ -551,6 +556,34 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             + spanRects(state: state, doc: doc, row: view.brk_row1,
                         from: col1, to: col1 + UInt32(len1),
                         first: first, last: last, gutter: gutter, pxH: pxH)
+    }
+
+    /* Unmatched bracket under the caret: one side only, error color. */
+    func bracketErrorRects(state: EditState,
+                           doc: UnsafeMutablePointer<BrdDoc>,
+                           first: Int, last: Int, gutter: CGFloat,
+                           pxH: CGFloat) -> [CGRect] {
+        let view = state.view
+        guard view.brk_kind == UInt8(BRD_BRACKET_UNMATCHED.rawValue),
+              !view.has_selection else { return [] }
+        var rects: [CGRect] = []
+        if view.brk_row0 >= 0 {
+            let col0 = UInt32(max(0, view.brk_col0))
+            rects += spanRects(state: state, doc: doc, row: view.brk_row0,
+                               from: col0,
+                               to: col0 + UInt32(max(1, Int(view.brk_len0))),
+                               first: first, last: last, gutter: gutter,
+                               pxH: pxH)
+        }
+        if view.brk_row1 >= 0 {
+            let col1 = UInt32(max(0, view.brk_col1))
+            rects += spanRects(state: state, doc: doc, row: view.brk_row1,
+                               from: col1,
+                               to: col1 + UInt32(max(1, Int(view.brk_len1))),
+                               first: first, last: last, gutter: gutter,
+                               pxH: pxH)
+        }
+        return rects
     }
 
     /* Find spans as screen rects, bucketed by logical line so a frame only

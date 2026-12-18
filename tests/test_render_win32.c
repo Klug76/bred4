@@ -11,6 +11,7 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_bracket.h"
 #include "core/lex/brd_lex.h"
 #include "core/diag/brd_diag.h"
 #include "platform/win32/render/win_edit_renderer.h"
@@ -2408,6 +2409,15 @@ UTEST(render, bracket_fills)
     view.has_selection = false;
     n = g_vt->record_frame_fills(g_ren, &view, f, 64);
     ASSERT_TRUE(find_fill(f, n, BRD_FILL_BRACKET, 0) != UINT32_MAX);
+
+    /* unmatched opener: one error-colored cell, no normal bracket fill */
+    BrdView un = { .doc = doc, .caret_row = 0, .caret_col = 0,
+                   .brk_kind = BRD_BRACKET_UNMATCHED,
+                   .brk_row0 = 0, .brk_col0 = 0, .brk_len0 = 1,
+                   .brk_row1 = -1 };
+    n = g_vt->record_frame_fills(g_ren, &un, f, 64);
+    ASSERT_TRUE(find_fill(f, n, BRD_FILL_BRACKET_ERR, 0) != UINT32_MAX);
+    ASSERT_EQ(UINT32_MAX, find_fill(f, n, BRD_FILL_BRACKET, 0));
     close_mem_doc(file, doc, pool);
 
     /* wrap: the closing bracket is ten cells into the second visual row */

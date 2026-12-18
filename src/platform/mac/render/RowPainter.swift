@@ -96,6 +96,7 @@ enum RowPainter {
                      axisCarets: [CGRect] = [],
                      matches: [CGRect] = [], currentMatch: CGRect? = nil,
                      brackets: [CGRect] = [],
+                     bracketErrors: [CGRect] = [],
                      gutter: CGFloat = 0,
                      visibleRows: Int = 0, caretLine: Int = -1,
                      caretScreenRow: Int = -1, caretScreenCell: Int = -1,
@@ -147,6 +148,10 @@ enum RowPainter {
         if !brackets.isEmpty {
             ctx.setFillColor(theme.bracket)
             for rect in brackets { ctx.fill(rect) }
+        }
+        if !bracketErrors.isEmpty {
+            ctx.setFillColor(theme.error)
+            for rect in bracketErrors { ctx.fill(rect) }
         }
 
         for row in rows {

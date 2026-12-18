@@ -28,6 +28,7 @@ typedef enum {
     BRD_FILL_XHAIR_COL,     /* T15 band behind the caret column     */
     BRD_FILL_CARET,         /* caret bar / block                    */
     BRD_FILL_BRACKET,       /* T7 matching bracket cell             */
+    BRD_FILL_BRACKET_ERR,   /* unmatched bracket under the caret    */
     BRD_FILL_SCAN_PROGRESS, /* tier-A scan mark at the right edge  */
 } BrdFillKind;
 
