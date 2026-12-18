@@ -122,6 +122,10 @@ const WinSettings *win_prefs_get(void);
  * are written. Returns false when the disk write failed. */
 bool win_prefs_set(const WinSettings *values);
 
+/* Reverts the in-memory values to a snapshot without touching the disk.
+ * Used to undo a failed win_prefs_set so a pending flush keeps nothing. */
+void win_prefs_restore(const WinSettings *values);
+
 /* Retries fields that are still pending after a failed write. */
 bool win_prefs_flush(void);
 

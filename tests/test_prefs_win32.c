@@ -7,6 +7,7 @@
 #include "utest.h"
 #include "platform/win32/win_prefs.h"
 #include "platform/win32/win_dlg_settings.h"
+#include "platform/win32/win_dlg_settings_flow.h"
 #include "platform/win32/win_split.h"
 #include "dlg_ids.h"
 #include "platform/win32/win_state_file.h"
@@ -1160,6 +1161,126 @@ UTEST_F(PrefsFixture, ExtSyntaxEffectiveEqual)
     WinSettings k = a;
     k.system_file_dialogs = !a.system_file_dialogs;
     EXPECT_FALSE(win_prefs_effective_equal(&a, &k));
+}
+
+typedef struct {
+    int collect_calls;
+    int apply_calls;
+    bool collect_ok;
+    bool apply_ok;
+} SettingsFlowFake;
+
+static bool flow_collect(void *ctx)
+{
+    SettingsFlowFake *f = (SettingsFlowFake *)ctx;
+    f->collect_calls++;
+    return f->collect_ok;
+}
+
+static bool flow_apply(void *ctx, const WinSettings *values)
+{
+    SettingsFlowFake *f = (SettingsFlowFake *)ctx;
+    f->apply_calls++;
+    return f->apply_ok && values != NULL;
+}
+
+UTEST(SettingsFlow, ApplyStays)
+{
+    SettingsFlowFake fake = { .collect_ok = true, .apply_ok = true };
+    WinSettings values = { 0 };
+    WinDlgSettingsFlow flow = { &fake, flow_collect, flow_apply, &values };
+    EXPECT_EQ(WIN_DLG_SETTINGS_STAY,
+              (int)win_dlg_settings_action(&flow,
+                                           WIN_DLG_SETTINGS_PRESS_APPLY));
+    EXPECT_EQ(1, fake.collect_calls);
+    EXPECT_EQ(1, fake.apply_calls);
+}
+
+UTEST(SettingsFlow, ApplyFailureStaysAndReports)
+{
+    SettingsFlowFake fake = { .collect_ok = true, .apply_ok = false };
+    WinSettings values = { 0 };
+    WinDlgSettingsFlow flow = { &fake, flow_collect, flow_apply, &values };
+    EXPECT_EQ(WIN_DLG_SETTINGS_SAVE_FAILED,
+              (int)win_dlg_settings_action(&flow,
+                                           WIN_DLG_SETTINGS_PRESS_APPLY));
+    EXPECT_EQ(WIN_DLG_SETTINGS_SAVE_FAILED,
+              (int)win_dlg_settings_action(&flow, WIN_DLG_SETTINGS_PRESS_OK));
+    EXPECT_EQ(2, fake.apply_calls);
+
+    fake.apply_ok = true;
+    EXPECT_EQ(WIN_DLG_SETTINGS_CLOSE_OK,
+              (int)win_dlg_settings_action(&flow, WIN_DLG_SETTINGS_PRESS_OK));
+    EXPECT_EQ(3, fake.apply_calls);
+}
+
+UTEST(SettingsFlow, OkClosesOnlyAfterSave)
+{
+    SettingsFlowFake fake = { .collect_ok = true, .apply_ok = true };
+    WinSettings values = { 0 };
+    WinDlgSettingsFlow flow = { &fake, flow_collect, flow_apply, &values };
+    EXPECT_EQ(WIN_DLG_SETTINGS_CLOSE_OK,
+              (int)win_dlg_settings_action(&flow, WIN_DLG_SETTINGS_PRESS_OK));
+    EXPECT_EQ(1, fake.apply_calls);
+}
+
+UTEST(SettingsFlow, CancelDoesNotCollectOrApply)
+{
+    SettingsFlowFake fake = { .collect_ok = true, .apply_ok = true };
+    WinSettings values = { 0 };
+    WinDlgSettingsFlow flow = { &fake, flow_collect, flow_apply, &values };
+    EXPECT_EQ(WIN_DLG_SETTINGS_CLOSE_CANCEL,
+              (int)win_dlg_settings_action(&flow,
+                                           WIN_DLG_SETTINGS_PRESS_CANCEL));
+    EXPECT_EQ(0, fake.collect_calls);
+    EXPECT_EQ(0, fake.apply_calls);
+}
+
+UTEST(SettingsFlow, CollectFailureStays)
+{
+    SettingsFlowFake fake = { .collect_ok = false, .apply_ok = true };
+    WinSettings values = { 0 };
+    WinDlgSettingsFlow flow = { &fake, flow_collect, flow_apply, &values };
+    EXPECT_EQ(WIN_DLG_SETTINGS_STAY,
+              (int)win_dlg_settings_action(&flow, WIN_DLG_SETTINGS_PRESS_OK));
+    EXPECT_EQ(0, fake.apply_calls);
+}
+
+UTEST(SettingsFlow, MissingApplyCallback)
+{
+    WinSettings values = { 0 };
+    WinDlgSettingsFlow flow = { NULL, NULL, NULL, &values };
+    EXPECT_EQ(WIN_DLG_SETTINGS_CLOSE_OK,
+              (int)win_dlg_settings_action(&flow, WIN_DLG_SETTINGS_PRESS_OK));
+    EXPECT_EQ(WIN_DLG_SETTINGS_STAY,
+              (int)win_dlg_settings_action(&flow,
+                                           WIN_DLG_SETTINGS_PRESS_APPLY));
+    EXPECT_EQ(WIN_DLG_SETTINGS_NOT_HANDLED,
+              (int)win_dlg_settings_action(&flow,
+                                           (WinDlgSettingsPress)42));
+}
+
+UTEST_F(PrefsFixture, RestoreAfterFailedSave)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings a = *win_prefs_get();
+    a.font_pt = 14;
+    ASSERT_TRUE(win_prefs_set(&a));
+    const WinSettings before = *win_prefs_get();
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(SetFileAttributesW(file, FILE_ATTRIBUTE_READONLY));
+
+    WinSettings b = before;
+    b.font_pt = 16;
+    bool saved = win_prefs_set(&b);
+    SetFileAttributesW(file, FILE_ATTRIBUTE_NORMAL);
+    ASSERT_FALSE(saved);
+
+    win_prefs_restore(&before);
+    ASSERT_EQ(14, win_prefs_get()->font_pt);
+    ASSERT_TRUE(win_prefs_flush());
 }
 
 UTEST_STATE();

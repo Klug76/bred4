@@ -1094,6 +1094,12 @@ bool win_prefs_set(const WinSettings *values)
     return save_mask(mask);
 }
 
+void win_prefs_restore(const WinSettings *values)
+{
+    if (!values) return;
+    g_current = *values;
+}
+
 bool win_prefs_flush(void)
 {
     if (!g_loaded) return true;

@@ -938,8 +938,12 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
                    || types_hl_differ(s, old);
     bool diag_changed = types_diag_differ(s, old, false);
     bool tip_changed = types_diag_differ(s, old, true);
-    bool saved = win_prefs_set(s);
-    if (!saved) win_log(WIN_LOG_WARN, "settings: save failed");
+    const WinSettings before = *win_prefs_get();
+    if (!win_prefs_set(s)) {
+        win_prefs_restore(&before);
+        win_log(WIN_LOG_WARN, "settings: save failed");
+        return false;
+    }
     win_find_set_avoid_occlusion(s->find_avoid_occlusion);
     if (nums_changed || brackets_changed || font_changed) {
         g_ui.line_numbers = s->show_line_numbers;
@@ -971,7 +975,7 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
             if (g_panes[i])
                 win_edit_lex_refresh(g_panes[i]);
     }
-    return saved;
+    return true;
 }
 
 typedef struct {
@@ -1003,11 +1007,9 @@ static void settings_flow(int initial_page)
     WinDlgSettingsType type = { label, ext, syntax };
 
     win_modal_enter();
-    INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, &type, &st.applied,
-                                  initial_page, settings_apply_cb, &st);
+    win_dlg_settings(g_main, g_inst, &s, &type, &st.applied, initial_page,
+                     settings_apply_cb, &st);
     win_modal_leave();
-    if (rc != IDOK) return;
-    settings_apply(&st.applied, &s);
 }
 
 static void goto_line_flow(void)

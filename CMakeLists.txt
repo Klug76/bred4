@@ -815,6 +815,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dark.cpp
   src/platform/win32/win_enc_ui.c
   src/platform/win32/win_dlg_settings.c
+  src/platform/win32/win_dlg_settings_flow.c
   src/platform/win32/win_dlg_goto.c
   src/platform/win32/win_vmem.c
   src/platform/win32/win_print_gdi.c
@@ -1326,6 +1327,7 @@ set_tests_properties(test_mru_win32_perf PROPERTIES TIMEOUT 120
 add_executable(test_prefs_win32 tests/test_prefs_win32.c
   src/platform/win32/win_prefs.c
   src/platform/win32/win_dlg_settings.c
+  src/platform/win32/win_dlg_settings_flow.c
   src/platform/win32/render/win_theme.c
   src/platform/win32/win_split.c
   src/platform/win32/win_state_file.c

@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_dlg_settings.h"
+#include "win_dlg_settings_flow.h"
 #include "win_log.h"
 #include "win_chrome.h"
 #include "win_print.h"
@@ -393,6 +394,12 @@ static bool settings_collect(void)
     return settings_collect_into(s_dlg.values);
 }
 
+static bool settings_collect_cb(void *ctx)
+{
+    (void)ctx;
+    return settings_collect();
+}
+
 static bool settings_has_changes(void)
 {
     if (!s_dlg.values || !s_dlg.applied) return false;
@@ -563,25 +570,42 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             diag_sync(s_dlg.pages[WIN_SETTINGS_PAGE_TYPE]);
             return TRUE;
         }
-        if (id == IDC_SETTINGS_APPLY) {
-            if (settings_collect() && s_dlg.apply)
-                s_dlg.apply(s_dlg.apply_ctx, s_dlg.values);
+        WinDlgSettingsPress press;
+        if (id == IDC_SETTINGS_APPLY)
+            press = WIN_DLG_SETTINGS_PRESS_APPLY;
+        else if (id == IDOK)
+            press = WIN_DLG_SETTINGS_PRESS_OK;
+        else if (id == IDCANCEL)
+            press = WIN_DLG_SETTINGS_PRESS_CANCEL;
+        else
+            return FALSE;
+        WinDlgSettingsFlow flow = {
+            .ctx = s_dlg.apply_ctx,
+            .collect = settings_collect_cb,
+            .apply = s_dlg.apply,
+            .values = s_dlg.values,
+        };
+        switch (win_dlg_settings_action(&flow, press)) {
+        case WIN_DLG_SETTINGS_CLOSE_OK:
+            EndDialog(hdlg, IDOK);
+            return TRUE;
+        case WIN_DLG_SETTINGS_CLOSE_CANCEL:
+            EndDialog(hdlg, IDCANCEL);
+            return TRUE;
+        case WIN_DLG_SETTINGS_SAVE_FAILED:
+            MessageBoxW(hdlg,
+                        L"Could not save the settings. Check that the "
+                        L"settings folder is writable.",
+                        L"Bred4", MB_OK | MB_ICONERROR);
+            return TRUE;
+        case WIN_DLG_SETTINGS_STAY:
             win_chrome_theme_window(hdlg);
             settings_update_apply(hdlg);
             return TRUE;
+        case WIN_DLG_SETTINGS_NOT_HANDLED:
+        default:
+            return FALSE;
         }
-        if (id == IDOK) {
-            if (settings_collect())
-                EndDialog(hdlg, IDOK);
-            else
-                EndDialog(hdlg, IDCANCEL);
-            return TRUE;
-        }
-        if (id == IDCANCEL) {
-            EndDialog(hdlg, IDCANCEL);
-            return TRUE;
-        }
-        return FALSE;
     }
 
     case WM_CLOSE:
