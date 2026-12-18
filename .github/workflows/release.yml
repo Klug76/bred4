@@ -172,12 +172,29 @@ jobs:
               `br4`, the terminal front-end.
 
             **In this build**
-            - Added SystemVerilog/Verilog, Tcl and Surfer Script syntax
-              highlighting, plus structural SystemVerilog/Tcl diagnostics.
-            - Fixed the caret jumping back to an off-screen position after
-              closing a dialog or returning focus; wrap/line-number toggles,
-              DPI and tab-size changes and background scan publication now
-              keep the parked caret in place.
+            - `br4`: settings pages with per-type tab size, indent and virtual
+              space; Save As with encoding, BOM and EOL; Reload As; encoding
+              kept in the MRU; find in selection, multi-line patterns and a
+              replace-all confirmation.
+            - `br4`: crash and session recovery with scheduled snapshots.
+            - Printing: user margins (0–50 mm) on Windows, macOS and `br4`,
+              in Settings, the print window/panel and the CLI.
+            - macOS: drag and drop, print margins in the print panel,
+              settings merged across instances.
+            - Windows: Windows 7 GDI printing now falls back to a system
+              symbol font for glyphs missing from the editor font; multi-file
+              drag and drop.
+            - Fixes: two-stage Home/End under word wrap, a dead row in the
+              split `br4` layout, IME key loss, and save, settings and dialog
+              edge cases.
+
+            **Known issues**
+            - Printing to paper has been verified with virtual printers
+              (Microsoft Print to PDF, XPS) only; physical printers may differ
+              in margins and copies.
+            - The interface is English-only.
+            - Exotic fonts and the optional Direct3D backend can render some
+              glyph clusters differently.
 
             **Windows requirements:** Windows 7 SP1 or later, 64-bit. The exe
             is self-contained: the C/C++ runtime is linked in, so no Visual
