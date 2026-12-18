@@ -99,3 +99,14 @@
 **CI и публикация.** Release run `50315816501` — success (windows, linux, publish), macOS run `50315816444` — success, artifact `bred4-0.3.0-macos` (5 727 253 Б). GitHub Release: https://github.com/Klug76/bred4/releases/tag/v0.3.0, title `Bred4 0.3.0`, prerelease true; ассеты `bred4-0.3.0-windows-x64.exe` (6 700 544 Б) и `bred4-0.3.0-linux-x86_64.tar.gz` (5 346 388 Б). Скачанный exe: FileVersion/ProductVersion 0.3.0, `Bred4 text editor`; tarball содержит `br4` с битом +x, максимальный символ — `GLIBC_2.34` (≤ 2.35).
 
 **Осталось.** Живые приёмки без железа: физический принтер Win (Q10, у тестера), copies/collate на бумаге, mac-принтер, CentOS `lp`; P3 Win32-аудита — backlog. Код после mac-прогона не менялся.
+## 2026-12-19 — Tier-A lookbehind: нулевая альтернатива в `lb_seq`
+
+**Баг и причина.** У `always @(*)` правило `#attributes` стартовало на `(*` и красило весь код до ближайшего `*)` как имена атрибутов (после `@(*)` шли keyword-спаны на `q`, `d`, `begin`, `end`, `wire`, `assign`; при настоящем `(* keep *)` ниже — весь интервал между ними). Причина в генераторе, не в грамматике: `lb_seq()` для `Rep` не добавлял нулевую альтернативу при `min == 0`, поэтому `@[ \t\r\n]?` разворачивался только в ширину 2 (`@ `), и negative lookbehind `(?<!@[ \t\r\n]?)` не отсекал `@(`; `@ (*)` при этом работал. Проверка через сам генератор: `lb_seq('@[ \t\r\n]?')` давал `[(2, ...)]`. `add_lbset()` уже умел `has_zero` (`0x8000`), то есть ветка была предусмотрена, но не заполнялась.
+
+**Фикс.** `tools/gen_lex_vm.py`: в ветке `Rep` при `node.min == 0` в `out` сразу кладётся `(0, None, ())`; дальше цикл добавляет ширины 1..max как раньше. Из текущих грамматик это затрагивает только SV-атрибуты: остальные lookbehind с `?`/`*` (C#, LaTeX, AS3, `port-net-parameter`) уходят в generic-путь и `lb_seq` не используют. Перегенерация `python -I tools/gen_lex_vm.py --all` изменила только `brd_lex_vm_blob_systemverilog.c` (40 состояний, 626 правил, 4034 инструкции); остальные блобы побайтно те же.
+
+**Тест.** `tests/test_brd_lex_a_doc.c`: `DocFixture.systemverilog_event_control_is_not_attribute` — `always @(*)` и `always @ (*)` с телами (ожидаются `BRD_LEX_K_VARIABLE` на `q`/`d`/`e`/`f`) плюс настоящий `(* keep *)` (ожидается keyword на `keep`). Прогон `bench_lex --dump` до/после: `q`/`d` были kind 3, стали kind 8; `(* keep *)` по-прежнему атрибут.
+
+**Гейты.** `build.bat Debug` сначала упёрся в LNK1168 (запущенный `bred4.exe` PID 13488 держал файл); после его завершения полная сборка прошла. `test.bat fast` — 75/75, `generated_lex_vm` — passed (70 с), `gate.bat` — 78 блокирующих + 6 perf, skip-проверка чистая.
+
+**Ассеты тестера.** Набор `lex_probe1/verilog/assets` (board_specific_top.sv, waveform_gen.sv и мутации с лишними/пропущенными запятыми, `;`, скобками, апострофом в `ifdef`) лежит вне репозитория и в git не добавлялся. Разбор ошибок и план SV-грамматики — следующим шагом.

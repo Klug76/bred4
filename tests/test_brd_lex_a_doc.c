@@ -2164,4 +2164,34 @@ UTEST_F(DocFixture, a_oom_retry_after_edit)
     ASSERT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
 }
 
+/* `@(*)` is an event control, not an attribute: the negative lookbehind
+ * `(?<!@[ \t\r\n]?)` has a zero-repetition alternative, so the attribute
+ * rule must not start on the `(*` and swallow the block body. */
+UTEST_F(DocFixture, systemverilog_event_control_is_not_attribute)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "always @(*) begin\n"
+                          "  q = d;\n"
+                          "end\n"
+                          "always @ (*) begin\n"
+                          "  e = f;\n"
+                          "end\n"
+                          "(* keep *) wire k;\n",
+                          BRD_LANG_SYSTEMVERILOG));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 6, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 6, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 6, 3, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+}
+
 UTEST_MAIN();

@@ -1451,7 +1451,7 @@ def lb_seq(node, depth=0):
         item = lb_seq(node.item, depth + 1)
         if item is None:
             return None
-        out = []
+        out = [(0, None, ())] if node.min == 0 else []
         cur = [(0, None, ())]
         for cnt in range(1, node.max + 1):
             new = []
