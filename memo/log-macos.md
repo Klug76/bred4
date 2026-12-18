@@ -167,3 +167,13 @@ Release не собирался (только по указанию).
 **Правки.** `CMakeLists.txt` — `MACOSX_BUNDLE_BUNDLE_NAME bred4` → `Bred4` (шаблон `Info.plist.in` подставляет его и в `CFBundleName`, и в `CFBundleDisplayName`): меню app-меню теперь «About Bred4»/«Hide Bred4»/«Quit Bred4», так же About-панель и имя в Dock; `OUTPUT_NAME` остался `bred4`, поэтому бандл — `bred4.app`, исполняемый — `Contents/MacOS/bred4`. `AppController.swift` — фолбэк `appName` `"bred4"` → `"Bred4"` (срабатывает только если в бандле нет CFBundleName). `tty_settings.c` — строка About-бокса `br4 <ver> - bred4 terminal line` → `br4 <ver> - Bred4 terminal line`; `br4` в ней — имя ELF и оставлено.
 
 **Проверка.** `./build.sh Debug` — exit 0; в собранном `build/bred4.app/Contents/Info.plist` `CFBundleName`/`CFBundleDisplayName` = `Bred4`, `CFBundleExecutable` = `bred4`. `ctest -LE perf` — **78/78** (75.6 с), включая `TtyApp.AboutOverlayShowsVersionAndCloses`. Windows-линия не менялась: там титул уже `... - Bred4 <version>`, About-заголовок `About Bred4`.
+
+## 2026-12-18 — GUI-приёмка mac: отображаемое имя Bred4
+
+**Запуск.** По прямой просьбе автора: `open -n build/bred4.app --args /tmp/bred4_gui_accept/accept.txt` (два инстанса за прогон, оба закрыты через меню).
+
+**Имя.** Система регистрирует приложение как `Bred4` (`listApps`: `com.bred4.app` → `Bred4`); app-меню — «About Bred4», «Hide Bred4», «Quit Bred4»; на скриншоте menubar читается `Bred4 File View Edit`. Панель About: иконка, «Bred4», «Version 0.2.1 (1)», «Copyright © 2026 Klug76. MIT License.». Заголовок окна документа не менялся — имя файла (`accept.txt`).
+
+**Рендер и ввод.** Кириллица, CJK, ZWJ-эмодзи с RI-флагом, табы, trailing spaces — рисуются; `End` двигает каретку (`Ln 1, Col 21`), статус-бар: `UTF-8`, `LF`. **`1 err` в статус-баре — не дефект имени:** в приёмочном файле есть строка с табами, `brd_lang_sniff` (`src/core/lex/brd_lang.c:163-176`) определяет содержимое как TSV, а TSV-валидатор видит разное число колонок.
+
+**Выход.** Оба инстанса закрыты пунктом меню; в unified log по одному `flo exit: 0 live blocks, 0 bytes` (16:12:10 и 16:12:28), приёмочный файл не изменён (239 Б, mtime тот же).
