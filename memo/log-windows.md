@@ -85,3 +85,6 @@
 **GDI `--out` smoke.** Headless `BRED4_PRINT_BACKEND=gdi bred4.exe --print ... --printer "Microsoft Print to PDF" --out out.pdf`: exit 0, PDF 52 171 Б, лог `job pages 1-1 printed=1 result=done`, `flo exit: 0`; пункт live GDI `--out` в PLAN закрыт.
 
 **Доки и дальше.** PLAN: статус 18.12, P2 закрыты, live GDI `--out` закрыт, счётчики тестов; facts-windows: 84/78 записей, метки, Asan 78/78. Дальше по плану релиза: передача на mac (pull + Debug-тесты), затем по явному указанию — бамп 0.3.0, release notes, ReleaseStatic/WSL, тег.
+## 2026-12-18 — Release notes 0.3.0: убрана «print diagnostics»
+
+**Решение автора.** Из пункта про Windows убрать «and print diagnostics»: это внутренние строки `bred4_dbg.log` (`print: gdi: font/job pages/margins`), пользовательской диагностики в UI нет. Итоговая формулировка пункта: «Windows: Windows 7 GDI printing now falls back to a system symbol font for glyphs missing from the editor font; multi-file drag and drop.» Остальные пять пунктов и три строки Known issues — без изменений (текст — в `handoff/handoff-2026-12-18-155822.md`, эта правка его перекрывает). Применять при бампе 0.3.0 в `.github/workflows/release.yml`.
