@@ -4087,4 +4087,20 @@ UTEST(EditState, SnapColUsesWrapLayout)
     es_close(&e);
 }
 
+UTEST(EditState, PasteBlobBudgetFits)
+{
+    uint64_t total = 0;
+    ASSERT_TRUE(brd_edit_paste_blob_fits(1, 10, 0, &total));
+    ASSERT_EQ(4u + 5u + 10u, total);
+
+    const uint32_t max_seg = (UINT32_MAX - 4u) / 5u;
+    ASSERT_TRUE(brd_edit_paste_blob_fits(max_seg, 0, 0, NULL));
+    ASSERT_FALSE(brd_edit_paste_blob_fits(max_seg + 1u, 0, 0, NULL));
+
+    ASSERT_FALSE(brd_edit_paste_blob_fits(1, 0, UINT32_MAX, NULL));
+    ASSERT_TRUE(brd_edit_paste_blob_fits(1, BRD_MAX_DOC_BYTES, 0, NULL));
+    ASSERT_FALSE(brd_edit_paste_blob_fits(1, BRD_MAX_DOC_BYTES + 1u, 0, NULL));
+    ASSERT_FALSE(brd_edit_paste_blob_fits(1, BRD_MAX_DOC_BYTES - 1u, 2, NULL));
+}
+
 UTEST_MAIN()

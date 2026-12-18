@@ -498,6 +498,12 @@ bool brd_edit_paste_bytes(BrdEditState *st, const uint8_t *bytes,
                           uint32_t len, bool column, bool plain,
                           uint64_t now_us, const BrdEditViewport *vp);
 
+/* Checks the piece-blob budget: `total = 4 + 5*nseg + pads + sum_len` must
+ * fit uint32 (the blob format) and the text part (`sum_len + pads`) must fit
+ * the document cap. Fills `out_total` when non-NULL. */
+bool brd_edit_paste_blob_fits(uint32_t nseg, uint64_t sum_len, uint64_t pads,
+                              uint64_t *out_total);
+
 /* ── find / match reveal (T5.2a) ────────────────────────────────────── */
 
 typedef struct {

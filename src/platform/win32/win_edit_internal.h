@@ -160,6 +160,8 @@ bool win_edit_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                        bool *out_column);
 bool win_edit_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                        bool column);
+/* Clipboard size guard: `bytes` is GlobalSize, `chars` its UTF-16 units. */
+bool win_clip_paste_size_ok(size_t chars, size_t bytes);
 
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt,
              float *pr);

@@ -10643,6 +10643,18 @@ UTEST(Edit, MegaPasteConversionCost)
     win_edit_set_wrap(g_edit, false);
 }
 
+UTEST(Edit, ClipPasteSizeGuard)
+{
+    ASSERT_TRUE(win_clip_paste_size_ok(100, 200));
+    ASSERT_TRUE(win_clip_paste_size_ok((size_t)BRD_MAX_FILE_SIZE,
+                                       (size_t)BRD_MAX_FILE_SIZE * 2));
+    ASSERT_FALSE(win_clip_paste_size_ok((size_t)BRD_MAX_FILE_SIZE + 1,
+                                        ((size_t)BRD_MAX_FILE_SIZE + 1)
+                                            * 2));
+    ASSERT_FALSE(win_clip_paste_size_ok(0, 0));
+    ASSERT_FALSE(win_clip_paste_size_ok(10, 3));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

@@ -1,10 +1,19 @@
 #include "win_edit_internal.h"
 #include "win_toast.h"
 #include "core/brd_clip.h"
+#include "core/brd_doc.h"
+#include "core/brd_file.h"
 #include "core/brd_oom.h"
 #include "core/brd_sesc.h"
 
 /* Clipboard commands: copy/cut, paste source and blob assembly. */
+
+bool win_clip_paste_size_ok(size_t chars, size_t bytes)
+{
+    if (bytes < sizeof(WCHAR)) return false;
+    if (bytes / sizeof(WCHAR) != chars) return false;
+    return chars <= (size_t)BRD_MAX_FILE_SIZE;
+}
 
 static size_t clip_units_of(const uint8_t *bytes, uint32_t len, WCHAR *w)
 {
@@ -465,6 +474,12 @@ static bool paste_source_bytes(EditState *st, uint8_t **out_bytes,
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
     if (!h) { CloseClipboard(); return false; }
     SIZE_T sz = GlobalSize(h);
+    if (!win_clip_paste_size_ok((size_t)(sz / sizeof(WCHAR)), (size_t)sz)) {
+        win_log(WIN_LOG_ERROR, "clipboard: paste too large (%Iu bytes)",
+                (size_t)sz);
+        CloseClipboard();
+        return false;
+    }
     WCHAR *src = (WCHAR *)GlobalLock(h);
     if (!src) { CloseClipboard(); return false; }
 
@@ -494,18 +509,15 @@ static bool paste_source_bytes(EditState *st, uint8_t **out_bytes,
                 wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
     }
 
-    if (wlen > (size_t)UINT32_MAX / 4u) {
-        win_log(WIN_LOG_ERROR, "clipboard: paste too large (%Iu chars)",
-                wlen);
-        free(text);
-        return false;
-    }
-
     /* UTF-16 -> internal bytes; lone surrogates (incl. the escape range)
-     * become U+FFFD */
-    uint8_t *bytes = (uint8_t *)malloc(wlen * 4u + 4u);
+     * become U+FFFD. The buffer is capped at the document cap: a larger
+     * conversion is rejected before it can be handed to the core. */
+    const size_t cap_bytes = (size_t)BRD_MAX_DOC_BYTES;
+    size_t alloc = wlen * 4u + 4u;
+    if (alloc > cap_bytes + 4u) alloc = cap_bytes + 4u;
+    uint8_t *bytes = (uint8_t *)malloc(alloc);
     if (!bytes) {
-        brd_oom_report("malloc", "win_edit.paste.utf8", wlen * 4u + 4u, NULL);
+        brd_oom_report("malloc", "win_edit.paste.utf8", alloc, NULL);
         free(text);
         return false;
     }
@@ -525,8 +537,16 @@ static bool paste_source_bytes(EditState *st, uint8_t **out_bytes,
             cp = 0xFFFDu;
         }
         int nw = brd_sesc_put_cp(bytes + n, cp);
-        n += nw > 0 ? (uint32_t)nw
-                    : (uint32_t)brd_sesc_put_cp(bytes + n, 0xFFFDu);
+        if (nw <= 0) nw = brd_sesc_put_cp(bytes + n, 0xFFFDu);
+        if ((size_t)n + (size_t)nw > cap_bytes) {
+            win_log(WIN_LOG_ERROR,
+                    "clipboard: paste exceeds the document cap (%Iu chars)",
+                    wlen);
+            free(bytes);
+            free(text);
+            return false;
+        }
+        n += (uint32_t)nw;
     }
     free(text);
     *out_bytes = bytes;

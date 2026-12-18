@@ -130,14 +130,32 @@ static uint32_t es_paste_segments(const uint8_t *bytes, uint32_t n,
  * own EOL marker, the last one BRD_EOL_NONE; pad_first spaces are
  * prepended to the first segment and pad_last appended to the last
  * (virtual-space / split-tab materialization in one undo step). */
+bool brd_edit_paste_blob_fits(uint32_t nseg, uint64_t sum_len, uint64_t pads,
+                              uint64_t *out_total)
+{
+    const uint64_t total = 4u + (uint64_t)nseg * 5u + pads + sum_len;
+    if (out_total) *out_total = total;
+    if (total > UINT32_MAX) return false;
+    if (sum_len + pads > BRD_MAX_DOC_BYTES) return false;
+    return true;
+}
+
 static uint8_t *es_paste_blob_build(const EsPasteSeg *seg, uint32_t nseg,
                                     const uint8_t *bytes, BrdEol eol,
                                     uint32_t pad_first, uint32_t pad_last,
                                     uint32_t *out_len)
 {
-    uint32_t len = 4 + pad_first + pad_last;
+    uint64_t sum_len = 0;
     for (uint32_t s = 0; s < nseg; s++)
-        len += 5 + seg[s].len;
+        sum_len += seg[s].len;
+    uint64_t total = 0;
+    if (!brd_edit_paste_blob_fits(nseg, sum_len,
+                                  (uint64_t)pad_first + pad_last, &total)) {
+        brd_oom_report("limit", "brd_edit.paste.blob", (size_t)total,
+                       "paste blob exceeds the document cap");
+        return NULL;
+    }
+    uint32_t len = (uint32_t)total;
     uint8_t *blob = (uint8_t *)malloc(len);
     if (!blob) {
         brd_oom_report("malloc", "brd_edit.paste.blob", len, NULL);
