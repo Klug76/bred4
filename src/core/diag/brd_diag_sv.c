@@ -7,7 +7,7 @@
  * escaped identifiers are skipped; declarations are not parsed.
  */
 
-#define SV_CKPT_HDR 24
+#define SV_CKPT_HDR 36
 #define SV_CKPT_OPEN_MAX 80
 #define SV_DEPTH_MAX 256
 
@@ -48,6 +48,7 @@ typedef struct {
     uint8_t  pp_cont;
     uint8_t  pp_check;
     uint8_t  pending_slash;
+    uint8_t  comma_pending;
     uint8_t  ident_active;
     uint8_t  ident_overflow;
     uint8_t  ident_len;
@@ -55,6 +56,7 @@ typedef struct {
     uint32_t ident_row, ident_off;
     uint32_t comment_row, comment_off;
     uint32_t quote_row, quote_off;
+    uint32_t comma_row, comma_off;
     int      depth;
     SvFrame  stack[SV_DEPTH_MAX];
 } SvState;
@@ -155,6 +157,60 @@ static uint8_t bracket_close(uint8_t open)
     return 0;
 }
 
+/* Length of a compiler-directive name without the leading backtick. */
+static int directive_word_len(const uint8_t *p, uint32_t len, uint32_t pos)
+{
+    static const char *const words[] = {
+        "ifdef", "ifndef", "define", "undef", "undefineall", "elsif",
+        "endif", "include", "timescale", "default_nettype", "resetall",
+        "celldefine", "endcelldefine", "pragma", "line", "begin_keywords",
+        "end_keywords", "unconnected_drive", "nounconnected_drive",
+    };
+    if (pos >= len || !ident_start(p[pos])) return 0;
+    uint32_t n = 0;
+    while (pos + n < len && ident_char(p[pos + n])) n++;
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++) {
+        size_t wl = strlen(words[i]);
+        if (wl == n && memcmp(p + pos, words[i], wl) == 0) return (int)n;
+    }
+    return 0;
+}
+
+/* Index of the bracket frame matching `c`, above the nearest block frame.
+ * Brackets are only closed inside their enclosing block. */
+static int find_bracket_frame(const SvState *s, uint8_t c)
+{
+    for (int i = s->depth - 1; i >= 0; i--) {
+        if (s->stack[i].kind != 0) return -1;
+        if (bracket_close(s->stack[i].open) == c) return i;
+    }
+    return -1;
+}
+
+/* Index of the topmost block frame when it matches the closing word. */
+static int find_block_frame(const SvState *s, const uint8_t *p, uint32_t n)
+{
+    for (int i = s->depth - 1; i >= 0; i--) {
+        if (s->stack[i].kind != 1) continue;
+        return block_close_matches(s->stack[i].open, p, n) ? i : -1;
+    }
+    return -1;
+}
+
+/* A close token proves the frames above it were never closed; report them
+ * at their openers and drop them so the enclosing context can resync. */
+static void report_unclosed_above(SvState *s, int keep, bool emit, BrdDiag *d)
+{
+    for (int i = keep + 1; i < s->depth; i++) {
+        const SvFrame *f = &s->stack[i];
+        uint16_t code = f->kind == 0 ? BRD_DIAG_SV_UNCLOSED_BRACKET
+                                     : BRD_DIAG_SV_UNCLOSED_BLOCK;
+        uint8_t n = f->kind == 0 ? 1 : block_open_len(f->open);
+        if (emit)
+            brd_diag_add(d, f->row, f->off, f->off + n, code);
+    }
+}
+
 static void sv_init(BrdDiag *d)
 {
     SvState *s = sv_state(d);
@@ -182,12 +238,13 @@ static void push_frame(SvState *s, int kind, int open, int row, uint32_t off,
 static void handle_close(SvState *s, uint8_t c, int row, uint32_t off,
                          bool emit, BrdDiag *d)
 {
-    if (s->depth > 0) {
-        SvFrame *top = &s->stack[s->depth - 1];
-        if (top->kind == 0 && bracket_close(top->open) == c) {
-            s->depth--;
-            return;
-        }
+    (void)row;
+    (void)off;
+    int mi = find_bracket_frame(s, c);
+    if (mi >= 0) {
+        report_unclosed_above(s, mi, emit, d);
+        s->depth = mi;
+        return;
     }
     if (emit)
         brd_diag_add(d, (uint32_t)row, off, off + 1,
@@ -203,12 +260,11 @@ static void handle_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
         return;
     }
     if (!block_is_close(p, n)) return;
-    if (s->depth > 0) {
-        SvFrame *top = &s->stack[s->depth - 1];
-        if (top->kind == 1 && block_close_matches(top->open, p, n)) {
-            s->depth--;
-            return;
-        }
+    int mi = find_block_frame(s, p, n);
+    if (mi >= 0) {
+        report_unclosed_above(s, mi, emit, d);
+        s->depth = mi;
+        return;
     }
     if (emit) {
         uint16_t code = BRD_DIAG_SV_UNEXPECTED_BLOCK_END;
@@ -248,9 +304,28 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
         while (j < len && is_space(p[j])) j++;
         if (j == len) return;
         if (p[j] == '`') {
+            s->comma_pending = 0;
             s->pp_skip = 1;
             s->pp_check = 0;
             return;
+        }
+        int dw = directive_word_len(p, len, j);
+        if (dw > 0) {
+            uint32_t k = j + (uint32_t)dw;
+            while (k < len && is_space(p[k])) k++;
+            bool looks_like_directive = k == len || ident_start(p[k])
+                || (p[k] >= '0' && p[k] <= '9') || p[k] == '('
+                || p[k] == '$' || p[k] == '\\' || p[k] == '"';
+            if (looks_like_directive) {
+                if (emit)
+                    brd_diag_add(d, (uint32_t)row, off + j,
+                                 off + j + (uint32_t)dw,
+                                 BRD_DIAG_SV_MISSING_BACKTICK);
+                s->comma_pending = 0;
+                s->pp_skip = 1;
+                s->pp_check = 0;
+                return;
+            }
         }
         s->pp_check = 0;
         i = j;
@@ -334,6 +409,7 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             }
         }
         if (c == '"') {
+            s->comma_pending = 0;
             s->phase = SV_STRING;
             s->quote = c;
             s->quote_row = (uint32_t)row;
@@ -342,20 +418,37 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             continue;
         }
         if (c == '\\') {
+            s->comma_pending = 0;
             s->phase = SV_ESCAPED_ID;
             i++;
             continue;
         }
         if (c == '(' || c == '[' || c == '{') {
+            s->comma_pending = 0;
             push_frame(s, 0, c, row, off + i, emit, d);
             i++;
             continue;
         }
         if (c == ')' || c == ']' || c == '}') {
+            if (s->comma_pending) {
+                if (emit)
+                    brd_diag_add(d, s->comma_row, s->comma_off,
+                                 s->comma_off + 1,
+                                 BRD_DIAG_SV_TRAILING_COMMA);
+                s->comma_pending = 0;
+            }
             handle_close(s, c, row, off + i, emit, d);
             i++;
             continue;
         }
+        if (c == ',') {
+            s->comma_pending = 1;
+            s->comma_row = (uint32_t)row;
+            s->comma_off = off + i;
+            i++;
+            continue;
+        }
+        s->comma_pending = 0;
         if (ident_start(c)) {
             s->ident_active = 1;
             s->ident_overflow = 0;
@@ -468,6 +561,12 @@ static uint16_t sv_state_save(const BrdDiag *d, uint8_t *out)
     wr32(out + 12, s->comment_off);
     wr32(out + 16, s->quote_row);
     wr32(out + 20, s->quote_off);
+    wr32(out + 24, s->comma_row);
+    wr32(out + 28, s->comma_off);
+    out[32] = s->comma_pending;
+    out[33] = 0;
+    out[34] = 0;
+    out[35] = 0;
     uint32_t n = SV_CKPT_HDR;
     uint8_t stored = 0;
     for (int i = 0; i < s->depth && i < SV_CKPT_OPEN_MAX; i++) {
@@ -501,6 +600,9 @@ static void sv_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     s->comment_off = rd32(blob + 12);
     s->quote_row = rd32(blob + 16);
     s->quote_off = rd32(blob + 20);
+    s->comma_row = rd32(blob + 24);
+    s->comma_off = rd32(blob + 28);
+    s->comma_pending = blob[32] != 0;
     if (s->depth > SV_DEPTH_MAX) s->depth = SV_DEPTH_MAX;
     int stored = blob[7];
     uint16_t p = SV_CKPT_HDR;

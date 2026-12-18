@@ -955,8 +955,11 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   XML — well-formedness (QName, entities, roots). CSS — баланс фигурных
   скобок/комментарии/строки; CSV — число полей и незакрытая кавычка;
   SystemVerilog — баланс блоков (`module/endmodule`, `begin/end`,
-  `case/endcase`, `fork/join*`, `generate/endgenerate`), скобок,
-  комментариев и строк (preprocessor-строки и escaped identifiers
+  `case/endcase`, `fork/join*`, `generate/endgenerate`), скобок с
+  восстановлением стека: чужая закрывающая ищет свой открыватель выше
+  ближайшего блока, промежуточные открытые помечаются `unclosed`, затем
+  закрывается блок; запятая перед закрывающей, директива без `` ` ``,
+  комментарии и строки (preprocessor-строки и escaped identifiers
   пропускаются); Tcl — braced words, command substitutions и quoted words;
   Batch/CMD — блоки `if/else/for`, `for %i`/`do`, `if` без команды и
   `goto`/`call :label` по меткам (файловый EOF-проход); Registry —

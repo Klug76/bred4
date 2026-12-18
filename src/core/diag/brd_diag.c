@@ -753,6 +753,10 @@ const char *brd_diag_message(uint16_t code)
         return "Unclosed block";
     case BRD_DIAG_SV_NESTING_TOO_DEEP:
         return "Nesting is too deep";
+    case BRD_DIAG_SV_MISSING_BACKTICK:
+        return "Missing '`' before compiler directive";
+    case BRD_DIAG_SV_TRAILING_COMMA:
+        return "Trailing comma";
     case BRD_DIAG_TCL_UNCLOSED_BRACE:
         return "Unclosed brace";
     case BRD_DIAG_TCL_UNCLOSED_BRACKET:
