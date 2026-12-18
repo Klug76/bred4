@@ -152,4 +152,34 @@ UTEST(DlgFilters, Defaults)
     ASSERT_TRUE(win_dlg_filters(NULL) == filters);
 }
 
+static bool initial_names(const WCHAR *path, const WCHAR *want_folder,
+                          const WCHAR *want_name)
+{
+    WCHAR folder[MAX_PATH];
+    WCHAR name[MAX_PATH];
+    if (!win_dlg_sys_initial_names(path, folder, MAX_PATH, name, MAX_PATH))
+        return false;
+    return wcscmp(folder, want_folder) == 0 && wcscmp(name, want_name) == 0;
+}
+
+UTEST(DlgFilters, SysInitialNames)
+{
+    ASSERT_TRUE(initial_names(L"foo.txt", L"", L"foo.txt"));
+    ASSERT_TRUE(initial_names(L"sub\\foo.txt", L"sub", L"foo.txt"));
+    ASSERT_TRUE(initial_names(L"C:\\", L"C:\\", L""));
+    ASSERT_TRUE(initial_names(L"C:\\dir\\", L"C:\\dir", L""));
+    ASSERT_TRUE(initial_names(L"C:foo.txt", L"C:", L"foo.txt"));
+    ASSERT_TRUE(initial_names(L"C:\\dir\\foo.txt", L"C:\\dir", L"foo.txt"));
+    ASSERT_TRUE(initial_names(L"\\\\srv\\share\\a.txt", L"\\\\srv\\share",
+                              L"a.txt"));
+    ASSERT_TRUE(initial_names(L"a/b/c.txt", L"a/b", L"c.txt"));
+    ASSERT_TRUE(initial_names(L"\\foo.txt", L"\\", L"foo.txt"));
+
+    WCHAR folder[4];
+    WCHAR name[4];
+    ASSERT_FALSE(win_dlg_sys_initial_names(L"", folder, 4, name, 4));
+    ASSERT_FALSE(win_dlg_sys_initial_names(L"longname.txt", folder, 4, name,
+                                           4));
+}
+
 UTEST_MAIN()

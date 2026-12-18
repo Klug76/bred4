@@ -594,18 +594,12 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
     dialog->SetDefaultExtension(filters[filter_index].def_ext);
 
     if (path[0]) {
-        WCHAR dir[MAX_PATH];
-        wcsncpy(dir, path, MAX_PATH - 1);
-        dir[MAX_PATH - 1] = 0;
-        WCHAR *slash = wcsrchr(dir, L'\\');
-        WCHAR *slash2 = wcsrchr(dir, L'/');
-        if (!slash || (slash2 && slash2 > slash)) slash = slash2;
-        if (slash) {
-            size_t prefix = (size_t)(slash - dir) + 1;
-            *slash = 0;
-            set_initial_folder(dialog, dir);
-            if (path[prefix])
-                dialog->SetFileName(path + prefix);
+        WCHAR folder[MAX_PATH];
+        WCHAR name[MAX_PATH];
+        if (win_dlg_sys_initial_names(path, folder, MAX_PATH, name,
+                                      MAX_PATH)) {
+            if (folder[0]) set_initial_folder(dialog, folder);
+            if (name[0]) dialog->SetFileName(name);
         }
     }
 

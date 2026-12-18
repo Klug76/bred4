@@ -39,6 +39,15 @@ bool win_dlg_filter_sync_name(const WCHAR *name, const WCHAR *prev_ext,
                               const WCHAR *next_ext, WCHAR *out,
                               size_t cap);
 
+/* Splits an initial Save As path into the folder and the file name for the
+ * system dialog. `folder` keeps the drive root ("C:\") but drops a trailing
+ * separator elsewhere; `name` is the last component and may be empty. A
+ * drive-relative "C:foo.txt" yields folder "C:" and name "foo.txt".
+ * Returns false for an empty path or when an output does not fit. */
+bool win_dlg_sys_initial_names(const WCHAR *path, WCHAR *folder,
+                               size_t folder_cap, WCHAR *name,
+                               size_t name_cap);
+
 #ifdef __cplusplus
 }
 #endif

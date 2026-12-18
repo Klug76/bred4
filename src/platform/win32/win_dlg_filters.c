@@ -235,3 +235,42 @@ bool win_dlg_filter_sync_name(const WCHAR *name, const WCHAR *prev_ext,
     out[pos] = 0;
     return wcscmp(out, name) != 0;
 }
+
+bool win_dlg_sys_initial_names(const WCHAR *path, WCHAR *folder,
+                               size_t folder_cap, WCHAR *name,
+                               size_t name_cap)
+{
+    if (!path || !path[0] || !folder || !folder_cap || !name || !name_cap)
+        return false;
+    folder[0] = 0;
+    name[0] = 0;
+
+    const size_t len = wcslen(path);
+    size_t sep = (size_t)-1;
+    for (size_t i = 0; i < len; i++)
+        if (path[i] == L'\\' || path[i] == L'/') sep = i;
+
+    size_t folder_len = 0;
+    const WCHAR *file = path;
+    if (sep != (size_t)-1) {
+        folder_len = sep + 1;
+        file = path + sep + 1;
+        bool drive_root = folder_len == 3 && path[0] && path[1] == L':';
+        while (folder_len > 1 && !drive_root
+               && (path[folder_len - 1] == L'\\'
+                   || path[folder_len - 1] == L'/'))
+            folder_len--;
+    } else if (len >= 2 && path[1] == L':') {
+        folder_len = 2;
+        file = path + 2;
+    }
+
+    const size_t file_len = wcslen(file);
+    if (folder_len + 1 > folder_cap || file_len + 1 > name_cap)
+        return false;
+    memcpy(folder, path, folder_len * sizeof(WCHAR));
+    folder[folder_len] = 0;
+    memcpy(name, file, file_len * sizeof(WCHAR));
+    name[file_len] = 0;
+    return true;
+}
