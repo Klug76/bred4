@@ -852,6 +852,51 @@ UTEST(Edit, DragSelectsAcrossRowsAndCaptureLossKeepsIt)
     ASSERT_EQ(1, v.sel_row1);
 }
 
+UTEST(Edit, WrapToggleDuringDragReleasesCapture)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo");
+    win_edit_set_wrap(g_edit, false);
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw; (void)pr;
+    int x0 = (int)pl;
+    int y0 = (int)(pt + 0.5f * lh);
+    int y1 = (int)(pt + 1.5f * lh);
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x0, (short)y0));
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x0, (short)y1));
+    ASSERT_TRUE(win_edit_debug_capture_owner() == g_edit);
+
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_TRUE(win_edit_debug_capture_owner() == NULL);
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x0, (short)y1));
+    ASSERT_TRUE(GetCapture() == NULL);
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, WrapOffKeepsDragCapture)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo");
+    win_edit_set_wrap(g_edit, true);
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw; (void)pr;
+    int x0 = (int)pl;
+    int y0 = (int)(pt + 0.5f * lh);
+    int y1 = (int)(pt + 1.5f * lh);
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x0, (short)y0));
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x0, (short)y1));
+    ASSERT_TRUE(win_edit_debug_capture_owner() == g_edit);
+
+    win_edit_set_wrap(g_edit, false);
+    ASSERT_TRUE(win_edit_debug_capture_owner() == g_edit);
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x0, (short)y1));
+    ASSERT_TRUE(win_edit_debug_capture_owner() == NULL);
+}
+
 UTEST(Edit, DoubleClickSelectsWord)
 {
     ASSERT_TRUE(env_ensure());

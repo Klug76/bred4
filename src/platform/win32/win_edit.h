@@ -354,6 +354,9 @@ void win_edit_debug_timer(HWND edit, UINT id);
 void win_edit_debug_focus(HWND edit, bool focused);
 void win_edit_debug_modifiers(HWND edit, bool ctrl, bool alt, bool shift);
 
+/* Logical mouse capture owner; set even in headless mode. */
+HWND win_edit_debug_capture_owner(void);
+
 /* Advance the virtual clock used by headless autoscroll timers. */
 void win_edit_debug_advance_ms(HWND edit, int ms);
 

@@ -163,6 +163,10 @@ bool win_edit_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
 /* Clipboard size guard: `bytes` is GlobalSize, `chars` its UTF-16 units. */
 bool win_clip_paste_size_ok(size_t chars, size_t bytes);
 
+/* Mouse capture with a logical owner so headless tests can observe it. */
+void win_edit_capture_set(HWND wnd, bool headless);
+void win_edit_capture_release(HWND wnd, bool headless);
+
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt,
              float *pr);
 float text_area_x(EditState *st, float x);

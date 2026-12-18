@@ -2,6 +2,25 @@
 #include "core/diag/brd_diag.h"
 #include "core/lex/brd_lex.h"
 
+static HWND g_capture_owner;
+
+void win_edit_capture_set(HWND wnd, bool headless)
+{
+    g_capture_owner = wnd;
+    if (!headless) SetCapture(wnd);
+}
+
+void win_edit_capture_release(HWND wnd, bool headless)
+{
+    if (g_capture_owner == wnd) g_capture_owner = NULL;
+    if (!headless && GetCapture() == wnd) ReleaseCapture();
+}
+
+HWND win_edit_debug_capture_owner(void)
+{
+    return g_capture_owner;
+}
+
 void win_edit_tip_hide(EditState *st)
 {
     if (!st) return;
@@ -942,7 +961,7 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
     if (armed) {
         st->last_cursor.x = x;
         st->last_cursor.y = y;
-        if (!st->headless) SetCapture(st->self);
+        win_edit_capture_set(st->self, st->headless);
         autoscroll_arm(st, x, y);
     }
     prof_end(st, "click", 0.0);
@@ -951,10 +970,10 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
 
 static void edit_mouse_up(EditState *st)
 {
-    if (!brd_edit_drag_active(&st->core)) return;
-    drag_end(st);              /* before ReleaseCapture: the resulting
-                                * WM_CAPTURECHANGED must see no active drag */
-    if (!st->headless) ReleaseCapture();
+    if (brd_edit_drag_active(&st->core))
+        drag_end(st);          /* before release: WM_CAPTURECHANGED must see
+                                * no active drag */
+    win_edit_capture_release(st->self, st->headless);
 }
 
 static bool edit_wheel(EditState *st, UINT mods, int delta)
@@ -1348,7 +1367,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             win_edit_click_hit(st, BRD_EDIT_CLICK_WORD, &hit);
         }
         st->last_dblclk = now;
-        if (!st->headless) SetCapture(wnd);
+        win_edit_capture_set(wnd, st->headless);
         return 0;
     }
 
