@@ -168,6 +168,7 @@ struct PrintJobContext {
     std::shared_ptr<const BrdPrintStyle>         style;
     std::mutex                                   work_mutex;  /* layout + lex
                                                               * scratch      */
+    std::chrono::steady_clock::time_point        busy_warn{}; /* UI-only */
     ComPtr<PrintDocumentSource>                  source;
     /* The preview target is not agile (QI IAgileObject = E_NOINTERFACE);
      * Paginate/MakePage run on parallel NA_ON_MTA pool threads while
@@ -621,8 +622,21 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
         nullptr, brd_print_layout_destroy);
     {
         /* The shared clone memoizes; serialize the measure with every
-         * use function of the layouts over the same snapshot. */
-        std::lock_guard<std::mutex> work(ctx->work_mutex);
+         * use function of the layouts over the same snapshot. A busy
+         * worker (a blocking Close) must not freeze the UI: skip this
+         * round and let the caller retry, like InvalidatePreview. */
+        std::unique_lock<std::mutex> work(ctx->work_mutex,
+                                          std::try_to_lock);
+        if (!work.owns_lock()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (ctx->busy_warn.time_since_epoch().count() == 0
+                || now - ctx->busy_warn > std::chrono::seconds(1)) {
+                ctx->busy_warn = now;
+                win_log(WIN_LOG_WARN,
+                        "print: ui relayout skipped: the job holds the pool");
+            }
+            return NULL;
+        }
         if (ctx->frozen)
             layout.reset(brd_print_layout_measure(ctx->frozen, &g, &hooks));
         else
