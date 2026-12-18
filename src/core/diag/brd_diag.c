@@ -757,6 +757,8 @@ const char *brd_diag_message(uint16_t code)
         return "Missing '`' before compiler directive";
     case BRD_DIAG_SV_TRAILING_COMMA:
         return "Trailing comma";
+    case BRD_DIAG_SV_MISSING_COMMA:
+        return "Missing comma";
     case BRD_DIAG_TCL_UNCLOSED_BRACE:
         return "Unclosed brace";
     case BRD_DIAG_TCL_UNCLOSED_BRACKET:

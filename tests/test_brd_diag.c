@@ -2394,6 +2394,72 @@ UTEST_F(DiagFixture, sv_trailing_comma)
     ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
 }
 
+UTEST_F(DiagFixture, sv_parameter_missing_comma)
+{
+    const char *text =
+        "module m #(\n"
+        "  parameter int A = f(1)\n"
+        "  parameter int B = 2\n"
+        ") ();\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_COMMA));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2,
+                           BRD_DIAG_SV_MISSING_COMMA));
+}
+
+UTEST_F(DiagFixture, sv_parameter_comma_valid)
+{
+    const char *text =
+        "module m #(\n"
+        "  parameter int A = f(1),\n"
+        "  parameter logic [W-1:0] B = '0,\n"
+        "  parameter type T = logic,\n"
+        "  parameter my_type P = 1,\n"
+        "  parameter pkg::my_type Q = 2,\n"
+        "  parameter time K = 1ns,\n"
+        "  parameter int N = 1_000,\n"
+        "  parameter int E = 1e3\n"
+        ") ();\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, sv_parameter_missing_comma_budget_matches)
+{
+    const char *text =
+        "module m #(\n"
+        "  parameter w_x = $clog2 ( 800 ),\n"
+        "  parameter w_y = $clog2 ( 480 )\n"
+        "  parameter w_sound = 16\n"
+        ") ();\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_COMMA));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_COMMA));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
 UTEST_F(DiagFixture, sv_bracket_resync)
 {
     const char *text =

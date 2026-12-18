@@ -7,7 +7,7 @@
  * escaped identifiers are skipped; declarations are not parsed.
  */
 
-#define SV_CKPT_HDR 36
+#define SV_CKPT_HDR 48
 #define SV_CKPT_OPEN_MAX 80
 #define SV_DEPTH_MAX 256
 
@@ -49,6 +49,11 @@ typedef struct {
     uint8_t  pp_check;
     uint8_t  pending_slash;
     uint8_t  comma_pending;
+    uint8_t  list_active;
+    uint8_t  elem_phase;
+    uint8_t  last_tok;
+    uint8_t  sel_active;
+    uint8_t  pending_param;
     uint8_t  ident_active;
     uint8_t  ident_overflow;
     uint8_t  ident_len;
@@ -57,6 +62,8 @@ typedef struct {
     uint32_t comment_row, comment_off;
     uint32_t quote_row, quote_off;
     uint32_t comma_row, comma_off;
+    uint16_t list_depth;
+    uint16_t sel_depth;
     int      depth;
     SvFrame  stack[SV_DEPTH_MAX];
 } SvState;
@@ -211,6 +218,139 @@ static void report_unclosed_above(SvState *s, int keep, bool emit, BrdDiag *d)
     }
 }
 
+/* ── `#(...)` parameter list: missing comma ───────────────────────────── */
+
+enum {
+    SV_ELEM_START = 0,
+    SV_ELEM_NAME,
+    SV_ELEM_EXPR,
+};
+
+enum {
+    SV_TOK_NONE = 0,
+    SV_TOK_VALUE,
+    SV_TOK_OP,
+};
+
+static bool list_type_word(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "bit", "logic", "reg", "byte", "shortint", "int", "longint",
+        "integer", "time", "shortreal", "real", "realtime", "string",
+        "type", "signed", "unsigned", "var", "wire", "wand", "wor", "tri",
+        "triand", "trior", "trireg", "tri0", "tri1", "supply0", "supply1",
+        "uwire", "struct", "enum", "union", "packed", "interconnect",
+        "chandle", "event", "void", "genvar", "input", "output", "inout",
+        "ref",
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static bool list_operator_word(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "inside", "with", "dist", "matches", "iff", "and", "or", "not",
+        "intersect", "throughout", "within", "before", "after", "until",
+        "until_with", "implies", "nexttime",
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static bool list_terminator_word(const uint8_t *p, uint32_t n)
+{
+    static const char *const words[] = {
+        "end", "endmodule", "endinterface", "endprogram", "endchecker",
+        "endclass", "endpackage", "endconfig", "endfunction", "endtask",
+        "endproperty", "endsequence", "endgroup", "endprimitive",
+        "endclocking", "endgenerate", "join", "join_any", "join_none",
+        "begin", "else", "case", "casex", "casez", "randcase", "if", "for",
+        "while", "always", "always_comb", "always_ff", "always_latch",
+        "assign", "initial", "generate", "module", "interface", "package",
+        "program", "class", "function", "task", "property", "sequence",
+        "checker", "covergroup", "fork", "import", "export", "typedef",
+        "return", "break", "continue", "default",
+    };
+    for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+        if (tok_eq(p, n, words[i])) return true;
+    return false;
+}
+
+static void list_reset(SvState *s)
+{
+    s->list_active = 0;
+    s->elem_phase = SV_ELEM_START;
+    s->last_tok = SV_TOK_OP;
+    s->sel_active = 0;
+    s->list_depth = 0;
+    s->sel_depth = 0;
+}
+
+static void list_start(SvState *s)
+{
+    s->list_active = 1;
+    s->list_depth = (uint16_t)s->depth;
+    s->elem_phase = SV_ELEM_START;
+    s->last_tok = SV_TOK_OP;
+    s->sel_active = 0;
+    s->sel_depth = 0;
+}
+
+static void list_missing_comma(SvState *s, int row, uint32_t off, uint32_t n,
+                               bool emit, BrdDiag *d)
+{
+    (void)s;
+    if (emit)
+        brd_diag_add(d, (uint32_t)row, off, off + n,
+                     BRD_DIAG_SV_MISSING_COMMA);
+}
+
+static void list_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
+                       uint32_t off, bool emit, BrdDiag *d)
+{
+    if (!s->list_active || s->depth != (int)s->list_depth) return;
+    if (list_terminator_word(p, n)) {
+        list_reset(s);
+        return;
+    }
+    if (tok_eq(p, n, "parameter") || tok_eq(p, n, "localparam")) {
+        if (s->elem_phase == SV_ELEM_EXPR && s->last_tok == SV_TOK_VALUE)
+            list_missing_comma(s, row, off, n, emit, d);
+        s->elem_phase = SV_ELEM_START;
+        s->last_tok = SV_TOK_OP;
+        return;
+    }
+    if (list_operator_word(p, n)) {
+        s->elem_phase = SV_ELEM_EXPR;
+        s->last_tok = SV_TOK_OP;
+        return;
+    }
+    if (s->elem_phase == SV_ELEM_START && list_type_word(p, n)) {
+        s->last_tok = SV_TOK_OP;
+        return;
+    }
+    switch (s->elem_phase) {
+    case SV_ELEM_START:
+        s->elem_phase = SV_ELEM_NAME;
+        s->last_tok = SV_TOK_VALUE;
+        break;
+    case SV_ELEM_NAME:
+        /* Type/name ambiguity: `parameter my_type P` is legal. */
+        s->last_tok = SV_TOK_VALUE;
+        break;
+    default:
+        if (s->last_tok == SV_TOK_VALUE) {
+            list_missing_comma(s, row, off, n, emit, d);
+            s->elem_phase = SV_ELEM_NAME;
+        }
+        s->last_tok = SV_TOK_VALUE;
+        break;
+    }
+}
+
 static void sv_init(BrdDiag *d)
 {
     SvState *s = sv_state(d);
@@ -254,6 +394,7 @@ static void handle_close(SvState *s, uint8_t c, int row, uint32_t off,
 static void handle_ident(SvState *s, const uint8_t *p, uint32_t n, int row,
                          uint32_t off, bool emit, BrdDiag *d)
 {
+    list_ident(s, p, n, row, off, emit, d);
     int open = block_open_id(p, n);
     if (open >= 0) {
         push_frame(s, 1, open, row, off, emit, d);
@@ -305,6 +446,8 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
         if (j == len) return;
         if (p[j] == '`') {
             s->comma_pending = 0;
+            s->pending_param = 0;
+            s->last_tok = SV_TOK_OP;
             s->pp_skip = 1;
             s->pp_check = 0;
             return;
@@ -322,6 +465,8 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                                  off + j + (uint32_t)dw,
                                  BRD_DIAG_SV_MISSING_BACKTICK);
                 s->comma_pending = 0;
+                s->pending_param = 0;
+                s->last_tok = SV_TOK_OP;
                 s->pp_skip = 1;
                 s->pp_check = 0;
                 return;
@@ -390,6 +535,8 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             i++;
             continue;
         }
+        bool param_open = s->pending_param && c == '(';
+        s->pending_param = 0;
         if (c == '/') {
             if (i + 1 < len) {
                 if (p[i + 1] == '/') {
@@ -410,6 +557,13 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
         }
         if (c == '"') {
             s->comma_pending = 0;
+            if (s->list_active && s->depth == (int)s->list_depth) {
+                if (s->elem_phase == SV_ELEM_NAME
+                    && s->last_tok == SV_TOK_VALUE)
+                    list_missing_comma(s, row, off + i, 1, emit, d);
+                s->elem_phase = SV_ELEM_EXPR;
+                s->last_tok = SV_TOK_VALUE;
+            }
             s->phase = SV_STRING;
             s->quote = c;
             s->quote_row = (uint32_t)row;
@@ -423,13 +577,40 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             i++;
             continue;
         }
+        if (c == '#') {
+            if (s->list_active && s->depth == (int)s->list_depth)
+                s->last_tok = SV_TOK_OP;
+            if (!s->list_active)
+                s->pending_param = 1;
+            i++;
+            continue;
+        }
         if (c == '(' || c == '[' || c == '{') {
             s->comma_pending = 0;
+            if (param_open) {
+                push_frame(s, 0, c, row, off + i, emit, d);
+                list_start(s);
+                i++;
+                continue;
+            }
+            if (s->list_active && s->depth == (int)s->list_depth) {
+                if (c == '[' && (s->elem_phase == SV_ELEM_START
+                                 || s->elem_phase == SV_ELEM_NAME)) {
+                    s->sel_active = 1;
+                    s->sel_depth = (uint16_t)(s->depth + 1);
+                } else if (c == '[') {
+                    s->last_tok = SV_TOK_OP;
+                } else {
+                    s->elem_phase = SV_ELEM_EXPR;
+                    s->last_tok = SV_TOK_OP;
+                }
+            }
             push_frame(s, 0, c, row, off + i, emit, d);
             i++;
             continue;
         }
         if (c == ')' || c == ']' || c == '}') {
+            uint32_t pre = (uint32_t)s->depth;
             if (s->comma_pending) {
                 if (emit)
                     brd_diag_add(d, s->comma_row, s->comma_off,
@@ -437,25 +618,80 @@ static void sv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                                  BRD_DIAG_SV_TRAILING_COMMA);
                 s->comma_pending = 0;
             }
+            bool list_close = s->list_active
+                && pre == (uint32_t)s->list_depth;
             handle_close(s, c, row, off + i, emit, d);
+            if (list_close) {
+                list_reset(s);
+            } else if (s->list_active) {
+                if (s->depth < (int)s->list_depth) {
+                    list_reset(s);
+                } else if (s->depth == (int)s->list_depth) {
+                    if (s->sel_active && pre == (uint32_t)s->sel_depth) {
+                        s->sel_active = 0;
+                        s->last_tok = s->elem_phase == SV_ELEM_NAME
+                            ? SV_TOK_VALUE : SV_TOK_OP;
+                    } else {
+                        s->last_tok = SV_TOK_VALUE;
+                        if (s->elem_phase == SV_ELEM_START)
+                            s->elem_phase = SV_ELEM_EXPR;
+                    }
+                }
+            }
             i++;
             continue;
         }
         if (c == ',') {
+            if (s->list_active && s->depth == (int)s->list_depth) {
+                s->elem_phase = SV_ELEM_START;
+                s->last_tok = SV_TOK_OP;
+                s->sel_active = 0;
+            }
             s->comma_pending = 1;
             s->comma_row = (uint32_t)row;
             s->comma_off = off + i;
             i++;
             continue;
         }
-        s->comma_pending = 0;
+        if (c >= '0' && c <= '9') {
+            if (s->list_active && s->depth == (int)s->list_depth) {
+                if (s->elem_phase == SV_ELEM_NAME
+                    && s->last_tok == SV_TOK_VALUE)
+                    list_missing_comma(s, row, off + i, 1, emit, d);
+                s->elem_phase = SV_ELEM_EXPR;
+                s->last_tok = SV_TOK_VALUE;
+            }
+            uint32_t k = i + 1;
+            while (k < len && (ident_char(p[k]) || p[k] == '.')) k++;
+            i = k;
+            continue;
+        }
+        if (c == ':' && i + 1 < len && p[i + 1] == ':') {
+            if (s->list_active && s->depth == (int)s->list_depth)
+                s->last_tok = SV_TOK_OP;
+            i += 2;
+            continue;
+        }
         if (ident_start(c)) {
+            s->comma_pending = 0;
+            s->pending_param = 0;
             s->ident_active = 1;
             s->ident_overflow = 0;
             s->ident_len = 0;
             s->ident_row = (uint32_t)row;
             s->ident_off = off + i;
             continue;
+        }
+        s->comma_pending = 0;
+        s->pending_param = 0;
+        if (s->list_active && s->depth == (int)s->list_depth) {
+            if (c == ';') {
+                list_reset(s);
+            } else {
+                if (s->elem_phase == SV_ELEM_NAME)
+                    s->elem_phase = SV_ELEM_EXPR;
+                s->last_tok = SV_TOK_OP;
+            }
         }
         i++;
     }
@@ -471,6 +707,8 @@ static void sv_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
         s->ident_active = 0;
     }
     s->pending_slash = 0;
+    s->pending_param = 0;
+
 
     if (s->phase == SV_LINE_COMMENT || s->phase == SV_ESCAPED_ID)
         s->phase = SV_NORMAL;
@@ -543,7 +781,7 @@ static bool sv_state_clean(const BrdDiag *d)
 {
     const SvState *s = (const SvState *)d->state;
     return s->depth <= SV_CKPT_OPEN_MAX && !s->ident_active
-        && !s->pending_slash;
+        && !s->pending_slash && !s->pending_param;
 }
 
 static uint16_t sv_state_save(const BrdDiag *d, uint8_t *out)
@@ -567,6 +805,18 @@ static uint16_t sv_state_save(const BrdDiag *d, uint8_t *out)
     out[33] = 0;
     out[34] = 0;
     out[35] = 0;
+    out[36] = s->list_active;
+    out[37] = s->elem_phase;
+    out[38] = s->last_tok;
+    out[39] = s->sel_active;
+    out[40] = (uint8_t)(s->list_depth & 0xFF);
+    out[41] = (uint8_t)((s->list_depth >> 8) & 0xFF);
+    out[42] = (uint8_t)(s->sel_depth & 0xFF);
+    out[43] = (uint8_t)((s->sel_depth >> 8) & 0xFF);
+    out[44] = 0;
+    out[45] = 0;
+    out[46] = 0;
+    out[47] = 0;
     uint32_t n = SV_CKPT_HDR;
     uint8_t stored = 0;
     for (int i = 0; i < s->depth && i < SV_CKPT_OPEN_MAX; i++) {
@@ -603,6 +853,12 @@ static void sv_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     s->comma_row = rd32(blob + 24);
     s->comma_off = rd32(blob + 28);
     s->comma_pending = blob[32] != 0;
+    s->list_active = blob[36] != 0;
+    s->elem_phase = blob[37] <= SV_ELEM_EXPR ? blob[37] : SV_ELEM_START;
+    s->last_tok = blob[38] <= SV_TOK_OP ? blob[38] : SV_TOK_OP;
+    s->sel_active = blob[39] != 0;
+    s->list_depth = (uint16_t)((uint16_t)blob[40] | ((uint16_t)blob[41] << 8));
+    s->sel_depth = (uint16_t)((uint16_t)blob[42] | ((uint16_t)blob[43] << 8));
     if (s->depth > SV_DEPTH_MAX) s->depth = SV_DEPTH_MAX;
     int stored = blob[7];
     uint16_t p = SV_CKPT_HDR;
