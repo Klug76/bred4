@@ -194,6 +194,8 @@ void activate_disk_check(void)
 {
     if (!g_session.meta.path[0] || g_dlg_depth > 0)
         return;
+    if (!win_file_stat_worth_checking(g_session.meta.path))
+        return;
 
     WinFileStat cur = win_file_stat(g_session.meta.path);
     bool had_pending = win_session_disk_pending(&g_session);

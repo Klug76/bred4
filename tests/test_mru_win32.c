@@ -251,6 +251,19 @@ UTEST_F(MruFixture, MediaClasses)
     ASSERT_FALSE(win_path_media_store_allowed(L"//srv/share/x.txt"));
 }
 
+UTEST_F(MruFixture, StatWorthChecking)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_file_stat_worth_checking(L""));
+    ASSERT_FALSE(win_file_stat_worth_checking(L"\\\\srv\\share\\x.txt"));
+    ASSERT_FALSE(win_file_stat_worth_checking(L"//srv/share/x.txt"));
+    ASSERT_FALSE(win_file_stat_worth_checking(
+        L"\\\\?\\UNC\\srv\\share\\x.txt"));
+    ASSERT_TRUE(win_file_stat_worth_checking(L"\\\\?\\C:\\x.txt"));
+    ASSERT_TRUE(win_file_stat_worth_checking(L"C:\\x.txt"));
+    ASSERT_TRUE(win_file_stat_worth_checking(L"relative.txt"));
+}
+
 UTEST_F(MruFixture, ErrorPolicy)
 {
     (void)utest_fixture;

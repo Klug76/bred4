@@ -774,3 +774,12 @@ bool win_path_media_store_allowed(const WCHAR *path)
     WinPathMedia media = win_path_media_class(path);
     return media == WIN_PATH_MEDIA_FIXED || media == WIN_PATH_MEDIA_RAMDISK;
 }
+
+bool win_file_stat_worth_checking(const WCHAR *path)
+{
+    if (!path || !path[0]) return false;
+    if (wcsncmp(path, L"\\\\?\\UNC\\", 8) == 0) return false;
+    const WCHAR *p = path;
+    if (wcsncmp(p, L"\\\\?\\", 4) == 0) p += 4;
+    return win_path_media_class(p) != WIN_PATH_MEDIA_REMOTE;
+}

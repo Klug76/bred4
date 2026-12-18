@@ -171,3 +171,8 @@ WinPathMedia win_path_media_class(const WCHAR *path);
 
 /* True for media where an MRU entry is allowed (fixed/ramdisk). */
 bool win_path_media_store_allowed(const WCHAR *path);
+
+/* False for remote paths (UNC and mapped network drives) and for empty
+ * paths: the activation stat would block on a dead redirector. Extended
+ * local paths (\\?\C:\...) stay checkable; only \\?\UNC\ is remote. */
+bool win_file_stat_worth_checking(const WCHAR *path);
