@@ -43,7 +43,7 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | Git Commit/Rebase | `git-base/git-{commit,rebase}.tmLanguage.json` (+ language-configurations) | VS Code MIT | vendored 20.11 |
 | Docker | `docker/docker.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 20.11 |
 | Makefile | `make/make.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 20.11 |
-| SystemVerilog | `systemverilog/systemverilog.tmLanguage.json` (+ `language-configuration.json`) | MIT (eirikpre/VSCode-SystemVerilog; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; scope patch for compiler directives |
+| SystemVerilog | `systemverilog/systemverilog.tmLanguage.json` (+ `language-configuration.json`) | MIT (eirikpre/VSCode-SystemVerilog; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; compiler-directive, SVA/modern keyword and assert-label patches |
 | Tcl | `tcl/tcl.tmLanguage.json` (+ `language-configuration.json`) | MIT (Digital-EDA/Digital-IDE; maintained copy from mshr-h/vscode-verilog-hdl-support) | vendored 04.12; escaped `\[` patch |
 | LaTeX | `latex/LaTeX.tmLanguage.json` (+ `TeX.tmLanguage.json`, `language-configuration.json`) | MIT (jlelong/vscode-latex-basics, commit `6bab82bd`) | vendored 07.12; no patches |
 

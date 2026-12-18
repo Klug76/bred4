@@ -2194,4 +2194,42 @@ UTEST_F(DocFixture, systemverilog_event_control_is_not_attribute)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
 }
 
+UTEST_F(DocFixture, systemverilog_sva_and_modern_keywords)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "assert property (@(posedge clk) a |-> b);\n"
+                          "assert (x == 1);\n"
+                          "checker c1; endchecker\n"
+                          "let max_w = 8;\n"
+                          "accept_on (a) b;\n"
+                          "pkg::func(x);\n"
+                          "obj.method(y);\n"
+                          "  lbl: assert property (p);\n",
+                          BRD_LANG_SYSTEMVERILOG));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 7, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 5, 5, &kind));
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 6, 4, &kind));
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 7, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 7, 7, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+}
+
 UTEST_MAIN();
