@@ -49,11 +49,17 @@ typedef struct {
     HGLOBAL dev_names;
     bool co_init;              /* this session owns a COM apartment ref */
     uint64_t page;
+    uint32_t gen;              /* stale worker messages are matched by it */
+    uint64_t job_last;         /* last page of the running job (progress) */
     bool ui_quiet;             /* the programmatic control updates      */
     bool in_dialog;            /* the classic print dialog is up        */
 } PrintSession;
 
 static PrintSession *g_sess;
+
+/* Session generation for WM_APP_PRINT_*: a reused HWND may receive a
+ * message from an orphaned worker, so both sides compare it. */
+static volatile LONG g_print_gen;
 
 /* SetAbortProc has no user data: the abort callback reads this pointer
  * to the session's cancel flag. start_job publishes it, the worker
@@ -255,6 +261,7 @@ typedef struct {
     const BrdPrintColors *colors;
     HWND dlg;
     uint64_t first, last;
+    uint32_t gen;
     uint64_t *painted;
 } GdiJobPaint;
 
@@ -271,7 +278,7 @@ static bool job_paint(void *ud, uint64_t page)
     if (p->dlg && p->last >= p->first
         && (page == p->last || ((page - p->first) & 15) == 0))
         PostMessageW(p->dlg, WM_APP_PRINT_PROGRESS, (WPARAM)page,
-                     (LPARAM)p->last);
+                     (LPARAM)p->gen);
     return true;
 }
 
@@ -301,7 +308,7 @@ static unsigned __stdcall job_thread(void *param)
                                    face)) {
         GdiJobPaint paint = { canvas, painter, a->layout, &a->setup,
                               &a->style, &a->colors, a->dlg, a->first,
-                              a->last, &painted };
+                              a->last, s->gen, &painted };
         WinPrintJobOps ops;
         win_print_gdi_dc_ops(&ops);
         ops.start_doc = job_start_doc;
@@ -326,7 +333,7 @@ static unsigned __stdcall job_thread(void *param)
     InterlockedCompareExchangePointer((PVOID volatile *)&g_job_cancel, NULL,
                                       (PVOID)(LONG *)&s->cancel);
     for (int i = 0; i < 3; i++) {
-        if (PostMessageW(a->dlg, WM_APP_PRINT_DONE, result, 0))
+        if (PostMessageW(a->dlg, WM_APP_PRINT_DONE, result, (LPARAM)s->gen))
             break;
         Sleep(10);
     }
@@ -438,6 +445,7 @@ static bool start_job(PrintSession *s, HDC hdc, BrdPrintLayout *layout,
         memcpy(a->job_name, s->job_name, n * sizeof(WCHAR));
     }
     InterlockedExchange(&s->cancel, 0);
+    s->job_last = last;
     win_print_gdi_handoff_reset(&s->handoff);
     /* One job per process: an orphaned worker keeps the abort hook until
      * it exits, and a second publisher would make the old abort proc
@@ -785,6 +793,8 @@ static void session_teardown(PrintSession *s)
     InterlockedExchange(&s->cancel, 1);
     if (g_sess == s) g_sess = NULL;
     if (!worker_finish(s, 2000)) {
+        if (!win_print_gdi_orphan_track(s->job_thread))
+            win_log(WIN_LOG_WARN, "print: gdi: orphan tracking is full");
         WinPrintGdiHandoffResult r =
             win_print_gdi_handoff_ui(&s->handoff, session_release_com, s);
         if (r == WIN_PRINT_GDI_HANDOFF_UI_FREE) {
@@ -888,15 +898,34 @@ static INT_PTR CALLBACK dlg_proc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
         return close_request(s);
 
     case WM_APP_PRINT_PROGRESS: {
+        if (!s) {
+            win_log(WIN_LOG_WARN, "print: gdi: stale progress (no session)");
+            return TRUE;
+        }
+        if (!win_print_gdi_msg_matches(s->gen, lp)) {
+            win_log(WIN_LOG_WARN,
+                    "print: gdi: stale progress (gen %ld, want %lu)",
+                    (long)lp, (unsigned long)s->gen);
+            return TRUE;
+        }
         WCHAR label[64];
         swprintf(label, 64, L"Printing page %lu of %lu", (unsigned long)wp,
-                 (unsigned long)lp);
+                 (unsigned long)s->job_last);
         SetDlgItemTextW(dlg, IDC_PRINT_TOTAL, label);
         return TRUE;
     }
 
     case WM_APP_PRINT_DONE:
-        if (s) job_finished(s, wp);
+        if (!s) {
+            win_log(WIN_LOG_WARN, "print: gdi: stale done (no session)");
+            return TRUE;
+        }
+        if (!win_print_gdi_msg_matches(s->gen, lp)) {
+            win_log(WIN_LOG_WARN, "print: gdi: stale done (gen %ld, want %lu)",
+                    (long)lp, (unsigned long)s->gen);
+            return TRUE;
+        }
+        job_finished(s, wp);
         return TRUE;
 
     case WM_DESTROY:
@@ -1047,6 +1076,13 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         SetForegroundWindow(g_sess->dlg);
         return false;
     }
+    win_print_gdi_orphan_prune();
+    if (win_print_gdi_orphan_count() >= WIN_PRINT_GDI_ORPHAN_MAX) {
+        win_log(WIN_LOG_WARN,
+                "print: gdi: an earlier job is still finishing");
+        win_toast_show(L"An earlier print job is still finishing.");
+        return false;
+    }
     /* PrintDlgExW needs an apartment; never uninitialized, matching the
      * other COM consumers */
     const HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED
@@ -1070,6 +1106,7 @@ bool win_print_gdi_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         return false;
     }
     s->co_init = true;
+    s->gen = (uint32_t)InterlockedIncrement(&g_print_gen);
     s->font_px = params->font_px;
     s->style = params->style;
     s->margins = params->margins;
@@ -1158,9 +1195,13 @@ void win_print_gdi_session_abort(void)
 void win_print_gdi_shutdown(void)
 {
     /* The window teardown already waits bounded for the worker and the
-     * last-holder handshake frees the session; aborting here only makes
-     * a live job see the cancel flag before the process exits. */
+     * last-holder handshake frees the session; orphaned workers (the
+     * window is gone) are tracked separately and must not outlive the
+     * pool and the log that app_shutdown destroys next. */
     win_print_gdi_session_abort();
+    if (win_print_gdi_orphan_wait_all(5000))
+        win_log(WIN_LOG_WARN,
+                "print: gdi: orphan worker still running at shutdown");
 }
 
 static bool is_margin_edit(PrintSession *s, HWND f)

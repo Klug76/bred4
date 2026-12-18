@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 /*
  * Last-holder handshake for the GDI print session. The UI releases its
@@ -32,3 +33,22 @@ WinPrintGdiHandoffResult win_print_gdi_handoff_worker(WinPrintGdiHandoff *h);
 
 /* Prepares the handshake for the next job of a reusable session. */
 void win_print_gdi_handoff_reset(WinPrintGdiHandoff *h);
+
+/* WM_APP_PRINT_DONE/PROGRESS generation check: a message posted by an
+ * orphaned worker must not drive a new session that reuses the HWND. */
+bool win_print_gdi_msg_matches(uint32_t session_gen, LPARAM msg_gen);
+
+/* Orphaned GDI workers: after a handoff the session may be gone, but the
+ * thread still uses the pool and the log. The UI tracks their duplicated
+ * handles so shutdown can wait for them (bounded). */
+enum { WIN_PRINT_GDI_ORPHAN_MAX = 8 };
+
+/* Duplicates `thread` into a free slot; false when the list is full. */
+bool win_print_gdi_orphan_track(HANDLE thread);
+/* Closes handles of threads that have already exited. */
+void win_print_gdi_orphan_prune(void);
+/* Live (not yet exited) tracked threads; prunes first. */
+size_t win_print_gdi_orphan_count(void);
+/* Waits up to ms for every tracked thread and closes all handles.
+ * Returns the number of threads still running after the timeout. */
+size_t win_print_gdi_orphan_wait_all(DWORD ms);

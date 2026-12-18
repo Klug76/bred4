@@ -2109,6 +2109,66 @@ UTEST(Handoff, reset_allows_next_job)
               win_print_gdi_handoff_ui(&h, NULL, NULL));
 }
 
+UTEST(Handoff, msg_generation_matches)
+{
+    ASSERT_TRUE(win_print_gdi_msg_matches(7, (LPARAM)7));
+    ASSERT_FALSE(win_print_gdi_msg_matches(7, (LPARAM)6));
+    ASSERT_FALSE(win_print_gdi_msg_matches(7, (LPARAM)0));
+    ASSERT_FALSE(win_print_gdi_msg_matches(0, (LPARAM)0));
+}
+
+static DWORD WINAPI orphan_thread(void *param)
+{
+    WaitForSingleObject((HANDLE)param, INFINITE);
+    return 0;
+}
+
+UTEST(Handoff, orphan_track_waits_and_prunes)
+{
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ASSERT_TRUE(ev != NULL);
+    HANDLE th = CreateThread(NULL, 0, orphan_thread, ev, 0, NULL);
+    ASSERT_TRUE(th != NULL);
+    ASSERT_TRUE(win_print_gdi_orphan_track(th));
+    ASSERT_EQ(1u, win_print_gdi_orphan_count());
+
+    SetEvent(ev);
+    WaitForSingleObject(th, 2000);
+    CloseHandle(th);
+    CloseHandle(ev);
+
+    win_print_gdi_orphan_prune();
+    ASSERT_EQ(0u, win_print_gdi_orphan_count());
+}
+
+UTEST(Handoff, orphan_wait_honours_the_budget)
+{
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ASSERT_TRUE(ev != NULL);
+    HANDLE th = CreateThread(NULL, 0, orphan_thread, ev, 0, NULL);
+    ASSERT_TRUE(th != NULL);
+    ASSERT_TRUE(win_print_gdi_orphan_track(th));
+
+    ASSERT_EQ(1u, win_print_gdi_orphan_wait_all(10));
+
+    SetEvent(ev);
+    WaitForSingleObject(th, 2000);
+    CloseHandle(th);
+    CloseHandle(ev);
+}
+
+UTEST(Handoff, orphan_list_is_bounded)
+{
+    win_print_gdi_orphan_wait_all(0);
+    for (int i = 0; i < WIN_PRINT_GDI_ORPHAN_MAX; i++)
+        ASSERT_TRUE(win_print_gdi_orphan_track(GetCurrentThread()));
+    ASSERT_FALSE(win_print_gdi_orphan_track(GetCurrentThread()));
+    ASSERT_EQ((size_t)WIN_PRINT_GDI_ORPHAN_MAX,
+              win_print_gdi_orphan_count());
+    ASSERT_EQ((size_t)WIN_PRINT_GDI_ORPHAN_MAX,
+              win_print_gdi_orphan_wait_all(0));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
