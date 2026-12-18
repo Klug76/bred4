@@ -947,6 +947,56 @@ UTEST_F(FindFixture, CloseButtonClosesWidget)
     ASSERT_FALSE(win_find_is_open());
 }
 
+UTEST_F(FindFixture, WmCloseHidesAndReopens)
+{
+    (void)utest_fixture;
+    open_text("alpha beta gamma");
+    win_find_open(g_edit, false);
+    HWND popup = win_find_debug_popup();
+    ASSERT_TRUE(popup != NULL);
+
+    SendMessageW(popup, WM_CLOSE, 0, 0);
+    ASSERT_FALSE(win_find_is_open());
+    ASSERT_TRUE(win_find_debug_widget_alive());
+    ASSERT_TRUE(win_find_debug_popup() == popup);
+
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_is_open());
+    ASSERT_TRUE(win_find_debug_popup() == popup);
+}
+
+UTEST_F(FindFixture, SysCommandCloseHidesWidget)
+{
+    (void)utest_fixture;
+    open_text("alpha beta gamma");
+    win_find_open(g_edit, false);
+    HWND popup = win_find_debug_popup();
+    ASSERT_TRUE(popup != NULL);
+
+    SendMessageW(popup, WM_SYSCOMMAND, SC_CLOSE, 0);
+    ASSERT_FALSE(win_find_is_open());
+    ASSERT_TRUE(win_find_debug_widget_alive());
+}
+
+UTEST_F(FindFixture, ExternalDestroyRecreates)
+{
+    (void)utest_fixture;
+    open_text("alpha beta gamma");
+    win_find_open(g_edit, false);
+    HWND popup = win_find_debug_popup();
+    ASSERT_TRUE(popup != NULL);
+
+    DestroyWindow(popup);
+    ASSERT_TRUE(win_find_debug_popup() == NULL);
+    ASSERT_FALSE(win_find_is_open());
+    ASSERT_FALSE(win_find_debug_widget_alive());
+
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_is_open());
+    ASSERT_TRUE(win_find_debug_popup() != NULL);
+    ASSERT_TRUE(win_find_debug_widget_alive());
+}
+
 UTEST_F(FindFixture, WidgetDimsWhenFocusLeaves)
 {
     (void)utest_fixture;

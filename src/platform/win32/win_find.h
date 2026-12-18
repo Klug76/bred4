@@ -116,6 +116,8 @@ void win_find_debug_clear_focus(void);
 void win_find_debug_fail_init_once(void);
 /* A widget popup (the window class, not just the tracked handle) is alive. */
 bool win_find_debug_widget_alive(void);
+/* The tracked popup handle (NULL before init or after destruction). */
+HWND win_find_debug_popup(void);
 
 void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
 /* Simulates a user edit of the find field (fires CBN_EDITCHANGE). */

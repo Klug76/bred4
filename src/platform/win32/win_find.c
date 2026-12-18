@@ -131,6 +131,11 @@ static struct {
 
 static BrdFindPrefs g_saved;
 
+/* Kept outside F so the widget can be re-created after an abnormal
+ * destruction (Alt+F4 / DestroyWindow) without losing its owner. */
+static HWND g_parent;
+static HINSTANCE g_inst;
+
 /* Application preference; survives win_find_init/destroy. */
 static bool g_avoid_occlusion;
 
@@ -1164,6 +1169,31 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         find_update_alpha();
         break;
 
+    case WM_CLOSE:
+        win_find_close();
+        return 0;
+
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) == SC_CLOSE) {
+            win_find_close();
+            return 0;
+        }
+        break;
+
+    case WM_NCDESTROY: {
+        bool headless = F.headless;
+        HWND parent = F.parent;
+        cancel_live_timer();
+        cancel_count_timer();
+        win_edit_set_find_open(find_pane(0), false);
+        win_edit_set_find_open(find_pane(1), false);
+        if (F.font) DeleteObject(F.font);
+        memset(&F, 0, sizeof F);
+        F.headless = headless;
+        F.parent = parent;
+        break;
+    }
+
     default:
         break;
     }
@@ -1222,6 +1252,8 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     bool headless = F.headless;
     bool fail_once = g_fail_init_pending;
     g_fail_init_pending = false;
+    g_parent = parent;
+    g_inst = inst;
     memset(&F, 0, sizeof F);
     F.headless = headless;
     F.parent = parent;
@@ -1348,6 +1380,8 @@ void win_find_destroy(void)
     if (F.self) DestroyWindow(F.self);
     if (F.font) DeleteObject(F.font);
     memset(&F, 0, sizeof F);
+    g_parent = NULL;
+    g_inst = NULL;
 }
 
 /* ── frame API ───────────────────────────────────────────────────────── */
@@ -1418,7 +1452,10 @@ void win_find_set_pane(HWND pane)
 
 void win_find_open(HWND pane, bool with_replace)
 {
-    if (!F.inited) return;
+    if (!F.inited) {
+        if (!g_parent || !g_inst) return;
+        if (!win_find_init(g_parent, g_inst)) return;
+    }
     cancel_count_timer();
     F.pane = pane;
     prefs_load();
@@ -1757,6 +1794,11 @@ bool win_find_debug_widget_alive(void)
         if (pid == self_pid) return true;
     }
     return false;
+}
+
+HWND win_find_debug_popup(void)
+{
+    return F.inited ? F.self : NULL;
 }
 
 bool win_find_debug_focus_find_field(void)
