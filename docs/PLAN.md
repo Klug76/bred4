@@ -5,7 +5,7 @@
 рендера доказан экспериментом `d2d_two_lines1`. Требования — `docs/REQUIREMENTS.md`,
 архитектура — `docs/ARCHITECTURE.md`.
 
-**Статус на 2026-12-16.** Аудит-этапы 1–6 закрыты: tty safety, recovery
+**Статус на 2026-12-18.** Аудит-этапы 1–6 закрыты: tty safety, recovery
 snapshot v2, тест-инфраструктура/Release mac, Win32, документация/провенанс
 (10.12) и гигиена/прунинг истории (11.12). Windows-прогон этапов 5–6
 зелёный (`test.bat fast` 70/70, `gate.bat` 73/73 + 4/4 perf,
@@ -20,14 +20,19 @@ landscape/range/color-monо/отмена/1000 стр.; отчёт
 `docs/notes/acceptance_win7_print_2026-12-18.md`, стенд `tools/accept_win7`).
 Открыты живые приёмки: физический принтер (Win Q10 — у тестера; mac-приёмка
 принтера отложена в backlog 16.12 — принтера нет), copies/collate на реальном
-принтере, live GDI `--out`, ручная печать/отмена.
+принтере, ручная печать/отмена; live GDI `--out` закрыт 18.12 (headless
+Microsoft Print to PDF, `exit 0`, 1 страница, `flo exit: 0`).
 TUI-приёмка `br4` и tty-recovery пройдены 16.12 в Terminal.app и WSL
 (SIGKILL/SIGTERM/SIGHUP, SIGTSTP+`fg`, закрытие окна Terminal, два инстанса;
 WSL-находки — `memo/log-windows.md`); WT-direct 16.12 (Windows Terminal 1.25:
 реальная мышь, OSC52 → буфер Windows, SIGWINCH, клавиши) — найденный дефект
 сплита (мёртвая строка над статусом) исправлен; реальный logout/shutdown mac
 закрыт 16.12 (контейнер пережил выход, Restore → Save); живая приёмка `lp` на
-CentOS 7 отложена в backlog 16.12 (нет Linux-машины с принтером). Реальный запуск
+CentOS 7 отложена в backlog 16.12 (нет Linux-машины с принтером). Остаточные
+P2 Win32-аудита 14.12 (11 пунктов, включая граничный guard clipboard) закрыты
+18.12 по плану `docs/notes/plan_p2_remaining_2026-12-18.md` (аудит плана —
+`audit_plan_p2_remaining_2026-12-18.md`); `test.bat fast` 75/75, P3 аудита —
+backlog. Реальный запуск
 release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».
@@ -1617,9 +1622,9 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   smoke-набор, а проверка, что бинарники собрались.
 - **Быстрый цикл** (2026-11-05): `test.bat fast` — метка `fast`, все лёгкие кейсы
   (~20 с Debug). Модульный быстрый срез — `test.bat core` / `test.bat win32`.
-- **Полный `ctest`** (2026-12-13, после этапа 5: mac Debug — 78 записей, 76 блокирующих;
-  Windows — 74 блокирующих + 4 perf; Linux/WSL — 64 блокирующих, 65 записей
-  с perf): core +
+- **Полный `ctest`** (2026-12-18: mac Debug — 78 записей, 76 блокирующих;
+  Windows — 78 блокирующих + 6 perf, fast — 75; Linux/WSL — 64 блокирующих,
+  65 записей с perf): core +
   render numeric + edit/matrix/monkey +
   recovery/MRU/prefs/find_store + policy-проверки (`core_pure`/`fs_policy`/
   `test_hermetic`/`generated_tables`/`generated_lex_vm`/`grammars_manifest`) — гейт после
