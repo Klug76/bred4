@@ -41,7 +41,20 @@ module demo #(
 
     assert property (@(posedge clk) !$isunknown(din));
 
+    if (GEN) my_mod #(.W(8)) u_inst (.a(din));
+
 `ifdef SIM
     initial $display("demo %0d", WIDTH);
 `endif
+endmodule
+
+module imported_demo
+    import pkg::*;
+#(parameter int W = 16)
+(
+    input logic clk
+);
+endmodule
+
+module imported_no_ports import pkg::*;
 endmodule

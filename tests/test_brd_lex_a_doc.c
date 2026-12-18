@@ -2232,4 +2232,31 @@ UTEST_F(DocFixture, systemverilog_sva_and_modern_keywords)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
 }
 
+UTEST_F(DocFixture, systemverilog_inline_instance_and_import)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "if (GEN) my_mod #(.W(8)) u_inst (.a(din));\n"
+                          "module imported import pkg::*; #(parameter int W = 16) (input logic clk);\n"
+                          "endmodule\n"
+                          "module imported_no_ports import pkg::*;\n"
+                          "endmodule\n",
+                          BRD_LANG_SYSTEMVERILOG));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 9, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 25, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 16, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 23, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 26, &kind));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 25, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+}
+
 UTEST_MAIN();
