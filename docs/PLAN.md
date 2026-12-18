@@ -32,8 +32,9 @@ CentOS 7 отложена в backlog 16.12 (нет Linux-машины с при�
 P2 Win32-аудита 14.12 (11 пунктов, включая граничный guard clipboard) закрыты
 18.12 по плану `docs/notes/plan_p2_remaining_2026-12-18.md` (аудит плана —
 `audit_plan_p2_remaining_2026-12-18.md`); `test.bat fast` 75/75, P3 аудита —
-backlog. Реальный запуск
-release-workflow и ReleaseStatic — перед публикацией. CI core-workflow —
+backlog. Релиз 0.3.0 опубликован 18.12 (tag `v0.3.0`, ReleaseStatic 78/78,
+WSL 65/65, Windows/Linux-ассеты и macOS-артефакт проверены; прогон
+release-workflow — `50315816501`). CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
 «Стратегия тестов».
 

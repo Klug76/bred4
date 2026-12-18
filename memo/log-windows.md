@@ -88,3 +88,14 @@
 ## 2026-12-18 — Release notes 0.3.0: убрана «print diagnostics»
 
 **Решение автора.** Из пункта про Windows убрать «and print diagnostics»: это внутренние строки `bred4_dbg.log` (`print: gdi: font/job pages/margins`), пользовательской диагностики в UI нет. Итоговая формулировка пункта: «Windows: Windows 7 GDI printing now falls back to a system symbol font for glyphs missing from the editor font; multi-file drag and drop.» Остальные пять пунктов и три строки Known issues — без изменений (текст — в `handoff/handoff-2026-12-18-155822.md`, эта правка его перекрывает). Применять при бампе 0.3.0 в `.github/workflows/release.yml`.
+## 2026-12-18 — Релиз 0.3.0: br4 parity, print margins and Win7 GDI printing
+
+**Что вошло.** T18 (tty-паритет: Settings, per-type tab/indent/virtual space, Save As encoding/BOM/EOL, Reload As, кодировка в MRU, find-in-selection, multi-line, replace-all confirm), T19 (tty-recovery), пользовательские поля печати Win/mac/tty/CLI, mac DnD и merge настроек, Win7 GDI с fallback символов и логированием задания, Windows multi-file DnD, 11 остаточных P2 Win32-аудита 14.12, two-stage Home/End под wrap, мёртвая строка в split `br4`, потеря клавиши в IME, граничные случаи сохранения/настроек/диалогов.
+
+**Release notes.** Шесть пунктов `In this build` и три строки `Known issues`; из пункта Windows по решению автора убрано «and print diagnostics» (это внутренний `bred4_dbg.log`, не UI). Бойлерплейт Windows 7 SP1+/glibc 2.35/beta сохранён, версия — плейсхолдер workflow.
+
+**Проверки до тега.** Бамп 0.3.0 в `CMakeLists.txt`, `beta_feedback.yml`, факте memo. `gate.bat release` (Debug + ReleaseStatic) — 78 блокирующих + 6 perf, skip'ов нет; `test.bat full ReleaseStatic` — 78/78; WSL Release tty — 65/65; `VersionInfo` `build/ReleaseStatic/bred4.exe` — 0.3.0, `Bred4 text editor`.
+
+**CI и публикация.** Release run `50315816501` — success (windows, linux, publish), macOS run `50315816444` — success, artifact `bred4-0.3.0-macos` (5 727 253 Б). GitHub Release: https://github.com/Klug76/bred4/releases/tag/v0.3.0, title `Bred4 0.3.0`, prerelease true; ассеты `bred4-0.3.0-windows-x64.exe` (6 700 544 Б) и `bred4-0.3.0-linux-x86_64.tar.gz` (5 346 388 Б). Скачанный exe: FileVersion/ProductVersion 0.3.0, `Bred4 text editor`; tarball содержит `br4` с битом +x, максимальный символ — `GLIBC_2.34` (≤ 2.35).
+
+**Осталось.** Живые приёмки без железа: физический принтер Win (Q10, у тестера), copies/collate на бумаге, mac-принтер, CentOS `lp`; P3 Win32-аудита — backlog. Код после mac-прогона не менялся.
