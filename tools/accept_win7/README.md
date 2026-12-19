@@ -92,7 +92,8 @@ per-project lock `accept.lock` (общий `tools/accept_vm/vm-lock.ps1`).
 - Тема Basic (DWM off), 1024×768, DPI 96; ассерты — по окнам/контролам/логу/
   XPS, скриншоты — визуальное подтверждение.
 - Печать логирует INFO только при `BRED4_LOG=info` (в Release по умолчанию
-  лог выключен); драйверы выставляют env.
+  лог выключен); драйверы выставляют env и `BRED4_LOG_FILE=$logPath`
+  (app-дефолт — `%LOCALAPPDATA%\Bred4\bred4_dbg.log`).
 - `⚠` (U+26A0) в Consolas отсутствует: GDI-canvas делает fallback на
   `Segoe UI Symbol` (по сетке через `lpDx`); non-BMP по-прежнему `□`.
 - Debug-бинарь на Win7 не запускается (dynamic CRT) — только `ReleaseStatic`.

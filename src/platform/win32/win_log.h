@@ -2,20 +2,22 @@
 #include <windows.h>
 
 /*
- * win_log.h — debug log: level-filtered, DEBUG builds log to both
- * OutputDebugStringW and bred4_dbg.log next to the exe (never in the
- * working directory). The file is rolled at ~10 MB into a single
- * bred4_dbg.old backup (WIN_LOG_MAX_BYTES, overridable per build).
- * Release builds stay silent by default; app builds read BRED4_LOG
- * (off|error|warn|info|debug|trace) at init, and the level
- * is runtime-adjustable, so a Release binary can be switched on too.
+ * win_log.h — debug log: level-filtered. App builds write
+ * %LOCALAPPDATA%\Bred4\bred4_dbg.log (+ .old rotation at ~10 MB,
+ * WIN_LOG_MAX_BYTES) and duplicate every record to OutputDebugStringW.
+ * BRED4_LOG_FILE overrides the file path (parent directories are
+ * created); an invalid override disables the file sink. WIN_LOG_TEST
+ * builds keep bred4_test_dbg.log next to the exe, truncated on the
+ * first write, with no rotation or environment overrides.
  *
- * Tests compile this file with WIN_LOG_TEST: the log goes to
- * bred4_test_dbg.log instead, truncated at the first write of each run
- * and never rotated.
+ * Debug builds default to DEBUG; Release builds stay silent by default
+ * (WIN_LOG_OFF) and read BRED4_LOG (off|error|warn|info|debug|trace) at
+ * init. A clean exit is recorded only when logging is active (Debug or
+ * BRED4_LOG >= info); leaks and crashes are always recorded. The level
+ * remains runtime-adjustable.
  *
- * The unhandled-exception filter (win_log_init) and the exit records
- * bypass the level gate: a crash or shutdown is always logged.
+ * The unhandled-exception filter (win_log_init) bypasses the level gate:
+ * a crash is always logged.
  */
 
 typedef enum {

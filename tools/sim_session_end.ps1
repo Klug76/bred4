@@ -161,4 +161,4 @@ if (Test-Path $dir) {
         Select-Object -First 5 Name, Length, LastWriteTime |
         Format-Table -AutoSize | Out-String | Write-Host
 }
-Write-Host 'Log: bred4_dbg.log next to bred4.exe; look for "recovery: wrote".'
+Write-Host 'Log: %LOCALAPPDATA%\Bred4\bred4_dbg.log (or BRED4_LOG_FILE); look for "recovery: wrote".'

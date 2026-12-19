@@ -252,10 +252,13 @@ blocks, 0 bytes` в tty — только в Debug/DebugStatic (`FLO_DEBUG_MODE >
 (`KindsCensusByClass`, `KindSurvivesReallocMove`, `FreeHandleClearsSlot`),
 `test_brd_doc` (`PoolKindsFollowDocumentState`), формат строки — `test_session_mac`.
 
-**Логи диагностики (19.12):** Win — `bred4_dbg.log` рядом с exe (+ `bred4_dbg.old`),
-Debug/DebugStatic пишут `DEBUG`-уровень и start, Release/ReleaseStatic по
-умолчанию `WIN_LOG_OFF`, но принудительно пишут `flo exit:` и `=== bred4 exit ===`
-(плюс `BRED4_LOG=...` включает уровни; тесты — `bred4_test_dbg.log`). Mac —
+**Логи диагностики (19.12):** Win — `%LOCALAPPDATA%\Bred4\bred4_dbg.log`
+(+ `bred4_dbg.old`, override `BRED4_LOG_FILE`, parent создаётся
+рекурсивно), Debug/DebugStatic пишут `DEBUG`-уровень и start, Release/
+ReleaseStatic по умолчанию `WIN_LOG_OFF` и на чистом exit файл не создают
+(`flo exit: 0` — только при уровне >= INFO; утечка/краш пишутся всегда;
+`BRED4_LOG=...` включает уровни; тесты — `bred4_test_dbg.log` рядом с exe).
+Mac —
 `MacLog` → `stderr` + unified log (`os.Logger`, subsystem `com.bred4.app`,
 category `core`), файла нет, во всех конфигурациях. TTY `br4` — только `stderr`,
 файла лога нет; ошибки/OOM/recovery и в Debug чистый `flo exit:`, в Release

@@ -1655,11 +1655,19 @@ static void app_shutdown(void)
                      " (lines %Iu, gap %Iu, undo %Iu, other %Iu)",
                      kb[FLO_KIND_LINES], kb[FLO_KIND_GAP],
                      kb[FLO_KIND_UNDO], kb[FLO_KIND_OTHER]);
-        win_log_set_level(WIN_LOG_INFO);
-        win_log(live_blocks ? WIN_LOG_ERROR : WIN_LOG_INFO,
-                "flo exit: %Iu live blocks, %Iu bytes%s%s",
-                live_blocks, live_bytes, live_blocks ? " - LEAK" : "",
-                kinds);
+        if (live_blocks) {
+            WinLogLevel saved = win_log_get_level();
+            if (saved < WIN_LOG_ERROR)
+                win_log_set_level(WIN_LOG_ERROR);
+            win_log(WIN_LOG_ERROR,
+                    "flo exit: %Iu live blocks, %Iu bytes - LEAK%s",
+                    live_blocks, live_bytes, kinds);
+            if (saved < WIN_LOG_ERROR)
+                win_log_set_level(saved);
+        } else {
+            win_log(WIN_LOG_INFO,
+                    "flo exit: 0 live blocks, 0 bytes");
+        }
     }
 
     win_toolbar_destroy();

@@ -117,6 +117,7 @@ function Start-Bred4([string]$file) {
     $psi.Arguments = '"' + (Join-Path $files $file) + '"'
     $psi.UseShellExecute = $false
     $psi.EnvironmentVariables['BRED4_LOG'] = 'info'
+    $psi.EnvironmentVariables['BRED4_LOG_FILE'] = $logPath
     if ($cfg.backend) { $psi.EnvironmentVariables['BRED4_PRINT_BACKEND'] = $cfg.backend }
     return [System.Diagnostics.Process]::Start($psi)
 }

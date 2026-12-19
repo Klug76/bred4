@@ -21,7 +21,7 @@
   принтер — CLI `--print --out` и проверка непустого PDF (реальный GDI-джоб); нет принтера — skip.
 - **S4**: View → Line Numbers переключается, `%LOCALAPPDATA%\Bred4\settings.ini` содержит
   `show_line_numbers` и print-ключи; после рестарта галочка на месте.
-- **S5**: штатное закрытие WM_CLOSE, `flo exit: 0` в `bred4_dbg.log`, отсутствие `LEAK`.
+- **S5**: штатное закрытие WM_CLOSE, `flo exit: 0` в `bred4_dbg.log` (`BRED4_LOG_FILE` → `$AppDir\bred4_dbg.log`), отсутствие `LEAK`.
 - **S6**: живая смена системной темы light → dark → light; toolbar (`ToolbarWindow32`)
   остаётся видимым, HWND/размер/число кнопок не меняются; скриншоты before/after.
 - **S7**: dirty-документ + read-only `BRED4_RECOVERY_DIR`; `WM_QUERYENDSESSION`

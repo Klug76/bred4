@@ -52,6 +52,7 @@ function Run-Case([string]$name, [string]$file, [string[]]$extra) {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.EnvironmentVariables['BRED4_LOG'] = 'info'
+    $psi.EnvironmentVariables['BRED4_LOG_FILE'] = $logPath
     if ($backend) { $psi.EnvironmentVariables['BRED4_PRINT_BACKEND'] = $backend }
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi

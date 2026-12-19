@@ -84,4 +84,4 @@ tasklist //FI "IMAGENAME eq bred4.exe"
 
 Закрывать только по PID и штатно: `taskkill //PID <pid>` (без `/F` — WM_CLOSE). `taskkill` по имени образа (`//IM`) запрещён — убивает все экземпляры, в т.ч. чужие.
 
-После прогона сверить чистый выхлоп: `flo exit: 0` в `bred4_dbg.log` — он пишется рядом с exe, а не в cwd.
+После прогона сверить чистый выхлоп: `flo exit: 0` в `%LOCALAPPDATA%\Bred4\bred4_dbg.log` (или в файле из `BRED4_LOG_FILE`). По умолчанию Release-лог создаётся только при `BRED4_LOG`/утечке/краше; Debug/DebugStatic пишут всегда.

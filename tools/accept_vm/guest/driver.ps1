@@ -88,6 +88,9 @@ $Ini = Join-Path $env:LOCALAPPDATA 'Bred4\settings.ini'
 $script:s7_ro = 'C:\testshare\ro-recovery'
 $script:s7_env = $env:BRED4_RECOVERY_DIR
 $script:s7_log_env = $env:BRED4_LOG
+$script:s7_log_file_env = $env:BRED4_LOG_FILE
+$env:BRED4_LOG = 'info'
+$env:BRED4_LOG_FILE = $Log
 $script:steps = @()
 $script:shots = @()
 $script:methods = @()
@@ -1035,12 +1038,14 @@ try {
         else {
             Remove-Item Env:\BRED4_RECOVERY_DIR -ErrorAction SilentlyContinue
         }
-        if ($script:s7_log_env) { $env:BRED4_LOG = $script:s7_log_env }
-        else { Remove-Item Env:\BRED4_LOG -ErrorAction SilentlyContinue }
         if (Test-Path $script:s7_ro) {
             icacls $script:s7_ro /remove:d "$($env:USERNAME)" | Out-Null
             Remove-Item $script:s7_ro -Recurse -Force `
                 -ErrorAction SilentlyContinue
         }
     }
+    if ($script:s7_log_env) { $env:BRED4_LOG = $script:s7_log_env }
+    else { Remove-Item Env:\BRED4_LOG -ErrorAction SilentlyContinue }
+    if ($script:s7_log_file_env) { $env:BRED4_LOG_FILE = $script:s7_log_file_env }
+    else { Remove-Item Env:\BRED4_LOG_FILE -ErrorAction SilentlyContinue }
 }

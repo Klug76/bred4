@@ -146,7 +146,7 @@ set(wrap_win_file_write_bytes_direct "win_file_io.c;win_state_file.c")
 set(wrap_win_file_write_parts_direct "win_file_io.c;win_recovery.c")
 set(wrap_win_file_stat             "win_file_io.c;win_main.c;win_main_drop.c;win_main_mru.c;win_print_gdi.c;win_session.c")
 set(wrap_win_file_stat_ex          "win_file_io.c;win_main_save.c;win_session.c")
-set(wrap_win_file_dir_ensure       "win_file_io.c;win_state_file.c;win_recovery.c")
+set(wrap_win_file_dir_ensure       "win_file_io.c;win_state_file.c;win_recovery.c;win_log.c")
 
 foreach(src IN LISTS platform_sources)
   file(RELATIVE_PATH rel "${platform_dir}" "${src}")

@@ -227,7 +227,9 @@ find-хит, reload-анкоры и clipboard-движок через
    расширения правит сам диалог, поэтому `OFN_OVERWRITEPROMPT`/
    `FOS_OVERWRITEPROMPT` видит конечное имя; пост-обработки пути нет.
    Диагностика — INFO-строки `save-as type change/sync/OK` (legacy) и
-   `system save type` (native) в `bred4_dbg.log`. Имена без расширения
+   `system save type` (native) в `%LOCALAPPDATA%\Bred4\bred4_dbg.log`
+   (override `BRED4_LOG_FILE`; тесты `bred4_test_dbg.log` рядом с exe).
+   Имена без расширения
    (`Makefile`, `Dockerfile`) шаблоном не выражаются и видны только в
    `All files`.
 

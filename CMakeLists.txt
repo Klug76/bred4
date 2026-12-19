@@ -1416,6 +1416,23 @@ target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
 set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
+# Win log file path override, rotation and quiet-off behavior. The target
+# compiles the app branch (no WIN_LOG_TEST) with a small rotation cap.
+add_executable(test_win_log_win32 tests/test_win_log_win32.c
+  src/platform/win32/win_log.c
+  src/platform/win32/win_file_io.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_win_log_win32 PRIVATE bred4_core_test shell32)
+bred4_warnings_as_errors(test_win_log_win32)
+target_compile_definitions(test_win_log_win32 PRIVATE WIN_LOG_MAX_BYTES=256)
+foreach(_mode override off unicode rotation)
+  add_test(NAME test_win_log_${_mode}
+           COMMAND test_win_log_win32 ${_mode})
+  set_tests_properties(test_win_log_${_mode} PROPERTIES
+    TIMEOUT 30 LABELS "fast;win32")
+endforeach()
+
 # Toolbar: theme/DPI updates rebuild the image list in place; the control
 # handle and its buttons must survive.
 add_executable(test_toolbar_win32 tests/test_toolbar_win32.c

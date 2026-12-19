@@ -9,11 +9,19 @@
 #ifdef _DEBUG
 #include <dbghelp.h>
 #endif
+#ifndef WIN_LOG_TEST
+#include <shlobj.h>
+#include "win_file_io.h"
+#endif
 
 static volatile WinLogLevel g_level = WIN_LOG_OFF;
 static FILE *g_file;
 static long g_size;
 static int g_closed;
+static WCHAR g_path[MAX_PATH + 32];
+static WCHAR g_bak[MAX_PATH + 32];
+static int g_paths_ready;
+static int g_paths_ok;
 
 /* Recursive: win_log_init/shutdown log while holding it, and the crash
  * filter may re-enter win_log on the crashing thread. */
@@ -86,23 +94,81 @@ double win_log_prof_ms(LARGE_INTEGER t0)
          / (double)freq.QuadPart;
 }
 
-static int log_paths(WCHAR path[MAX_PATH + 32], WCHAR bak[MAX_PATH + 32])
+#ifndef WIN_LOG_TEST
+static int log_ensure_parent(const WCHAR *file)
 {
+    size_t len = wcslen(file);
+    size_t cut = 0;
+    int found = 0;
+    for (size_t i = 0; i < len; i++)
+        if (file[i] == L'\\' || file[i] == L'/') {
+            cut = i;
+            found = 1;
+        }
+    if (!found) return 1;
+    size_t dlen = cut + 1;
+    WCHAR dir[MAX_PATH + 32];
+    if (dlen >= sizeof dir / sizeof dir[0]) return 0;
+    memcpy(dir, file, dlen * sizeof(WCHAR));
+    dir[dlen] = 0;
+    return win_file_dir_ensure(dir) ? 1 : 0;
+}
+#endif
+
+static int log_paths_resolve(void)
+{
+    if (g_paths_ready) return g_paths_ok;
+    g_paths_ready = 1;
+    g_paths_ok = 0;
+#ifdef WIN_LOG_TEST
     WCHAR exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) return 0;
     while (n > 0 && exe[n - 1] != L'\\') n--;
-    if (n == 0) return 0;
-
-    memcpy(path, exe, n * sizeof(WCHAR));
-    memcpy(bak, exe, n * sizeof(WCHAR));
-#ifdef WIN_LOG_TEST
-    wcscpy(path + n, L"bred4_test_dbg.log");
-#else
-    wcscpy(path + n, L"bred4_dbg.log");
-#endif
-    wcscpy(bak + n, L"bred4_dbg.old");
+    if (n == 0
+        || (size_t)n + 19u > sizeof g_path / sizeof g_path[0]
+        || (size_t)n + 14u > sizeof g_bak / sizeof g_bak[0])
+        return 0;
+    memcpy(g_path, exe, n * sizeof(WCHAR));
+    memcpy(g_bak, exe, n * sizeof(WCHAR));
+    wcscpy(g_path + n, L"bred4_test_dbg.log");
+    wcscpy(g_bak + n, L"bred4_dbg.old");
+    g_paths_ok = 1;
     return 1;
+#else
+    WCHAR env[MAX_PATH + 32];
+    DWORD n = GetEnvironmentVariableW(L"BRED4_LOG_FILE", env,
+                                      (DWORD)(sizeof env / sizeof env[0]));
+    if (n > 0) {
+        if (n >= sizeof env / sizeof env[0]) return 0;
+        size_t elen = wcslen(env);
+        if (elen == 0
+            || elen + 5u > sizeof g_path / sizeof g_path[0]
+            || elen + 5u > sizeof g_bak / sizeof g_bak[0])
+            return 0;
+        memcpy(g_path, env, (elen + 1u) * sizeof(WCHAR));
+        memcpy(g_bak, env, elen * sizeof(WCHAR));
+        memcpy(g_bak + elen, L".old", 5u * sizeof(WCHAR));
+        if (!log_ensure_parent(g_path)) return 0;
+    } else {
+        WCHAR base[MAX_PATH];
+        if (FAILED(SHGetFolderPathW(NULL,
+                                    CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE,
+                                    NULL, SHGFP_TYPE_CURRENT, base)))
+            return 0;
+        int k = swprintf(g_path, sizeof g_path / sizeof g_path[0],
+                         L"%ls\\Bred4\\bred4_dbg.log", base);
+        if (k <= 0 || k >= (int)(sizeof g_path / sizeof g_path[0]))
+            return 0;
+        k = swprintf(g_bak, sizeof g_bak / sizeof g_bak[0],
+                     L"%ls\\Bred4\\bred4_dbg.old", base);
+        if (k <= 0 || k >= (int)(sizeof g_bak / sizeof g_bak[0]))
+            return 0;
+        if (!log_ensure_parent(g_path)) return 0;
+    }
+    g_paths_ok = 1;
+    return 1;
+#endif
 }
 
 #ifndef WIN_LOG_TEST
@@ -110,17 +176,16 @@ static int log_paths(WCHAR path[MAX_PATH + 32], WCHAR bak[MAX_PATH + 32])
  * it, the roll retries after another WIN_LOG_MAX_BYTES. */
 static void rotate_file(void)
 {
-    WCHAR path[MAX_PATH + 32], bak[MAX_PATH + 32];
     if (g_file) {
         fclose(g_file);
         g_file = NULL;
     }
-    if (!log_paths(path, bak)) return;
-    _wremove(bak);
-    if (_wrename(path, bak) == 0)
-        g_file = _wfsopen(path, L"wb", _SH_DENYNO);
+    if (!log_paths_resolve()) return;
+    _wremove(g_bak);
+    if (_wrename(g_path, g_bak) == 0)
+        g_file = _wfsopen(g_path, L"wb", _SH_DENYNO);
     else
-        g_file = _wfsopen(path, L"ab", _SH_DENYNO);
+        g_file = _wfsopen(g_path, L"ab", _SH_DENYNO);
     g_size = 0;
 }
 #endif
@@ -128,15 +193,13 @@ static void rotate_file(void)
 static FILE *ensure_file(void)
 {
     if (g_file) return g_file;
-
-    WCHAR path[MAX_PATH + 32], bak[MAX_PATH + 32];
-    if (!log_paths(path, bak)) return NULL;
+    if (!log_paths_resolve()) return NULL;
 
 #ifdef WIN_LOG_TEST
-    g_file = _wfsopen(path, L"wb", _SH_DENYNO);
+    g_file = _wfsopen(g_path, L"wb", _SH_DENYNO);
     g_size = 0;
 #else
-    g_file = _wfsopen(path, L"ab", _SH_DENYNO);
+    g_file = _wfsopen(g_path, L"ab", _SH_DENYNO);
     if (!g_file) return NULL;
 
     fseek(g_file, 0, SEEK_END);
@@ -300,6 +363,7 @@ void win_log_init(void)
 {
     log_lock();
     g_closed = 0;
+    (void)log_paths_resolve();
     SetUnhandledExceptionFilter(crash_filter);
     atexit(win_log_shutdown);
 
@@ -330,9 +394,12 @@ void win_log_shutdown(void)
         return;
     }
     done = 1;
-    g_level = WIN_LOG_INFO;
-    win_log(WIN_LOG_INFO, "=== bred4 exit ===");
-    g_level = WIN_LOG_ERROR;
+    if (g_file || g_level >= WIN_LOG_INFO) {
+        WinLogLevel saved = g_level;
+        if (saved < WIN_LOG_INFO) g_level = WIN_LOG_INFO;
+        win_log(WIN_LOG_INFO, "=== bred4 exit ===");
+        if (saved < WIN_LOG_INFO) g_level = saved;
+    }
     if (g_file) {
         fclose(g_file);
         g_file = NULL;
