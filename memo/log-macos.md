@@ -177,3 +177,13 @@ Release не собирался (только по указанию).
 **Рендер и ввод.** Кириллица, CJK, ZWJ-эмодзи с RI-флагом, табы, trailing spaces — рисуются; `End` двигает каретку (`Ln 1, Col 21`), статус-бар: `UTF-8`, `LF`. **`1 err` в статус-баре — не дефект имени:** в приёмочном файле есть строка с табами, `brd_lang_sniff` (`src/core/lex/brd_lang.c:163-176`) определяет содержимое как TSV, а TSV-валидатор видит разное число колонок.
 
 **Выход.** Оба инстанса закрыты пунктом меню; в unified log по одному `flo exit: 0 live blocks, 0 bytes` (16:12:10 и 16:12:28), приёмочный файл не изменён (239 Б, mtime тот же).
+
+## 2026-12-19 — pull 0.3.0: починена mac-сборка (include и bridging)
+
+**Что притянуто.** `git pull` `58d4647..0ce2696` (48 файлов, +4938/−1182, тег `v0.3.0`): релиз 0.3.0, SystemVerilog-диагностика и лексер (missing semicolon/comma/separator, assertions и новые ключевые слова, checker/endchecker, inline instances и header imports), подсветка вложенных и несбалансированных скобок, вписывание цветных эмодзи в слот, планы/аудит поднятия прав при сохранении, стенды accept_vm/accept_win7.
+
+**Что сломалось на mac.** `./build.sh Debug` упал на `tty_render.c`: `BRD_BRACKET_MATCH`/`BRD_BRACKET_UNMATCHED` без `#include "core/brd_bracket.h"`. После починки упали Swift-таргеты: `EditView.swift` ссылается на `BRD_BRACKET_MATCH`/`BRD_BRACKET_UNMATCHED`, но bridging-umbrella `bred4core.h` не включал `core/brd_bracket.h`.
+
+**Правки.** Добавлены include `core/brd_bracket.h` в `src/platform/tty/tty_render.c` и в `src/platform/mac/bridging/bred4core.h`.
+
+**Проверка.** `./build.sh Debug` — exit 0; `ctest --test-dir build -LE perf --output-on-failure` — **78/78 passed**, 94.0 с.

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/brd_bracket.h"
 #include "core/brd_cluster.h"
 #include "core/brd_grid.h"
 #include "core/brd_invis.h"
