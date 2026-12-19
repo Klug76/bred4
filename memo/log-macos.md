@@ -187,3 +187,9 @@ Release не собирался (только по указанию).
 **Правки.** Добавлены include `core/brd_bracket.h` в `src/platform/tty/tty_render.c` и в `src/platform/mac/bridging/bred4core.h`.
 
 **Проверка.** `./build.sh Debug` — exit 0; `ctest --test-dir build -LE perf --output-on-failure` — **78/78 passed**, 94.0 с.
+
+## 2026-12-19 — mac DebugAsan после pull 0.3.0: 66/66
+
+**Запуск.** `./build.sh DebugAsan` — exit 0, Swift/GUI-таргеты в санитайзер-дерево не собираются; smoke `test_core` прошёл.
+
+**Результат.** `ctest --test-dir build/DebugAsan -LE perf --output-on-failure` — **66/66 passed**, 99.0 с; ошибок ASan нет. Покрыты новые `test_brd_bracket`, `test_brd_diag`, `test_brd_lex_a_doc` и остальной блокирующий набор.
