@@ -166,3 +166,6 @@
 **Рендер.** Win32: новый `BRD_FILL_BRACKET_ERR`, заливка `brush_error`; `push_bracket_cell` принимает вид заливки; при UNMATCHED рисуется только валидная сторона. TTY: `theme.error` вместо `theme.bracket`; Mac: `bracketErrorRects` + `RowPainter.bracketErrors`, заливка `theme.error`. Селекция по-прежнему скрывает пару/пометку.
 
 **Тесты/гейт.** `test_brd_bracket`: `no_pair` теперь UNMATCHED; новые `unmatched_sides` (open/close), `enclosing_pair` (`f(g(xyz), y)` → `g(...)`, затем `f(...)`), `enclosing_unmatched` (одна строка и многострочный открыватель), `enclosing_respects_language` (JSON/NONE), `enclosing_limit`. `test_render_win32`: `BRD_FILL_BRACKET_ERR` есть, `BRD_FILL_BRACKET` при unmatched нет. `gate.bat` — 78 блокирующих + 6 perf, skip'ов нет.
+## 2026-12-19 — B2 (радужные скобки) отложен
+
+**Решение.** В текущий объём не берём. В `docs/PLAN.md` backlog зафиксирован дизайн: окраска по глубине в пределах логического оператора, строки/комментарии по lex-спанам, непарные — `theme.error`; отдельная палитра `theme.bracket_depth[N]`, не новые `BrdLexKind` (инвариант 15 классов); рендер Win32/Mac/TTY и тесты на переносы/мега-строки. Сейчас есть пара под кареткой, enclosing-пара и `UNMATCHED` (T7, B1).
