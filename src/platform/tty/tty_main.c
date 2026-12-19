@@ -9,8 +9,9 @@
  * br4 — the bred4 terminal front-end. argv[1] opens a file; without it
  * a fresh document starts. An option in argv[1] selects the headless
  * print command (--print ...), which never enters the terminal. Any
- * failure before the alt-screen prints to stderr and exits 1; the
- * clean-exit marker is the `flo exit:` line.
+ * failure before the alt-screen prints to stderr and exits 1. Debug
+ * builds print the clean-exit marker (`flo exit:`); leak reports print
+ * in every build.
  */
 
 int main(int argc, char **argv)

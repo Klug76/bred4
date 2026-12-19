@@ -1340,6 +1340,10 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   сохраняются), `find.ini`, `mru.ini`, `paths.ini`; read-merge-write
   коммиты этих файлов берут общий `<dir>/state.lock` (`flock`,
   non-reentrant), чтобы два экземпляра не теряли записи друг друга.
+- tty-диагностика идёт только в `stderr` (файла лога нет): ошибки CLI/OOM,
+  recovery и `flo exit:`. В Debug/DebugStatic (`FLO_DEBUG_MODE > 0`) чистый
+  выход печатает `flo exit: 0 live blocks, 0 bytes`; в Release чистый выход
+  молчит, строка утечки (`blocks > 0`, `- LEAK` с разбивкой kinds) — всегда.
 - tty-редактор (СДЕЛАНО 15.12, E1–E7; план и аудит —
   `docs/notes/plan_tty_parity_2026-12-15.md`,
   `audit_plan_tty_e1_2026-12-15.md`): encoding-семантика mac-like —

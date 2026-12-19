@@ -245,10 +245,21 @@ debug-шов `brd_deriv_debug_set_byte_budget`; `brd_doc_deriv_evict` сраба
 истории (`UNDO`). API: `flo_try_alloc_kind`/`flo_alloc_kind`, census
 `flo_live_state_kind`, `flo_free_handle(pool, slot)` (хэндл, не данные; ядро
 использует его на строках/gap/undo). `flo_report` печатает разбивку; exit-строка
-win/mac/tty при утечке добавляет `(lines X, gap Y, undo Z, other W)`, чистая строка
-`0 live blocks, 0 bytes` не изменилась. Тесты: `test_flo_pool`
+win/mac/tty при утечке добавляет `(lines X, gap Y, undo Z, other W)`, причём
+утечка печатается во всех конфигурациях, а чистая строка `flo exit: 0 live
+blocks, 0 bytes` в tty — только в Debug/DebugStatic (`FLO_DEBUG_MODE > 0`),
+в Release подавлена (stderr молчит). Тесты: `test_flo_pool`
 (`KindsCensusByClass`, `KindSurvivesReallocMove`, `FreeHandleClearsSlot`),
 `test_brd_doc` (`PoolKindsFollowDocumentState`), формат строки — `test_session_mac`.
+
+**Логи диагностики (19.12):** Win — `bred4_dbg.log` рядом с exe (+ `bred4_dbg.old`),
+Debug/DebugStatic пишут `DEBUG`-уровень и start, Release/ReleaseStatic по
+умолчанию `WIN_LOG_OFF`, но принудительно пишут `flo exit:` и `=== bred4 exit ===`
+(плюс `BRED4_LOG=...` включает уровни; тесты — `bred4_test_dbg.log`). Mac —
+`MacLog` → `stderr` + unified log (`os.Logger`, subsystem `com.bred4.app`,
+category `core`), файла нет, во всех конфигурациях. TTY `br4` — только `stderr`,
+файла лога нет; ошибки/OOM/recovery и в Debug чистый `flo exit:`, в Release
+чистый выход ничего не печатает (leak — всегда).
 
 **Печать — известные дефекты (аудит 08.12):** `docs/notes/audit_print_2026-12-08.md`.
 HIGH: GDI-превью рисует общий `BrdPrintLayout` при активном job'е (гонка с

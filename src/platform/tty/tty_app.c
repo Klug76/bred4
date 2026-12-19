@@ -181,14 +181,20 @@ void tty_app_close(BrdTtyApp *a)
         size_t blocks = 0, bytes = 0;
         size_t kb[FLO_KIND_COUNT];
         flo_live_state(a->pool, &blocks, &bytes);
-        flo_live_state_kind(a->pool, kb, NULL);
-        fprintf(stderr, "flo exit: %zu live blocks, %zu bytes%s",
-                blocks, bytes, blocks ? " - LEAK" : "");
-        if (blocks)
-            fprintf(stderr, " (lines %zu, gap %zu, undo %zu, other %zu)",
-                    kb[FLO_KIND_LINES], kb[FLO_KIND_GAP],
-                    kb[FLO_KIND_UNDO], kb[FLO_KIND_OTHER]);
-        fputc('\n', stderr);
+        bool report = blocks > 0;
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+        report = true;
+#endif
+        if (report) {
+            flo_live_state_kind(a->pool, kb, NULL);
+            fprintf(stderr, "flo exit: %zu live blocks, %zu bytes%s",
+                    blocks, bytes, blocks ? " - LEAK" : "");
+            if (blocks)
+                fprintf(stderr, " (lines %zu, gap %zu, undo %zu, other %zu)",
+                        kb[FLO_KIND_LINES], kb[FLO_KIND_GAP],
+                        kb[FLO_KIND_UNDO], kb[FLO_KIND_OTHER]);
+            fputc('\n', stderr);
+        }
         flo_pool_destroy(a->pool);
         a->pool = NULL;
     }
