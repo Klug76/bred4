@@ -46,8 +46,12 @@ per-project lock `accept.lock` (общий `tools/accept_vm/vm-lock.ps1`).
    из `C:\testlab\results\<kind>` тянутся в `results\<RunId>\<kind>`.
 7. Cleanup клона (если не `-Keep`), `run-meta.json` (golden до/после, тайминги,
    sha256 бинаря, manifest).
-8. `verify_run.py` → `checks.json` (125 проверок: CLI 14 кейсов, XPS-разбор,
-   лог-поля, GUI 43 проверки, long-замеры, viewer-скриншоты, golden неизменен).
+8. `verify_run.py` → `checks.json` (130 проверок: CLI 14 кейсов, XPS-разбор,
+   лог-поля, GUI 48 проверок, long-замеры, viewer-скриншоты, golden неизменен).
+   Стабильность ресурсов в long-замерах считается по сэмплам с `spool > 0`
+   (пока задание в спулере): сэмплы открытия/закрытия окна печати несут свои
+   транзиентные GDI/USER-объекты и давали ложный разброс (202/147 против
+   166/99 в печати, 19.12).
 
 ## Гостевые скрипты (`guest/`)
 
@@ -64,7 +68,11 @@ per-project lock `accept.lock` (общий `tools/accept_vm/vm-lock.ps1`).
   реальные клики, `PrintDlgExW`, диапазон 2–3, проба copies (XPS Writer
   сообщает «cannot support this many copies», сбрасывает в 1), Save-диалог
   `XPSPort:`, 1000 страниц с замерами WS/Private/Handles/GDI/USER/spool
-  каждые 250 мс, отмена на 1000-страничном задании, `flo exit: 0`.
+  каждые 250 мс, отмена на 1000-страничном задании, `flo exit: 0`. В конце —
+  секция E: редактор с `emoji.txt` (Win7 = монохромная цель HwndRT):
+  скриншот `18_editor-emoji.png`, проверки `render: target=d2d` и
+  `font slot 3: 'Segoe UI Symbol'` (non-BMP эмодзи в Win7-Symbol — тофу-боксы,
+  `⚠` рисуется; сетка/слоты не нарушены).
 - `viewer.ps1` — открывает ключевые `.xps` в `xpsrchvw.exe`, снимает экран
   (`viewer_result.json`, PNG).
 

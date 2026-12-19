@@ -447,6 +447,29 @@ try {
     $exited = $p.WaitForExit(15000)
     Check 'appB_exit' ($exited -and $p.ExitCode -eq 0) ("exited=$exited code=$(if ($exited) { $p.ExitCode } else { 'n/a' })")
     if (-not $exited) { try { $p.Kill() } catch { } }
+
+    # ── E. editor with the emoji fixture: Win7 has no D3D color target,
+    #       so the emoji clusters go through the mono fit on HwndRT ──
+    $pe = Start-Bred4 'emoji.txt'
+    $mainE = Wait-W7TopWindow -ProcessId ([uint32]$pe.Id) -Class 'Bred4MainWnd' -TimeoutSec 20
+    $okE = $mainE -ne [IntPtr]::Zero
+    Check 'main_emoji_window' $okE ("hwnd=$mainE")
+    if ($okE) {
+        [W7Ui]::Foreground($mainE) | Out-Null
+        Start-Sleep -Milliseconds 900
+        $tE = [W7Ui]::TextOf($mainE)
+        Check 'main_emoji_title' ($tE -like '*emoji.txt*') $tE
+        [void](Shot 'editor-emoji')
+        [void][W7Ui]::PostMessageW($mainE, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        $exitedE = $pe.WaitForExit(15000)
+        Check 'emoji_app_exit' ($exitedE -and $pe.ExitCode -eq 0) ("exited=$exitedE code=$(if ($exitedE) { $pe.ExitCode } else { 'n/a' })")
+        if (-not $exitedE) { try { $pe.Kill() } catch { } }
+        $logText = if (Test-Path -LiteralPath $logPath) { Get-Content -LiteralPath $logPath -Raw } else { '' }
+        Check 'editor_target_d2d' ($logText -match 'render: target=d2d') 'Win7 HwndRT (d2d)'
+        Check 'editor_mono_font' ($logText -match "font slot 3: 'Segoe UI Symbol'") 'mono emoji slot'
+    } else {
+        try { $pe.Kill() } catch { }
+    }
 } catch {
     Check 'driver_exception' $false $_.Exception.Message
 } finally {
