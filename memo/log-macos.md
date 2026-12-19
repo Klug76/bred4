@@ -193,3 +193,11 @@ Release не собирался (только по указанию).
 **Запуск.** `./build.sh DebugAsan` — exit 0, Swift/GUI-таргеты в санитайзер-дерево не собираются; smoke `test_core` прошёл.
 
 **Результат.** `ctest --test-dir build/DebugAsan -LE perf --output-on-failure` — **66/66 passed**, 99.0 с; ошибок ASan нет. Покрыты новые `test_brd_bracket`, `test_brd_diag`, `test_brd_lex_a_doc` и остальной блокирующий набор.
+
+## 2026-12-19 — GUI-приёмка mac: подсветка вложенных и несбалансированных скобок
+
+**Запуск.** По разрешению автора: `open -n build/bred4.app --args /tmp/bred4_gui_accept/brackets.txt` (`alpha (beta [gamma {delta}]) omega`, `unclosed (paren here`, `stray ] closer here`, `matched [pair] here`).
+
+**Проверка.** Каретка в `gamma` (без скобки под кареткой): подсвечена охватывающая пара `[` `]` цветом bracket; каретка на `[` в `matched [pair]`: подсвечена пара `[` `]`; каретка на одиночной `(` в строке 2 и одиночной `]` в строке 3: подсветка цветом ошибки (только сама скобка). Позиции в статус-баре подтверждены (`Ln 1, Col 15`; `Ln 2, Col 10 U+0028`; `Ln 3, Col 7 U+005D`; `Ln 4, Col 9 U+005B`).
+
+**Выход.** `Cmd+Q`, процесс завершён; в unified log `flo exit: 0 live blocks, 0 bytes`; приёмочный файл не изменён.
