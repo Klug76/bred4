@@ -218,6 +218,12 @@ try {
             -guestPath 'C:\testshare\apps\bred4.exe'
         Send-FileToGuest -vm $VmName -hostPath $docHost `
             -guestPath 'C:\testshare\apps\doc.txt'
+        Send-FileToGuest -vm $VmName `
+            -hostPath (Join-Path $root 'assets\render\emoji_slot.txt') `
+            -guestPath 'C:\testshare\apps\emoji.txt'
+        Send-FileToGuest -vm $VmName `
+            -hostPath (Join-Path $root 'assets\render\foo3.txt') `
+            -guestPath 'C:\testshare\apps\foo3.txt'
         $texts = @{
             'driver.ps1'   = Join-Path $PSScriptRoot 'guest\driver.ps1'
             'capture.ps1'  = Join-Path $PSScriptRoot 'guest\capture.ps1'

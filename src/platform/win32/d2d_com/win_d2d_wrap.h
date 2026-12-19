@@ -217,8 +217,10 @@ typedef struct {
  * entries fall back to brush. The renderer splits runs by brush, one
  * DrawGlyphRun per maximal sub-run. Clusters flagged `color` on a
  * color-capable target (D3D + DeviceContext4) are translated into color
- * glyph layers and painted inside the cluster's grid rect:
- * [left, left + cols*cell_w) x [clip_top, clip_top + clip_h). */
+ * glyph layers and painted inside the run's grid box, which never grows
+ * past [left, left + cols*cell_w) x [clip_top, clip_top + clip_h). A run
+ * narrower than its box is centered, a wider one (Segoe UI Emoji) is
+ * scaled down by the render target's transform until it fits. */
 void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                               float origin_x, float origin_y,
                               BrdBrush *brush, BrdBrush *dim_brush,
@@ -247,6 +249,11 @@ UINT32  brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
                               const BrdGlyphCluster *clusters, UINT32 count,
                               float cell_w, bool all_simple,
                               BrdGlyphPos *out, UINT32 max);
+
+/* Placement of a color run inside its grid box: `scale` < 1 means the
+ * layer draw must apply a uniform transform about (*origin_x, baseline). */
+void    brd_dw_debug_color_run_fit(float box_x, float box_w, float total,
+                                   float *origin_x, float *scale);
 
 /* ── offscreen PNG canvas (render debugging) ────────────────────────── */
 

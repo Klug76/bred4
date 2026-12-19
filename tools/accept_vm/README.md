@@ -27,9 +27,14 @@
 - **S7**: dirty-документ + read-only `BRED4_RECOVERY_DIR`; `WM_QUERYENDSESSION`
   возвращает 0 и пишет `endsession: blocked`; после Save повторный query — 1;
   штатное закрытие, `flo exit: 0`.
+- **S8**: цветные эмодзи вписываются в слот: открыть `assets\render\emoji_slot.txt`
+  (`😂😂❤️❤️`), скриншот, в логе `render: target=d3d`, `font slot 3: 'Segoe UI
+  Emoji'` и `color: run A -> B px (scale S)`; затем `assets\render\foo3.txt`
+  (VS16-сердце, флаги, ZWJ-семейство, keycap) — скриншот. Правый край эмодзи не
+  срезан клипом слота.
 
-Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S7 (S6 — тема/toolbar,
-S7 — end-session) на той же VM после зелёного smoke.
+Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S8 (S6 — тема/toolbar,
+S7 — end-session, S8 — эмодзи) на той же VM после зелёного smoke.
 
 ## Параллельные запуски
 

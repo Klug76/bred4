@@ -1057,6 +1057,32 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
 
 ## Backlog (после v1)
 
+- **Windows, монохромный путь: эмодзи наезжают на соседнюю клетку (19.12).**
+  Advance кластера переписан на сетку, но глиф `Segoe UI Emoji`/`Segoe UI
+  Symbol` рисуется натуральной ширины без клипа: одиночный эмодзи — 21.97 px
+  в слот 17.33 px (2.535 клетки). Цветной D3D-путь с 19.12 вписывает прогон
+  масштабом, моно — нет. Кандидат: тот же fit-to-box для `FONT_EMOJI`-кластеров
+  моно-пути (сейчас один `DrawGlyphRun` на brush-подпрогон; понадобится
+  per-cluster transform/clip — оценить цену). Триггер — реальный наезд на
+  целевом тексте/Win7-приёмка.
+
+- **macOS: эмодзи не вписываются в слот (19.12).** `CoreTextGrid` рисует
+  одно-глифовый кластер натурального размера (`boxW` в `GlyphBatch.append` не
+  используется), клипа по кластеру нет — глиф шире слота перекрывает соседа.
+  Решение 19.12: mac в этом этапе не трогаем. Кандидат: масштаб в
+  `GlyphBatch`/`drawShape` по тому же правилу + тест «ink внутри 2 клеток» в
+  `test_render_mac.swift` (сейчас `testGridAlignment` проверяет только наличие
+  ink).
+
+- **core: ширина paste-счётчика по кодпоинтам, а не по кластерам (19.12).**
+  `es_paste_cells_from` суммирует `brd_eaw_cells` по кодпоинтам: `👍🏽` — 4
+  клетки вместо 2. Страдают block/column paste и axis insert/replace
+  (`brd_edit_clip.c:194-198`, `brd_edit_block.c:632`, `:1061`,
+  `:1402`/`:1411`); обычный потоковый paste/overwrite считает по кластерам и не
+  задет. Воспроизведение: `tests/test_edit_state.c` (block paste ~`:2150`,
+  `es_expect_caret_cell` `:193`), блок c0=1, вставка `👍🏽` → ожидание клетки 3,
+  сейчас 5. Сначала воспроизвести тестом.
+
 - **Радужные скобки по глубине (B2) — не делаем сейчас, возможность
   зафиксирована.** Сейчас есть пара под кареткой + enclosing-пара +
   `UNMATCHED` (T7, 19.12). Если тестерам понадобится видеть все пары одного
@@ -1543,6 +1569,10 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   возврата — реальный наезд на целевом тексте (латиница/кириллица/греческий, ja/zh,
   emoji), не «любой multi-unit кластер». Кандидаты: `glyph_count`, потолок ширины,
   clip/scale; полный GB9a/GB9c — только при решении поддерживать Indic/Arabic.
+  **Цветной путь (D3D+DC4) закрыт 19.12:** прогон шире своего бокса вписывается
+  равномерным масштабом, клип остаётся по слоту (`plan_emoji_slot_2026-12-19.md`,
+  `audit_plan_emoji_slot_2026-12-19.md`); монохромный путь и mac — отдельные
+  записи в Backlog.
 - Per-font/Win7: `brd_width_table.c` сгенерирован из Consolas 7.00; таблицы для
   Cascadia/Courier и проверка покрытия Consolas на Win7 — регенерация/проверка в M8.
 - Stage 2 — configurable glyph policy и backend hooks: таблица маркеров (escape/TAB/
@@ -1670,7 +1700,7 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
 | Тосты не покрыты тестами (load/save/recovery в `win_main.c`) | Шов `WIN_TOAST_TEST` пишет pushes в тестовых целях с `win_toast.c`; тосты `win_main.c` остаются manual (нет тестовой цели с `win_main.c`) |
 | Визуальные регрессии рендера | Numeric-кейсы в ctest (`test_render_win32`, `test_render_glyphs`, edit/matrix/monkey); PNG-эталоны — env-gated/manual |
 | Нет fuzz/soak decode→edit→save→reload | Random-корпус кодека и отдельные save/snapshot/edit-тесты; комбинированный soak — backlog P3.6c |
-| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip |
+| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip. Цветной путь закрыт 19.12 (fit-to-box масштабом, клип по слоту); монохром и mac — Backlog |
 | Regex-подмножество TextMate против реальных грамматик | r1: без lookaround проходит 4/16, с lookahead+lookbehind — 15/16; backrefs/subroutines — локальная деградация (Markdown 23%, PHP/C# 6%); спайк `lex_probe1` |
 | Крупные литеральные альтернативы (CSS property-names и т.п.) | r5: 4.7 µs/попытка без trie; trie/AC + first-byte dispatch обязательны в M7.6 |
 | Лицензии грамматик/тем | `docs/third_party.md`; MIT VS Code + поштучная проверка upstream (PHP/PS/Markdown/XML/INI/bat/CSV) |

@@ -1,6 +1,7 @@
 # bred4 GUI acceptance driver (runs in the guest's interactive session).
 # Scenarios: S1 menus, S2 Replace All, S3 print window, S4 settings, S5 exit,
-# S6 live system theme switch + toolbar survival, S7 end-session block.
+# S6 live system theme switch + toolbar survival, S7 end-session block,
+# S8 color emoji fitted into the 2-cell slot.
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -267,8 +268,8 @@ function Read-DocCounts {
         beta = ([regex]::Matches($text, 'beta')).Count
     }
 }
-function Start-App {
-    $p = Start-Process -FilePath $Exe -ArgumentList $Doc -PassThru
+function Start-AppEx([string]$path) {
+    $p = Start-Process -FilePath $Exe -ArgumentList $path -PassThru
     for ($i = 0; $i -lt 120; $i++) {
         Start-Sleep -Milliseconds 500
         $main = @(Get-AppWindows $p.Id 'Bred4MainWnd') | Select-Object -First 1
@@ -277,6 +278,7 @@ function Start-App {
     }
     return @{ proc = $p; hwnd = [IntPtr]::Zero }
 }
+function Start-App { return Start-AppEx $Doc }
 function Close-App($app) {
     if (-not $app -or -not $app.proc -or $app.proc.HasExited) { return -1 }
     if ($app.hwnd -ne [IntPtr]::Zero) {
@@ -856,6 +858,59 @@ function Invoke-S7($app) {
     Shot 's7-after-save'
 }
 
+# ---------------------------------------------------------------- S8
+# Color emoji must stay inside their 2-cell slots: the renderer logs the
+# fit transform, the screenshot shows whole glyphs (no flat right edge).
+function Invoke-S8($app) {
+    $emoji = Join-Path $AppDir 'emoji.txt'
+    $foo3 = Join-Path $AppDir 'foo3.txt'
+    $missing = @(@($emoji, $foo3) | Where-Object { -not (Test-Path $_) })
+    if ($missing.Count -gt 0) {
+        Step 's8-files' $false ($missing -join ', ')
+        return $app
+    }
+    if ($app -and $app.proc -and -not $app.proc.HasExited) {
+        $code = Close-App $app
+        Step 's8-close-smoke' ($code -eq 0) ("exit={0}" -f $code)
+        Start-Sleep -Milliseconds 800
+    }
+    Remove-Item $Log -Force -ErrorAction SilentlyContinue
+
+    $app = Start-AppEx $emoji
+    if ($app.hwnd -eq [IntPtr]::Zero) {
+        Step 's8-open-emoji' $false 'main window not found'
+        Shot 's8-emoji-fail'
+        return $app
+    }
+    Step 's8-open-emoji' $true ("hwnd=0x{0:X}" -f $app.hwnd.ToInt64())
+    [void][Bred4Win]::SetForegroundWindow($app.hwnd)
+    Start-Sleep -Milliseconds 700
+    Shot 's8-emoji'
+
+    # The running app keeps its log open: close it before reading.
+    $code = Close-App $app
+    Step 's8-close-emoji' ($code -eq 0) ("exit={0}" -f $code)
+    Start-Sleep -Milliseconds 800
+
+    $logText = if (Test-Path $Log) { Get-Content $Log -Raw } else { '' }
+    Step 's8-target-d3d' ($logText -match 'render: target=d3d') 'D3D color target'
+    Step 's8-emoji-font' ($logText -match "font slot 3: 'Segoe UI Emoji'") `
+        'emoji slot font'
+    Step 's8-fit-log' ($logText -match 'color: run [\d.]+ -> [\d.]+ px \(scale [\d.]+\)') `
+        'fit transform logged'
+
+    $app = Start-AppEx $foo3
+    if ($app.hwnd -eq [IntPtr]::Zero) {
+        Step 's8-open-foo3' $false 'main window not found'
+        return $app
+    }
+    Step 's8-open-foo3' $true ("hwnd=0x{0:X}" -f $app.hwnd.ToInt64())
+    [void][Bred4Win]::SetForegroundWindow($app.hwnd)
+    Start-Sleep -Milliseconds 700
+    Shot 's8-foo3'
+    return $app
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
@@ -900,6 +955,7 @@ try {
     }
     if (Want 'S6') { Invoke-S6 $app }
     if (Want 'S7') { Invoke-S7 $app }
+    if (Want 'S8') { $app = Invoke-S8 $app }
 
     $code = Close-App $app
     Step 'close' ($code -eq 0) ("exit={0}" -f $code)

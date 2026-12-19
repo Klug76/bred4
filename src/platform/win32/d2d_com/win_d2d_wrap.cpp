@@ -341,20 +341,38 @@ static float glyph_natural_advance(IDWriteFontFace *face, UINT16 gid,
     return (float)gm.advanceWidth * em / (float)fm.designUnitsPerEm;
 }
 
+/* Placement of a color run inside its grid box: a narrower run is centered
+ * (a ligature such as the rainbow flag sits in the middle of its reserved
+ * span), a wider one is scaled down until it fits, so the whole glyph stays
+ * visible instead of losing its right edge. The grid itself is unchanged. */
+static void color_run_fit(float box_x, float box_w, float total,
+                          float *origin_x, float *scale)
+{
+    *origin_x = box_x;
+    *scale = 1.0f;
+    if (total <= 0.5f || box_w <= 0.0f) return;
+    if (total <= box_w)
+        *origin_x = box_x + (box_w - total) * 0.5f;
+    else
+        *scale = box_w / total;
+}
+
 /* Color layer path: the cluster sub-run is handed to DWrite as a color
- * glyph run and painted inside the cluster's grid rect. The run keeps its
- * natural advances and is centered inside the reserved slot, so a
- * ligature (rainbow flag) or a partially ligated chain does not sit in a
- * wide empty box; the clip keeps it from bleeding into the neighbours
- * and the grid itself is unchanged. Returns false when the run has no
- * color data, so the caller paints the coerced monochrome run. */
-static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
-                               const DWRITE_GLYPH_RUN *sub,
+ * glyph run and painted inside the run's grid box with its natural
+ * advances. The clip keeps the run from bleeding into the neighbours;
+ * a run wider than the box (Segoe UI Emoji advances 1.37 em against the
+ * 1.1 em of two cells) is fitted into it by a uniform transform, so the
+ * glyph stays whole and the top stops overflowing the row as well.
+ * Returns false when the run has no color data, so the caller paints the
+ * coerced monochrome run. */
+static bool draw_color_cluster(GridContext *g, const DWRITE_GLYPH_RUN *sub,
+                               float box_x, float box_w,
                                ID2D1SolidColorBrush *ink, float baseline,
                                DWRITE_MEASURING_MODE mode)
 {
     BrdRenderTarget *rt = g->color_rt;
     if (!rt || !rt->dc4 || !rt->dw4) return false;
+    if (!(box_w > 0.0f) || sub->glyphCount == 0) return false;
 
     const DWRITE_GLYPH_IMAGE_FORMATS wanted =
         DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE |
@@ -366,17 +384,15 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
         DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
         DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
 
-    const float slot_left = g->origin_x + ci->left;
-    const float slot_w = (float)ci->cols * g->cell_w;
     float total = 0.0f;
     for (UINT32 i = 0; i < sub->glyphCount; i++)
         total += sub->glyphAdvances
                ? sub->glyphAdvances[i]
                : glyph_natural_advance(sub->fontFace, sub->glyphIndices[i],
                                        sub->fontEmSize);
-    float origin_x = slot_left;
-    if (total > 0.5f && total + 0.5f < slot_w)
-        origin_x += (slot_w - total) * 0.5f;
+    float origin_x = 0.0f;
+    float scale = 1.0f;
+    color_run_fit(box_x, box_w, total, &origin_x, &scale);
 
     IDWriteColorGlyphRunEnumerator1 *layers = NULL;
     HRESULT hr = rt->dw4->TranslateColorGlyphRun(
@@ -385,12 +401,24 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
     if (FAILED(hr) || !layers) return false;
 
     D2D1_RECT_F clip = {
-        slot_left,
+        box_x,
         g->clip_top,
-        slot_left + slot_w,
+        box_x + box_w,
         g->clip_top + g->clip_h,
     };
     rt->base->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+
+    /* The clip is already frozen in device space: the transform below must
+     * not change it. Compose with the current matrix instead of replacing
+     * it, so an outer transform (print replay, a future zoom) survives. */
+    D2D1_MATRIX_3X2_F prev = {};
+    const bool scaled = scale < 1.0f;
+    if (scaled) {
+        rt->base->GetTransform(&prev);
+        const D2D1_MATRIX_3X2_F fit = D2D1::Matrix3x2F::Scale(
+            scale, scale, D2D1::Point2F(origin_x, baseline));
+        rt->base->SetTransform(fit * prev);
+    }
 
     bool drew = false;
     for (;;) {
@@ -407,9 +435,13 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
             DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
             DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
         if (fmt & bitmap) {
+            /* DEFAULT snaps only when the strike resolution matches the
+             * target; under the fit transform the strike may move the glyph
+             * by a fraction of a pixel, so snapping is off there. */
             rt->dc4->DrawColorBitmapGlyphRun(
                 fmt, origin, &layer->glyphRun, layer->measuringMode,
-                D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DEFAULT);
+                scaled ? D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DISABLE
+                       : D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DEFAULT);
             drew = true;
         } else if ((fmt & DWRITE_GLYPH_IMAGE_FORMATS_SVG)
                    && !(fmt & (DWRITE_GLYPH_IMAGE_FORMATS_COLR
@@ -440,12 +472,19 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
             drew = true;
         }
     }
+    if (scaled) rt->base->SetTransform(prev);
     rt->base->PopAxisAlignedClip();
     layers->Release();
     if (drew) {
         static std::atomic<bool> logged{ false };
         if (!logged.exchange(true))
             win_log(WIN_LOG_INFO, "color: color glyph layers drawn");
+    }
+    if (scaled) {
+        static std::atomic<bool> fit_logged{ false };
+        if (!fit_logged.exchange(true))
+            win_log(WIN_LOG_INFO, "color: run %.2f -> %.2f px (scale %.3f)",
+                    total, box_w, scale);
     }
     return drew;
 }
@@ -819,6 +858,18 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
             intra = piece_anchor[s];
         float origin_x = snap_to_third(g->origin_x + (ci ? ci->left : 0.0f)
                                        + intra);
+        /* The box the monochrome path tiles with these advances. It never
+         * grows past the cluster's slot: a ZWJ chain can hand the first
+         * DWrite group the whole slot and allocate its components again. */
+        float box_w = 0.0f;
+        for (UINT32 k2 = s; k2 < j; k2++) box_w += new_advances[k2];
+        if (ci) {
+            const float slot_right = g->origin_x + ci->left
+                                   + (float)ci->cols * g->cell_w;
+            if (origin_x + box_w > slot_right)
+                box_w = slot_right - origin_x;
+            if (box_w < 0.0f) box_w = 0.0f;
+        }
 
         if (g->record) {
             float x = origin_x - g->origin_x;
@@ -838,11 +889,11 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                 DWRITE_GLYPH_RUN nat = sub;
                 if (std::isnan(piece_anchor[s])) {
                     /* color layers take the natural shape and advances;
-                     * the helper centers the run in the reserved slot */
+                     * the helper centers or fits the run in its box */
                     nat.glyphAdvances = orig_adv ? orig_adv + s : NULL;
                     nat.glyphOffsets  = orig_off ? orig_off + s : NULL;
                 }
-                color = draw_color_cluster(g, ci, &nat, ink,
+                color = draw_color_cluster(g, &nat, origin_x, box_w, ink,
                                            g->base_baseline, mode);
             }
             if (!color) {
@@ -1645,6 +1696,13 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
 }
 
 #ifdef BRED4_RENDER_DIAGNOSTICS
+void brd_dw_debug_color_run_fit(float box_x, float box_w, float total,
+                                float *origin_x, float *scale)
+{
+    if (!origin_x || !scale) return;
+    color_run_fit(box_x, box_w, total, origin_x, scale);
+}
+
 UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
                                       BrdTextLayout *layout, float origin_x,
                                       const BrdGlyphCluster *clusters,

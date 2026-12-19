@@ -511,6 +511,42 @@ UTEST(render, emoji_sandwich_row)
     flo_pool_destroy(pool);
 }
 
+/* Placement of a color run inside its grid box: the reported emoji case
+ * (Segoe UI Emoji advances 2.54 cells against a 2-cell slot) must be
+ * scaled, a narrower run centered, an equal one left alone. */
+UTEST(render, color_cluster_fit)
+{
+    const float box = 17.333f;
+    const float nat = 21.969f;   /* one emoji glyph at 12 pt / 96 dpi */
+    float x = 0.0f, scale = 0.0f;
+
+    brd_dw_debug_color_run_fit(72.0f, box, nat, &x, &scale);
+    ASSERT_LT(fabsf(x - 72.0f), 1e-4f);
+    ASSERT_LT(fabsf(scale - box / nat), 1e-4f);
+    /* the fitted run fills the box exactly */
+    ASSERT_LT(fabsf(x + nat * scale - (72.0f + box)), 0.01f);
+
+    brd_dw_debug_color_run_fit(72.0f, box, 8.0f, &x, &scale);
+    ASSERT_EQ(1.0f, scale);
+    ASSERT_LT(fabsf(x - (72.0f + (box - 8.0f) * 0.5f)), 1e-4f);
+
+    brd_dw_debug_color_run_fit(72.0f, box, box, &x, &scale);
+    ASSERT_EQ(1.0f, scale);
+    ASSERT_LT(fabsf(x - 72.0f), 1e-4f);
+
+    brd_dw_debug_color_run_fit(72.0f, box, box + 0.25f, &x, &scale);
+    ASSERT_LT(scale, 1.0f);
+    ASSERT_LT(fabsf(scale - box / (box + 0.25f)), 1e-4f);
+
+    brd_dw_debug_color_run_fit(72.0f, box, 0.0f, &x, &scale);
+    ASSERT_EQ(1.0f, scale);
+    ASSERT_LT(fabsf(x - 72.0f), 1e-4f);
+
+    brd_dw_debug_color_run_fit(72.0f, 0.0f, nat, &x, &scale);
+    ASSERT_EQ(1.0f, scale);
+    ASSERT_LT(fabsf(x - 72.0f), 1e-4f);
+}
+
 UTEST(render, skin_tone_row)
 {
     ASSERT_TRUE(ensure_renderer());
