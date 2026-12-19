@@ -786,8 +786,8 @@ struct TestRenderMac {
         }
     }
 
-    /* Diagnostics paint a red zigzag under the span and a marker in the
-     * gutter, both from the published span list. */
+    /* Diagnostics paint a red zigzag under the span and a rounded tint
+     * behind the line number, both from the published span list. */
     private static func testDiagPainting() {
         withDoc("{\"a\": }") { doc in
             _ = brd_diag_attach_limit(doc, BRD_DIAG_JSON,
@@ -839,30 +839,66 @@ struct TestRenderMac {
                             gutter: gutter, visibleRows: 4, caretLine: 0)
             guard let image = ctx.makeImage() else { return }
             let rep = NSBitmapImageRep(cgImage: image)
-            func isRed(_ x: Int, _ y: Int) -> Bool {
+            func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat)? {
                 guard x >= 0, x < w, y >= 0, y < h,
                       let c = rep.colorAt(x: x, y: y)?
-                          .usingColorSpace(.sRGB) else { return false }
-                return c.redComponent > 0.5 && c.greenComponent < 0.5
-                    && c.blueComponent < 0.5
+                          .usingColorSpace(.sRGB) else { return nil }
+                return (c.redComponent, c.greenComponent, c.blueComponent)
+            }
+            func isRed(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > 0.5 && g < 0.5 && b < 0.5
+            }
+            func isRedTint(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > g + 0.08 && r > b + 0.08 && r > 0.85
+            }
+            func isWhite(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > 0.97 && g > 0.97 && b > 0.97
             }
             var zigzag = false
+            var zigzagHigh = false
             let x0 = Int(EditGeometry.textOrigin(gutter: gutter)
                          + CGFloat(c0) * metrics.cellW) + 2
             let yBase = Int(EditGeometry.padTop + metrics.lineH)
-            for dx in -1...2 {
-                for dy in -3...1 where isRed(x0 + dx, yBase + dy) {
+            for dx in -2...4 {
+                for dy in -9...2 where isRed(x0 + dx, yBase + dy) {
                     zigzag = true
+                    if dy <= -5 { zigzagHigh = true }
                 }
             }
             MacTest.expect(zigzag, "diagnostic zigzag painted")
-            var marker = false
-            for x in 0..<10 {
-                for y in 0..<Int(metrics.lineH) where isRed(x, y) {
-                    marker = true
+            MacTest.expect(zigzagHigh, "diagnostic zigzag strengthened")
+
+            let rightEdge = gutter - EditGeometry.gutterPad
+            let unit = max(1, metrics.scale)
+            let padY = unit
+            let midY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+            let xRight = Int(rightEdge) + 1
+            MacTest.expect(isWhite(1, midY), "no left-edge gutter marker")
+            MacTest.expect(isRedTint(xRight, midY),
+                           "diagnostic badge behind the line number")
+            MacTest.expect(isRedTint(xRight, Int(EditGeometry.padTop + padY) + 3),
+                           "diagnostic badge reaches the top of the number")
+            MacTest.expect(isWhite(xRight, Int(EditGeometry.padTop)),
+                           "diagnostic badge stays inside the row")
+            MacTest.expect(
+                isWhite(xRight, Int(EditGeometry.padTop + metrics.lineH) - 1),
+                "diagnostic badge clears the row bottom")
+            var darkDigit = false
+            let numberX = Int(rightEdge - metrics.digitW)
+            let badgeTop = Int(EditGeometry.padTop) + Int(padY)
+            let badgeBottom = Int(EditGeometry.padTop + metrics.lineH)
+            for x in numberX..<Int(rightEdge) {
+                for y in badgeTop..<badgeBottom {
+                    if let (r, g, b) = rgb(x, y),
+                       r < 0.75, g < 0.75, b < 0.75 {
+                        darkDigit = true
+                    }
                 }
             }
-            MacTest.expect(marker, "gutter diagnostic marker painted")
+            MacTest.expect(darkDigit, "line number painted over the badge")
         }
     }
 

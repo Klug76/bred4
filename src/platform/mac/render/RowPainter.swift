@@ -222,15 +222,16 @@ enum RowPainter {
             let rowBottom = viewPxH - GridMetrics.padTopPx
                 - CGFloat(row.screenRow + 1) * metrics.lineH
             if row.isLineStart {
+                if row.hasDiag {
+                    drawDiagBadge(ctx: ctx, metrics: metrics,
+                                  value: row.line + 1, rightEdge: rightEdge,
+                                  rowBottom: rowBottom, color: theme.error)
+                }
                 drawNumber(ctx: ctx, metrics: metrics, value: row.line + 1,
                            rightEdge: rightEdge,
                            baselineY: rowBottom + metrics.descent,
                            color: row.line == caretLine ? theme.gutterActive
                                                         : theme.gutterText)
-            }
-            if row.hasDiag {
-                drawDiagMarker(ctx: ctx, metrics: metrics,
-                               rowBottom: rowBottom, color: theme.error)
             }
         }
     }
@@ -260,17 +261,26 @@ enum RowPainter {
         }
     }
 
-    /* A small filled square at the left edge of the gutter marks a row
-     * with diagnostics; the size follows the cell width like Win32. */
-    private static func drawDiagMarker(ctx: CGContext, metrics: GridMetrics,
-                                       rowBottom: CGFloat, color: CGColor) {
-        var size = metrics.cellW * 0.5
-        if size < 3 { size = 3 }
-        if size > 8 { size = 8 }
-        let x = max(0, (metrics.cellW - size) / 2)
-        let y = rowBottom + (metrics.lineH - size) / 2
-        ctx.setFillColor(color)
-        ctx.fill(CGRect(x: x, y: y, width: size, height: size))
+    /* A translucent rounded background behind the line number marks a row
+     * with diagnostics; the digit keeps its normal colour and stays on top. */
+    private static func drawDiagBadge(ctx: CGContext, metrics: GridMetrics,
+                                      value: Int, rightEdge: CGFloat,
+                                      rowBottom: CGFloat, color: CGColor) {
+        let unit = max(1, metrics.scale)
+        let textW = CGFloat(String(value).utf16.count) * metrics.digitW
+        let padX = min(2 * unit, max(1, EditGeometry.gutterPad - unit))
+        let padY = unit
+        let height = max(1, metrics.lineH - 2 * padY)
+        let rect = CGRect(x: rightEdge - textW - padX,
+                          y: rowBottom + padY,
+                          width: textW + 2 * padX,
+                          height: height)
+        let radius = min(3 * unit, height / 2)
+        let path = CGPath(roundedRect: rect, cornerWidth: radius,
+                          cornerHeight: radius, transform: nil)
+        ctx.setFillColor(color.copy(alpha: 0.22) ?? color)
+        ctx.addPath(path)
+        ctx.fillPath()
     }
 
     /* Invisibles' EOL marks (↓/←) sit in the cells right after the row's
@@ -290,15 +300,21 @@ enum RowPainter {
         }
     }
 
-    /* Diagnostics zigzag: a 4 px sawtooth under the span, clipped to the
-     * row window (wrap) and to the visible text area. */
+    /* Diagnostics zigzag: a sawtooth under the span, clipped to the
+     * row window (wrap) and to the visible text area. Stroke, amplitude
+     * and step follow the backing scale. */
     private static func drawDiags(ctx: CGContext, metrics: GridMetrics,
                                   hScroll: UInt32, textOrigin: CGFloat,
                                   row: PaintRow, rowBottom: CGFloat,
                                   color: CGColor, viewPxW: CGFloat) {
+        let unit = max(1, metrics.scale)
         ctx.setStrokeColor(color)
-        ctx.setLineWidth(1)
-        let y = rowBottom + 1
+        ctx.setLineWidth(1.5 * unit)
+        ctx.setLineJoin(.round)
+        ctx.setLineCap(.round)
+        let y = rowBottom + unit
+        let amp = 1.5 * unit
+        let step = 3 * unit
         for mark in row.diags {
             let endCell = min(row.clipEndCell, UInt32(max(0, mark.cell1)))
             let startCell = min(UInt32(max(0, mark.cell0)), endCell)
@@ -313,10 +329,10 @@ enum RowPainter {
             x = max(x, textOrigin)
             xEnd = min(xEnd, viewPxW)
             while x < xEnd {
-                let mid = min(x + 2, xEnd)
-                let end = min(x + 4, xEnd)
+                let mid = min(x + step, xEnd)
+                let end = min(x + 2 * step, xEnd)
                 ctx.move(to: CGPoint(x: x, y: y))
-                ctx.addLine(to: CGPoint(x: mid, y: y + 1))
+                ctx.addLine(to: CGPoint(x: mid, y: y + amp))
                 if end > mid {
                     ctx.addLine(to: CGPoint(x: end, y: y))
                 }
