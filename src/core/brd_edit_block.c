@@ -1,7 +1,6 @@
 #include "brd_edit_state_internal.h"
 
 #include "brd_cluster.h"
-#include "brd_eaw.h"
 #include "brd_grid.h"
 #include "brd_oom.h"
 #include "brd_sesc.h"
@@ -432,56 +431,71 @@ static int es_block_col_of_cell(BrdDoc *doc, int row, int32_t cell)
          : (int)(cl.byte_off + cl.byte_len);
 }
 
-/* Insert payload at a zero-width axis cell on one row. A tab is split
- * around the insertion point, a wide glyph is never cut (the insertion
- * snaps to its nearest byte edge), and cells past EOL are padded. */
-static bool es_axis_row_insert_span(BrdEditState *st, int row, uint32_t cell,
-                                    const uint8_t *payload,
-                                    uint32_t payload_len, EsSpanSet *set)
+/* Where an axis insert lands on one row: the byte offset the payload is
+ * written to, the spaces that materialise a cell past EOL, and the tab
+ * split (replace `old_len` bytes, restore `trail` spaces after the
+ * payload). A wide glyph is never cut: the insertion snaps to its
+ * nearest byte edge. */
+typedef struct {
+    uint32_t col;
+    uint32_t pad;
+    uint32_t old_len;
+    uint32_t trail;
+} EsAxisPoint;
+
+static EsAxisPoint es_axis_point(BrdDoc *doc, int row, uint32_t cell)
 {
-    BrdDoc *doc = st->view.doc;
+    EsAxisPoint pt = { 0 };
     uint32_t cells = 0;
     bool known = es_row_cells(doc, row, &cells);
     uint32_t line_len = brd_doc_line_len(doc, row);
 
     if (known && cell >= cells) {
-        EsByteBuf nb = { 0 };
-        bool ok = es_bb_spaces(&nb, cell - cells)
-               && es_bb_add(&nb, payload, payload_len)
-               && es_span_set_add(set, row, line_len, 0,
-                                  nb.p, (uint32_t)nb.len);
-        free(nb.p);
-        return ok;
+        pt.col = line_len;
+        pt.pad = cell - cells;
+        return pt;
     }
-
     BrdGridCluster cl;
     if (brd_grid_cluster_at_cell(doc, row, (int32_t)cell, &cl)) {
         uint32_t first = cl.first_cell;
         uint32_t end   = first + cl.cells;
         if (cl.kind == BRD_CLUSTER_TAB && cell > first && cell < end) {
-            EsByteBuf nb = { 0 };
-            bool ok = es_bb_spaces(&nb, cell - first)
-                   && es_bb_add(&nb, payload, payload_len)
-                   && es_bb_spaces(&nb, end - cell)
-                   && es_span_set_add(set, row, cl.byte_off, cl.byte_len,
-                                      nb.p, (uint32_t)nb.len);
-            free(nb.p);
-            return ok;
+            pt.col = cl.byte_off;
+            pt.pad = cell - first;
+            pt.old_len = cl.byte_len;
+            pt.trail = end - cell;
+            return pt;
         }
-        uint32_t col;
         if (cell <= first)
-            col = cl.byte_off;
+            pt.col = cl.byte_off;
         else if (cell >= end)
-            col = cl.byte_off + cl.byte_len;
+            pt.col = cl.byte_off + cl.byte_len;
         else
-            col = 2u * (cell - first) < cl.cells
-                ? cl.byte_off : cl.byte_off + cl.byte_len;
-        return es_span_set_add(set, row, col, 0, payload, payload_len);
+            pt.col = 2u * (cell - first) < cl.cells
+                   ? cl.byte_off : cl.byte_off + cl.byte_len;
+        return pt;
     }
-
     uint32_t col = brd_grid_col_of_cell(doc, row, (int32_t)cell);
-    if (col == UINT32_MAX) col = line_len;
-    return es_span_set_add(set, row, col, 0, payload, payload_len);
+    pt.col = col == UINT32_MAX ? line_len : col;
+    return pt;
+}
+
+static bool es_axis_row_insert_span(BrdEditState *st, int row, uint32_t cell,
+                                    const uint8_t *payload,
+                                    uint32_t payload_len, EsSpanSet *set)
+{
+    const EsAxisPoint pt = es_axis_point(st->view.doc, row, cell);
+    if (!pt.pad && !pt.old_len && !pt.trail)
+        return es_span_set_add(set, row, pt.col, 0, payload, payload_len);
+
+    EsByteBuf nb = { 0 };
+    bool ok = es_bb_spaces(&nb, pt.pad)
+           && es_bb_add(&nb, payload, payload_len)
+           && es_bb_spaces(&nb, pt.trail)
+           && es_span_set_add(set, row, pt.col, pt.old_len,
+                              nb.p, (uint32_t)nb.len);
+    free(nb.p);
+    return ok;
 }
 
 static void es_block_finish(BrdEditState *st, int row, int32_t cell,
@@ -629,14 +643,26 @@ bool es_block_axis_insert(BrdEditState *st, const uint8_t *payload,
     BrdView *v = &st->view;
     int32_t cell = v->blk_c0;
     int active = v->caret_row;
-    uint32_t out_cell = es_paste_cells_from((uint32_t)cell, payload, len,
-                                            v->doc->tab_size);
+    const EsAxisPoint pt = es_axis_point(v->doc, active, (uint32_t)cell);
+    const uint32_t end_col = pt.col + pt.pad + len;
+    const bool multiline = memchr(payload, '\n', len) != NULL
+                         || memchr(payload, '\r', len) != NULL;
+    const uint32_t fallback = es_paste_cells_from((uint32_t)cell, payload,
+                                                  len, v->doc->tab_size);
     EsBlockEdit be;
     if (!es_block_apply(st, v->blk_r0, v->blk_r1, (uint32_t)cell,
                         (uint32_t)cell, true, payload, len,
                         NULL, NULL, NULL, &be))
         return false;
     if (!be.changed) return true;
+    /* The column advances with the clusters the payload produced: a
+     * skin-tone or combining tail merges into the cluster left of the
+     * caret and adds no cells, VS16 may widen it by one. Resolving the
+     * end of the inserted text through the grid map keeps the axis on
+     * the cluster boundary; summing codepoint widths double-counts. */
+    uint32_t out_cell = fallback;
+    if (!multiline)
+        out_cell = brd_grid_cell_of_col(v->doc, active, end_col);
     es_axis_commit(st, (int32_t)out_cell, active, &be, now_us, vp);
     return true;
 }
@@ -1279,14 +1305,14 @@ uint32_t es_paste_cells_from(uint32_t start_cell, const uint8_t *p,
     uint32_t cell = start_cell;
     uint32_t off = 0;
     while (off < len) {
-        uint32_t cp = brd_sesc_cp_at(p + off, len - off);
-        uint32_t n  = brd_sesc_seq_len(p + off, len - off);
-        if (!n) n = 1;
-        off += n;
-        if (cp == '\t')
-            cell += (uint32_t)tab_size - cell % (uint32_t)tab_size;
-        else
-            cell += brd_eaw_cells(cp);
+        /* The grid's own walk: a skin-tone or combining tail rides on its
+         * base cluster and adds no cells, and a tab stops at the same
+         * column the renderer uses. Per-codepoint widths double-count. */
+        BrdCluster c;
+        if (!brd_cluster_next(p, len, off, tab_size, cell, &c)) break;
+        if (c.byte_len == 0) break;
+        off += c.byte_len;
+        cell += c.cells;
     }
     return cell;
 }

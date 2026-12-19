@@ -27,11 +27,16 @@
 - **S7**: dirty-документ + read-only `BRED4_RECOVERY_DIR`; `WM_QUERYENDSESSION`
   возвращает 0 и пишет `endsession: blocked`; после Save повторный query — 1;
   штатное закрытие, `flo exit: 0`.
-- **S8**: цветные эмодзи вписываются в слот: открыть `assets\render\emoji_slot.txt`
+- **S8**: эмодзи вписываются в слот. Открыть `assets\render\emoji_slot.txt`
   (`😂😂❤️❤️`), скриншот, в логе `render: target=d3d`, `font slot 3: 'Segoe UI
   Emoji'` и `color: run A -> B px (scale S)`; затем `assets\render\foo3.txt`
   (VS16-сердце, флаги, ZWJ-семейство, keycap) — скриншот. Правый край эмодзи не
-  срезан клипом слота.
+  срезан клипом слота. Затем `[settings] renderer=d2d` (монохромная цель,
+  HwndRT/Win7-подобная) и `🫠` U+1FAE0: у `Segoe UI Symbol` advance обычных
+  эмодзи 1.0 em (16.0 px) меньше слота 17.33, но этого глифа в Symbol нет,
+  фолбэк несёт 1.37 em — `s8-emoji-mono` показывает его вписанным
+  (`draw_mono_fitted`), в логе `render: target=d2d`, `font slot 3: 'Segoe UI
+  Symbol'` и строка `color: run ... (scale ...)`; settings удаляются после.
 
 Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S8 (S6 — тема/toolbar,
 S7 — end-session, S8 — эмодзи) на той же VM после зелёного smoke.

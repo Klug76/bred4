@@ -908,6 +908,54 @@ function Invoke-S8($app) {
     [void][Bred4Win]::SetForegroundWindow($app.hwnd)
     Start-Sleep -Milliseconds 700
     Shot 's8-foo3'
+
+    # The monochrome target (HwndRT/Win7-like) must fit the same way through
+    # the plain glyph run: force renderer=d2d in settings and repeat. Segoe
+    # UI Symbol lacks U+1FAE0, so that cluster falls back to a 1.37 em font
+    # and the mono fit has to scale it (logged).
+    $code = Close-App $app
+    Step 's8-close-foo3' ($code -eq 0) ("exit={0}" -f $code)
+    Start-Sleep -Milliseconds 800
+    New-Item -ItemType Directory -Path (Split-Path $Ini -Parent) -Force |
+        Out-Null
+    Set-Content -Path $Ini -Encoding ASCII `
+        -Value "version=1`r`n[settings]`r`nrenderer=d2d"
+    Remove-Item $Log -Force -ErrorAction SilentlyContinue
+    $monoDoc = Join-Path $AppDir 'emoji_mono.txt'
+    [IO.File]::WriteAllBytes($monoDoc, [byte[]]@(
+        0xF0, 0x9F, 0xAB, 0xA0, 0x0D, 0x0A))
+
+    $app = Start-AppEx $monoDoc
+    if ($app.hwnd -eq [IntPtr]::Zero) {
+        Step 's8-open-mono' $false 'main window not found'
+        Remove-Item $Ini -Force -ErrorAction SilentlyContinue
+        return $app
+    }
+    Step 's8-open-mono' $true ("hwnd=0x{0:X}" -f $app.hwnd.ToInt64())
+    [void][Bred4Win]::SetForegroundWindow($app.hwnd)
+    Start-Sleep -Milliseconds 700
+    Shot 's8-emoji-mono'
+
+    $code = Close-App $app
+    Step 's8-close-mono' ($code -eq 0) ("exit={0}" -f $code)
+    Start-Sleep -Milliseconds 800
+    $logText = if (Test-Path $Log) { Get-Content $Log -Raw } else { '' }
+    Step 's8-mono-target' ($logText -match 'render: target=d2d') `
+        'D2D mono target'
+    Step 's8-mono-font' ($logText -match "font slot 3: 'Segoe UI Symbol'") `
+        'mono emoji font'
+    Step 's8-mono-fit-log' ($logText -match 'color: run [\d.]+ -> [\d.]+ px \(scale [\d.]+\)') `
+        'mono fit logged'
+    Remove-Item $Ini -Force -ErrorAction SilentlyContinue
+
+    # Default target again: the main close/log checks run on this instance.
+    Remove-Item $Log -Force -ErrorAction SilentlyContinue
+    $app = Start-AppEx $emoji
+    if ($app.hwnd -eq [IntPtr]::Zero) {
+        Step 's8-reopen' $false 'main window not found'
+        return $app
+    }
+    Step 's8-reopen' $true ("hwnd=0x{0:X}" -f $app.hwnd.ToInt64())
     return $app
 }
 

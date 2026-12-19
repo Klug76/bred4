@@ -2058,6 +2058,24 @@ UTEST(EditState, AxisTabAdvances)
     es_close(&e);
 }
 
+/* The axis column moves by the cluster's cells, not by the sum of its
+ * codepoints: a skin-tone modifier rides on the base emoji (GB9 extend,
+ * two cells), so the column advances by 2, not by 4. */
+UTEST(EditState, AxisInsertSkinToneAdvancesOneCluster)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "ab\r\ncd"));
+    es_install_block(&e, 0, 1, 1, 1);
+    es_type(&e, "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD");
+    es_expect_doc(&e, "a\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "b\r\n"
+                      "c\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "d");
+    ES_EXPECT(e.st.view.blk_c0 == 3 && e.st.view.blk_c1 == 3);
+    ES_EXPECT(e.st.view.caret_cell == 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 /* ── 20. block tab / paste (T1.3) ───────────────────────────────────── */
 
 UTEST(EditState, BlockTabIndentZone)
@@ -2143,6 +2161,25 @@ UTEST(EditState, PasteColumnGrowsEof)
     es_expect_caret(&e, 2, 2);
     es_cmd(&e, BRD_EDIT_CMD_UNDO);
     es_expect_doc(&e, "ab");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* A rectangular paste of a base+modifier cluster puts the caret on the
+ * cluster boundary: the column advances by the cluster's two cells, not
+ * by four codepoint cells. */
+UTEST(EditState, BlockPasteSkinToneAdvancesOneCluster)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abXYZ\r\ncdXYZ"));
+    es_install_block(&e, 0, 1, 1, 2);
+    es_clip_prime(&e, "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD", true);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "a\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "XYZ\r\n"
+                      "c\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "XYZ");
+    ES_EXPECT(e.st.view.caret_row == 1);
+    ES_EXPECT(e.st.view.caret_col == 9);
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }

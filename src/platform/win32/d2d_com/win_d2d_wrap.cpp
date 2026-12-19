@@ -357,6 +357,26 @@ static void color_run_fit(float box_x, float box_w, float total,
         *scale = box_w / total;
 }
 
+static float run_natural_total(const DWRITE_GLYPH_RUN *run)
+{
+    float total = 0.0f;
+    for (UINT32 i = 0; i < run->glyphCount; i++)
+        total += run->glyphAdvances
+               ? run->glyphAdvances[i]
+               : glyph_natural_advance(run->fontFace, run->glyphIndices[i],
+                                       run->fontEmSize);
+    return total;
+}
+
+static void color_log_fit_once(float total, float box_w, float scale)
+{
+    if (!(scale < 1.0f)) return;
+    static std::atomic<bool> fit_logged{ false };
+    if (!fit_logged.exchange(true))
+        win_log(WIN_LOG_INFO, "color: run %.2f -> %.2f px (scale %.3f)",
+                total, box_w, scale);
+}
+
 /* Color layer path: the cluster sub-run is handed to DWrite as a color
  * glyph run and painted inside the run's grid box with its natural
  * advances. The clip keeps the run from bleeding into the neighbours;
@@ -384,12 +404,7 @@ static bool draw_color_cluster(GridContext *g, const DWRITE_GLYPH_RUN *sub,
         DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
         DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
 
-    float total = 0.0f;
-    for (UINT32 i = 0; i < sub->glyphCount; i++)
-        total += sub->glyphAdvances
-               ? sub->glyphAdvances[i]
-               : glyph_natural_advance(sub->fontFace, sub->glyphIndices[i],
-                                       sub->fontEmSize);
+    const float total = run_natural_total(sub);
     float origin_x = 0.0f;
     float scale = 1.0f;
     color_run_fit(box_x, box_w, total, &origin_x, &scale);
@@ -480,13 +495,41 @@ static bool draw_color_cluster(GridContext *g, const DWRITE_GLYPH_RUN *sub,
         if (!logged.exchange(true))
             win_log(WIN_LOG_INFO, "color: color glyph layers drawn");
     }
-    if (scaled) {
-        static std::atomic<bool> fit_logged{ false };
-        if (!fit_logged.exchange(true))
-            win_log(WIN_LOG_INFO, "color: run %.2f -> %.2f px (scale %.3f)",
-                    total, box_w, scale);
-    }
+    if (scaled) color_log_fit_once(total, box_w, scale);
     return drew;
+}
+
+/* The monochrome fallback of a color-slot cluster on a target without
+ * color layers (HwndRT, Win7, the PNG canvas): the same fit-to-box
+ * placement, painted with the plain glyph run, so the emoji no longer
+ * overruns the neighbouring cell. */
+static void draw_mono_fitted(GridContext *g, const DWRITE_GLYPH_RUN *run,
+                             float box_x, float box_w,
+                             ID2D1SolidColorBrush *ink,
+                             DWRITE_MEASURING_MODE mode)
+{
+    ID2D1RenderTarget *rt = GridGlyphRenderer::g_target;
+    if (!rt || !ink || run->glyphCount == 0) return;
+
+    const float total = run_natural_total(run);
+    float origin_x = 0.0f;
+    float scale = 1.0f;
+    color_run_fit(box_x, box_w, total, &origin_x, &scale);
+
+    D2D1_RECT_F clip = { box_x, g->clip_top, box_x + box_w,
+                         g->clip_top + g->clip_h };
+    rt->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+    D2D1_MATRIX_3X2_F prev = {};
+    if (scale < 1.0f) {
+        rt->GetTransform(&prev);
+        const D2D1_MATRIX_3X2_F fit = D2D1::Matrix3x2F::Scale(
+            scale, scale, D2D1::Point2F(origin_x, g->base_baseline));
+        rt->SetTransform(fit * prev);
+    }
+    rt->DrawGlyphRun(D2D1::Point2F(origin_x, g->base_baseline), run, ink, mode);
+    if (scale < 1.0f) rt->SetTransform(prev);
+    rt->PopAxisAlignedClip();
+    color_log_fit_once(total, box_w, scale);
 }
 
 HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
@@ -885,7 +928,8 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
             }
         } else {
             bool color = false;
-            if (ci && ci->color && g->color_rt) {
+            const bool color_slot = ci && ci->color;
+            if (color_slot && g->color_rt) {
                 DWRITE_GLYPH_RUN nat = sub;
                 if (std::isnan(piece_anchor[s])) {
                     /* color layers take the natural shape and advances;
@@ -897,9 +941,20 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                                            g->base_baseline, mode);
             }
             if (!color) {
-                GridGlyphRenderer::g_target->DrawGlyphRun(
-                    D2D1::Point2F(origin_x, g->base_baseline), &sub, ink,
-                    mode);
+                if (color_slot && !g->color_rt
+                    && std::isnan(piece_anchor[s])) {
+                    /* No color layers: the emoji font's own glyph still
+                     * keeps its natural shape, and the fit keeps it inside
+                     * the grid box instead of overrunning the neighbour. */
+                    DWRITE_GLYPH_RUN nat = sub;
+                    nat.glyphAdvances = orig_adv ? orig_adv + s : NULL;
+                    nat.glyphOffsets  = orig_off ? orig_off + s : NULL;
+                    draw_mono_fitted(g, &nat, origin_x, box_w, ink, mode);
+                } else {
+                    GridGlyphRenderer::g_target->DrawGlyphRun(
+                        D2D1::Point2F(origin_x, g->base_baseline), &sub, ink,
+                        mode);
+                }
                 g->drawn += sub.glyphCount;
             }
         }
