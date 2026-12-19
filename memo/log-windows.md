@@ -71,3 +71,9 @@
 **tty.** В `render_gutter` (`src/platform/tty/tty_render.c`) строка с диагностикой (`brd_diag_line_view > 0`) получает `fg = theme.error` (приоритетнее цвета активной строки); wrapped-продолжения остаются пустыми; `fill_row`/UNDERLINE не изменены. Тест `TtyScan.GutterNumbersColorErrorLines` в `tests/test_tty_scan.c`: чистая строка `{` сохраняет цвет caret-строки, строка с ошибкой — `theme.error` без UNDERLINE/BOLD. Первый вариант фикстуры (`{"a": }\nok\n`) показал, что JSON-диагностика покрывает и строку `ok` — заменено на `{\n"a": }\n`.
 
 **Проверка.** `build.bat Debug` — ок; `test.bat fast` — **75/75** (39.96 с); `gate.bat` — ctest Debug **78/78** (116.30 с), perf **6/6**. TTY-часть на Windows не собирается; в WSL Ubuntu 24.04 (`cmake`+gcc 13.3, Makefiles, сборка в `$HOME/bred4-wsl-make`) собраны и пройдены `test_tty_paint`, `test_tty_app`, `test_tty_scan` — **3/3** (`test_tty_scan` 6/6). GUI-запуск `bred4.exe` не выполнялся. `docs/ARCHITECTURE.md` обновлён (бейдж, DPI-шкала зигзага, красные номера tty).
+
+## 2026-12-19 — WSL Ubuntu 24.04: установлен текущий br4
+
+**Сборка.** В `~/bred4-wsl-make` (Debug, Makefiles) выполнена `cmake --build ~/bred4-wsl-make --target bred4_tty --clean-first -j 12` (чистка от stale mtime /mnt/e); `cmake --install ~/bred4-wsl-make --prefix "$HOME/.local"` → `/home/admin/.local/bin/br4` (8 092 968 Б, 21:55, sha256 `2276…04db`, совпадает с `~/bred4-wsl-make/br4`). Старый бинарник от 11.12 заменён.
+
+**Проверка.** `wsl.exe -d Ubuntu-24.04 -- zsh -lic "command -v br4"` → `/home/admin/.local/bin/br4` (в zsh `$HOME/.local/bin` уже в PATH). `--version` у br4 нет (`tty_main.c` принимает `[file]` или `--print ...`). Сборка в `$HOME` переживает остановку WSL, `/tmp` — нет; после правок на `/mnt/e` собирать `--clean-first` или новым каталогом.
