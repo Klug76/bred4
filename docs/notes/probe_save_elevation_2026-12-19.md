@@ -299,3 +299,48 @@ session 1 (`RunLevel Limited`), elevated child через `ShellExecuteExW(runas
      same-user admin; для standard-user cancel и over-the-shoulder это
      всё ещё **manual-pending** — до проверки нельзя считать PID-binding
      подтверждённым для всех UAC-путей.
+
+## 10. Pipe-вариант (прототип в пробе, VM `vm_pipe`)
+
+**Стенд:** filtered admin `ciadmin` в session 1 (задача `RunLevel Limited`,
+`elevated=0 admin_group=0`), `ConsentPromptBehaviorAdmin=0`; elevated child
+через `ShellExecuteExW(runas)`. VM после прогона очищена, политика
+восстановлена `1|5|3|1`.
+
+**Прототип:** parent `pipe-parent` создаёт `\\.\pipe\bred4-elevate-pipe-
+<BCryptGenRandom 128-bit>` (`PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED |
+FILE_FLAG_FIRST_PIPE_INSTANCE`, 64 KiB buffers, DACL
+`D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;<userSid>)`), запускает self через
+`ShellExecuteExW(runas, SEE_MASK_NOCLOSEPROCESS)`, проверяет
+`GetNamedPipeClientProcessId == GetProcessId(hProcess)`, передаёт по pipe
+request (target/size/hash) + 4 MiB payload, читает result обратно; child
+читает request+payload в память, сверяет hash, пишет target и отправляет
+result (status/winerr/size/hash). В прототипе child пишет через
+`win_file_write_atomic` (не production handle-verify путь), без TaskDialog.
+
+**Результат (все шаги успешны):**
+
+- `BCryptGenRandom` → `0x00000000`, 128-bit имя pipe; pipe создан
+  (`pipe_create_ok=1`).
+- `ShellExecuteExW` → `shell_ok=1`, `hProcess` валиден, `child_pid=5416`,
+  elapsed 109 ms; child токен `elevated=1 admin_group=1 session=1`.
+- `ConnectNamedPipe` overlapped: `connect_err=997` (`ERROR_IO_PENDING`) →
+  подключение; `client_pid=5416`, `pid_match=1`.
+- `request_write_ok=1`, `payload_write_ok=1` (4 194 304 байт, FNV-1a
+  `E1AE682BE53585EE`); child `req_read_ok=1`, `payload_read_ok=1`,
+  `hash_match=1`, `atomic_ok=1`.
+- Child вернул result: `status=0`, `winerr=0`, size 4 194 304, hash
+  `E1AE682BE53585EE`; parent `result_read_ok=1`, `result_valid=1`;
+  `WaitForSingleObject` → 0, `exit_code=0`; target `read_ok=1`,
+  `target_equal=1`.
+- На диске нет `request.bin`/`payload.bin`/`result.txt` (pipe transport);
+  временный sibling target создаёт только обычный atomic-write.
+
+**Что pipe-прототип не проверял (manual-pending):** TaskDialog
+подтверждения и таймауты/`parent-liveness`, отмену UAC, standard-user
+`ERROR_CANCELLED` и over-the-shoulder с другим админ-аккаунтом, атаку
+«поддельный клиент подключился первым» (сервер должен отклонять по PID и
+продолжать слушать), production handle-verified запись и отсутствие
+утечек/гонок при обрыве pipe. Результат подтверждает транспорт/PID-binding
+для auto-approved same-user UAC; выбор temp vs pipe остаётся за
+пользователем.
