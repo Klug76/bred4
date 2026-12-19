@@ -3010,6 +3010,47 @@ UTEST(TtyApp, MruRoundtrip)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, ColdConfigHomeCreatesAllInis)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    char cfg_home[400];
+    snprintf(cfg_home, sizeof cfg_home, "%s/fresh", cfg.dir);
+    setenv("XDG_CONFIG_HOME", cfg_home, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    tty_session_commit_mru(&a);
+    tty_session_commit_paths(&a);
+    tty_session_commit_prefs(&a);
+    tty_session_commit_settings(&a);
+
+    static const char *const files[] = {
+        "fresh/bred4/mru.ini", "fresh/bred4/paths.ini",
+        "fresh/bred4/find.ini", "fresh/bred4/settings.ini",
+    };
+    char buf[512];
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++)
+        ASSERT_TRUE(td_read(&cfg, files[i], buf, sizeof buf));
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 UTEST(TtyApp, OpenRecentMenuOpensFile)
 {
     FakeOps f;
