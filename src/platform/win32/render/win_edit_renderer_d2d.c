@@ -68,6 +68,12 @@ static BrdColor rgb(BrdThemeColor c)
     return o;
 }
 
+static BrdColor error_badge_color(BrdThemeColor c)
+{
+    BrdColor o = { c.r, c.g, c.b, 0.22f };
+    return o;
+}
+
 typedef struct {
     uint32_t u16_off;    /* segment text inside the row's UTF-16 buffer */
     uint32_t u16_len;
@@ -146,6 +152,7 @@ struct EditRenderer {
     BrdBrush        *brush_bracket;
     BrdBrush        *brush_scan;
     BrdBrush        *brush_error;
+    BrdBrush        *brush_error_badge;
     BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
     uint8_t          syntax_count;
     BrdTheme         theme;
@@ -187,6 +194,12 @@ struct EditRenderer {
 static void row_cache_release_layouts(RowCache *c);
 static void cache_clear(EditRenderer *r);
 static bool cache_reserve(EditRenderer *r, uint32_t need);
+
+static float diag_unit(const EditRenderer *r)
+{
+    float u = (float)r->dpi / 96.0f;
+    return u < 1.0f ? 1.0f : u;
+}
 
 static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem)
 {
@@ -345,6 +358,8 @@ static void release_brushes(EditRenderer *r)
     brd_d2d_brush_release(r->brush_bracket);    r->brush_bracket    = NULL;
     brd_d2d_brush_release(r->brush_scan);       r->brush_scan       = NULL;
     brd_d2d_brush_release(r->brush_error);      r->brush_error      = NULL;
+    brd_d2d_brush_release(r->brush_error_badge);
+    r->brush_error_badge = NULL;
 }
 
 static void release_device_resources(EditRenderer *r)
@@ -380,6 +395,9 @@ static bool create_standard_brushes(EditRenderer *r)
                                                  &r->brush_scan))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->error),
                                                  &r->brush_error))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt,
+                                                 error_badge_color(t->error),
+                                                 &r->brush_error_badge))
         && create_syntax_palette(r->rt, t, r->brush_syntax);
     if (ok)
         r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
@@ -1164,6 +1182,7 @@ static uint32_t diag_runs_for_row(EditRenderer *r, const BrdView *view,
     uint32_t n = 0;
     if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) return 0;
     float ox = origin_x(r, view);
+    float u = diag_unit(r);
     uint32_t got = 0;
     for (uint32_t i = 0; i < n && got < max; i++) {
         float x0, x1;
@@ -1171,11 +1190,23 @@ static uint32_t diag_runs_for_row(EditRenderer *r, const BrdView *view,
             continue;
         out[got].x0 = x0 + ox;
         out[got].x1 = x1 + ox;
-        out[got].y = top_y + r->line_h - 1.0f;
+        out[got].y = top_y + r->line_h - u;
+        out[got].amp = 1.5f * u;
+        out[got].step = 3.0f * u;
+        out[got].width = 1.5f * u;
         out[got].row = (UINT32)row;
         got++;
     }
     return got;
+}
+
+static void diag_round_line(EditRenderer *r, float x0, float y0,
+                            float x1, float y1, float width)
+{
+    brd_d2d_target_draw_line(r->rt, x0, y0, x1, y1, r->brush_error, width);
+    float rad = width * 0.5f;
+    brd_d2d_target_fill_ellipse(r->rt, x0, y0, rad, rad, r->brush_error);
+    brd_d2d_target_fill_ellipse(r->rt, x1, y1, rad, rad, r->brush_error);
 }
 
 static void draw_diag_underlines(EditRenderer *r, const BrdView *view,
@@ -1186,7 +1217,11 @@ static void draw_diag_underlines(EditRenderer *r, const BrdView *view,
     uint32_t n = 0;
     if (brd_diag_line_view(view->doc, c->row, &spans, &n) <= 0) return;
     float ox = origin_x(r, view);
-    float y = top_y + r->line_h - 1.0f;
+    float u = diag_unit(r);
+    float width = 1.5f * u;
+    float amp = 1.5f * u;
+    float step = 3.0f * u;
+    float y = top_y + r->line_h - u;
     uint32_t drawn = 0;
     for (uint32_t i = 0; i < n; i++) {
         float x0, x1;
@@ -1194,14 +1229,13 @@ static void draw_diag_underlines(EditRenderer *r, const BrdView *view,
             continue;
         x0 += ox;
         x1 += ox;
-        for (float x = x0; x < x1; x += 4.0f) {
+        for (float x = x0; x < x1; x += 2.0f * step) {
             if (drawn >= 4096) return;
-            float mid = x + 2.0f < x1 ? x + 2.0f : x1;
-            float end = x + 4.0f < x1 ? x + 4.0f : x1;
-            brd_d2d_target_draw_line(r->rt, x, y, mid, y - 1.0f,
-                                     r->brush_error, 1.0f);
-            brd_d2d_target_draw_line(r->rt, mid, y - 1.0f, end, y,
-                                     r->brush_error, 1.0f);
+            float mid = x + step < x1 ? x + step : x1;
+            float end = x + 2.0f * step < x1 ? x + 2.0f * step : x1;
+            diag_round_line(r, x, y, mid, y - amp, width);
+            if (end > mid)
+                diag_round_line(r, mid, y - amp, end, y, width);
             drawn++;
         }
     }
@@ -1280,32 +1314,63 @@ static void draw_gutter_number(EditRenderer *r, const BrdView *view,
     brd_dw_text_layout_release(layout);
 }
 
-static bool gutter_mark_rect(const EditRenderer *r, const BrdDoc *doc,
-                             float top_y, float *x, float *y, float *w,
-                             float *h)
+static int gutter_number_digits(int line)
 {
-    if (gutter_draw_w(r, doc) <= 0.0f || r->cell_w <= 0.0f) return false;
-    float size = r->cell_w * 0.5f;
-    if (size < 3.0f) size = 3.0f;
-    if (size > 8.0f) size = 8.0f;
-    *x = (r->cell_w - size) * 0.5f;
-    if (*x < 0.0f) *x = 0.0f;
-    *y = top_y + (r->line_h - size) * 0.5f;
-    *w = size;
-    *h = size;
+    int n = line + 1;
+    int len = 1;
+    while (n >= 10) {
+        n /= 10;
+        len++;
+    }
+    return len;
+}
+
+static bool gutter_badge_rect(const EditRenderer *r, const BrdDoc *doc,
+                              int line, float top_y, float *x, float *y,
+                              float *w, float *h, float *radius)
+{
+    float gw = gutter_draw_w(r, doc);
+    if (gw <= 0.0f || r->cell_w <= 0.0f) return false;
+    float u = diag_unit(r);
+    float text_w = (float)gutter_number_digits(line) * r->cell_w;
+    float right_edge = gw - r->cell_w;
+    float pad_x = r->cell_w - u;
+    if (pad_x < 1.0f) pad_x = 1.0f;
+    if (pad_x > 2.0f * u) pad_x = 2.0f * u;
+    float pad_y = u;
+    float bh = r->line_h - 2.0f * pad_y;
+    if (bh < 1.0f) bh = 1.0f;
+    *x = right_edge - text_w - pad_x;
+    *y = top_y + pad_y;
+    *w = text_w + 2.0f * pad_x;
+    *h = bh;
+    if (radius) {
+        float rad = 3.0f * u;
+        if (rad > bh * 0.5f) rad = bh * 0.5f;
+        *radius = rad;
+    }
     return true;
 }
 
-static void draw_gutter_diag_marker(EditRenderer *r, const BrdView *view,
-                                    int row, float top_y)
+static void draw_gutter_diag_badge(EditRenderer *r, const BrdView *view,
+                                   int line, float top_y)
 {
-    if (!view->doc || !r->brush_error) return;
+    if (!view->doc || !r->brush_error_badge) return;
     const BrdDiagSpan *spans = NULL;
     uint32_t n = 0;
-    if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) return;
-    float x, y, w, h;
-    if (!gutter_mark_rect(r, view->doc, top_y, &x, &y, &w, &h)) return;
-    brd_d2d_target_fill_rect(r->rt, x, y, w, h, r->brush_error);
+    if (brd_diag_line_view(view->doc, line, &spans, &n) <= 0) return;
+    float x, y, w, h, rad;
+    if (!gutter_badge_rect(r, view->doc, line, top_y, &x, &y, &w, &h, &rad))
+        return;
+    brd_d2d_target_fill_round_rect(r->rt, x, y, w, h, rad, rad,
+                                   r->brush_error_badge);
+}
+
+static void draw_gutter_row(EditRenderer *r, const BrdView *view,
+                            int line, float top_y)
+{
+    draw_gutter_diag_badge(r, view, line, top_y);
+    draw_gutter_number(r, view, line, top_y);
 }
 
 /* ── wrap view helpers ──────────────────────────────────────────────── */
@@ -1878,13 +1943,10 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
             BrdWrapRow wr;
             if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v, &wr))
                 break;
-            if (wr.row == 0) {
-                draw_gutter_number(r, view, wr.line, top_y);
-                draw_gutter_diag_marker(r, view, wr.line, top_y);
-            }
+            if (wr.row == 0)
+                draw_gutter_row(r, view, wr.line, top_y);
         } else {
-            draw_gutter_number(r, view, (int)v, top_y);
-            draw_gutter_diag_marker(r, view, (int)v, top_y);
+            draw_gutter_row(r, view, (int)v, top_y);
         }
     }
 
@@ -1970,7 +2032,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     BrdRenderTarget *target = brd_png_canvas_target(png);
     BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
     BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL, *bbr = NULL;
-    BrdBrush *be = NULL;
+    BrdBrush *be = NULL, *bbe = NULL;
     BrdBrush *syn[BRD_LEX_SYNTAX_COUNT] = { 0 };
     bool brushes_ok =
         SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.text), &bt))
@@ -1983,6 +2045,9 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.caret_block), &bcb))
         && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.bracket), &bbr))
         && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.error), &be))
+        && SUCCEEDED(brd_d2d_target_create_brush(target,
+                                                 error_badge_color(r->theme.error),
+                                                 &bbe))
         && create_syntax_palette(target, &r->theme, syn);
 
     bool saved = false;
@@ -1997,6 +2062,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         BrdBrush *bcbs = r->brush_caret_blk;
         BrdBrush *bbrs = r->brush_bracket;
         BrdBrush *bes = r->brush_error;
+        BrdBrush *bbes = r->brush_error_badge;
         BrdBrush *syn_save[BRD_LEX_SYNTAX_COUNT];
         memcpy(syn_save, r->brush_syntax, sizeof syn_save);
         uint8_t syntax_save = r->syntax_count;
@@ -2012,6 +2078,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_caret_blk = bcb;
         r->brush_bracket = bbr;
         r->brush_error = be;
+        r->brush_error_badge = bbe;
         memcpy(r->brush_syntax, syn, sizeof syn);
         r->syntax_count  = (uint8_t)BRD_LEX_SYNTAX_COUNT;
         r->height        = height;
@@ -2027,6 +2094,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_caret_blk = bcbs;
         r->brush_bracket = bbrs;
         r->brush_error = bes;
+        r->brush_error_badge = bbes;
         memcpy(r->brush_syntax, syn_save, sizeof syn_save);
         r->syntax_count = syntax_save;
 
@@ -2047,6 +2115,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_d2d_brush_release(bcb);
     brd_d2d_brush_release(bbr);
     brd_d2d_brush_release(be);
+    brd_d2d_brush_release(bbe);
     release_syntax_palette(syn);
     brd_png_canvas_release(png);
     return saved;
@@ -2140,8 +2209,8 @@ static uint32_t d2d_record_gutter_marks(EditRenderer *r,
         if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) continue;
         float top_y = PAD_TOP_PX + (float)(v - first_v) * r->line_h;
         BrdGutterMark *m = &out[got];
-        if (!gutter_mark_rect(r, view->doc, top_y, &m->x, &m->y,
-                              &m->w, &m->h))
+        if (!gutter_badge_rect(r, view->doc, row, top_y, &m->x, &m->y,
+                               &m->w, &m->h, NULL))
             continue;
         m->row = (UINT32)row;
         got++;

@@ -172,6 +172,21 @@ static float origin_x(const BrdView *view)
     return pl;
 }
 
+static EditRenderer *extra_renderer(UINT dpi, HWND *wnd_out)
+{
+    HWND w = CreateWindowExW(0, L"Bred4RenderTest", NULL,
+                             WS_OVERLAPPEDWINDOW, 0, 0, 600, 200,
+                             NULL, NULL, GetModuleHandleW(NULL), NULL);
+    if (!w) return NULL;
+    EditRenderer *r = g_vt->create(w, dpi);
+    if (!r) {
+        DestroyWindow(w);
+        return NULL;
+    }
+    *wnd_out = w;
+    return r;
+}
+
 /* Mixed EOL in the assets means a physical line is not a doc row. */
 static int find_row(BrdDoc *doc, const char *needle)
 {
@@ -2263,11 +2278,29 @@ UTEST(render, diag_underline_runs)
     BrdDiagRun runs[8];
     uint32_t n = g_vt->record_diag_runs(g_ren, &view, 0, runs, 8);
     ASSERT_EQ(1u, n);
-    float cw = cell_w();
-    float ox = origin_x(&view);
-    ASSERT_NEAR(runs[0].x0, ox + 7.0f * cw, 0.5f);
-    ASSERT_NEAR(runs[0].x1, ox + 8.0f * cw, 0.5f);
-    ASSERT_TRUE(runs[0].y > 0.0f);
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    ASSERT_NEAR(runs[0].x0, pl + 7.0f * cw, 0.5f);
+    ASSERT_NEAR(runs[0].x1, pl + 8.0f * cw, 0.5f);
+    ASSERT_NEAR(runs[0].y, pt + lh - 1.0f, 0.01f);
+    ASSERT_NEAR(runs[0].amp, 1.5f, 0.01f);
+    ASSERT_NEAR(runs[0].step, 3.0f, 0.01f);
+    ASSERT_NEAR(runs[0].width, 1.5f, 0.01f);
+
+    HWND hi_wnd = NULL;
+    EditRenderer *hi = extra_renderer(192, &hi_wnd);
+    ASSERT_TRUE(hi != NULL);
+    BrdDiagRun hruns[8];
+    uint32_t hn = g_vt->record_diag_runs(hi, &view, 0, hruns, 8);
+    ASSERT_EQ(1u, hn);
+    float hcw, hlh, hpl, hpt, hpr;
+    g_vt->get_geometry(hi, doc, &hcw, &hlh, &hpl, &hpt, &hpr);
+    ASSERT_NEAR(hruns[0].y, hpt + hlh - 2.0f, 0.01f);
+    ASSERT_NEAR(hruns[0].amp, 3.0f, 0.01f);
+    ASSERT_NEAR(hruns[0].step, 6.0f, 0.01f);
+    ASSERT_NEAR(hruns[0].width, 3.0f, 0.01f);
+    g_vt->destroy(hi);
+    DestroyWindow(hi_wnd);
     close_mem_doc(file, doc, pool);
 }
 
@@ -2288,15 +2321,78 @@ UTEST(render, diag_gutter_marks)
     uint32_t n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
     ASSERT_EQ(1u, n);
     ASSERT_EQ(0u, marks[0].row);
-    float cw = cell_w();
-    ASSERT_TRUE(marks[0].x >= 0.0f && marks[0].x < cw);
-    ASSERT_TRUE(marks[0].w >= 3.0f && marks[0].w <= 8.0f);
-    ASSERT_TRUE(marks[0].y > 0.0f);
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    float gw = g_vt->gutter_width(g_ren, doc);
+    float pad_x = cw - 1.0f;
+    if (pad_x < 1.0f) pad_x = 1.0f;
+    if (pad_x > 2.0f) pad_x = 2.0f;
+    ASSERT_NEAR(marks[0].x, gw - cw - cw - pad_x, 0.05f);
+    ASSERT_NEAR(marks[0].y, pt + 1.0f, 0.05f);
+    ASSERT_NEAR(marks[0].w, cw + 2.0f * pad_x, 0.05f);
+    ASSERT_NEAR(marks[0].h, lh - 2.0f, 0.05f);
+    ASSERT_TRUE(marks[0].x > cw);
+    ASSERT_TRUE(marks[0].x + marks[0].w < gw);
+    ASSERT_TRUE(marks[0].y + marks[0].h < pt + lh);
+
+    HWND hi_wnd = NULL;
+    EditRenderer *hi = extra_renderer(192, &hi_wnd);
+    ASSERT_TRUE(hi != NULL);
+    BrdGutterMark hmarks[8];
+    uint32_t hn = g_vt->record_gutter_marks(hi, &view, hmarks, 8);
+    ASSERT_EQ(1u, hn);
+    float hcw, hlh, hpl, hpt, hpr;
+    g_vt->get_geometry(hi, doc, &hcw, &hlh, &hpl, &hpt, &hpr);
+    float hgw = g_vt->gutter_width(hi, doc);
+    float hpad = hcw - 2.0f;
+    if (hpad < 1.0f) hpad = 1.0f;
+    if (hpad > 4.0f) hpad = 4.0f;
+    ASSERT_NEAR(hmarks[0].x, hgw - hcw - hcw - hpad, 0.05f);
+    ASSERT_NEAR(hmarks[0].y, hpt + 2.0f, 0.05f);
+    ASSERT_NEAR(hmarks[0].w, hcw + 2.0f * hpad, 0.05f);
+    ASSERT_NEAR(hmarks[0].h, hlh - 4.0f, 0.05f);
+    g_vt->destroy(hi);
+    DestroyWindow(hi_wnd);
 
     g_vt->set_gutter(g_ren, false);
     n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
     ASSERT_EQ(0u, n);
     g_vt->set_gutter(g_ren, true);
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, diag_gutter_badge_multidigit)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    char text[64];
+    memset(text, '\n', 11);
+    memcpy(text + 11, "{\"a\": 1,}\n", 10);
+    text[21] = 0;
+    BrdDoc *doc = mem_doc(text, pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_diag_attach(doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 100 && brd_diag_pending(doc); i++)
+        brd_diag_scan_step(doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(doc));
+    const BrdDiagSpan *spans = NULL;
+    uint32_t sc = 0;
+    ASSERT_TRUE(brd_diag_line_view(doc, 11, &spans, &sc) > 0);
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdGutterMark marks[8];
+    uint32_t n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
+    ASSERT_EQ(1u, n);
+    ASSERT_EQ(11u, marks[0].row);
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    float gw = g_vt->gutter_width(g_ren, doc);
+    float pad_x = cw - 1.0f;
+    if (pad_x < 1.0f) pad_x = 1.0f;
+    if (pad_x > 2.0f) pad_x = 2.0f;
+    ASSERT_NEAR(marks[0].x, gw - cw - 2.0f * cw - pad_x, 0.05f);
+    ASSERT_NEAR(marks[0].w, 2.0f * cw + 2.0f * pad_x, 0.05f);
     close_mem_doc(file, doc, pool);
 }
 

@@ -1689,6 +1689,27 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
     rt->base->FillRectangle(&rect, brush);
 }
 
+void brd_d2d_target_fill_round_rect(BrdRenderTarget *rt, float x, float y,
+                                    float w, float h, float rx, float ry,
+                                    BrdBrush *brush)
+{
+    if (!rt || !rt->base || !brush || w <= 0.0f || h <= 0.0f) return;
+    if (rx < 0.0f) rx = 0.0f;
+    if (ry < 0.0f) ry = 0.0f;
+    if (rx > w * 0.5f) rx = w * 0.5f;
+    if (ry > h * 0.5f) ry = h * 0.5f;
+    D2D1_ROUNDED_RECT rr = { { x, y, x + w, y + h }, rx, ry };
+    rt->base->FillRoundedRectangle(&rr, brush);
+}
+
+void brd_d2d_target_fill_ellipse(BrdRenderTarget *rt, float cx, float cy,
+                                 float rx, float ry, BrdBrush *brush)
+{
+    if (!rt || !rt->base || !brush || rx <= 0.0f || ry <= 0.0f) return;
+    D2D1_ELLIPSE e = { { cx, cy }, rx, ry };
+    rt->base->FillEllipse(&e, brush);
+}
+
 void brd_d2d_target_draw_line(BrdRenderTarget *rt, float x0, float y0,
                               float x1, float y1, BrdBrush *brush,
                               float width)

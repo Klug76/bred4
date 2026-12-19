@@ -1035,12 +1035,16 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   внутри `brd_lex_line` может переиспользовать `doc->scratch`); строка ≤32 КБ — целиком,
   длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.
 - Диагностика: `BrdTheme.error`/`brush_error`; `draw_row` после глифов рисует
-  зигзаг по `brd_diag_line_view` (шов `brd_d2d_target_draw_line`), тестовый
-  шов — `record_diag_runs`; gutter-маркер (квадрат в левом padding-поле,
-  `gutter_width`/`record_gutter_marks`); нативный tooltip над спаном или
-  маркером (`win_edit_debug_hover_text`); часть 4 статус-бара добавляет
-  `N err`/`N+ err`; Search → Next/Previous Error (F8/Shift+F8) идёт по спанам
-  и выделяет диапазон.
+  масштабируемый от `dpi/96` зигзаг (толщина и амплитуда `1.5u`, полуволна
+  `3u`, round cap/join) по `brd_diag_line_view`, тестовый шов —
+  `record_diag_runs` (включая поля `amp`/`step`/`width`); в gutter строки с
+  диагностикой — полупрозрачный rounded-rect бейдж `theme.error` (alpha 0.22)
+  под номером (`brush_error_badge`, `gutter_width`/`record_gutter_marks`);
+  нативный tooltip над спаном или gutter (`win_edit_debug_hover_text`);
+  часть 4 статус-бара добавляет `N err`/`N+ err`; Search →
+  Next/Previous Error (F8/Shift+F8) идёт по спанам и выделяет диапазон.
+  В tty номер строки с диагностикой красится в `theme.error`, подчёркивание
+  спанов остаётся прежним.
 
 ### 12.5 Язык, типы, настройки
 

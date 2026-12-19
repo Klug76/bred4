@@ -20,11 +20,12 @@ typedef struct {
 /* One visible diagnostic run of a row: window-relative px. */
 typedef struct {
     float   x0, x1;
-    float   y;
+    float   y;          /* squiggle base line */
+    float   amp, step, width;
     UINT32  row;
 } BrdDiagRun;
 
-/* One gutter diagnostic marker: window-relative px. */
+/* One gutter diagnostic badge: window-relative px. */
 typedef struct {
     float   x, y, w, h;
     UINT32  row;

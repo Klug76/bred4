@@ -126,7 +126,7 @@ typedef struct {
                                       int row, BrdDiagRun *out,
                                       uint32_t max);
 
-    /* Visible gutter diagnostic markers, the same geometry the painter
+    /* Visible gutter diagnostic badges, the same geometry the painter
      * uses. Caps at `max` and returns the count written. */
     uint32_t      (*record_gutter_marks)(EditRenderer *r,
                                          const BrdView *view,

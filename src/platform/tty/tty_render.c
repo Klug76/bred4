@@ -631,9 +631,14 @@ static void render_gutter(BrdTtyApp *a)
             num[w] = 0;
             if (line >= 0)
                 snprintf(num, sizeof num, "%*d ", (int)w - 1, line + 1);
-            uint32_t fg = line >= 0 && line == v->caret_row
-                              ? BRD_TTY_COLOR_DEFAULT
-                              : a->theme.dim;
+            bool has_diag = line >= 0 && doc
+                            && brd_diag_count(doc) > 0
+                            && brd_diag_line_view(doc, line, NULL, NULL) > 0;
+            uint32_t fg = has_diag
+                              ? a->theme.error
+                              : line >= 0 && line == v->caret_row
+                                    ? BRD_TTY_COLOR_DEFAULT
+                                    : a->theme.dim;
             for (int32_t c = 0; c < w; c++) {
                 uint8_t ch = (uint8_t)(num[c] ? num[c] : ' ');
                 cell_put(a, sr, c, ch < 0x80u ? ch : '?', fg, 0, 1, NULL,

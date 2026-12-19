@@ -235,6 +235,43 @@ UTEST(TtyScan, DiagnosticsPublishedAndCounted)
     tty_app_close(&a);
 }
 
+UTEST(TtyScan, GutterNumbersColorErrorLines)
+{
+    FakeOps f;
+    memset(&f, 0, sizeof f);
+    f.rows = 24;
+    f.cols = 80;
+    f.size_ok = f.raw_ok = f.write_ok = true;
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    const char body[] = "{\n\"a\": }\n";
+    ASSERT_TRUE(td_write("bad_gutter.json", body, sizeof body - 1));
+    ASSERT_TRUE(tty_app_load(&a, td_path("bad_gutter.json",
+                                         (char[300]){0}, 300)));
+    a.gutter = true;
+    tty_app_on_resize(&a);
+    a.needs_paint = true;
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+
+    app_step(&a);
+    BrdTtyCell *num0 = tty_screen_at(&a.cur, 1, 1);
+    ASSERT_TRUE(num0 != NULL);
+    ASSERT_EQ((uint32_t)'1', num0->cp);
+    uint32_t clean_fg = a.edit[0].view.caret_row == 0
+                            ? BRD_TTY_COLOR_DEFAULT : a.theme.dim;
+    ASSERT_EQ(clean_fg, num0->fg);
+
+    BrdTtyCell *num1 = tty_screen_at(&a.cur, 2, 1);
+    ASSERT_TRUE(num1 != NULL);
+    ASSERT_EQ((uint32_t)'2', num1->cp);
+    ASSERT_EQ(a.theme.error, num1->fg);
+    ASSERT_EQ(0u, (uint32_t)num1->flags
+                      & (BRD_TTY_CF_UNDERLINE | BRD_TTY_CF_BOLD));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyScan, JsoncBasenameOnPosixPath)
 {
     FakeOps f;
