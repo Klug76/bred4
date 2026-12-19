@@ -223,3 +223,79 @@ UAC on):
 Автоматизируемая часть S0 выполнена; ручные UAC/диалог/symlink пункты
 помечены `manual-pending` и не выдаются за PASS. Пауза перед реализацией:
 решить Q9-fallback (и при необходимости уточнить manual-приёмку).
+
+## 9. Дополнительные проверки после ответов audit19.12.26_elevated1/2
+
+**Стенд:** host5 (`E:\cpp\work\elevate_probe\out\host5`) и VM-прогон
+`vm_adv2` (`out\vm_adv2`): standard user `elevprobe` в session 1
+(`CreateProcessWithLogonW` из задачи ciadmin), filtered-admin ciadmin в
+session 1 (`RunLevel Limited`), elevated child через `ShellExecuteExW(runas)`
+при временной политике `ConsentPromptBehaviorAdmin=0`; политика до/после
+`1|5|3|1`, VM после прогона очищена (Root/Src/user/tasks отсутствуют).
+
+1. **`ReplaceFileW` с открытыми handle (host5 + VM standard).**
+   Все три варианта прошли: (а) target открыт `GENERIC_READ|GENERIC_WRITE`,
+   share `READ|WRITE|DELETE`; (б) плюс открыт handle каталога
+   (`GENERIC_READ`, `FILE_FLAG_BACKUP_SEMANTICS`, share `READ|WRITE`, без
+   DELETE); (в) только каталог-пин, target закрыт. `replace_ok=1`, target
+   после replace содержит новые байты (`equal_new=1`). Удержанный target
+   handle после replace продолжает указывать на старый объект
+   (`size=20`, старый index) — его нельзя использовать для post-verify;
+   проверять надо свежим handle/новым открытием. Direct-write: запись с
+   offset 0 + `SetEndOfFile` даёт ровно 10 байт и совпадение.
+   `GetFinalPathNameByHandleW(..., VOLUME_NAME_DOS)` возвращает путь с
+   префиксом `\\?\` — для показа его надо снимать.
+2. **Symlink/junction и read-only (VM standard).**
+   - `link_normal.txt` → `real\normal.txt`: `GetFileAttributesW` даёт
+     `0x420` (`REPARSE_POINT`), атрибуты из handle — `0x20`; final path —
+     `\\?\...\real\normal.txt`; `win_file_write_atomic` уходит в
+     direct/in-place через symlink (`save: linked target, writing in
+     place`), `ok`, read_equal=1, сама ссылка остаётся, индекс не меняется.
+   - `link_ro.txt` → `real\ro.txt` (read-only): `GetFileAttributesW` **не
+     показывает** `READONLY` (`0x420`), атрибуты из handle — `0x21`
+     (`READONLY`); write → `err=5`, target не изменён. Guard read-only по
+     `GetFileAttributesW` ошибочно предложил бы elevation; проверять
+     атрибуты по handle обязательно.
+   - Junction `jdir\normal.txt` → final path `\\?\...\real\normal.txt`,
+     итоговый компонент не reparse (`attrs=0x20`), путь проходит.
+   - `deny_rd.txt` (deny `ReadData` для пользователя): attrs/handle/identity
+     работают, final path ok; `GetFileInformationByHandleEx(FileIdInfo)` на
+     handle, открытом с `FILE_READ_ATTRIBUTES`, успешен (`fid_ok=1`,
+     `fid_vol=1A82894B82892BF7`, low32 = `0x82892BF7` = volume serial из
+     `GetFileInformationByHandle` 2190027767; 128-bit `fid_id0=...`).
+     `FileIdInfo` — Win8+, на Win7 нужен fallback на 64-bit index.
+3. **`ShellExecuteExW(runas)` и pipe-PID-binding (auto-approve UAC, VM).**
+   При `ConsentPromptBehaviorAdmin=0` (задача ciadmin `RunLevel Limited`,
+   session 1, token `elevated=0 admin_group=0`):
+   - `ShellExecuteExW` с `SEE_MASK_NOCLOSEPROCESS`, `lpVerb=runas`,
+     `lpFile` = абсолютный self exe, `lpDirectory=C:\Windows\System32` →
+     `shell_ok=1`, `hProcess` валиден, `GetProcessId=6708`, elapsed 78 ms.
+   - elevated child: `elevated=1 admin_group=1 session=1`, читал/писал
+     маркер/лог; `WaitForSingleObject` → 0, `GetExitCodeProcess=7`
+     (совпало с ожидаемым), child log существует.
+   - Named pipe (`PIPE_ACCESS_DUPLEX|FILE_FLAG_OVERLAPPED|
+     FILE_FLAG_FIRST_PIPE_INSTANCE`, SDDL
+     `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;<userSid>)`): created ok,
+     child подключился, `GetNamedPipeClientProcessId == PID из hProcess`
+     (`pid_match=1`), обмен «G»/«C» прошёл (запись 'C' ребёнком вернула 232
+     из-за раннего закрытия pipe родителем — это не проверка протокола, а
+     только PID-binding).
+   - **Стандартный auto-deny** (`ConsentPromptBehaviorUser=0`) в этом
+     стенде не сработал: `ShellExecuteExW` из standard-процесса
+     заблокировался (в логе нет `shell_ok`, процесс снят по таймауту
+     90 с). Этот путь не проверен; UAC cancel/`ERROR_CANCELLED` остаётся
+     manual-pending (как и over-the-shoulder с другим админ-аккаунтом:
+     PID-binding и hProcess для него ещё не подтверждены).
+4. **Что это меняет:**
+   - Handle-безопасная схема `verify → ReplaceFileW` с открытым target
+     handle и directory pin технически работает на Win11/NTFS, но
+     удержанный handle — старый объект; post-verify только свежим handle.
+   - `GetFinalPathNameByHandle` даёт `\\?\` — нормализовать для текста;
+     symlink подтверждает необходимость handle-атрибутов для read-only и
+     показа final path.
+   - `FileIdInfo` работает без read data, но Win7-совместимость требует
+     fallback.
+   - `hProcess`/exit code/PID-bound pipe **работают** при auto-approved UAC
+     same-user admin; для standard-user cancel и over-the-shoulder это
+     всё ещё **manual-pending** — до проверки нельзя считать PID-binding
+     подтверждённым для всех UAC-путей.
