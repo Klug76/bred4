@@ -2344,6 +2344,33 @@ UTEST_F(DiagFixture, sv_errors)
                            BRD_DIAG_SV_UNTERMINATED_STRING));
 }
 
+UTEST_F(DiagFixture, sv_checker_blocks)
+{
+    const char *text =
+        "module m;\n"
+        "  checker chk;\n"
+        "    assert property (p);\n"
+        "  endchecker\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, sv_checker_unclosed)
+{
+    const char *text =
+        "module m;\n"
+        "  checker chk;\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(3u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISMATCHED_BLOCK_END));
+    ASSERT_EQ(2, count_code(utest_fixture->doc, BRD_DIAG_SV_UNCLOSED_BLOCK));
+}
+
 UTEST_F(DiagFixture, sv_missing_backtick)
 {
     const char *text =

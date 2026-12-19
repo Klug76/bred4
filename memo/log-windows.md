@@ -169,3 +169,8 @@
 ## 2026-12-19 — B2 (радужные скобки) отложен
 
 **Решение.** В текущий объём не берём. В `docs/PLAN.md` backlog зафиксирован дизайн: окраска по глубине в пределах логического оператора, строки/комментарии по lex-спанам, непарные — `theme.error`; отдельная палитра `theme.bracket_depth[N]`, не новые `BrdLexKind` (инвариант 15 классов); рендер Win32/Mac/TTY и тесты на переносы/мега-строки. Сейчас есть пара под кареткой, enclosing-пара и `UNMATCHED` (T7, B1).
+## 2026-12-19 — SV diagnostics: checker/endchecker
+
+**Код.** В `brd_diag_sv` добавлен блок `SV_BLOCK_CHECKER`: `checker` открывает кадр, `endchecker` закрывает; `block_open_len` = 7, `block_is_close` включает `endchecker`. Ложных срабатываний нет: `checker` — блочная пара без прототипов, `assert property` внутрь не попадает. Восстановление стека и общий `brd_bracket` (пара из `language-configuration`) уже работали.
+
+**Тесты/гейт.** `sv_checker_blocks` (валидный checker с `assert property` → 0), `sv_checker_unclosed` (`endmodule` при открытом checker → 1 mismatched block end + 2 unclosed block). `gate.bat` — 78 блокирующих + 6 perf, skip'ов нет. ARCHITECTURE: `checker/endchecker` добавлен в список block-пар SV-диагностики.

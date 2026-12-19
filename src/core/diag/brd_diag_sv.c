@@ -31,6 +31,7 @@ typedef enum {
     SV_BLOCK_RANDCASE,
     SV_BLOCK_GENERATE,
     SV_BLOCK_FORK,
+    SV_BLOCK_CHECKER,
 } SvBlockOpen;
 
 typedef struct {
@@ -115,6 +116,7 @@ static int block_open_id(const uint8_t *p, uint32_t n)
     if (tok_eq(p, n, "randcase")) return SV_BLOCK_RANDCASE;
     if (tok_eq(p, n, "generate")) return SV_BLOCK_GENERATE;
     if (tok_eq(p, n, "fork")) return SV_BLOCK_FORK;
+    if (tok_eq(p, n, "checker")) return SV_BLOCK_CHECKER;
     return -1;
 }
 
@@ -136,6 +138,8 @@ static bool block_close_matches(uint8_t open, const uint8_t *p, uint32_t n)
     case SV_BLOCK_FORK:
         return tok_eq(p, n, "join") || tok_eq(p, n, "join_any")
             || tok_eq(p, n, "join_none");
+    case SV_BLOCK_CHECKER:
+        return tok_eq(p, n, "endchecker");
     default:
         return false;
     }
@@ -145,6 +149,7 @@ static bool block_is_close(const uint8_t *p, uint32_t n)
 {
     return tok_eq(p, n, "endmodule") || tok_eq(p, n, "end")
         || tok_eq(p, n, "endcase") || tok_eq(p, n, "endgenerate")
+        || tok_eq(p, n, "endchecker")
         || tok_eq(p, n, "join") || tok_eq(p, n, "join_any")
         || tok_eq(p, n, "join_none");
 }
@@ -161,6 +166,7 @@ static uint8_t block_open_len(uint8_t open)
     case SV_BLOCK_RANDCASE: return 8;
     case SV_BLOCK_GENERATE: return 8;
     case SV_BLOCK_FORK: return 4;
+    case SV_BLOCK_CHECKER: return 7;
     default: return 1;
     }
 }

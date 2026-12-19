@@ -955,7 +955,8 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   XML — well-formedness (QName, entities, roots). CSS — баланс фигурных
   скобок/комментарии/строки; CSV — число полей и незакрытая кавычка;
   SystemVerilog — баланс блоков (`module/endmodule`, `begin/end`,
-  `case/endcase`, `fork/join*`, `generate/endgenerate`), скобок с
+  `case/endcase`, `fork/join*`, `generate/endgenerate`,
+  `checker/endchecker`), скобок с
   восстановлением стека: чужая закрывающая ищет свой открыватель выше
   ближайшего блока, промежуточные открытые помечаются `unclosed`, затем
   закрывается блок; запятая перед закрывающей, пропущенная запятая в
