@@ -1395,7 +1395,15 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   из дочернего процесса: повысить текущий процесс нельзя, содержимое придётся передать
   дочернему через временный файл (UIPI блокирует DnD/IPC от непривилегированного
   процесса). Проверять `TokenElevation`, чтобы не зациклить перезапуск; причину ошибки
-  показывать в диалоге. Запасной вариант — Save As в доступное место.
+  показывать в диалоге. Запасной вариант — Save As в доступное место. План/аудит:
+  `docs/notes/plan_save_elevation_2026-12-19.md`,
+  `docs/notes/audit_plan_save_elevation_2026-12-19.md`; S0-проба —
+  `docs/notes/plan_probe_save_elevation_2026-12-19.md`.
+- Шифрование payload save elevation (`CryptProtectData`) — отложено в backlog:
+  в v1 payload лежит в `%TEMP%` plaintext (каталог с явным DACL, CSPRNG-имя,
+  уборка). Учесть при возврате: DPAPI CurrentUser ломает over-the-shoulder
+  (standard user вводит credentials другого админа), Machine scope не
+  защищает от других локальных пользователей.
 - Длинные пути >MAX_PATH (Win10): платформа везде на legacy MAX_PATH (`DocMeta.path`,
   `nMaxFile` диалогов Open/Save, буфер DnD, лог-пути), манифест без `longPathAware`,
   `CreateFileW` без `\\?\`. Для поддержки нужны opt-in манифеста, нормализация префикса

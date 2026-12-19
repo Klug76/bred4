@@ -1,36 +1,47 @@
 # План: сохранение с повышением прав (Save elevation, UAC)
 
-Статус: предложение, не реализовано. Дата: 2026-12-19.
-Основание: backlog `docs/PLAN.md:1384-1390`, аудит `docs/notes/audit_backlog_2026-11-23.md:55-56` (оценка M).
+Статус: ред. 2 (решения grilling 2026-12-19 и аудита; не реализовано).
+Дата: 2026-12-19.
+Основание: backlog `docs/PLAN.md:1392`, аудит
+`docs/notes/audit_backlog_2026-11-23.md:55-56`, аудит плана
+`docs/notes/audit_plan_save_elevation_2026-12-19.md`, план и аудит пробы
+`docs/notes/plan_probe_save_elevation_2026-12-19.md`,
+`docs/notes/audit_plan_probe_save_elevation_2026-12-19.md`.
 
-## 1. Цель
+## 1. Цель и границы
 
 Дать пользователю явный путь сохранить текущий документ в файл, который
-запрещён ACL текущему процессу, без выхода из редактора и без потери
-несохранённых данных. Молчаливое повышение прав запрещено: только по
-действию пользователя в диалоге ошибки.
+запрещён ACL текущему процессу, без выхода из редактора и потери
+несохранённых данных. Молчаливое повышение прав запрещено; UAC и
+подтверждение elevated-child обязательны на каждом сохранении защищённого
+файла (без кэша разрешений).
 
 Не входит:
 
-- автоматический retry с `runas` без вопроса;
-- повышение прав самого процесса (невозможно) и постоянный elevated-режим;
-- запись в файл с атрибутом read-only без явного решения пользователя;
-- повышение прав на UNC/сетевых путях (UAC не даёт сетевых credentials);
-- long paths >MAX_PATH (отдельный backlog);
-- Mac/Linux (там другая модель прав).
+- автоматический retry с `runas` без действия пользователя;
+- постоянный elevated-режим или повышение прав самого процесса;
+- запись в read-only target (в v1 только Save As; снятие read-only — позже);
+- UNC/сетевые и mapped-remote пути;
+- long paths >MAX_PATH;
+- Mac/Linux;
+- шифрование payload (`CryptProtectData` — backlog, см. §12).
 
 ## 2. UX
 
-Триггер — только `BRD_FILE_ERR_ACCESS_DENIED` от обычной записи
-(`write_and_commit_meta`, `win_main_save.c:137`), причём:
+Триггер — `BRD_FILE_ERR_ACCESS_DENIED` от обычной записи
+(`write_and_commit_meta`, `win_main_save.c:137`) при условиях:
 
-- процесс **не** elevated (`TokenElevation == 0`);
-- target — локальный fixed/ramdisk (`win_path_media_class`);
-- файл не имеет `FILE_ATTRIBUTE_READONLY` (для read-only показываем
-  отдельное сообщение и предлагаем Save As; elevation не поможет);
-- предыдущая попытка не была elevated-child (guard от цикла).
+- процесс не elevated (`TokenElevation == 0`; ошибка
+  `GetTokenInformation` → elevation не предлагается, обычный тост);
+- target — локальный fixed/ramdisk (`win_path_media_class` после
+  нормализации `win_path_lexical`; `\\?\`/device/relative отклоняются);
+- target не read-only (read-only → отдельное сообщение и Save As);
+- target не каталог; атрибуты и read-only берутся из открытого handle;
+- baseline identity снят до показа диалога (ошибка `identity_get`, кроме
+  `FILE_NOT_FOUND`/`PATH_NOT_FOUND`, прекращает предложение).
 
-Диалог (TaskDialog, `dlg_buttons`, `win_main.c:204`):
+Первый раз для target в текущем документе/процессе показывается диалог
+(`dlg_buttons`, default Cancel):
 
 ```
 Cannot save file
@@ -39,18 +50,47 @@ Cannot save file
 [Save with administrator rights] [Save As...] [Cancel]
 ```
 
-- **Save with administrator rights** — запрос UAC, затем запись.
-- **Save As...** — обычный `save_as_flow()`; пользователь выбирает доступное
-  место. Это не автоматический fallback после отказа UAC.
-- **Cancel** — документ остаётся dirty, без второго тоста.
+- **Save with administrator rights** — запуск UAC и elevated-child.
+- **Save As...** — `save_as_flow_at(failed_path)` (диалог открывается на
+  отклонённом пути, а не на старом пути документа).
+- **Cancel** — документ dirty, без второго тоста.
+- При обычном mtime-конфликте `doc_save` его диалог показывается как
+  раньше до предложения elevation.
 
-Отмена UAC (`ShellExecuteExW` → `ERROR_CANCELLED`) — тихий возврат: документ
-dirty, никаких ошибок. Отмена/отказ elevated-child — тост с причиной,
-документ dirty.
+После первого **успешного** elevated-save (проверка+commit) для этого
+target (в памяти процесса/документа, не в settings) запоминается, что
+родительский диалог уже показан: при следующем Ctrl+S на тот же target
+родительский диалог не показывается — сразу `ShellExecuteExW(runas)`.
+Флаг сбрасывается на новом документе/загрузке/смене пути; при UAC cancel,
+Cancel в child, `changed`, `write_failed` или ошибке проверки флаг не
+ставится и следующий Ctrl+S снова показывает диалог с Save As.
+
+Подтверждение в elevated-child показывается **всегда** (первое и все
+последующие сохранения): полный путь, размер, «replacing existing file» /
+«creating new file», Continue/Cancel (default Cancel).
+
+Матрица отмен/ошибок:
+
+- отмена UAC (`ShellExecuteExW` → `ERROR_CANCELLED`) — тихо, dirty;
+- Cancel в child-подтверждении (`status=cancelled`) — тихо, dirty;
+- `changed` — тост `The file changed on disk and was not saved. Press
+  Ctrl+S again to resolve.`, dirty, без авто-открытия конфликт-диалога;
+- `write_failed`/`protocol_error`/ошибка запуска/ошибка проверки target/
+  `not_elevated` — тост с причиной, dirty;
+- общий тост `Cannot save file` при показе диалога elevation не
+  показывается.
+
+На время ожидания после выбора действия главное окно отключается
+(`EnableWindow(FALSE)`), курсор `IDC_WAIT`, `win_modal_enter/leave` +
+busy-guard для `WM_CLOSE`/команд/дропа; ожидание идёт с прокачкой
+сообщений (`MsgWaitForMultipleObjectsEx`), ввод не принимается. Блокируется
+только сам `ShellExecuteExW(runas)` на фазе UAC. Прогресс-диалога в v1 нет.
+Каждое сохранение защищённого файла снова вызывает UAC.
 
 Успех: те же последствия, что у обычного save: `win_session_save_committed`,
 `brd_doc_mark_saved`, `recovery_forget`, `mru_touch_current`,
-`doc_ui_refresh`, предупреждения encoding/BOM/EOL.
+`doc_ui_refresh`, предупреждения encoding/BOM/EOL; только после проверки
+target родителем.
 
 ## 3. Поток
 
@@ -59,100 +99,108 @@ doc_save / save_as_flow
   serialize -> bytes, stats
   win_file_write_atomic
     ok -> commit meta, free
-    access denied -> offer_elevated_save
-       user cancels -> keep dirty
-       user chooses Save As -> save_as_flow
-       user chooses elevate:
-          capture target identity (size/mtime/volume/file index)
-          write temp: request.bin + payload.bin
-          ShellExecuteExW(self, "--elevated-save <request>", runas)
-          wait child (bounded), read result
-          ok -> commit meta, recovery forget, free
-          changed/write_failed/cancelled -> toast, keep dirty
-          cleanup temp dir
+    access denied:
+      capture baseline identity до диалога (иначе обычный тост)
+      [если target ещё не помечен как показанный — диалог]
+        Save As -> save_as_flow_at(failed_path)
+        Cancel -> keep dirty
+        elevated ->
+          temp dir %TEMP%\bred4-elevate-<crc/csprng>
+            explicit DACL (user + SYSTEM + Administrators)
+          write request (baseline, payload_size, payload_crc32) + payload
+          ShellExecuteExW(self, quoted "--elevated-save <request>",
+                          runas, SEE_MASK_NOCLOSEPROCESS)
+            UAC cancel -> cleanup, keep dirty silently
+          modal-wait (MsgWaitForMultipleObjectsEx, main disabled)
+          GetExitCodeProcess; read strict result.txt
+          require exit==0 && status==ok
+          parent read-back target: bytes == bytes (fail-closed)
+          mark target as seen (in-memory)
+          commit meta, warnings, recovery forget, MRU, UI
+          cleanup temp (payload, request, result, dir)
+          else: toast, keep dirty
 ```
 
-Родитель блокирует UI на время UAC/записи (`WaitForSingleObject` на UI-потоке):
-это обычное синхронное сохранение, редактирование во время ожидания исключено,
-гонки `saved_state_id` нет. UAC secure desktop и так забирает ввод. Курсор —
-`IDC_WAIT`, `win_modal_enter/leave` вокруг диалога.
+Temp-каталог: имя CSPRNG (`BCryptGenRandom`/SystemFunction036), создание
+`CreateDirectoryW` с явным DACL; при неспособности создать защищённый
+каталог — отказ от elevation. Каталог/файлы удаляет родитель в cleanup;
+при неудаче остаются и убираются стартовой уборкой `bred4-elevate-*`
+старше 24 часов: только известные имена протокола, без обхода
+reparse point/junction, RemoveDirectoryW без рекурсии.
 
-## 4. Протокол temp
+## 4. Протокол
 
-Каталог: `%TEMP%\bred4-elevate-<pid>-<tick>-<rand>\`, создаётся `CreateDirectoryW`
-с `CREATE_NEW`-семантикой; имя непредсказуемо. Внутри:
+`request.bin` — фиксированная полевая сериализация (без сырого struct
+dump), little-endian:
 
-- `request.bin` — фиксированная структура (без парсера):
-  ```
-  char     magic[8]      "BRD4ELV1"
-  uint32_t version       1
-  uint32_t flags         bit0 target_existed
-  WCHAR    target[MAX_PATH]
-  uint64_t payload_size
-  uint64_t baseline_size
-  uint64_t baseline_mtime  (FILETIME as u64)
-  uint32_t baseline_volume
-  uint64_t baseline_index  (high<<32 | low)
-  uint32_t reserved[4]
-  ```
-- `payload.bin` — ровно те байты, которые родитель получил от
-  `brd_doc_serialize` (encoding/BOM/EOL уже применены).
-- `result.txt` — пишет child, ASCII:
-  ```
-  v1
-  status=ok|changed|write_failed|bad_request|cancelled
-  winerr=<число>
-  ```
+```
+char     magic[8]        "BRD4ELV1"
+uint32_t version         1
+uint32_t flags           bit0 target_existed
+WCHAR    target[MAX_PATH] (NUL-терминированный, валидируется)
+uint64_t payload_size
+uint64_t baseline_size
+uint64_t baseline_mtime  (FILETIME as u64)
+uint32_t baseline_volume
+uint64_t baseline_index  (high<<32 | low)
+uint32_t payload_crc32   (brd_crc32_update/final)
+uint32_t reserved[3]
+```
 
-Родитель читает `result.txt` после выхода child; exit code — только
-диагностика. Отсутствующий/битый result = `protocol_error`.
+`payload.bin` — байты `brd_doc_serialize`. `result.txt` — strict ASCII:
 
-Временный каталог удаляется родителем в `finally` (payload → request →
-result → каталог). Если удаление не удалось (child ещё держит handle), файлы
-остаются; добавляем стартовую уборку `bred4-elevate-*` старше суток
-(отдельная маленькая функция, не трогает чужие temp).
+```
+v1
+status=ok|changed|write_failed|cancelled|bad_request|not_elevated
+winerr=<число>
+```
 
-Payload не шифруется в v1: каталог в per-user `%TEMP%`, наследует ACL профиля.
-Если документ чувствительный, это остаточный риск; `CryptProtectData` —
-опция на будущее, не в первом срезе.
+Exit code обязателен (`ok=0`, остальные статусы — ненулевые). Родитель не
+считает успехом отсутствующий/битый result или ненулевой exit; `result.txt`
+создаётся child с `CREATE_NEW` и читается с лимитом/строгим форматом.
+`bad_request`/`not_elevated` ничего не пишут и не перезаписывают чужой
+result. Лимиты: request == точному размеру, payload_size == размеру
+payload и в пределах допустимого (с учётом UTF-16-раздутия
+`BRD_MAX_FILE_SIZE`).
 
 ## 5. Elevated child
 
-CLI: внутренний флаг `--elevated-save <request>`. Добавить
-`WIN_CLI_MODE_ELEVATED_SAVE` в `win_cli.h`, поле `elevated_request[MAX_PATH]`
-в `WinCliOptions`; `win_cli_mode` возвращает новый режим. Флаг эксклюзивен:
-с `--print`/`--printer` — ошибка. В usage/help не выводится.
+CLI: внутренний флаг `--elevated-save <request>`, добавляется
+`WIN_CLI_MODE_ELEVATED_SAVE` в `win_cli.h`, поле
+`elevated_request[MAX_PATH]` в `WinCliOptions`. Флаг эксклюзивен со всеми
+флагами печати/позиционным файлом/прочими опциями (ошибка парсинга,
+`fatal`), в usage не выводится. `wWinMain` обрабатывает режим до
+`win_session_init`/`win_prefs_load`/`win_dark_init`/создания окна/
+`activate_existing`/recovery/лога: child не пишет лог рядом с exe, не
+читает recovery, не трогает MRU/prefs.
 
-В `wWinMain` (`win_main.c:1711`) обработать режим **до** `win_dark_init`,
-создания окна, `activate_existing` и recovery cleanup: child не создаёт
-окно, не читает recovery, не трогает MRU/prefs. Он:
+Порядок child:
 
-1. читает request, проверяет magic/version/размеры/payload;
-2. при `target_existed` открывает target с `FILE_READ_ATTRIBUTES` и сравнивает
-   volume serial/file index/size/mtime с baseline; при `target_existed=0`
-   проверяет, что target всё ещё отсутствует;
-3. при несовпадении — `status=changed`, ничего не пишет;
-4. читает payload, вызывает `win_file_write_atomic(target, bytes, len, &err)`;
-   child elevated, поэтому ACL-барьер снят; read-only/занятость вернут свою
-   ошибку и `status=write_failed`;
-5. пишет `result.txt` (создаётся `CREATE_NEW`, не перезаписывает чужой файл),
-   выходит с 0/1.
+1. Проверить `TokenElevation`; если 0 — `status=not_elevated`, exit != 0,
+   без чтения payload/диалога.
+2. Прочитать/провалидировать request (magic/version/flags/размерство/
+   target/лимиты) и payload с проверкой `payload_crc32` целиком в память.
+3. Показать подтверждение (полный путь, размер, replacing/creating).
+   Cancel → `status=cancelled`.
+4. Открыть target:
+   - `target_existed=1`: открыть handle с `GENERIC_READ|GENERIC_WRITE`,
+     share `READ|WRITE|DELETE`, проверить volume/file index/size/mtime по
+     `GetFileInformationByHandle` (baseline); при несовпадении —
+     `status=changed`, ничего не писать. Писать через этот же handle
+     (direct truncate/write) или атомарно: temp sibling + `ReplaceFileW`
+     при открытом handle с share delete, затем проверка; без повторного
+     открытия пути `win_file_write_atomic`.
+   - `target_existed=0`: `CreateFileW(..., CREATE_NEW)`, запись в
+     полученный handle; `ERROR_FILE_EXISTS` → `status=changed`; не
+     использовать `win_file_write_atomic`/`REPLACE_EXISTING`.
+   - Проверка target пути: абсолютный lexical, локальный fixed/ramdisk,
+     не каталог, не `\\.\`/`\\?\`, не пустой.
+5. Записать `result.txt` (`CREATE_NEW`); ошибка создания result — ненулевой
+   exit (не перезаписывать); выйти с кодом статуса.
 
-Child не использует `win_session`, не делает `brd_doc_mark_saved`, не пишет
-восстановление. Логи — в result; `win_log` может не открыть лог рядом с exe
-(Program Files), это не ошибка.
+## 6. Target identity и запись
 
-**Подтверждение в child (решение требует подтверждения).** Рекомендую
-показывать elevated-child короткий TaskDialog: «Bred4 will save <path> with
-administrator rights (N bytes). Continue?» / Continue / Cancel. Это защита от
-того, что другой процесс того же пользователя запустит `bred4.exe
---elevated-save` с поддельным request и попросит пользователя подтвердить
-UAC: пользователь увидит целевой путь. Цена — второй клик после UAC. Если
-считаем это лишним, фиксируем остаточный риск в разделе 9 и не показываем.
-
-## 6. Проверка target и целостность
-
-Добавить в `win_file_io` (или отдельный `win_file_identity.[ch]`):
+`WinFileIdentity` — в `win_file_io.[ch]`:
 
 ```
 typedef struct {
@@ -169,129 +217,137 @@ bool win_file_identity_equal(const WinFileIdentity *a,
                              const WinFileIdentity *b);
 ```
 
-`GetFileInformationByHandle` через `CreateFileW(FILE_READ_ATTRIBUTES,
-share all, OPEN_EXISTING)`; missing file → `exists=false`, не ошибка.
-`win_file_stat` (size/mtime) остаётся для UI; identity — для elevated
-handoff. Для hardlink/reparse child пишет через тот же
-`win_file_write_atomic`, поэтому семантика replace/direct сохраняется.
-Read-only атрибут child не снимает: это отдельный явный сценарий.
+`exists=false` только для `ERROR_FILE_NOT_FOUND`/`ERROR_PATH_NOT_FOUND`;
+остальные ошибки (`ACCESS_DENIED`, каталог, sharing) — ошибка, отказ от
+elevation. `GetFileInformationByHandle` через `CreateFileW(FILE_READ_ATTRIBUTES,
+share all, OPEN_EXISTING)`; атрибуты read-only берутся из того же handle.
+Hardlink/reparse: семантика direct-write сохраняется (не атомарно — паритет
+с текущим поведением; при `write_failed` original может быть частично
+изменён).
 
 ## 7. Точки интеграции
 
 | Файл | Что меняется |
 |---|---|
-| `win_main_save.c:137` `write_and_commit_meta` | разделить serialize и write; на access denied вызвать `elevate_offer_and_save(path, bytes, len, stats, enc/eol/bom)`; commit meta после успеха; free bytes в одном месте |
-| `win_main_save.c:233` `doc_save` | без изменений по логике конфликтов; ошибка доступа приходит из write |
-| `win_main_save.c:278` `save_as_flow` | тот же путь; для нового path baseline `exists=false` |
-| `win_main_internal.h` | `DLG_BTN_ELEVATE = ...`, прототип `elevate_*` |
-| новый `win_elevate.[ch]` | протокол request/result, temp dir, identity baseline, `ShellExecuteExW(runas)`, wait, cleanup, тестовый launcher seam |
-| `win_file_io.[ch]` | `WinFileIdentity`, get/equal |
-| `win_cli.[ch]` + `win_main.c:1722` | `--elevated-save`, mode, ранний child-путь |
-| `win_log.c`/result | child пишет result; лог не обязателен |
-| `docs/ARCHITECTURE.md` | раздел сохранения и CLI: elevated mode, temp protocol, security notes |
-| `docs/third_party.md` | не требуется (без новых зависимостей) |
+| `win_main_save.c:137` | доступ-паттерн: baseline, диалог/флаг seen, orchestration; подавить общий тост до диалога; освобождать bytes на всех ветках; qpc-метрика без времени UAC |
+| `win_main_save.c:233/278` | `save_as_flow_at(path)`; конфликт-логика без изменений |
+| `win_main_internal.h` | `DLG_BTN_ELEVATE`, прототипы elevate/save_as_at |
+| новый `win_elevate.[ch]` | request/result, temp dir + DACL, ShellExecuteExW/wait, verify, cleanup, `WinElevateOps` (launch/read_result/identity_get/temp_root/clock/rng) |
+| `win_file_io.[ch]` | `WinFileIdentity`, get/equal; handle-safe write helper для child |
+| `win_cli.[ch]` + `win_main.c:1711` | `--elevated-save`, mode, early child до session/prefs/log |
+| `win_main.c` | `MsgWaitForMultipleObjectsEx` modal-wait, busy-guard/EnableWindow |
+| `CMakeLists.txt` | `win_elevate.c` в `bred4` и тестовый таргет; новые тесты |
+| `tests/check_fs_policy.cmake` | `win_elevate.c` в `fs_owner_paths` и allowlist обёрток |
+| `tests/check_test_hermetic.cmake` | новые тесты без запрещённых API |
+| `docs/ARCHITECTURE.md` | save elevation, CLI mode, protocol, security notes |
+| `docs/notes/probe_save_elevation_2026-12-19.md` | отчёт S0, Q9 |
 
-Тестовый шов: `WinElevateOps` с указателями
-`launch(request, &exit_code, &err)`, `read_result`, `identity_get`;
-в тестах подменяем launch на fake, который копирует payload в target или
-эмулирует `changed/cancelled/write_failed`. `write_and_commit_meta` вызывает
-`win_elevate_save(..., ops)`; production ops — реальный `ShellExecuteExW`.
+Тестовый шов: оркестровка «write → access denied → offer → elevate →
+verify → commit» выносится в тестируемую функцию/модуль с `WinElevateOps`
+(fake launch копирует payload/эмулирует changed/cancelled/write_failed/
+not_elevated/поддел result; temp_root/clock/rng инжектируются). Production
+ops — реальный `ShellExecuteExW` + CSPRNG.
 
-## 8. Тесты
+## 8. Тесты и приёмка
 
-Unit/win32 (без реального UAC):
+S0 (до кода) — проба по отдельному плану/аудиту:
+`docs/notes/plan_probe_save_elevation_2026-12-19.md`,
+`docs/notes/probe_save_elevation_2026-12-19.md`. Вопрос Q9 (read-back
+родителя при недоступном чтении) закрывается по её результатам.
 
-- request write/read/validate: magic, version, target, payload size,
-  target_existed, baseline roundtrip; битый/короткий request → bad_request.
-- result write/read: ok/changed/write_failed/cancelled; отсутствующий result →
-  protocol_error.
-- identity: same file; изменённый mtime/size/index; missing→exists flag;
-  hardlink/reparse (если доступно).
-- fake launcher:
-  - ok: payload копируется в target, parent commit meta, dirty=false;
-  - changed: target не изменён, dirty=true, ошибка changed;
-  - write_failed: target не изменён, dirty=true, Win32 reason в тосте;
-  - cancelled/UAC cancel: dirty=true, без тоста.
-- no elevation when `TokenElevation` (через debug seam);
-- read-only: диалог elevation не предлагается, предлагается Save As;
-- remote/removable path: elevation не предлагается;
-- sharing violation: elevation не предлагается, обычный тост;
-- temp cleanup: после ok/changed/cancelled каталог удалён; при занятом
-  handle — остаётся и убирается на старте;
-- `test_hermetic`: новых UI/окон в тестах нет, child mode не создаёт окно.
+Unit/win32 (hermetic, без реального UAC):
 
-VM GUI (Hyper-V, `vm-ui-test`/`tools/accept_vm`, standard user, UAC on):
+- request/result write/read/validate: magic/version/flags/target/
+  payload_size/crc32/baseline; битый/короткий/лишний → bad_request;
+- result строгий, exit code mapping, отсутствующий/поддельный result;
+- identity: same file; mtime/size/index; missing vs access denied vs
+  directory; hardlink/reparse/symlink attrs;
+- fake launcher и оркестровка:
+  - ok: payload в target, verify проходит, commit meta, dirty=false,
+    seen-флаг выставлен;
+  - changed/write_failed/cancelled/not_elevated/protocol_error/verify
+    failed: target не тронут (или fail-closed), dirty=true, seen не
+    выставлен, тост/тихий по матрице;
+  - повторный save: первый раз диалог, после ok диалог пропущен,
+    child-подтверждение каждый раз (через seam);
+- guard'ы: already elevated, read-only (Save As), remote/removable,
+  sharing violation без elevation, `\\?\`/device/relative путь;
+- temp cleanup: ok/changed/cancelled; занятый handle; stale уборка без
+  обхода reparse/junction; CREATE_NEW result; DACL failure;
+- CLI: `--elevated-save` эксклюзивность/значение/нет в help;
+- `test_cli_win32`, `test_file_io_win32`, `test_hermetic`.
 
-1. Открыть файл в `C:\Program Files\Bred4Test\` (создан заранее админом),
-   изменить, Ctrl+S → диалог → Save with administrator rights → UAC →
-   Continue в child → файл на диске побайтово равен ожидаемому, dirty снят,
-   recovery пуст, MRU обновлён, temp удалён.
-2. Cancel в UAC → документ dirty, файл не изменён, без второго диалога.
-3. Cancel в child → файл не изменён, dirty.
-4. Пока висит UAC/child, изменить target другим процессом (или заранее
-   подложить): child `changed`, файл не перезаписан, parent dirty.
-5. Read-only target → нет предложения elevation, есть Save As.
-6. Файл, занятый writer’ом (sharing violation) → нет elevation.
-7. Уже elevated запуск: access denied → обычный тост, без runas.
-8. Hardlink/reparse target: elevated save сохраняет семантику
-   `win_file_write_atomic`.
-9. Закрытие окна с этим диалогом: WM_CLOSE не виснет, dirty prompt корректен.
+VM GUI (Hyper-V, standard user + UAC on; UAC secure desktop и child-
+подтверждение — ручная интерактивная приёмка, не `accept_vm` headless):
+
+1. Program Files fixture: Ctrl+S → первый диалог → UAC → child Continue →
+   файл совпадает, dirty снят, recovery пуст, MRU обновлён, temp удалён.
+2. Повторный Ctrl+S того же файла → без родительского диалога, сразу UAC;
+   child-подтверждение снова показано.
+3. Cancel в UAC → тихо, dirty; следующий save снова с родительским
+   диалогом (если успеха ещё не было).
+4. Cancel в child → тихо, dirty.
+5. target изменён другим процессом во время ожидания → `changed`, тост,
+   файл не перезаписан, dirty, без авто-диалога.
+6. Read-only → нет elevation, есть Save As.
+7. Sharing violation → нет elevation.
+8. Already elevated → обычный тост.
+9. Hardlink/reparse/junction target.
+10. `\\?\`/UNC/device → нет elevation.
+11. Read-back failure/verification error → fail-closed (после S0).
+12. Закрытие окна во время диалога/ожидания: WM_CLOSE не виснет/не
+    теряет dirty.
 
 ## 9. Безопасность и остаточные риски
 
-- **Главный риск**: любой процесс того же пользователя может запустить
-  `bred4.exe --elevated-save <свой request>`; пользователь увидит UAC от
-  Bred4 и может согласиться. Elevated child не может достоверно доказать, что
-  request создал именно текущий экземпляр Bred4. Меры: (1) никогда не
-  повышать молча; (2) случайное имя temp-каталога; (3) рекомендация —
-  подтверждение в child с целевым путём и размером; (4) отказ на
-  remote/read-only/уже elevated; (5) result и request создаются `CREATE_NEW`,
-  не перезаписывают чужие файлы. Если подтверждение в child не делаем — риск
-  фиксируется как принятый.
-- Payload в `%TEMP%` содержит текст документа; каталог per-user, удаляется;
-  шифрование — опция будущего.
-- UAC secure desktop нельзя автоматизировать SendInput’ом: живая приёмка
-  elevation — только ручная (VM с интерактивной сессией).
-- Timeout ожидания child (предлагаю 30 с): по истечении — тост «elevated save
-  did not finish», документ dirty, temp не удаляем сразу (child может ещё
-  писать); стартовая уборка позже. Не убивать elevated child без явной
-  необходимости.
-- `ShellExecuteExW` с `runas` блокируется на UAC; UI на это время не
-  обрабатывает сообщения — это ожидаемо для save. Не показывать прогресс-диалог
-  в первом срезе.
-- Не менять атрибуты read-only и ACL; не делать backup-копию target.
-- Не поддерживать UNC/сетевые пути: UAC не даёт сетевых credentials.
+- **Same-user tampering**: любой процесс того же пользователя может
+  запустить `bred4.exe --elevated-save` или менять файлы в `%TEMP%`.
+  Случайное имя каталога и `CREATE_NEW` от этого не защищают; обязательная
+  мера — подтверждение в child на каждом сохранении с полным путём, плюс
+  обязательный exit code + строгий result + проверка target родителем.
+- Payload plaintext в `%TEMP%`; каталог с явным DACL, cleanup; шифрование
+  (`CryptProtectData`) в backlog (DPAPI CurrentUser ломает over-the-shoulder,
+  Machine scope не защищает от других локальных пользователей).
+- UAC secure desktop нельзя автоматизировать SendInput/WAD — ручная
+  приёмка.
+- Нет таймаута ожидания child: при подтверждении в child таймаут создал бы
+  расхождение (файл записан, родитель считает failed); modal-wait с
+  прокачкой сообщений, завершение child — единственный выход.
+- `ShellExecuteExW` блокирует UI-поток на UAC — ожидаемо для save.
+- Read-only атрибуты/ACL не меняются, backup target не делается.
+- Hardlink/reparse direct-write не атомарен (паритет).
+- На каждое сохранение — новый UAC, без кэша.
 
 ## 10. Этапы
 
-1. **S1. Протокол и child (headless).** `WinFileIdentity`, request/result,
-   temp dir, `--elevated-save`, child write; unit-тесты на fake payload.
-2. **S2. Parent UX.** `DLG_BTN_ELEVATE`, диалог, `ShellExecuteExW`, wait,
-   commit meta, cleanup; fake launcher tests; read-only/remote/sharing guards.
-3. **S3. Безопасность и приёмка.** Child confirmation (если принято), startup
-   cleanup, `test_hermetic`, `test.bat fast`, `gate.bat`, ручная VM-приёмка
-   UAC, документация `ARCHITECTURE.md`, запись в memo.
+1. **S0. Проба** (план/аудит пробы; отчёт; решения Q9).
+2. **S1. Протокол и child (headless)**: WinFileIdentity, handle-safe child
+   write, request/result/CRC/DACL temp, `--elevated-save`, early wWinMain,
+   unit/fake tests.
+3. **S2. Parent UX**: диалог первого показа/seen-флаг, Save As с путём,
+   ShellExecuteExW, modal-wait, commit/verify, cleanup; fake launcher
+   tests; guards.
+4. **S3. Безопасность и приёмка**: startup cleanup, test_hermetic,
+   `test.bat fast`, `gate.bat`, ручная интерактивная VM-приёмка UAC,
+   ARCHITECTURE, memo/backlog.
 
 ## 11. Критерии приёмки
 
-- Обычный save не меняет поведение и скорость.
-- Elevation предлагается только на локальный не-read-only access denied,
-  только не-elevated процессом, только по явному действию.
-- After ok: файл побайтово соответствует serialized bytes, dirty снят,
-  recovery/MRU/UI обновлены, temp удалён.
-- After cancel/changed/failure: файл не изменён, документ dirty, причина
-  понятна; original не повреждён.
-- Нет циклов `runas`, нет молчаливого повышения, нет перезаписи target при
-  changed.
+- Обычный save не меняет поведение/скорость.
+- Elevation только на локальный не-read-only access denied, не-elevated,
+  по явному действию; на каждом сохранении — UAC + child-подтверждение.
+- After ok: файл побайтово равен serialized bytes, проверен родителем
+  (fail-closed), dirty снят, recovery/MRU/UI обновлены, temp удалён;
+  первый диалог показан, повторный пропущен (seen in-memory).
+- After cancel/changed/failure: файл не изменён (кроме hardlink/reparse
+  parity), dirty, причина понятна; seen не выставлен при неуспехе.
+- Нет циклов runas, нет молчаливого повышения, нет перезаписи при changed.
 - `gate.bat` зелёный; ручная UAC-приёмка в VM пройдена.
 
 ## 12. Открытые решения
 
-1. Показывать ли подтверждение в elevated child (рекомендую да; +1 клик).
-2. 30 с timeout child: тост и оставить temp или ждать бесконечно.
-3. Read-only: только Save As или добавить явное «Clear read-only and save
-   elevated» (второй вариант расширяет scope).
-4. Шифровать payload (`CryptProtectData`) в v1 или отложить.
-5. Разрешать elevation для нового файла в защищённом каталоге (Save As) или
-   только для уже существующего target. Рекомендую разрешать оба, с
-   `target_existed=0` и проверкой, что файл не появился.
+Закрыто grilling 2026-12-19: Q1–Q25 (см. решения в §2–§9);
+единственный ожидающий пункт — **Q9 fallback** для read-back родителя при
+недоступном чтении target: решение принимается по отчёту S0
+(`docs/notes/probe_save_elevation_2026-12-19.md`). Шифрование payload
+вынесено в backlog `docs/PLAN.md`.
