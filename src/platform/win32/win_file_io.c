@@ -2,6 +2,7 @@
 #include "win_file_io.h"
 #include "win_log.h"
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 
 bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
@@ -75,6 +76,82 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
 {
     return win_file_read_bytes_capped(path, BRD_MAX_FILE_SIZE, out, out_len,
                                       out_stat, out_err);
+}
+
+static bool file_dir_exists(const WCHAR *path)
+{
+    DWORD attrs = GetFileAttributesW(path);
+    return attrs != INVALID_FILE_ATTRIBUTES
+           && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+static size_t file_path_root_len(const WCHAR *p)
+{
+    if ((p[0] == L'\\' || p[0] == L'/') && p[1] == p[0]) {
+        if (p[2] == L'?' && (p[3] == L'\\' || p[3] == L'/')) {
+            const WCHAR *q = p + 4;
+            if (wcsncmp(q, L"UNC\\", 4) == 0) q += 4;
+            else if (((q[0] >= L'A' && q[0] <= L'Z')
+                      || (q[0] >= L'a' && q[0] <= L'z'))
+                     && q[1] == L':'
+                     && (q[2] == L'\\' || q[2] == L'/'))
+                return (size_t)(q + 3 - p);
+            else
+                return (size_t)(q - p);
+            while (*q && *q != L'\\' && *q != L'/') q++;
+            if (*q) q++;
+            while (*q && *q != L'\\' && *q != L'/') q++;
+            return *q ? (size_t)(q + 1 - p) : (size_t)(q - p);
+        }
+        const WCHAR *q = p + 2;
+        while (*q && *q != L'\\' && *q != L'/') q++;
+        if (*q) q++;
+        while (*q && *q != L'\\' && *q != L'/') q++;
+        return *q ? (size_t)(q + 1 - p) : (size_t)(q - p);
+    }
+    if (((p[0] >= L'A' && p[0] <= L'Z')
+         || (p[0] >= L'a' && p[0] <= L'z'))
+        && p[1] == L':')
+        return (p[2] == L'\\' || p[2] == L'/') ? 3 : 2;
+    if (p[0] == L'\\' || p[0] == L'/') return 1;
+    return 0;
+}
+
+static bool file_make_dir_tree(WCHAR *path, size_t root_len)
+{
+    if (file_dir_exists(path)) return true;
+    if (CreateDirectoryW(path, NULL)) return true;
+    DWORD err = GetLastError();
+    if (err == ERROR_ALREADY_EXISTS) return file_dir_exists(path);
+    if (err != ERROR_PATH_NOT_FOUND) return false;
+    WCHAR *cut = NULL;
+    for (WCHAR *p = path + root_len; *p; p++)
+        if (*p == L'\\' || *p == L'/') cut = p;
+    if (!cut || cut == path) return false;
+    WCHAR sep = *cut;
+    *cut = 0;
+    bool ok = file_make_dir_tree(path, root_len);
+    *cut = sep;
+    if (!ok) return false;
+    if (CreateDirectoryW(path, NULL)) return true;
+    return GetLastError() == ERROR_ALREADY_EXISTS && file_dir_exists(path);
+}
+
+bool win_file_dir_ensure(const WCHAR *dir)
+{
+    if (!dir || !dir[0]) return false;
+    size_t len = wcslen(dir);
+    if (len >= MAX_PATH) return false;
+    WCHAR tmp[MAX_PATH];
+    memcpy(tmp, dir, (len + 1) * sizeof(WCHAR));
+    while (len > 1 && (tmp[len - 1] == L'\\' || tmp[len - 1] == L'/')) {
+        size_t root = file_path_root_len(tmp);
+        if (len <= root) break;
+        tmp[--len] = 0;
+    }
+    size_t root = file_path_root_len(tmp);
+    if (root > len) return false;
+    return file_make_dir_tree(tmp, root);
 }
 
 static void file_err_set(DWORD *out_err, DWORD err)

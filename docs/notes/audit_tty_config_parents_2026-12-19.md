@@ -13,7 +13,7 @@
 (`mru.ini`, `paths.ini`, `find.ini`, `settings.ini`) получают фикс
 централизованно. Найдено одно ограничение вне холодного дефолтного пути:
 Win32 env-override `BRED4_SETTINGS_DIR`/`BRED4_RECOVERY_DIR` с отсутствующим
-родителем (P3, не менялось).
+родителем (P3; исправлено рекурсивным `win_file_dir_ensure`).
 
 ## Проверка правки
 
@@ -61,14 +61,15 @@ Win32 env-override `BRED4_SETTINGS_DIR`/`BRED4_RECOVERY_DIR` с отсутств
   оба уровня с существующими родителями. `mru.ini`/`settings.ini`/
   `find.ini` используют `win_state_paths`, поэтому холодный дефолт
   безопасен.
-- **Win32 env override (P3)** — `win_state_file.c` и `win_recovery.c`
-  используют однопуровневый `dir_ensure`; если `BRED4_SETTINGS_DIR` или
-  `BRED4_RECOVERY_DIR` указывает на вложенный каталог с отсутствующим
-  родителем, создание не удастся (аналогично исходному tty-багу). В
-  текущем коде это тестовый override (тесты создают каталог заранее),
-  дефолтный холодный запуск не затронут; если override станет
-  production-сценарием, нужен рекурсивный аналог `tty_file_make_dirs`.
-  Код не менялся.
+- **Win32 env override (P3, исправлено)** — `win_state_file.c` и
+  `win_recovery.c` переведены на общий рекурсивный `win_file_dir_ensure`
+  в `win_file_io.c`: создаёт всю цепочку компонентов (drive/UNC/`\\?\`/
+  относительные пути), существующий каталог — успех, путь-файл — ошибка;
+  `win_file_io.c` включён владельцем в `fs_policy`, вызовы разрешены из
+  `win_state_file.c`/`win_recovery.c`. Регресс-тесты:
+  `IoFixture.EnsureDirCreatesMissingParents`, `MruStateDir.NestedOverrideCreatesParents`,
+  `RecoveryStateDir.NestedOverrideCreatesParents`; `gate.bat` — 78/78,
+  perf 6/6, `policy_selftest` зелёный.
 
 ## Проверка
 
@@ -79,7 +80,14 @@ Win32 env-override `BRED4_SETTINGS_DIR`/`BRED4_RECOVERY_DIR` с отсутств
 - Установленный `~/.local/bin/br4` пересобран после фикса (sha256
   `7f648dab…d30d4`); tmux-smoke с временными `HOME`/`XDG_CONFIG_HOME`
   подтвердил запись `mru.ini` на холодном вложенном config-пути.
-- Win32-код не менялся; Windows-гейт не требовался.
+- Win32: целевые тесты `test_file_io_win32`, `test_mru_win32`,
+  `test_recovery_win32`, `test_find_store_win32`, `test_prefs_win32`,
+  `test_find_win32`, `test_session_win32`, `fs_policy`, `policy_selftest`
+  — passed; полный `gate.bat` — ctest **78/78**, perf **6/6**.
+- `win_file_dir_ensure` проверен на вложенный отсутствующий путь,
+  идемпотентность и отказ, если компонент — файл; `MruStateDir` и
+  `RecoveryStateDir` доказывают создание `mru.ini` и recovery-контейнера
+  через env override с отсутствующей цепочкой родителей.
 
 **Что проверено и чисто:** все tty ini-writers; рекурсивность и права
 `tty_file_make_dir`; recovery state dir; fs-policy; mac Directory-создание;

@@ -134,7 +134,7 @@ set(win_wrappers
     win_file_write_atomic
     win_file_temp_reserve win_file_temp_commit win_file_temp_discard
     win_file_write_bytes_direct win_file_write_parts_direct
-    win_file_stat win_file_stat_ex)
+    win_file_stat win_file_stat_ex win_file_dir_ensure)
 
 set(wrap_win_file_read_bytes       "win_file_io.c;win_main.c")
 set(wrap_win_file_read_bytes_capped "win_file_io.c;win_session.c")
@@ -146,6 +146,7 @@ set(wrap_win_file_write_bytes_direct "win_file_io.c;win_state_file.c")
 set(wrap_win_file_write_parts_direct "win_file_io.c;win_recovery.c")
 set(wrap_win_file_stat             "win_file_io.c;win_main.c;win_main_drop.c;win_main_mru.c;win_print_gdi.c;win_session.c")
 set(wrap_win_file_stat_ex          "win_file_io.c;win_main_save.c;win_session.c")
+set(wrap_win_file_dir_ensure       "win_file_io.c;win_state_file.c;win_recovery.c")
 
 foreach(src IN LISTS platform_sources)
   file(RELATIVE_PATH rel "${platform_dir}" "${src}")

@@ -568,6 +568,42 @@ UTEST_F(MruFixture, SaveDoesNotProbeListedPaths)
     brd_mru_free(&m);
 }
 
+UTEST(MruStateDir, NestedOverrideCreatesParents)
+{
+    WCHAR tmp[MAX_PATH], base[MAX_PATH], nested[MAX_PATH], file[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+    int k = swprintf(base, MAX_PATH, L"%lsbred4_mru_nested_%lu",
+                     tmp, (unsigned long)GetCurrentProcessId());
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(base));
+
+    k = swprintf(nested, MAX_PATH, L"%ls\\missing\\cfg", base);
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, nested));
+
+    BrdMru m;
+    brd_mru_init(&m);
+    WCHAR entry[MAX_PATH];
+    ASSERT_TRUE(swprintf(entry, MAX_PATH, L"%ls\\seed.txt", base) > 0);
+    ASSERT_TRUE(touch_path_enc(&m, entry, 1, 2, BRD_ENC_AUTO));
+    ASSERT_TRUE(win_mru_save(&m));
+    brd_mru_free(&m);
+
+    ASSERT_TRUE(swprintf(file, MAX_PATH, L"%ls\\mru.ini", nested) > 0);
+    DWORD attrs = GetFileAttributesW(file);
+    ASSERT_TRUE(attrs != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0);
+
+    ASSERT_TRUE(DeleteFileW(file));
+    WCHAR missing[MAX_PATH];
+    ASSERT_TRUE(swprintf(missing, MAX_PATH, L"%ls\\missing", base) > 0);
+    ASSERT_TRUE(RemoveDirectoryW(nested));
+    ASSERT_TRUE(RemoveDirectoryW(missing));
+    ASSERT_TRUE(RemoveDirectoryW(base));
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, NULL));
+}
+
 UTEST(MruSlotLabel, OneBasedThenLetters)
 {
     ASSERT_EQ(L'1', win_mru_slot_label(0));

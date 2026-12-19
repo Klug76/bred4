@@ -131,6 +131,10 @@ bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b);
  * touched from the UI thread. */
 bool win_path_is_directory(const WCHAR *path);
 
+/* Creates the directory and any missing parents. An existing directory
+ * is success; a non-directory at the path is failure. */
+bool win_file_dir_ensure(const WCHAR *dir);
+
 /* Canonical absolute path: GetFullPathNameW, then the final name through
  * the open handle (8.3 names, symlinks, junctions); the \\?\ prefix is
  * stripped. A missing file falls back to the lexical path. Empty input

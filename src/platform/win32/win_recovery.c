@@ -140,18 +140,12 @@ static uint64_t now_ft(void)
     return ft_to_u64(&ft);
 }
 
-static bool dir_ensure(const WCHAR *dir)
-{
-    if (CreateDirectoryW(dir, NULL)) return true;
-    return GetLastError() == ERROR_ALREADY_EXISTS;
-}
-
 static bool recovery_dir(WCHAR out[MAX_PATH])
 {
     DWORD n = GetEnvironmentVariableW(BRED4_RECOVERY_DIR_ENV, out, MAX_PATH);
     if (n > 0) {
         if (n >= MAX_PATH) return false;
-        return dir_ensure(out);
+        return win_file_dir_ensure(out);
     }
 
     WCHAR base[MAX_PATH];
@@ -162,10 +156,10 @@ static bool recovery_dir(WCHAR out[MAX_PATH])
 
     WCHAR bred[MAX_PATH];
     int k = swprintf(bred, MAX_PATH, L"%ls\\Bred4", base);
-    if (k <= 0 || k >= MAX_PATH || !dir_ensure(bred)) return false;
+    if (k <= 0 || k >= MAX_PATH || !win_file_dir_ensure(bred)) return false;
     k = swprintf(out, MAX_PATH, L"%ls\\Recovery", bred);
     if (k <= 0 || k >= MAX_PATH) return false;
-    return dir_ensure(out);
+    return win_file_dir_ensure(out);
 }
 
 static bool claim_base(const WCHAR *claim, WCHAR out[MAX_PATH], DWORD *out_pid)

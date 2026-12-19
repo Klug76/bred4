@@ -11,18 +11,12 @@
 
 #define TMP_MAX_AGE_100NS  (24ull * 3600ull * 10000000ull)
 
-static bool dir_ensure(const WCHAR *dir)
-{
-    if (CreateDirectoryW(dir, NULL)) return true;
-    return GetLastError() == ERROR_ALREADY_EXISTS;
-}
-
 static bool settings_dir(WCHAR out[MAX_PATH])
 {
     DWORD n = GetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, out, MAX_PATH);
     if (n > 0) {
         if (n >= MAX_PATH) return false;
-        return dir_ensure(out);
+        return win_file_dir_ensure(out);
     }
 
     WCHAR base[MAX_PATH];
@@ -33,7 +27,7 @@ static bool settings_dir(WCHAR out[MAX_PATH])
 
     int k = swprintf(out, MAX_PATH, L"%ls\\Bred4", base);
     if (k <= 0 || k >= MAX_PATH) return false;
-    return dir_ensure(out);
+    return win_file_dir_ensure(out);
 }
 
 bool win_state_paths(const WinState *st, WCHAR file[MAX_PATH],

@@ -822,6 +822,44 @@ static void restore_fail(void *ud, const WCHAR *claim,
     f->failures++;
 }
 
+UTEST(RecoveryStateDir, NestedOverrideCreatesParents)
+{
+    WCHAR tmp[MAX_PATH], base[MAX_PATH], nested[MAX_PATH], missing[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+    int k = swprintf(base, MAX_PATH, L"%lsbred4_rec_nested_%lu",
+                     tmp, (unsigned long)GetCurrentProcessId());
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(base));
+
+    k = swprintf(nested, MAX_PATH, L"%ls\\missing\\state", base);
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    ASSERT_TRUE(swprintf(missing, MAX_PATH, L"%ls\\missing", base) > 0);
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_DIR_ENV, nested));
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = make_doc(pool, "recovered");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+    ASSERT_TRUE(tracked[0] != 0);
+    ASSERT_TRUE(wcsncmp(tracked, nested, wcslen(nested)) == 0);
+    DWORD attrs = GetFileAttributesW(tracked);
+    ASSERT_TRUE(attrs != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0);
+
+    ASSERT_TRUE(win_recovery_delete(tracked));
+    ASSERT_TRUE(RemoveDirectoryW(nested));
+    ASSERT_TRUE(RemoveDirectoryW(missing));
+    ASSERT_TRUE(RemoveDirectoryW(base));
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_DIR_ENV, NULL));
+    close_doc(doc);
+    flo_pool_destroy(pool);
+}
+
 UTEST(RestoreLoop, StopsOnNoPool)
 {
     RestoreLoopFake f = { 0 };

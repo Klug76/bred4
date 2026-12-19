@@ -220,6 +220,32 @@ UTEST_F(IoFixture, AtomicSaveLeavesUserTmpAlone)
     ASSERT_EQ(1u, count_spec(utest_fixture->dir, L"*.tmp"));
 }
 
+UTEST_F(IoFixture, EnsureDirCreatesMissingParents)
+{
+    WCHAR tree[MAX_PATH], nested[MAX_PATH], leaf[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"tree", tree));
+    ASSERT_TRUE(swprintf(nested, MAX_PATH, L"%ls\\nested", tree) > 0);
+    ASSERT_TRUE(swprintf(leaf, MAX_PATH, L"%ls\\cfg", nested) > 0);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(tree));
+
+    ASSERT_TRUE(win_file_dir_ensure(leaf));
+    DWORD attrs = GetFileAttributesW(leaf);
+    ASSERT_TRUE(attrs != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    ASSERT_TRUE(win_file_dir_ensure(leaf));
+
+    WCHAR file[MAX_PATH], under[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"plain.txt", file));
+    ASSERT_TRUE(write_all(file, "x"));
+    ASSERT_TRUE(swprintf(under, MAX_PATH, L"%ls\\child", file) > 0);
+    ASSERT_FALSE(win_file_dir_ensure(under));
+
+    ASSERT_TRUE(RemoveDirectoryW(leaf));
+    ASSERT_TRUE(RemoveDirectoryW(nested));
+    ASSERT_TRUE(RemoveDirectoryW(tree));
+    ASSERT_TRUE(DeleteFileW(file));
+}
+
 UTEST_F(IoFixture, AtomicSaveCreatesNewFile)
 {
     WCHAR p[MAX_PATH];
