@@ -623,8 +623,7 @@ bool tty_file_make_dirs(const char *path, uint32_t final_mode)
 
 bool tty_file_make_dir(const char *path)
 {
-    if (mkdir(path, 0755) == 0) return true;
-    return errno == EEXIST;
+    return tty_file_make_dirs(path, 0755);
 }
 
 static bool lock_dir(const char *dir, TtyFileLock *lock, int op)

@@ -364,6 +364,19 @@ UTEST(TtyFileIo, MkdirIsIdempotent)
     ASSERT_TRUE(tty_file_make_dir(p));
 }
 
+UTEST(TtyFileIo, MkdirCreatesMissingParents)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "missing/.config/bred4", p, sizeof p);
+    ASSERT_TRUE(tty_file_make_dir(p));
+    struct stat st;
+    ASSERT_EQ(0, stat(p, &st));
+    ASSERT_TRUE(S_ISDIR(st.st_mode));
+    ASSERT_TRUE(tty_file_make_dir(p));
+}
+
 UTEST(TtyFileIo, ConfigDirPrefersXdg)
 {
     const char *old = getenv("XDG_CONFIG_HOME");

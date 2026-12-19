@@ -77,3 +77,13 @@
 **Сборка.** В `~/bred4-wsl-make` (Debug, Makefiles) выполнена `cmake --build ~/bred4-wsl-make --target bred4_tty --clean-first -j 12` (чистка от stale mtime /mnt/e); `cmake --install ~/bred4-wsl-make --prefix "$HOME/.local"` → `/home/admin/.local/bin/br4` (8 092 968 Б, 21:55, sha256 `2276…04db`, совпадает с `~/bred4-wsl-make/br4`). Старый бинарник от 11.12 заменён.
 
 **Проверка.** `wsl.exe -d Ubuntu-24.04 -- zsh -lic "command -v br4"` → `/home/admin/.local/bin/br4` (в zsh `$HOME/.local/bin` уже в PATH). `--version` у br4 нет (`tty_main.c` принимает `[file]` или `--print ...`). Сборка в `$HOME` переживает остановку WSL, `/tmp` — нет; после правок на `/mnt/e` собирать `--clean-first` или новым каталогом.
+
+## 2026-12-19 — tty: Open Recent пуст на свежем WSL (нет родителя config-каталога)
+
+**Симптом.** После `br4 FILE` → выход → повторный запуск Open Recent пуст; в WSL не было даже `~/.config`.
+
+**Причина.** `tty_file_config_dir` даёт `$HOME/.config/bred4`; `tty_file_make_dir` делал одиночный `mkdir` и падал на ENOENT, если нет `~/.config`. `lock_dir` не открывал `state.lock` → `tty_session_commit_mru` (и commit_paths/commit_prefs/clear_mru) молча выходили без записи; `mru.ini` не появлялся.
+
+**Фикс.** `tty_file_make_dir` в `src/platform/tty/tty_file_io.c` делегирует `tty_file_make_dirs(path, 0755)` (создаёт всю цепочку, идемпотентно). Тесты: `TtyFileIo.MkdirCreatesMissingParents` (`tests/test_tty_file_io.c`); `TtyApp.MruRoundtrip` теперь ставит `XDG_CONFIG_HOME=cfg/fresh` с отсутствующим родителем и проверяет `fresh/bred4/mru.ini`.
+
+**Проверка (WSL Ubuntu 24.04).** Пересобраны `test_tty_file_io`, `test_tty_app`, `test_tty_scan` — **3/3** passed; `core_pure`, `fs_policy`, `fs_policy_tty` — **3/3** passed. `bred4_tty` пересобран/установлен в `~/.local/bin/br4` (sha256 `7f648dab19362a1eae0a10247857dd30012be23c557d15aef7501724b89d30d4`). Гостевой tmux-smoke установленного бинарника с временными `HOME`/`XDG_CONFIG_HOME` (родитель cfg отсутствует): открыт файл, Ctrl+Q → создан `cfg/nested/bred4/{state.lock,paths.ini,find.ini,mru.ini}`, в `mru.ini` есть путь файла. Код Win32 не менялся.

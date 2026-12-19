@@ -2979,7 +2979,9 @@ UTEST(TtyApp, MruRoundtrip)
     const char *old = getenv("XDG_CONFIG_HOME");
     char keep[512] = { 0 };
     if (old) snprintf(keep, sizeof keep, "%s", old);
-    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+    char cfg_home[400];
+    snprintf(cfg_home, sizeof cfg_home, "%s/fresh", cfg.dir);
+    setenv("XDG_CONFIG_HOME", cfg_home, 1);
 
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
@@ -2991,7 +2993,7 @@ UTEST(TtyApp, MruRoundtrip)
     tty_session_commit_mru(&a);
 
     char buf[512];
-    ASSERT_TRUE(td_read(&cfg, "bred4/mru.ini", buf, sizeof buf));
+    ASSERT_TRUE(td_read(&cfg, "fresh/bred4/mru.ini", buf, sizeof buf));
     ASSERT_TRUE(strstr(buf, "doc.txt") != NULL);
 
     fake_init(&f);
