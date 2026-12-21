@@ -123,3 +123,13 @@
 **VM7 (Win7 SP1 x64).** `tools/accept_win7/run-acceptance.ps1 -RunId WLog-20261219 -Backend auto`: клон создан/удалён, CLI 14 кейсов + GUI + XPS Viewer, `verify_run.py`: **130/130 passed**; лог забран по `BRED4_LOG_FILE=C:\testlab\apps\bred4_dbg.log`.
 
 **Прочее.** WSL tty-тесты (`test_tty_app`, `test_tty_scan`, `test_tty_file_io`, `test_tty_paint`, `fs_policy_tty`, `core_pure`) — 6/6 passed (tty/mac не затронуты).
+
+## 2026-12-21 — Подготовка релиза 0.3.1: аудит-заметки, бамп, гейты
+
+**Pull и коммиты.** `git pull` `45520eb6..39f39d83` — mac-фикс Release-сборки Swift (`CoreTextGrid.GlyphBatch`, заполнение `scratch` через `withUnsafeMutableBufferPointer`). Закоммичены untracked-заметки `docs/notes/audit/{audit18.12.26,audit19.12.26_elevated1,audit19.12.26_elevated2}.md` (`45494358`). Бамп `0.3.1`: `CMakeLists.txt`, `.github/ISSUE_TEMPLATE/beta_feedback.yml`, `memo/facts-windows.md`, сокращён блок `In this build` в `.github/workflows/release.yml` (`491c4447`), запушено.
+
+**Гейты.** `gate.bat release`: Debug ctest 82/82 + perf 6/6, ReleaseStatic ctest 82/82 + perf 6/6, skip'ов нет. `build.bat ReleaseStatic` — ок; `test.bat full ReleaseStatic` — 82/82, `ctest gate: no skipped tests`, 101.5 с. WSL Ubuntu 24.04: свежее дерево `~/bred4-release-031` (Release, Makefiles), сборка без ошибок (только предупреждение gmake `Clock skew` на `/mnt/e`), `ctest --test-dir ~/bred4-release-031 -LE perf --output-on-failure` — 65/65 passed (154.9 с).
+
+**VersionInfo.** `build/ReleaseStatic/bred4.exe`: FileVersion/ProductVersion `0.3.1`, FileDescription `Bred4 text editor`.
+
+**Состояние.** `main == origin/main == 491c4447`, дерево чистое. Тег `v0.3.1` не ставился — ждём команды автора.
