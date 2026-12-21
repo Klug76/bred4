@@ -44,12 +44,13 @@
   кнопками `Save with administrator rights`/`Save As...`/`Cancel` (default
   Cancel), видимость и содержимое elevated-child TaskDialog (полный путь,
   размер, `replacing existing file`, default Cancel), Cancel без записи и без
-  seen-флага, Continue с записью и `saved elevated ok … (tier 1)`, пропуск
-  первого диалога после успеха, read-only → Save As offer, изменение файла
-  при открытом child-диалоге → `changed` + тост без автоконфликта, kill parent
-  → child cancels без записи, `flo exit: 0` без `LEAK`. Реальный secure-desktop
-  UAC (Cancel/OTS/standard deny), DPI/HC/bidi остаются ручным чек-листом
-  `docs/notes/manual_save_elevation_checklist_2026-12-19.md`.
+  seen-флага, Continue с записью и `saved elevated ok … (tier 1)`, возврат
+  foreground главному окну и фокуса edit-панели после Continue (с фоновым
+  WinForms-окном за Bred4), пропуск первого диалога после успеха, read-only →
+  Save As offer, изменение файла при открытом child-диалоге → `changed` + тост
+  без автоконфликта, kill parent → child cancels без записи, `flo exit: 0` без
+  `LEAK`. Реальный secure-desktop UAC (Cancel/OTS/standard deny), DPI/HC/bidi
+  остаются ручным чек-листом `docs/notes/manual_save_elevation_checklist_2026-12-19.md`.
 
 Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S8 (S6 — тема/toolbar,
 S7 — end-session, S8 — эмодзи) на той же VM после зелёного smoke. S9

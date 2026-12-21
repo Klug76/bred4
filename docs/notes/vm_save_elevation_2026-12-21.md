@@ -15,9 +15,11 @@
   открывал `C:\Program Files\Bred4ElevTest\target.txt` (наследуемые ACL:
   чтение разрешено, запись обычному токену запрещена). Драйвер работал с
   `RunLevel Highest`, клики — реальной мышью, скриншоты — изнутри гостя.
-- Всего 29/29 шагов PASS; артефакты:
+- Всего 29/29 шагов PASS; после добавления проверок foreground/focus и
+  фонового окна — 32/32 PASS (`20261221-170508`). Артефакты:
   `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261221-151915\`
-  (`result.json`, `driver.log`, `bred4_dbg.log`, `screens\s9-*.png`).
+  (первый прогон) и `...\20261221-170508\` (с фоновым окном и проверкой
+  `s9-foreground`/`s9-focus`).
 
 ## Что проверено (S9)
 
@@ -33,6 +35,7 @@
 | Штатное закрытие (dirty → «Don't Save»): `flo exit: 0`, `LEAK` отсутствует; в логе два `saved elevated ok` (tier 1), `read-only target`, `elevated changed on disk` | PASS |
 | Kill parent во время открытого child-диалога: child завершился `cancelled`, target не изменён, child-процесс не остался | PASS |
 | Политика UAC после прогона | `1|5|3|1` PASS |
+| Фоновое окно за Bred4 (эмуляция другого приложения): после Continue foreground возвращается главному окну Bred4 (`s9-foreground`), фокус — edit-панели (`s9-focus`) | PASS |
 
 Отдельный smoke `-Scenarios S1,S5` на той же сборке/клоне — 8/8 PASS
 (`20261221-152243`).
@@ -59,6 +62,18 @@
    `win_session_note_disk_notice()` + `doc_ui_refresh()` (статусбар
    «changed on disk»), показывает тост; следующий Ctrl+S открывает
    обычный диалог разрешения конфликта.
+4. **После Continue ввод уходил в фоновое окно (обнаружено на host).**
+   `win_elevate_run_modal()` отключает главное окно через
+   `EnableWindow(owner, FALSE)`; Windows активирует следующее окно в
+   z-order (на host — ZCode за Bred4), и после закрытия elevated-child
+   диалога foreground остаётся у него. Edit-панель получает фокус
+   (`SetFocus`, каретка мигает), но клавиатурный ввод идёт в фоновое окно.
+   Воспроизведено в VM с фоновым WinForms-окном: `s9-focus` PASS,
+   `s9-foreground` FAIL. Исправлено: child в `TDN_BUTTON_CLICKED` вызывает
+   `AllowSetForegroundWindow(parent_pid)`; parent после `EnableWindow(owner,
+   TRUE)` вызывает `restore_owner_foreground()` (`SetForegroundWindow` +
+   fallback `AttachThreadInput`). VM S9 — 32/32 PASS (`s9-foreground`
+   PASS, `s9-focus` PASS).
 
 Добавлены логи исходов elevated-save: `elevated cancelled`,
 `elevated changed on disk`, `elevated failed: status … winerr …`.

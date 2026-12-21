@@ -69,6 +69,7 @@ public static class Bred4Win {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg,
         IntPtr wp, string lp, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
@@ -1245,6 +1246,8 @@ function Invoke-S9 {
     $script:extra.s9 = @{ policy_before = $policyBefore }
     $parentPid = 0
     $parentHwnd = [IntPtr]::Zero
+    $bgProc = $null
+    $bgScript = Join-Path $AppDir 's9_bg_win.ps1'
     try {
         Step 's9-policy-before' ($policyBefore -eq '1|5|3|1') $policyBefore
         if (Test-Path $protDir) {
@@ -1265,6 +1268,30 @@ Start-Process -FilePath (Join-Path $PSScriptRoot 'bred4.exe') -ArgumentList ('"'
         Set-ItemProperty -Path $policyPath -Name ConsentPromptBehaviorAdmin `
             -Value 0 -Type DWord
         $script:extra.s9.policy_set = (Get-ItemProperty $policyPath).ConsentPromptBehaviorAdmin
+        $bgText = @'
+Add-Type -AssemblyName System.Windows.Forms
+$f = New-Object System.Windows.Forms.Form
+$f.Text = 'Bred4BgWindow'
+$f.Width = 220
+$f.Height = 120
+[System.Windows.Forms.Application]::Run($f)
+'@
+        [IO.File]::WriteAllText($bgScript, $bgText,
+            (New-Object Text.UTF8Encoding($false)))
+        $bgProc = Start-Process -FilePath 'powershell.exe' -ArgumentList @(
+            '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
+            '-File', $bgScript) -PassThru
+        $bgDeadline = (Get-Date).AddSeconds(6)
+        $bgWin = $null
+        do {
+            $bgWin = @(Get-AllTopWindows | Where-Object {
+                $_.title -eq 'Bred4BgWindow' -and $_.visible }) |
+                Select-Object -First 1
+            if ($bgWin) { break }
+            Start-Sleep -Milliseconds 150
+        } while ((Get-Date) -lt $bgDeadline)
+        Step 's9-bg-window' ($null -ne $bgWin) ("pid={0}" -f $(
+            if ($bgWin) { $bgWin.pid } else { 0 }))
         $mw = Start-LimitedBred4 -target $target -logFile $log `
             -launcher $launcher -taskName $taskName
         $startDetail = if ($mw) { "pid=$($mw.pid)" } else { 'no window' }
@@ -1400,6 +1427,21 @@ Start-Process -FilePath (Join-Path $PSScriptRoot 'bred4.exe') -ArgumentList ('"'
              -f $mB2, $goneB, $childGoneB, $cleanB, $bytesB.Length,
              $textB.Contains('A'), $tempsB.Count)
         Shot 's9-after-first-save'
+        Start-Sleep -Milliseconds 300
+        $fg = [Bred4Win]::GetForegroundWindow()
+        $fgPid = [uint32]0
+        if ($fg -ne [IntPtr]::Zero) {
+            [void][Bred4Win]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+        }
+        $focusNow = Get-FocusOf $parentHwnd
+        $script:extra.s9.after_save_fg = ('0x{0:X}:{1}' -f $fg.ToInt64(), $fgPid)
+        $script:extra.s9.after_save_focus = ('0x{0:X}' -f $focusNow.ToInt64())
+        Step 's9-foreground' ($fg -eq $parentHwnd) `
+            ("fg=0x{0:X} pid={1} want=0x{2:X}" -f $fg.ToInt64(), $fgPid,
+             $parentHwnd.ToInt64())
+        Step 's9-focus' ($focusNow -eq $pane.hwnd) `
+            ("focus=0x{0:X} want=0x{1:X}" -f $focusNow.ToInt64(),
+             $pane.hwnd.ToInt64())
         if (-not ($goneB -and $childGoneB -and $cleanB -and $contentB)) {
             return
         }
@@ -1593,6 +1635,12 @@ Start-Process -FilePath (Join-Path $PSScriptRoot 'bred4.exe') -ArgumentList ('"'
                     Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
                 }
         } catch { }
+        try {
+            if ($bgProc -and -not $bgProc.HasExited) {
+                Stop-Process -Id $bgProc.Id -Force -ErrorAction SilentlyContinue
+            }
+        } catch { }
+        try { Remove-Item $bgScript -Force -ErrorAction SilentlyContinue } catch { }
         try {
             Set-ItemProperty -Path $policyPath -Name ConsentPromptBehaviorAdmin `
                 -Value $p0.ConsentPromptBehaviorAdmin -Type DWord

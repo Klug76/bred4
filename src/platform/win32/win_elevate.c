@@ -1065,6 +1065,20 @@ static unsigned __stdcall elevate_worker(void *ud)
     return 0;
 }
 
+static void restore_owner_foreground(HWND owner)
+{
+    if (!owner || GetForegroundWindow() == owner) return;
+    if (IsIconic(owner)) ShowWindow(owner, SW_RESTORE);
+    if (SetForegroundWindow(owner)) return;
+    HWND fg = GetForegroundWindow();
+    DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+    DWORD tid = GetCurrentThreadId();
+    if (fg_tid && fg_tid != tid && AttachThreadInput(tid, fg_tid, TRUE)) {
+        SetForegroundWindow(owner);
+        AttachThreadInput(tid, fg_tid, FALSE);
+    }
+}
+
 bool win_elevate_run_modal(HWND owner, const WCHAR *path,
                            const uint8_t *bytes, size_t len,
                            const WinFileIdentity *baseline,
@@ -1112,7 +1126,10 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
     }
     WaitForSingleObject((HANDLE)th, INFINITE);
     CloseHandle((HANDLE)th);
-    if (owner && was_enabled) EnableWindow(owner, TRUE);
+    if (owner && was_enabled) {
+        EnableWindow(owner, TRUE);
+        restore_owner_foreground(owner);
+    }
     SetCursor(prev_cursor ? prev_cursor : LoadCursorW(NULL, IDC_ARROW));
     CloseHandle(job.done);
     *out = job.result;
@@ -1122,6 +1139,7 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
 typedef struct {
     HANDLE   pipe;
     HANDLE   parent_proc;
+    DWORD    parent_pid;
     ULONGLONG start_ms;
     DWORD    timeout_ms;
 } ConfirmCtx;
@@ -1159,6 +1177,8 @@ static HRESULT CALLBACK confirm_cb(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         return S_OK;
     case TDN_BUTTON_CLICKED:
         (void)wp;
+        if (ctx && ctx->parent_pid)
+            AllowSetForegroundWindow(ctx->parent_pid);
         return S_OK;
     default:
         return S_OK;
@@ -1443,6 +1463,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     ConfirmCtx ctx;
     ctx.pipe = pipe;
     ctx.parent_proc = parent_proc;
+    ctx.parent_pid = req.parent_pid;
     ctx.start_ms = GetTickCount64();
     ctx.timeout_ms = WIN_ELEVATE_CONFIRM_TIMEOUT_MS;
     static const TASKDIALOG_BUTTON k_btns[] = {
