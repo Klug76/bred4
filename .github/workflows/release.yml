@@ -172,21 +172,20 @@ jobs:
               `br4`, the terminal front-end.
 
             **In this build**
-            - `br4`: settings pages with per-type tab size, indent and virtual
-              space; Save As with encoding, BOM and EOL; Reload As; encoding
-              kept in the MRU; find in selection, multi-line patterns and a
-              replace-all confirmation.
-            - `br4`: crash and session recovery with scheduled snapshots.
-            - Printing: user margins (0–50 mm) on Windows, macOS and `br4`,
-              in Settings, the print window/panel and the CLI.
-            - macOS: drag and drop, print margins in the print panel,
-              settings merged across instances.
-            - Windows: Windows 7 GDI printing now falls back to a system
-              symbol font for glyphs missing from the editor font; multi-file
-              drag and drop.
-            - Fixes: two-stage Home/End under word wrap, a dead row in the
-              split `br4` layout, IME key loss, and save, settings and dialog
-              edge cases.
+            - SystemVerilog: missing backtick, comma, semicolon and separator
+              diagnostics; better recovery; `checker`/`endchecker`, SVA and
+              modern keyword highlighting, inline instances and header
+              imports; fixed `always @(*)` attributes.
+            - Brackets: enclosing-pair and red unmatched-bracket highlights
+              on Windows, macOS and `br4`.
+            - Diagnostics: line-number badge and scaled squiggles on Windows
+              and macOS; error-colored line numbers in `br4`.
+            - Emoji: fitted to grid cells on Windows; skin-tone paste and
+              axis insertion count as one cluster.
+            - Windows and `br4`: recursive state/config directories; clean
+              Release exit writes no Windows log and prints no `br4`
+              `flo exit` line. Windows log moved to
+              `%LOCALAPPDATA%\Bred4\bred4_dbg.log` (`BRED4_LOG_FILE` override).
 
             **Known issues**
             - Printing to paper has been verified with virtual printers
