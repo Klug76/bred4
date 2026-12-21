@@ -215,3 +215,11 @@ Release не собирался (только по указанию).
 **Что притянуто.** `git pull` `5eddb55..f51e612` (45 файлов, +2037/−143): Win-лог перенесён в `%LOCALAPPDATA%\Bred4\bred4_dbg.log` + `BRED4_LOG_FILE`, тихий Release-выход tty, Win32-диагностика (бейдж под номером и масштабируемый зигзаг), рекурсивный `win_file_dir_ensure`, рекурсивный `tty_file_make_dir`, `tty_render` красит номера строк с диагностикой в `theme.error`, планы/аудит/handoff. Mac-код (`src/platform/mac`, `src/core`) не менялся, но затронуты разделяемые tty-исходники (`tty_app.c`, `tty_render.c`, `tty_file_io.c`, `tty_main.c`), tty-тесты (`test_tty_app`, `test_tty_file_io`, `test_tty_scan`), `CMakeLists.txt` (win-цели) и `tests/check_fs_policy.cmake`.
 
 **Проверка.** Переконфигурен `build/` (Ninja Debug), `cmake --build build --parallel` — без ошибок; `ctest --test-dir build -LE perf --output-on-failure` — **78/78 passed** (82.4 с), `ctest -L perf --repeat until-pass:3` — **2/2 passed** (4.3 с). Правок для mac не потребовалось.
+
+## 2026-12-21 — Release-прогон перед тегом 0.3.1: починен swiftc-краш `GlyphBatch`
+
+**Что случилось.** По просьбе автора (на Windows-машине готовится тег 0.3.1) запущен Release-набор: `cmake -S . -B build/Release -G Ninja -DCMAKE_BUILD_TYPE=Release`, сборка упала — `swiftc` 6.4.2 (Xcode 27.2, macOS 27.2.1) падал с `signal 6` / `SIL verification failed: read-only scope invalidated by a local write` в `EditView.draw(_:)`; все Swift-цели (9 mac-тестов и `bred4_mac`) не собирались. Mac-исходники pull не менял — дефект пришёл с E24-2 (`cfbc0f1`, 14.12): после того коммита Release не собирался.
+
+**Причина и фикс.** В `CoreTextGrid.GlyphBatch.append` (`src/platform/mac/render/CoreTextGrid.swift`) заполнение переиспользуемого массива `scratch` шло поэлементной записью `scratch[index] = CGPoint(...)` в цикле; под `-O -wmo` оптимизатор оставлял `load_borrow` и делал `load [take]` того же storage, SIL-верификатор падал. Заполнение переведено на `scratch.withUnsafeMutableBufferPointer { buf in ... }` — тот же буфер без COW-мутации в цикле.
+
+**Проверка.** Release: сборка 115/115; `ctest --test-dir build/Release -LE perf --output-on-failure` — **78/78 passed** (80.7 с), `ctest -L perf --repeat until-pass:3` — **2/2 passed** (1.8 с). Debug после правки: сборка без ошибок, **78/78 passed** (82.3 с), perf **2/2 passed** (4.2 с).

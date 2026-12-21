@@ -249,7 +249,7 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **CMake 4.5.0**: официальный universal-бинарь в `~/.local/opt/CMake.app` (релизный tar.gz в `~/.zcode/tmp/cmake-dl/`, SHA-256 сверен с `cmake-4.5.0-SHA-256.txt`), симлинки `cmake` и `ctest` → `~/.local/bin`; рядом `ninja` 1.13.2 (релизный zip ninja-build, официальных checksums у релиза нет — HTTPS GitHub + смоук-запуск). brew не использован (macOS 14 без бутылок → сборка из исходников). В неинтерактивных shell агента — полный путь. Mac-сборка ядра и Swift-таргеты — только генератором Ninja.
 
-- **Swift-тулчейн**: полный **Xcode 16.1** уже установлен (`xcode-select` → `/Applications/Xcode.app`, macOS SDK на месте); Swift **6.0.2** (swiftc из CLT, target `arm64-apple-macosx14.0`). Ночная установка Xcode не требуется.
+- **Swift-тулчейн**: **Xcode 27.2** (Build 27B52, `xcode-select` → `/Applications/Xcode.app`) и Swift **6.4.2** (`swiftc` из CLT, target `arm64-apple-macosx27.2.0`); macOS **27.2.1**.
 
 - **gh (GitHub CLI) 2.104.0**: бинарный install в `~/.local/bin/gh` (brew не использован — на macOS 14 без бутылок тянет сборку из исходников, прецедент uv; релизный zip в `~/.zcode/tmp/gh-dl/`, SHA-256 сверен с официальными checksums). Авторизован: аккаунт Klug76, HTTPS, токен в keyring (scopes: repo, workflow, gist, read:org). В интерактивном терминале — `gh`; в неинтерактивных shell агента — полный путь.
 - **Unified log на этой машине:** в zsh `log` — встроенная math-функция (падает с «too many arguments»), системный лог читать только `/usr/bin/log show|stream`. `MacLog` пишет в subsystem `com.bred4.app`: чистое закрытие сессии — `.notice` (info-записи не переживают процесс), утечка пула — `.fault`; OOM — `.fault` + stderr.
@@ -408,6 +408,10 @@ ctest --test-dir build -LE perf --output-on-failure
   визуально чисто), оба `print: done success=true`, после Quit
   `flo exit: 0 live blocks, 0 bytes`.
   План/аудит — `docs/notes/{plan,audit_plan}_e24_2_print_draw_batch_2026-12-14.md`.
+  Release под Swift 6.4.2 (21.12): заполнение `scratch` переведено на
+  `withUnsafeMutableBufferPointer` — прямой `scratch[index] = …` в цикле ронял
+  `swiftc -O -wmo` на SIL verification (`read-only scope invalidated by a local
+  write`, `CoreTextGrid.GlyphBatch`), валил всю Release-сборку Swift-целей.
 
 - **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
   над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами

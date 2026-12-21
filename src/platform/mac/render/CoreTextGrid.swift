@@ -74,13 +74,15 @@ enum CoreTextGrid {
             if scratch.count < total {
                 scratch = [CGPoint](repeating: .zero, count: total)
             }
-            scratch[0] = CGPoint(x: x, y: baselineY)
-            var suffix: CGFloat = 0
-            var index = total - 1
-            while index >= 1 {
-                suffix += shape.advances[index].width
-                scratch[index] = CGPoint(x: x + boxW - suffix, y: baselineY)
-                index -= 1
+            scratch.withUnsafeMutableBufferPointer { buf in
+                buf[0] = CGPoint(x: x, y: baselineY)
+                var suffix: CGFloat = 0
+                var index = total - 1
+                while index >= 1 {
+                    suffix += shape.advances[index].width
+                    buf[index] = CGPoint(x: x + boxW - suffix, y: baselineY)
+                    index -= 1
+                }
             }
             for run in shape.runs {
                 use(font: run.font, ctx: ctx)
