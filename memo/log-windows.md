@@ -133,3 +133,15 @@
 **VersionInfo.** `build/ReleaseStatic/bred4.exe`: FileVersion/ProductVersion `0.3.1`, FileDescription `Bred4 text editor`.
 
 **Состояние.** `main == origin/main == 491c4447`, дерево чистое. Тег `v0.3.1` не ставился — ждём команды автора.
+
+## 2026-12-21 — Релиз 0.3.1: диагностика SystemVerilog, скобки, эмодзи и чистый Release
+
+**Что вошло**: SV-диагностики (бэктик, запятые, `;`, разделители, `checker/endchecker`), восстановление после ошибок, подсветка SVA/новых ключевых слов, inline-инстансов и import, фикс `always @(*)`; объемлющая пара и красная несбалансированная скобка; бейдж номера строки и масштабируемый зигзаг (Win32/macOS, красные номера в tty); вписывание эмодзи в слот (Windows) и кластерный paste/axis-insert; Win-лог в `%LOCALAPPDATA%\Bred4\bred4_dbg.log` с `BRED4_LOG_FILE`, тихий Release-выход, рекурсивные state/config-каталоги; тихий `br4` в Release; mac-фикс Release-сборки Swift (`39f39d83`).
+
+**Release notes**: сокращён блок `In this build` до пяти пунктов (SV, скобки, диагностика, эмодзи, Windows/`br4`), остальная обвязка сохранена; prerelease true.
+
+**Проверки**: Debug gate 82/82 + perf 6/6; `gate.bat release` — ReleaseStatic 82/82 + perf 6/6; `test.bat full ReleaseStatic` — 82/82, skip'ов нет; WSL Ubuntu 24.04 свежий Release `~/bred4-release-031` — 65/65. `VersionInfo` локального `build/ReleaseStatic/bred4.exe` — 0.3.1/0.3.1, `Bred4 text editor`.
+
+**CI и публикация**: tag `v0.3.1` → `712f8bb2`; Release run `50774752719` — success; macOS run `50774752723` — success (5m42s), artifact `bred4-0.3.1-macos` (5 738 826 Б, не истёк). Release https://github.com/Klug76/bred4/releases/tag/v0.3.1: title `Bred4 0.3.1`, prerelease, assets `bred4-0.3.1-windows-x64.exe` (6 718 464 Б, sha256 `d466c117…`) и `bred4-0.3.1-linux-x86_64.tar.gz` (5 354 995 Б, sha256 `78504dac…`). Скачанный exe — VersionInfo 0.3.1/0.3.1, `Bred4 text editor`; архив содержит исполняемый `br4` (6 605 104 Б), максимальный символ `GLIBC_2.34` (пол ≤ 2.35).
+
+**Осталось**: открытых блокеров нет; прежние известные ограничения (физические принтеры, English-only UI, экзотические шрифты/D3D).
