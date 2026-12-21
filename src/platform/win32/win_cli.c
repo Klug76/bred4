@@ -148,6 +148,7 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
     bool encoding_seen = false;
     bool style_seen = false;
     bool margin_seen = false;
+    bool elevated_seen = false;
     bool open_seen = false;
     const WCHAR *first_print_opt = NULL;
     const WCHAR *open_arg = NULL;
@@ -230,6 +231,15 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
                 style_seen = true;
                 if (!first_print_opt) first_print_opt = tok;
                 out->opts.nums = 0;
+            } else if (flag_is(tok, L"--elevated-save")) {
+                if (elevated_seen)
+                    push_issue(out, WIN_CLI_ISSUE_ELEVATED_MIXED, tok);
+                elevated_seen = true;
+                const WCHAR *v = NULL;
+                if (!take_value(argc, argv, &i, &v))
+                    push_issue(out, WIN_CLI_ISSUE_MISSING_VALUE, tok);
+                else
+                    copy_path(out->opts.elevated_pipe, v, out);
             } else if (flag_is(tok, L"--margin-x-mm")
                        || flag_is(tok, L"--margin-y-mm")) {
                 const bool is_x = flag_is(tok, L"--margin-x-mm");
@@ -263,6 +273,16 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
         }
     }
 
+    out->elevated_seen = elevated_seen;
+    if (elevated_seen) {
+        bool mixed = print_seen || printer_seen || out_seen || pages_seen
+                  || encoding_seen || style_seen || margin_seen || open_seen;
+        if (mixed)
+            push_issue(out, WIN_CLI_ISSUE_ELEVATED_MIXED, L"--elevated-save");
+        out->fatal = out->issue_count > 0;
+        return;
+    }
+
     const bool print_ctx = print_seen || printer_seen || out_seen
                         || pages_seen || encoding_seen || style_seen
                         || margin_seen;
@@ -286,5 +306,7 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
 WinCliMode win_cli_mode(const WinCliParse *p)
 {
     if (!p || p->fatal) return WIN_CLI_MODE_ERROR;
-    return p->opts.print_path[0] ? WIN_CLI_MODE_PRINT : WIN_CLI_MODE_EDITOR;
+    if (p->opts.print_path[0]) return WIN_CLI_MODE_PRINT;
+    if (p->opts.elevated_pipe[0]) return WIN_CLI_MODE_ELEVATED_SAVE;
+    return WIN_CLI_MODE_EDITOR;
 }

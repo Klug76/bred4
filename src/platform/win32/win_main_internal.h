@@ -156,6 +156,8 @@ enum {
     DLG_BTN_SAVE,
     DLG_BTN_DISCARD,
     DLG_BTN_RELOAD_NOW,
+    DLG_BTN_ELEVATE,
+    DLG_BTN_ELEVATE_SAVE_AS,
 };
 
 /* Functions used across the win_main TUs. */
@@ -183,6 +185,7 @@ void doc_new(void);
 bool doc_reload_preserve_view(int enc);
 bool doc_save(void);
 bool save_as_flow(void);
+bool save_as_flow_at(const WCHAR *initial_path);
 void reload_as_flow(int enc);
 void build_menus(HINSTANCE inst);
 void file_menu_update_state(void);

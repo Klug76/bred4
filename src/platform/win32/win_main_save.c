@@ -1,5 +1,6 @@
 #include "win_main_internal.h"
 #include "win_enc_ui.h"
+#include "win_elevate.h"
 
 /* ── save / new / reload ────────────────────────────────────────────── */
 
@@ -56,6 +57,7 @@ void doc_new(void)
 
     recovery_forget();
     win_session_install_new(&g_session, nd);
+    win_elevate_seen_reset();
     win_pool_replace(load_pool);
     flo_squeeze(g_pool);
     panes_set_doc(g_session.doc);
@@ -131,6 +133,58 @@ static void save_ext_warnings(const WCHAR *path, BrdEncoding enc, bool bom,
         win_toast_show(L"BOM is unusual for this file type.");
 }
 
+static bool offer_save_as_after_denial(const WCHAR *path,
+                                       const WCHAR *reason)
+{
+    WCHAR brief[MAX_PATH];
+    win_path_brief(path, 120, brief);
+    WCHAR content[MAX_PATH + 256];
+    swprintf(content, ARRAYSIZE(content), L"%ls\n%ls", brief, reason);
+    static const TASKDIALOG_BUTTON btns[] = {
+        { DLG_BTN_ELEVATE_SAVE_AS, L"Save As..." },
+        { IDCANCEL, L"Cancel" },
+    };
+    int rc = dlg_buttons(TD_WARNING_ICON, L"Cannot save file", content,
+                         btns, (UINT)ARRAYSIZE(btns), IDCANCEL, IDCANCEL);
+    return rc == DLG_BTN_ELEVATE_SAVE_AS;
+}
+
+static void elevate_failure_toast(const WCHAR *path,
+                                  const WinElevateResult *er)
+{
+    WCHAR msg[WIN_TOAST_TEXT_MAX];
+    WCHAR brief[MAX_PATH];
+    win_path_brief(path, 120, brief);
+    switch (er->status) {
+    case WIN_ELEVATE_WRITE_FAILED:
+        win_file_error_message(L"Cannot save file", path,
+                               er->winerr ? er->winerr : ERROR_WRITE_FAULT,
+                               msg, sizeof msg / sizeof msg[0]);
+        break;
+    case WIN_ELEVATE_VERIFY_FAILED:
+        swprintf(msg, ARRAYSIZE(msg),
+                 L"Cannot verify the saved file: %ls", brief);
+        break;
+    case WIN_ELEVATE_LAUNCH_FAILED:
+        win_file_error_message(L"Cannot start elevated save", path,
+                               er->winerr, msg, sizeof msg / sizeof msg[0]);
+        break;
+    case WIN_ELEVATE_NOT_ELEVATED:
+        swprintf(msg, ARRAYSIZE(msg), L"Cannot save file: %ls", brief);
+        break;
+    case WIN_ELEVATE_BAD_REQUEST:
+        swprintf(msg, ARRAYSIZE(msg),
+                 L"Cannot save file (invalid elevated save request): %ls",
+                 brief);
+        break;
+    default:
+        swprintf(msg, ARRAYSIZE(msg),
+                 L"Cannot save file (elevated save failed): %ls", brief);
+        break;
+    }
+    win_toast_show(msg);
+}
+
 /* Serialize, write and commit the document metadata for one save
  * operation (both Ctrl+S and Save As converge here). Toasts on failure
  * and on unrepresentable characters. */
@@ -166,10 +220,110 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
         && enc != BRD_ENC_UTF16_LE && enc != BRD_ENC_UTF16_BE;
     for (size_t i = 0; ascii_bytes && i < len; i++)
         if (bytes[i] >= 0x80) ascii_bytes = false;
+    uint64_t snap_state = g_session.doc ? brd_doc_state_id(g_session.doc) : 0;
     DWORD werr = 0;
     bool ok = win_file_write_atomic(path, bytes, len, &werr);
-    free(bytes);
+    WCHAR seen_path[MAX_PATH] = L"";
+    WinFileIdentity seen_id;
+    memset(&seen_id, 0, sizeof seen_id);
+    if (!ok && win_file_error_kind(werr) == BRD_FILE_ERR_ACCESS_DENIED) {
+        WinElevateGuardInfo gi;
+        DWORD gerr = 0;
+        WinElevateGuard guard = win_elevate_guard(path, &gi, &gerr);
+        if (guard == WIN_ELEVATE_GUARD_READONLY) {
+            free(bytes);
+            win_log(WIN_LOG_INFO, "%s: read-only target: %ls", what, path);
+            if (offer_save_as_after_denial(path,
+                    L"The file is read-only. Save under a different name?"))
+                return save_as_flow_at(path);
+            return false;
+        }
+        if (guard == WIN_ELEVATE_GUARD_UNREADABLE) {
+            free(bytes);
+            win_log(WIN_LOG_INFO,
+                    "%s: target unreadable for verification: %ls", what,
+                    path);
+            if (offer_save_as_after_denial(path,
+                    L"The file cannot be read to verify the save. "
+                    L"Save under a different name?"))
+                return save_as_flow_at(path);
+            return false;
+        }
+        if (guard == WIN_ELEVATE_GUARD_OK) {
+            bool seen = win_elevate_seen_matches(gi.path, &gi.baseline,
+                                                 gi.target_existed);
+            if (!seen) {
+                WCHAR brief[MAX_PATH];
+                win_path_brief(gi.path, 120, brief);
+                WCHAR content[MAX_PATH + 64];
+                swprintf(content, ARRAYSIZE(content),
+                         L"%ls: access is denied.", brief);
+                static const TASKDIALOG_BUTTON btns[] = {
+                    { DLG_BTN_ELEVATE, L"Save with administrator rights" },
+                    { DLG_BTN_ELEVATE_SAVE_AS, L"Save As..." },
+                    { IDCANCEL, L"Cancel" },
+                };
+                int rc = dlg_buttons(TD_WARNING_ICON, L"Cannot save file",
+                                     content, btns, (UINT)ARRAYSIZE(btns),
+                                     IDCANCEL, IDCANCEL);
+                if (rc == DLG_BTN_ELEVATE_SAVE_AS) {
+                    free(bytes);
+                    return save_as_flow_at(path);
+                }
+                if (rc != DLG_BTN_ELEVATE) {
+                    free(bytes);
+                    return false;
+                }
+            }
+            WinElevateResult er;
+            memset(&er, 0, sizeof er);
+            win_modal_enter();
+            bool ran = win_elevate_run_modal(g_main, gi.path, bytes, len,
+                                             &gi.baseline, gi.target_existed,
+                                             &er);
+            win_modal_leave();
+            if (g_active_pane) SetFocus(g_active_pane);
+            if (!ran) {
+                free(bytes);
+                win_toast_show(L"Cannot start the elevated save.");
+                return false;
+            }
+            if (er.status == WIN_ELEVATE_OK) {
+                if (g_session.doc
+                    && brd_doc_state_id(g_session.doc) != snap_state) {
+                    free(bytes);
+                    win_log(WIN_LOG_WARN,
+                            "%s: document changed while saving: %ls",
+                            what, path);
+                    win_toast_show(L"The document changed while saving; "
+                                   L"the file was not marked as saved.");
+                    return false;
+                }
+                ok = true;
+                if (er.final_identity.exists) {
+                    wcscpy(seen_path, gi.path);
+                    seen_id = er.final_identity;
+                }
+                win_log(WIN_LOG_INFO, "%s elevated ok: %ls (tier %d)",
+                        what, path, er.tier);
+            } else if (er.status == WIN_ELEVATE_CANCELLED_UAC
+                       || er.status == WIN_ELEVATE_CANCELLED_CHILD) {
+                free(bytes);
+                return false;
+            } else if (er.status == WIN_ELEVATE_CHANGED) {
+                free(bytes);
+                win_toast_show(L"The file changed on disk and was not saved. "
+                               L"Press Ctrl+S again to resolve.");
+                return false;
+            } else {
+                free(bytes);
+                elevate_failure_toast(path, &er);
+                return false;
+            }
+        }
+    }
     if (!ok) {
+        free(bytes);
         const char *tag = win_file_error_tag(werr);
         win_log(WIN_LOG_ERROR, "%s failed: %ls (err %lu/%s)", what, path,
                 (unsigned long)werr, tag ? tag : "other");
@@ -179,6 +333,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
         win_toast_show(msg);
         return false;
     }
+    free(bytes);
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
 
@@ -200,6 +355,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     recovery_forget();
     doc_ui_refresh();
     mru_touch_current();
+    if (seen_path[0]) win_elevate_seen_set(seen_path, &seen_id);
     save_ext_warnings(g_session.meta.path, enc, bom, ascii_bytes);
     win_log(WIN_LOG_INFO,
             "%s %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
@@ -275,11 +431,13 @@ bool doc_save(void)
                                  g_session.meta.eol_policy, g_session.meta.bom, "saved");
 }
 
-bool save_as_flow(void)
+static bool save_as_flow_initial(const WCHAR *initial_path)
 {
     WCHAR path[MAX_PATH] = L"";
-    if (g_session.meta.path[0]) {
-        wcsncpy(path, g_session.meta.path, MAX_PATH - 1);
+    const WCHAR *src = (initial_path && initial_path[0])
+                         ? initial_path : g_session.meta.path;
+    if (src && src[0]) {
+        wcsncpy(path, src, MAX_PATH - 1);
         path[MAX_PATH - 1] = 0;
     }
 
@@ -297,6 +455,16 @@ bool save_as_flow(void)
     if (!chosen) return false;
 
     return write_and_commit_meta(path, enc, eol, bom, "save-as");
+}
+
+bool save_as_flow(void)
+{
+    return save_as_flow_initial(NULL);
+}
+
+bool save_as_flow_at(const WCHAR *initial_path)
+{
+    return save_as_flow_initial(initial_path);
 }
 
 /* Reload As: reload the same path under an explicit encoding (or auto),

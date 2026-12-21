@@ -62,6 +62,8 @@ set(fs_owner_paths
     # Drop children are started from the module path (GetModuleFileNameW);
     # document access stays on the wrappers.
     win_main_drop.c
+    # Elevated save owns its pipe, launch and target verification.
+    win_elevate.c
     # PNG diagnostics render into a caller-supplied path (test-only define).
     d2d_com/win_d2d_wrap.cpp)
 
@@ -134,7 +136,8 @@ set(win_wrappers
     win_file_write_atomic
     win_file_temp_reserve win_file_temp_commit win_file_temp_discard
     win_file_write_bytes_direct win_file_write_parts_direct
-    win_file_stat win_file_stat_ex win_file_dir_ensure)
+    win_file_stat win_file_stat_ex win_file_dir_ensure
+    win_file_identity_get win_file_identity_equal win_file_write_verified)
 
 set(wrap_win_file_read_bytes       "win_file_io.c;win_main.c")
 set(wrap_win_file_read_bytes_capped "win_file_io.c;win_session.c")
@@ -147,6 +150,9 @@ set(wrap_win_file_write_parts_direct "win_file_io.c;win_recovery.c")
 set(wrap_win_file_stat             "win_file_io.c;win_main.c;win_main_drop.c;win_main_mru.c;win_print_gdi.c;win_session.c")
 set(wrap_win_file_stat_ex          "win_file_io.c;win_main_save.c;win_session.c")
 set(wrap_win_file_dir_ensure       "win_file_io.c;win_state_file.c;win_recovery.c;win_log.c")
+set(wrap_win_file_identity_get     "win_file_io.c;win_elevate.c")
+set(wrap_win_file_identity_equal   "win_file_io.c;win_elevate.c")
+set(wrap_win_file_write_verified   "win_file_io.c;win_elevate.c")
 
 foreach(src IN LISTS platform_sources)
   file(RELATIVE_PATH rel "${platform_dir}" "${src}")
@@ -195,6 +201,10 @@ foreach(forbidden
     file(READ "${src}" text)
     string(FIND "${text}" "${forbidden}" pos)
     if(NOT pos EQUAL -1)
+      if(forbidden STREQUAL "ShellExecuteExW"
+         AND src MATCHES "platform/win32/win_elevate.c$")
+        continue()
+      endif()
       message(FATAL_ERROR
         "${src}: '${forbidden}' is forbidden by the filesystem policy")
     endif()

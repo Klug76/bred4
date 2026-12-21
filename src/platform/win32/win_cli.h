@@ -17,6 +17,7 @@
 typedef enum {
     WIN_CLI_MODE_EDITOR = 0,
     WIN_CLI_MODE_PRINT,
+    WIN_CLI_MODE_ELEVATED_SAVE,
     WIN_CLI_MODE_ERROR,
 } WinCliMode;
 
@@ -25,6 +26,7 @@ typedef struct {
     WCHAR    print_path[MAX_PATH];   /* --print                          */
     WCHAR    printer[MAX_PATH];      /* --printer                        */
     WCHAR    out[MAX_PATH];          /* --out                            */
+    WCHAR    elevated_pipe[MAX_PATH];/* hidden --elevated-save <pipe>    */
     bool     has_pages;              /* --pages A | A-B | A-             */
     uint32_t pages_first;
     uint32_t pages_last;
@@ -47,6 +49,7 @@ typedef enum {
     WIN_CLI_ISSUE_OUT_WITHOUT_PRINTER,
     WIN_CLI_ISSUE_PAGES_WITHOUT_PRINTER,
     WIN_CLI_ISSUE_OPTION_WITHOUT_PRINT,
+    WIN_CLI_ISSUE_ELEVATED_MIXED,
 } WinCliIssueKind;
 
 typedef struct {
@@ -59,6 +62,7 @@ typedef struct {
     WinCliIssue   issues[WIN_CLI_ISSUE_MAX];
     int           issue_count;
     bool          fatal;             /* print command cannot run         */
+    bool          elevated_seen;     /* hidden child flag was present    */
 } WinCliParse;
 
 /* Parses argv[1..argc). Initializes `out` completely. `argc`/`argv` match

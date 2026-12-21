@@ -860,3 +860,288 @@ bool win_file_stat_worth_checking(const WCHAR *path)
     if (wcsncmp(p, L"\\\\?\\", 4) == 0) p += 4;
     return win_path_media_class(p) != WIN_PATH_MEDIA_REMOTE;
 }
+
+bool win_file_identity_get(const WCHAR *path, WinFileIdentity *out,
+                           DWORD *out_err)
+{
+    if (out) memset(out, 0, sizeof *out);
+    if (out_err) *out_err = 0;
+    if (!path || !path[0] || !out) {
+        if (out_err) *out_err = ERROR_INVALID_PARAMETER;
+        return false;
+    }
+    HANDLE h = CreateFileW(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+            return true;
+        if (out_err) *out_err = err;
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!GetFileInformationByHandle(h, &fi)) {
+        DWORD err = GetLastError();
+        CloseHandle(h);
+        if (out_err) *out_err = err;
+        return false;
+    }
+    CloseHandle(h);
+    out->exists = true;
+    out->size = ((uint64_t)fi.nFileSizeHigh << 32) | fi.nFileSizeLow;
+    out->mtime = ((uint64_t)fi.ftLastWriteTime.dwHighDateTime << 32)
+               | fi.ftLastWriteTime.dwLowDateTime;
+    out->volume = fi.dwVolumeSerialNumber;
+    out->index = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+    out->attrs = fi.dwFileAttributes;
+    return true;
+}
+
+bool win_file_identity_equal(const WinFileIdentity *a,
+                             const WinFileIdentity *b)
+{
+    if (!a || !b) return false;
+    if (a->exists != b->exists) return false;
+    if (!a->exists) return true;
+    return a->size == b->size && a->mtime == b->mtime
+        && a->volume == b->volume && a->index == b->index;
+}
+
+static bool verified_write_all(HANDLE h, const uint8_t *bytes, size_t len,
+                               DWORD *out_err)
+{
+    size_t off = 0;
+    while (off < len) {
+        DWORD chunk = len - off > 0x40000000u
+                          ? 0x40000000u
+                          : (DWORD)(len - off);
+        DWORD wr = 0;
+        if (!WriteFile(h, bytes + off, chunk, &wr, NULL) || wr != chunk) {
+            if (out_err)
+                *out_err = GetLastError() ? GetLastError()
+                                          : ERROR_WRITE_FAULT;
+            return false;
+        }
+        off += wr;
+    }
+    return true;
+}
+
+static bool verified_parent_dir(const WCHAR *path, WCHAR out[MAX_PATH])
+{
+    const WCHAR *slash = NULL;
+    for (const WCHAR *p = path; *p; p++)
+        if (*p == L'\\' || *p == L'/') slash = p;
+    if (!slash) return false;
+    size_t n = (size_t)(slash - path);
+    if (n == 0) return false;
+    if (n == 2 && path[1] == L':') {
+        out[0] = path[0];
+        out[1] = L':';
+        out[2] = L'\\';
+        out[3] = 0;
+        return true;
+    }
+    if (n >= MAX_PATH) return false;
+    memcpy(out, path, n * sizeof(WCHAR));
+    out[n] = 0;
+    return true;
+}
+
+static WinFileVerifiedWriteResult verified_finish(
+    const WCHAR *path, WinFileIdentity *out_final, DWORD *out_err)
+{
+    if (!out_final) return WIN_FILE_WRITE_OK;
+    DWORD err = 0;
+    if (!win_file_identity_get(path, out_final, &err)) {
+        if (out_err) *out_err = err;
+        return WIN_FILE_WRITE_FAILED;
+    }
+    if (!out_final->exists) {
+        if (out_err) *out_err = ERROR_FILE_NOT_FOUND;
+        return WIN_FILE_WRITE_FAILED;
+    }
+    return WIN_FILE_WRITE_OK;
+}
+
+WinFileVerifiedWriteResult win_file_write_verified(
+    const WCHAR *path, const uint8_t *bytes, size_t len,
+    bool target_existed, const WinFileIdentity *baseline,
+    DWORD *out_err, WinFileIdentity *out_final)
+{
+    if (out_err) *out_err = 0;
+    if (out_final) memset(out_final, 0, sizeof *out_final);
+    if (!path || !path[0] || (!bytes && len)) {
+        if (out_err) *out_err = ERROR_INVALID_PARAMETER;
+        return WIN_FILE_WRITE_FAILED;
+    }
+
+    if (!target_existed) {
+        HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                               CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) {
+            DWORD err = GetLastError();
+            if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS)
+                return WIN_FILE_WRITE_CHANGED;
+            if (out_err) *out_err = err;
+            return WIN_FILE_WRITE_FAILED;
+        }
+        DWORD err = 0;
+        bool ok = verified_write_all(h, bytes, len, &err);
+        if (ok && !FlushFileBuffers(h)) {
+            err = GetLastError();
+            ok = false;
+        }
+        CloseHandle(h);
+        if (!ok) {
+            DeleteFileW(path);
+            if (out_err) *out_err = err ? err : ERROR_WRITE_FAULT;
+            return WIN_FILE_WRITE_FAILED;
+        }
+        return verified_finish(path, out_final, out_err);
+    }
+
+    HANDLE h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+            return WIN_FILE_WRITE_CHANGED;
+        if (err == ERROR_ACCESS_DENIED) {
+            WinFileIdentity id;
+            DWORD ierr = 0;
+            if (win_file_identity_get(path, &id, &ierr) && id.exists
+                && (id.attrs & FILE_ATTRIBUTE_READONLY)) {
+                if (out_err) *out_err = ERROR_ACCESS_DENIED;
+                return WIN_FILE_WRITE_READ_ONLY;
+            }
+        }
+        if (out_err) *out_err = err;
+        return WIN_FILE_WRITE_FAILED;
+    }
+
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (!GetFileInformationByHandle(h, &fi)) {
+        DWORD err = GetLastError();
+        CloseHandle(h);
+        if (out_err) *out_err = err;
+        return WIN_FILE_WRITE_FAILED;
+    }
+    if (fi.dwFileAttributes & FILE_ATTRIBUTE_READONLY) {
+        CloseHandle(h);
+        if (out_err) *out_err = ERROR_ACCESS_DENIED;
+        return WIN_FILE_WRITE_READ_ONLY;
+    }
+    WinFileIdentity cur;
+    memset(&cur, 0, sizeof cur);
+    cur.exists = true;
+    cur.size = ((uint64_t)fi.nFileSizeHigh << 32) | fi.nFileSizeLow;
+    cur.mtime = ((uint64_t)fi.ftLastWriteTime.dwHighDateTime << 32)
+              | fi.ftLastWriteTime.dwLowDateTime;
+    cur.volume = fi.dwVolumeSerialNumber;
+    cur.index = ((uint64_t)fi.nFileIndexHigh << 32) | fi.nFileIndexLow;
+    cur.attrs = fi.dwFileAttributes;
+    if (!baseline || !baseline->exists
+        || !win_file_identity_equal(&cur, baseline)) {
+        CloseHandle(h);
+        return WIN_FILE_WRITE_CHANGED;
+    }
+
+    DWORD path_attrs = GetFileAttributesW(path);
+    bool path_reparse = path_attrs != INVALID_FILE_ATTRIBUTES
+                     && (path_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    bool in_place = fi.nNumberOfLinks > 1 || path_reparse;
+
+    if (in_place) {
+        LARGE_INTEGER zero;
+        zero.QuadPart = 0;
+        DWORD err = 0;
+        bool ok = SetFilePointerEx(h, zero, NULL, FILE_BEGIN) != FALSE;
+        if (ok) ok = verified_write_all(h, bytes, len, &err);
+        if (ok) {
+            LARGE_INTEGER endpos;
+            endpos.QuadPart = (LONGLONG)len;
+            ok = SetFilePointerEx(h, endpos, NULL, FILE_BEGIN) != FALSE
+              && SetEndOfFile(h) != FALSE;
+            if (!ok) err = GetLastError();
+        }
+        if (ok && !FlushFileBuffers(h)) {
+            err = GetLastError();
+            ok = false;
+        }
+        CloseHandle(h);
+        if (!ok) {
+            if (out_err) *out_err = err ? err : ERROR_WRITE_FAULT;
+            return WIN_FILE_WRITE_FAILED;
+        }
+        return verified_finish(path, out_final, out_err);
+    }
+
+    WCHAR dir[MAX_PATH];
+    if (!verified_parent_dir(path, dir)) {
+        CloseHandle(h);
+        if (out_err) *out_err = ERROR_INVALID_NAME;
+        return WIN_FILE_WRITE_FAILED;
+    }
+    HANDLE hd = CreateFileW(dir, FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (hd == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        CloseHandle(h);
+        if (out_err) *out_err = err;
+        return WIN_FILE_WRITE_FAILED;
+    }
+
+    WCHAR tmp[MAX_PATH];
+    DWORD tmp_err = 0;
+    HANDLE tf = INVALID_HANDLE_VALUE;
+    DWORD pid = GetCurrentProcessId();
+    ULONGLONG tick = GetTickCount64();
+    for (unsigned attempt = 0; attempt < 16; attempt++) {
+        int k = swprintf(tmp, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
+                         (unsigned long)pid, tick, attempt);
+        if (k <= 0 || k >= MAX_PATH) break;
+        tf = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+        if (tf != INVALID_HANDLE_VALUE) break;
+        tmp_err = GetLastError();
+        if (tmp_err != ERROR_FILE_EXISTS && tmp_err != ERROR_ALREADY_EXISTS)
+            break;
+    }
+    if (tf == INVALID_HANDLE_VALUE) {
+        CloseHandle(hd);
+        CloseHandle(h);
+        if (out_err)
+            *out_err = tmp_err ? tmp_err : ERROR_FILENAME_EXCED_RANGE;
+        return WIN_FILE_WRITE_FAILED;
+    }
+    DWORD err = 0;
+    bool wrote = verified_write_all(tf, bytes, len, &err);
+    if (wrote && !FlushFileBuffers(tf)) {
+        err = GetLastError();
+        wrote = false;
+    }
+    CloseHandle(tf);
+    if (!wrote) {
+        DeleteFileW(tmp);
+        CloseHandle(hd);
+        CloseHandle(h);
+        if (out_err) *out_err = err ? err : ERROR_WRITE_FAULT;
+        return WIN_FILE_WRITE_FAILED;
+    }
+
+    bool committed = win_file_commit_temp(tmp, path, &k_commit_ops, true,
+                                          &err);
+    CloseHandle(hd);
+    CloseHandle(h);
+    if (!committed) {
+        if (out_err) *out_err = err;
+        return WIN_FILE_WRITE_FAILED;
+    }
+    return verified_finish(path, out_final, out_err);
+}

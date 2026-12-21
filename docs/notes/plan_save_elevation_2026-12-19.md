@@ -1,7 +1,12 @@
 # План: сохранение с повышением прав (Save elevation, UAC)
 
-Статус: ред. 2 (решения grilling 2026-12-19 и аудита; не реализовано).
-Дата: 2026-12-19.
+Статус: ред. 3 — реализовано 21.12 по pipe-варианту (см.
+`docs/notes/plan_probe_pipe_save_elevation_2026-12-19.md`); §3–§4
+(временные файлы/%TEMP%/CRC32) заменены на named pipe, SHA-256,
+PID-binding, Tier 1/Tier 2 проверку и подтверждение child. Код:
+`win_elevate.[ch]`, `win_file_io.[ch]`, `win_main_save.c`, `win_cli.[ch]`,
+`win_main.c`, тесты `test_elevate_win32`; ручная UAC-приёмка в VM —
+pending. Дата: 2026-12-19.
 Основание: backlog `docs/PLAN.md:1392`, аудит
 `docs/notes/audit_backlog_2026-11-23.md:55-56`, аудит плана
 `docs/notes/audit_plan_save_elevation_2026-12-19.md`, план и аудит пробы

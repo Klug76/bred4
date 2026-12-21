@@ -789,6 +789,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_drop.c
   src/platform/win32/win_dlg_drop.c
   src/platform/win32/win_main_save.c
+  src/platform/win32/win_elevate.c
   src/platform/win32/win_main_menu.c
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
@@ -837,7 +838,8 @@ target_compile_definitions(bred4 PRIVATE BRED4_PRODUCT_VERSION="${PROJECT_VERSIO
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs bred4_darkmodelib
                                    comctl32 d2d1 dwrite d3d11 dxgi dxguid
-                                   shell32 comdlg32 uxtheme ole32 uuid)
+                                   shell32 comdlg32 uxtheme ole32 uuid
+                                   bcrypt advapi32)
 
 endif()   # WIN32: GUI, platform object libraries and the app target
 
@@ -1415,6 +1417,22 @@ bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
 set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS "fast;win32")
+
+# Elevated save: protocol framing, SHA-256, path validation, identity and
+# verified handle write. No UAC/pipe server is started by these tests.
+add_executable(test_elevate_win32 tests/test_elevate_win32.c
+  src/platform/win32/win_elevate.c
+  src/platform/win32/win_file_io.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
+  ${VMEM_SRC}
+)
+target_link_libraries(test_elevate_win32 PRIVATE bred4_core_test
+                                                   shell32 bcrypt advapi32
+                                                   user32 ole32)
+bred4_warnings_as_errors(test_elevate_win32)
+target_compile_definitions(test_elevate_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_elevate_win32 COMMAND test_elevate_win32)
+set_tests_properties(test_elevate_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
 # Win log file path override, rotation and quiet-off behavior. The target
 # compiles the app branch (no WIN_LOG_TEST) with a small rotation cap.

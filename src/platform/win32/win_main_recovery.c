@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_elevate.h"
 
 void recovery_session_end_unblock(void)
 {
@@ -121,6 +122,7 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
     brd_cells_max_prime(doc);
     recovery_forget();
     win_session_install_recovery(&g_session, file, doc, &info);
+    win_elevate_seen_reset();
     win_pool_replace(load_pool);
     flo_squeeze(g_pool);
     panes_set_doc(g_session.doc);

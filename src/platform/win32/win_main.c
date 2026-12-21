@@ -10,6 +10,7 @@
 #include "win_lex_notice.h"
 #include "win_chrome.h"
 #include "win_dark.h"
+#include "win_elevate.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "res_ids.h"
 
@@ -403,7 +404,24 @@ static void cli_log_issue(const WinCliIssue *issue)
     case WIN_CLI_ISSUE_OPTION_WITHOUT_PRINT:
         win_log(WIN_LOG_WARN, "cli: %ls without --print", issue->arg);
         break;
+    case WIN_CLI_ISSUE_ELEVATED_MIXED:
+        win_log(WIN_LOG_ERROR, "cli: invalid elevated save arguments");
+        break;
     }
+}
+
+static bool cli_parse_raw(WinCliParse *out)
+{
+    memset(out, 0, sizeof *out);
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        out->fatal = true;
+        return false;
+    }
+    win_cli_parse(argc, argv, out);
+    LocalFree(argv);
+    return true;
 }
 
 static void cli_parse_command_line(WinCliParse *out)
@@ -651,6 +669,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
                              file->bom_len != 0,
                              enc_auto ? BRD_ENC_AUTO : enc,
                              lang_copy[0] ? lang_copy : NULL, &load_stat);
+    win_elevate_seen_reset();
     win_pool_replace(load_pool);
     flo_squeeze(g_pool);   /* compact the adopted document's own pool */
     panes_set_doc(g_session.doc);
@@ -1720,6 +1739,13 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 {
     (void)prev;
     (void)cmdline;
+
+    WinCliParse early;
+    if (cli_parse_raw(&early) && early.elevated_seen) {
+        if (win_cli_mode(&early) == WIN_CLI_MODE_ELEVATED_SAVE)
+            return win_elevate_child_main(early.opts.elevated_pipe);
+        return 1;
+    }
 
     win_log_init();
     win_session_init(&g_session);

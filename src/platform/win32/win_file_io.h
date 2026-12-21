@@ -25,6 +25,36 @@ typedef struct {
     FILETIME    mtime;
 } WinFileStat;
 
+/* Handle-derived identity used by the elevated-save handoff. */
+typedef struct {
+    bool     exists;
+    uint64_t size;
+    uint64_t mtime;      /* FILETIME as u64 */
+    uint32_t volume;
+    uint64_t index;      /* nFileIndexHigh << 32 | nFileIndexLow */
+    DWORD    attrs;
+} WinFileIdentity;
+
+bool win_file_identity_get(const WCHAR *path, WinFileIdentity *out,
+                           DWORD *out_err);
+bool win_file_identity_equal(const WinFileIdentity *a,
+                             const WinFileIdentity *b);
+
+typedef enum {
+    WIN_FILE_WRITE_OK = 0,
+    WIN_FILE_WRITE_CHANGED,
+    WIN_FILE_WRITE_READ_ONLY,
+    WIN_FILE_WRITE_FAILED,
+} WinFileVerifiedWriteResult;
+
+/* Child-side write: verify the baseline through one handle, write through
+ * that handle (or ReplaceFileW with it held open for single-link files),
+ * and report the resulting identity. Target/ACL checks are the caller's. */
+WinFileVerifiedWriteResult win_file_write_verified(
+    const WCHAR *path, const uint8_t *bytes, size_t len,
+    bool target_existed, const WinFileIdentity *baseline,
+    DWORD *out_err, WinFileIdentity *out_final);
+
 /* Reads the whole file; *out is malloc'd with 2 null-pad bytes. Returns
  * false on any error, including BRD_MAX_FILE_SIZE overflow. out_stat (may
  * be NULL) receives the stat captured from the same handle, so the

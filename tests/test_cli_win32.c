@@ -496,4 +496,52 @@ UTEST(Cli, CaseInsensitive)
     ASSERT_EQ(2u, p.opts.pages_first);
 }
 
+UTEST(Cli, ElevatedSave)
+{
+    {
+        WCHAR *argv[] = { L"bred4", L"--elevated-save",
+                          L"\\\\.\\pipe\\bred4-elevate-test" };
+        WinCliParse p = parse_args(argv, 3);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ELEVATED_SAVE);
+        ASSERT_TRUE(!p.fatal);
+        ASSERT_EQ(0, p.issue_count);
+        ASSERT_TRUE(p.elevated_seen);
+        ASSERT_TRUE(path_is(p.opts.elevated_pipe,
+                            L"\\\\.\\pipe\\bred4-elevate-test"));
+        ASSERT_TRUE(p.opts.open_path[0] == 0);
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--elevated-save" };
+        WinCliParse p = parse_args(argv, 2);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(p.fatal);
+        ASSERT_TRUE(p.elevated_seen);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_MISSING_VALUE));
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--elevated-save", L"\\\\.\\pipe\\x",
+                          L"file.txt" };
+        WinCliParse p = parse_args(argv, 4);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(p.fatal);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_ELEVATED_MIXED));
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--elevated-save", L"\\\\.\\pipe\\x",
+                          L"--print", L"a", L"--printer", L"p" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(p.fatal);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_ELEVATED_MIXED));
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--elevated-save", L"\\\\.\\pipe\\x",
+                          L"--elevated-save", L"\\\\.\\pipe\\y" };
+        WinCliParse p = parse_args(argv, 5);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(p.fatal);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_ELEVATED_MIXED));
+    }
+}
+
 UTEST_MAIN();

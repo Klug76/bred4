@@ -1389,21 +1389,26 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   реальный `kAEQuitAll` не требуется — система не присылает
   `kAEQuitReason` (см. `memo/facts-macos.md`). План и отклонения:
   `docs/notes/plan_mac_end_session_2026-11-30.md`.
-- Сохранение без прав: сейчас `Write failed: <путь>` и всё, права не повышаются (манифест
-  `asInvoker`). Молча повышать права нельзя. Основной вариант — по явному действию
-  перезапустить себя через `ShellExecuteExW` с `lpVerb = "runas"` (UAC-диалог) и записать
-  из дочернего процесса: повысить текущий процесс нельзя, содержимое придётся передать
-  дочернему через временный файл (UIPI блокирует DnD/IPC от непривилегированного
-  процесса). Проверять `TokenElevation`, чтобы не зациклить перезапуск; причину ошибки
-  показывать в диалоге. Запасной вариант — Save As в доступное место. План/аудит:
+- Сохранение без прав (СДЕЛАНО 21.12, pipe-вариант): `win_elevate.[ch]` —
+  CSPRNG named pipe с DACL `SYSTEM/Administrators/user`, `ShellExecuteExW(runas)`
+  + `hProcess`/PID-check и именно этого клиента, SHA-256, framed request/result,
+  подтверждение в elevated-child (TaskDialog, default Cancel, 10-мин таймер и
+  parent-liveness), handle-verified запись (`ReplaceFileW`/direct/`CREATE_NEW`,
+  `win_file_write_verified`), Tier 1 byte-compare / Tier 2 hash+identity+fresh
+  `FILE_READ_ATTRIBUTES`, preflight `GENERIC_READ`; parent-диалог первый раз на
+  target (in-memory seen по identity), затем сразу UAC; скрытый
+  `--elevated-save` до `win_log_init`/session/prefs; `DLG_BTN_ELEVATE`,
+  `save_as_flow_at`; guard'ы read-only/каталог/remote/device/ADs/уже elevated.
+  Тесты `test_elevate_win32`, `test_cli_win32`, gate Debug зелёный. План/аудит:
   `docs/notes/plan_save_elevation_2026-12-19.md`,
-  `docs/notes/audit_plan_save_elevation_2026-12-19.md`; S0-проба —
-  `docs/notes/plan_probe_save_elevation_2026-12-19.md`.
-- Шифрование payload save elevation (`CryptProtectData`) — отложено в backlog:
-  в v1 payload лежит в `%TEMP%` plaintext (каталог с явным DACL, CSPRNG-имя,
-  уборка). Учесть при возврате: DPAPI CurrentUser ломает over-the-shoulder
-  (standard user вводит credentials другого админа), Machine scope не
-  защищает от других локальных пользователей.
+  `docs/notes/audit_plan_save_elevation_2026-12-19.md`; S0-пробы —
+  `docs/notes/probe_save_elevation_2026-12-19.md`; ручной чек-лист UAC/TaskDialog —
+  `docs/notes/manual_save_elevation_checklist_2026-12-19.md` (pending).
+- Шифрование payload save elevation: при pipe-транспорте payload идёт по
+  named pipe в памяти (на диск не пишется); для v1 `CryptProtectData` не нужен.
+  Если вернётся temp-вариант — учесть, что DPAPI CurrentUser ломает
+  over-the-shoulder (standard user вводит credentials другого админа),
+  Machine scope не защищает от других локальных пользователей.
 - Длинные пути >MAX_PATH (Win10): платформа везде на legacy MAX_PATH (`DocMeta.path`,
   `nMaxFile` диалогов Open/Save, буфер DnD, лог-пути), манифест без `longPathAware`,
   `CreateFileW` без `\\?\`. Для поддержки нужны opt-in манифеста, нормализация префикса

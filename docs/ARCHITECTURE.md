@@ -185,6 +185,35 @@ find-хит, reload-анкоры и clipboard-движок через
    FS-владельцы mac и статический тест — `check_fs_policy_mac.cmake`
    (`DocLoader`/`FileState`/`FileWriter`/`MacSession`/state stores).
 
+   **Windows elevated save (21.12).** `win_elevate.[ch]` — единственный
+   владелец pipe-протокола: `ACCESS_DENIED` от обычного
+   `win_file_write_atomic` при локальном fixed/ramdisk target, не-elevated
+   процессе, не read-only/каталоге/remote/device/ADS и успешном preflight
+   `GENERIC_READ` открывает диалог первого показа (`Save with administrator
+   rights` / `Save As...` / `Cancel`; seen-флаг in-memory по identity,
+   сбрасывается на new/open/recovery); затем CSPRNG named pipe
+   (`SYSTEM/Administrators/user` DACL, `FIRST_PIPE_INSTANCE`),
+   `ShellExecuteExW(runas, SEE_MASK_NOCLOSEPROCESS)` с абсолютным exe и
+   `lpDirectory=C:\Windows\System32`, accept-loop сверяет
+   `GetNamedPipeClientProcessId == GetProcessId(hProcess)` до отправки
+   request/payload (mismatch → `DisconnectNamedPipe` и повтор), framed
+   request/result v2 с nonce и SHA-256 (`BCryptCreateHash`), `--elevated-save`
+   обрабатывается в `wWinMain` до `win_log_init`/session/prefs; child
+   проверяет `TokenElevation`, читает payload в память, сверяет baseline и
+   показывает TaskDialog с полным final path/размером/replacing-creating
+   (default Cancel, `TDF_CALLBACK_TIMER`, parent-liveness/pipe-closure),
+   пишет через `win_file_write_verified` (`ReplaceFileW` с открытым handle и
+   directory pin, либо direct offset0+`SetEndOfFile` для hardlink/reparse,
+   либо `CREATE_NEW`), затем result; родитель требует exit code + проверяет
+   target (Tier 1 потоковое сравнение, Tier 2 hash+identity+size+mtime при
+   `FILE_READ_ATTRIBUTES`, нечитаемый existing — preflight Save As, при
+   отсутствии результата/несовпадении — fail-closed). UI-поток отключает
+   главное окно и прокачивает сообщения на время worker-потока; после
+   успеха commit meta/recovery/MRU, ревизия документа сверяется по
+   `brd_doc_state_id`. Read-only — диалог Save As; ASan/фс-политика:
+   `win_elevate.c` в `fs_owner_paths`, `ShellExecuteExW` разрешён только
+   ему; тест `test_elevate_win32`.
+
    **Recovery и end session (30.11).** `RecoveryStore.swift` — новый
    state-владелец `Application Support/Bred4/Recovery` (override
    `BRED4_RECOVERY_DIR`): контейнер вокруг `brd_doc_snapshot` (UTF-8 path,
