@@ -73,7 +73,9 @@
    `AllowSetForegroundWindow(parent_pid)`; parent после `EnableWindow(owner,
    TRUE)` вызывает `restore_owner_foreground()` (`SetForegroundWindow` +
    fallback `AttachThreadInput`). VM S9 — 32/32 PASS (`s9-foreground`
-   PASS, `s9-focus` PASS).
+   PASS, `s9-focus` PASS); повторная ручная проверка на host подтвердила
+   возврат фокуса в Bred4 после Continue. Подробное описание механизма и
+   вопросы для аудита — `docs/notes/elevated_save_focus_handoff_2026-12-21.md`.
 
 Добавлены логи исходов elevated-save: `elevated cancelled`,
 `elevated changed on disk`, `elevated failed: status … winerr …`.
