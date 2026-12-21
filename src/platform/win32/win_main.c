@@ -1767,6 +1767,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     }
 
     win_dark_init();
+    win_elevate_set_theme_hook(win_dark_theme_window);
     bool system_dark = win_dark_system_is_dark();
     bool high_contrast = win_dark_high_contrast();
     {

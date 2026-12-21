@@ -1,210 +1,141 @@
-# План: elevated save — input-gating, parent-owned wait-окно, протокол v3
+# План: elevated save — modal wait-диалог, topmost child, протокол v3
 
-Статус: план этапа на 2026-12-22. Основание: обсуждение аудитов
-`docs/notes/audit/audit22.12.26_1.md`, `..._2.md` и текущего механизма
-`docs/notes/elevated_save_focus_handoff_2026-12-21.md`. Решения
-пользователя: input-gating **без** `EnableWindow(owner, FALSE)`,
-parent-owned wait-окно (вместо `HWND_TOPMOST` child-диалога), DPI/
-multi-monitor и протокол v3 — в этом этапе.
+Статус: ред. 2 — реализовано 22.12 (см. `docs/notes/audit/audit22.12.26/1-3`,
+`elevated_save_wait_dialog_summary_2026-12-22.md`). Итоговые решения:
+input-gating **не используется**; используется стандартный modal
+parent-owned wait-диалог через `DialogBoxIndirectParam` (dialog manager
+отключает owner, но активное окно — same-process wait-диалог);
+elevated-child TaskDialog — `HWND_TOPMOST`; протокол v3 с parent rect;
+«Stop waiting» — backlog. Основание: обсуждение аудитов
+`docs/notes/audit/audit22.12.26_1.md`, `..._2.md`, `.../audit1-3.md`.
 
 ## 1. Цель
 
-Убрать первопричину потери foreground/focus после elevated save (отключение
-главного окна на время UAC/child-диалога), вернуть активацию/фокус
-предсказуемо на всех путях (Continue, Cancel, X/Esc, UAC cancel/deny,
-timeout, OTS), не перекрывать elevated-child диалог главным окном, отдавать
-child-диалог на мониторе родителя и добавить в протокол геометрию родителя.
-Публичный API `win_elevate_*` и UX подтверждения не менять, кроме
-добавляемого parent-owned wait-окна.
+Убрать потерю foreground/focus после elevated save (раньше: ручной
+`EnableWindow(owner, FALSE)` без same-process якоря активации), не давать
+главному окну/другим приложениям перекрывать elevated-child диалог,
+восстанавливать focus на всех исходах, позиционировать child-диалог на
+мониторе родителя и передавать геометрию в протоколе.
 
-## 2. Архитектура
+## 2. Архитектура (реализовано)
 
-### 2.1 Parent-owned wait-окно (limited parent)
+### 2.1 Parent-owned modal wait-диалог
 
-- Новый класс окна `Bred4ElevWaitWnd`, создаётся на UI-потоке parent в
-  `win_elevate_run_modal()` до запуска worker-потока:
-  - `CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_DLGMODALFRAME, ...,
-    WS_POPUP | WS_CAPTION, ..., owner = g_main, ...)`;
-  - заголовок `Bred4`, без `WS_SYSMENU` (нет X), без кнопок; текст
-    `Waiting for administrator confirmation...`;
-  - `WS_EX_TOOLWINDOW`: без taskbar/Alt-Tab; owner = main — окно всегда
-    выше main;
-  - размер/позиция: по центру owner-окна на его мониторе (рабочая область
-    `MonitorFromWindow` + `GetMonitorInfoW`, clamp), DPI-масштаб (PerMonitorV2,
-    fallback 96 DPI);
-  - отрисовка: стандартные системные цвета/шрифт (`WM_PAINT`,
-    `GetSysColor(COLOR_WINDOW/COLOR_WINDOWTEXT)`, `SPI_GETNONCLIENTMETRICS`
-    message font) — корректно работает в HC; в тёмной теме приложения
-    wait-окно системное (как UAC), допустимо для транзитного окна;
-  - `WM_MOUSEACTIVATE -> MA_NOACTIVATE` (клик по wait-окну во время
-    elevated-child диалога не поднимает его/родителя над child-диалогом);
-  - `WM_CLOSE` / `WM_SYSCOMMAND SC_CLOSE` игнорируются, пока worker не
-    завершён;
-  - `ShowWindow(SW_SHOWNORMAL)` + `SetForegroundWindow(wait)` (тот же
-    процесс/поток, main — владелец), wait-окно становится активным якорем
-    активации;
-  - `DestroyWindow(wait)` в единственной точке выхода из
-    `win_elevate_run_modal` (включая ошибки запуска worker/child).
-- Если создание окна не удалось — не валить сохранение: продолжить без
-  wait-окна (input-gating + gated restore + flash).
-- Главное окно **не** отключается через `EnableWindow(owner, FALSE)`.
-  Модальность обеспечивается input-gating (2.2) и parent-owned wait-окном.
+- `win_elevate_run_modal()` строит в памяти `DLGTEMPLATE` + один `STATIC`
+  (id 1001) с текстом `Waiting for administrator confirmation...`:
+  `WS_POPUP | WS_CAPTION | WS_VISIBLE | DS_MODALFRAME`, `WS_EX_TOOLWINDOW`,
+  без `WS_SYSMENU`/кнопок; заголовок `Bred4`.
+- `DialogBoxIndirectParamW(..., owner=g_main, ...)` — стандартная
+  модальность: dialog manager сам отключает owner (не наш
+  `EnableWindow`), wait-диалог активен в том же процессе и является якорем
+  активации; после его закрытия owner активируется штатно.
+- `WM_INITDIALOG`: сохранить контекст, `PostMessage(WM_APP+1)`.
+- `WM_APP+1` (`WAIT_DLG_START`, после показа окна): DPI-масштаб/раскладка
+  (font Segoe UI 9pt по DPI owner, размер по тексту, центр в work area
+  монитора owner, clamp), optional `win_dark_theme_window` hook
+  (`win_elevate_set_theme_hook`, выставляется из `win_main.c`), проверка
+  foreground (при необходимости `SetForegroundWindow`), **только здесь**
+  стартует worker (`_beginthreadex`) с `job.wait_hwnd = wait_dlg`;
+  `SetTimer(100 ms)`.
+- Worker: `ShellExecuteExW(runas, SEE_MASK_NOCLOSEPROCESS |
+  SEE_MASK_NOASYNC)` с `si.hwnd = job->wait_hwnd`, `SW_SHOWNORMAL`,
+  absolute exe, `lpDirectory=C:\Windows\System32`.
+- `WM_TIMER`: по `job.done` зафиксировать foreground, `EndDialog`.
+- Пользовательское закрытие заблокировано: `WM_CLOSE`/`SC_CLOSE`/`IDOK`/
+  `IDCANCEL` игнорируются; кнопок нет.
+- Fallback при отказе создания диалога/потока: `win_elevate_run_modal`
+  возвращает false, caller показывает «Cannot start the elevated save.»
+  (fail closed), worker не запускается.
 
-### 2.2 Input-gating на время elevated-modal
+### 2.2 Foreground/focus после modal
 
-- В модальном цикле `win_elevate_run_modal` (`MsgWaitForMultipleObjectsEx` +
-  `PeekMessage`/`DispatchMessage`) отбрасывать пользовательский ввод,
-  не передавая его в `DispatchMessage`:
-  - клавиатура: `WM_KEYFIRST..WM_KEYLAST` (включая `WM_SYSKEY*`);
-  - мышь: `WM_MOUSEFIRST..WM_MOUSELAST` (явный диапазон `0x0200..0x020E`),
-    `WM_NCMOUSEMOVE..WM_NCXBUTTONDBLCLK` (`0x00A0..0x00AD`), hover/leave;
-  - IME: `WM_IME_SETCONTEXT..WM_IME_KEYLAST`/unmapped;
-  - контекстное меню/touch/pointer/gesture: `WM_CONTEXTMENU`, `WM_GESTURE`,
-    `WM_GESTURENOTIFY`, `WM_TOUCH`, `WM_POINTER*` (значения с guard'ами
-    Win7 SDK);
-  - закрытие: `WM_CLOSE`, `WM_SYSCOMMAND` с `(wParam & 0xFFF0) == SC_CLOSE`;
-  - `WM_PAINT`, `WM_TIMER`, `WM_DPICHANGED`, `WM_SETTINGCHANGE` и прочие
-    не-ввод сообщения пропускать (main продолжает перерисовываться).
-- Экспортировать из `win_elevate.c` флаг активного elevated-modal
-  (`win_elevate_modal_active()`); в `win_main.c` в `WM_CLOSE` добавить
-  ранний guard: во время elevated-modal закрытие игнорировать с логом (это
-  ловит также синхронно посланные `WM_CLOSE` от taskbar/Task Manager).
-  `WM_CLOSE` от taskbar/Alt+F4 через DefWindowProc→SC_CLOSE также покрыт
-  guard'ом в pump и WndProc.
-- На main WndProc добавить guard `WM_MOUSEACTIVATE`: во время
-  elevated-modal возвращать `MA_NOACTIVATE`, чтобы клик по видимой части
-  main не активировал/не поднимал его над child-диалогом (ввод всё равно
-  отбрасывается в pump).
-- Drag-and-drop уже отсекается `win_main_drop.c` по `g_dlg_depth > 0`.
-- Курсор: `IDC_WAIT` на время modal, восстановление прежнего курсора в
-  единственной точке выхода.
-
-### 2.3 Foreground/focus после завершения
-
-- До показа wait-окна запомнить:
-  - `prev_fg = GetForegroundWindow()`;
-  - `prev_focus = GetFocus()` (это может быть не панель, а find bar/menu —
-    вернуть именно его);
-  - `owner_was_fg = (prev_fg == owner)`;
-  - `owner_was_iconic = IsIconic(owner)`;
-  - `child_pid` из worker (заполняется до ожидания; читается после join
-    потока).
-- После `job.done` и `DestroyWindow(wait)`:
-  - `fg = GetForegroundWindow()`;
+- `win_elevate_run_modal()` запоминает `owner_was_fg`, `owner_was_iconic`,
+  `child_pid` (заполняется worker до завершения). После `DialogBox`:
+  - если `minimized_during` (owner стал iconic во время wait) —
+    foreground/focus не форсировать;
   - если `fg == owner` — ничего;
-  - если wait-окно было foreground при destroy, либо `fg == NULL`, либо `fg`
-    принадлежит `child_pid` — вызвать `SetForegroundWindow(owner)` (тот же
-    процесс; при необходимости заранее child делает
-    `AllowSetForegroundWindow(parent_pid)` в `TDN_BUTTON_CLICKED`, оставляем);
-  - если `fg` — другое приложение (пользователь ушёл во время ожидания):
-    **не** перехватывать focus; при `owner_was_fg` — `FlashWindowEx(owner,
-    FLASHW_TRAY | FLASHW_TIMERNOFG)`; не делать `SW_RESTORE`, если owner
-    стал iconic во время ожидания (`!owner_was_iconic && IsIconic(owner)`);
-  - `AttachThreadInput` из primary-пути убрать (unsupported, риск зависания
-    на чужом потоке); `SwitchToThisWindow` не использовать; fallback —
-    flash + пользовательский клик.
-- Focus:
-  - в `win_main_save.c` захватить `prev_focus` до elevated modal;
-  - `g_dlg_depth` держать поднятым (`win_modal_enter`) через
-    `win_elevate_run_modal`, обработку `er`, commit/`win_session_save_committed`/
-    `doc_ui_refresh` и восстановление focus; затем `win_modal_leave`;
-  - на **всех** исходах (OK, CANCELLED_UAC/CHILD, CHANGED, WRITE_FAILED,
-    VERIFY_FAILED, LAUNCH_FAILED) после обновления состояния вызвать
-    `SetFocus(prev_focus)` если окно ещё существует и является child of
-    `g_main`, иначе `SetFocus(g_active_pane)`;
-  - для `WIN_ELEVATE_CHANGED` перед focus: `win_session_note_disk_notice` +
-    `doc_ui_refresh` (как сейчас), затем focus; на не-success путях после
-    `win_modal_leave` — существующее поведение/один явный
-    `activate_disk_check` не добавлять (проверить, что тост остаётся без
-    автоконфликта);
-  - рефакторинг `write_and_commit_meta`: один выход из elevated-ветки/флага,
-    чтобы `win_modal_leave` не потерялся при early return.
+  - если wait-диалог был foreground (`ctx.was_foreground`), либо `fg == NULL`,
+    либо `fg` принадлежит `child_pid` — `SetForegroundWindow(owner)`, при
+    неудаче `FlashWindowEx(owner, FLASHW_TRAY | FLASHW_TIMERNOFG)`;
+  - если foreground — другое приложение: не перехватывать, flash при
+    `owner_was_fg`.
+- `AttachThreadInput` не используется; `SwitchToThisWindow` не
+  используется; child в `TDN_BUTTON_CLICKED` по-прежнему делает
+  `AllowSetForegroundWindow(parent_pid)` как страховку.
+- `win_main_save.c`: `prev_focus = GetFocus()` перед elevated modal;
+  `win_modal_enter()` остаётся поднятым через `win_elevate_run_modal`,
+  обработку результата, `win_session_save_committed`/`doc_ui_refresh` и
+  восстановление focus; затем `win_modal_leave()`.
+- `restore_elevation_focus(prev_focus)` на всех исходах (OK, cancelled,
+  changed, failed, !ran): вернуть `prev_focus`, если это child `g_main`,
+  иначе `g_active_pane`; `SetFocus` только если owner foreground и не
+  iconic. Для `WIN_ELEVATE_CHANGED` — `win_session_note_disk_notice` +
+  `doc_ui_refresh` до focus.
+- Обработка результата вынесена в `handle_elevate_result` с одним
+  контрактом; все early-return освобождают `win_modal_leave`.
 
-### 2.4 Протокол v3 и DPI/multi-monitor
+### 2.3 Elevated-child TaskDialog
 
-- `win_elevate.h`:
-  - `WIN_ELEVATE_PROTOCOL_VERSION 3u`;
-  - `WIN_ELEVATE_REQ_FIXED 132u` (v2 116 + 4 × int32);
-  - `WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED 1u`,
-    `WIN_ELEVATE_REQ_FLAG_PARENT_RECT 2u`;
-  - в `WinElevateRequestHeader` добавить
-    `int32_t parent_left, parent_top, parent_right, parent_bottom`.
-- `win_elevate.c`:
-  - явный little-endian codec v3 (magic/version/size), `_Static_assert`;
-    decode отвергает v2/другой размер; response version/public magic — 3,
-    размер `WIN_ELEVATE_RES_FIXED` (144) не меняется;
-  - parent заполняет rect из `GetWindowRect(owner)`; если `owner` iconic
-    или rect невалиден/вне монитора — флаг не ставится (fallback primary);
-  - child после decode сохраняет rect; в `confirm_cb` `TDN_CREATED`:
-    `SetForegroundWindow(hwnd); BringWindowToTop(hwnd);` затем
-    `position_confirm_dialog(hwnd, parent_rect_valid, rect)`:
-    `MonitorFromRect(..., MONITOR_DEFAULTTONEAREST)` (fallback
-    `MonitorFromPoint(0,0,...)`), `GetMonitorInfoW` work area, размер окна
-    `GetWindowRect`, центр в рабочей области, clamp в границы work area,
-    `SetWindowPos(hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER |
+- `TDN_CREATED`:
+  - `position_confirm_dialog(hwnd, parent_rect, has_parent_rect)`: монитор
+    через `MonitorFromRect` (fallback `MonitorFromPoint(0,0)`),
+    `GetMonitorInfoW.rcWork`, центр окна, clamp в work area,
+    `SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE |
     SWP_NOACTIVATE)`;
-  - если после `SetForegroundWindow/BringWindowToTop` foreground != hwnd —
-    `FlashWindowEx(hwnd, FLASHW_TRAY | FLASHW_TIMERNOFLASH)` (как fallback
-    для UAC/OTS);
-  - `ShellExecuteExW`: `fMask |= SEE_MASK_NOASYNC`;
-  - child открывает handle родителя (`OpenProcess`) и сверяет
-    `parent_creation_time` сразу после decode request (до чтения payload),
-    держит handle до конца; liveness проверки как сейчас.
-- DPI: manifest уже `PerMonitorV2`; проверить, что TaskDialog на целевом
-  мониторе после `SetWindowPos` получает корректный DPI/размер; при
-  необходимости обработать `WM_DPICHANGED`/повторный position в child.
+  - `SetForegroundWindow(hwnd); BringWindowToTop(hwnd);`;
+  - если `GetForegroundWindow() != hwnd` — `FlashWindowEx(hwnd, TRAY|
+    TIMERNOFG)`.
+- Child не владеет parent HWND (только rect/parent_pid); parent-owned
+  owner-chain не используется.
+- `OpenProcess(parent_pid)` + `process_creation_time` перенесены сразу
+  после валидации target (до чтения payload), handle держится до конца и
+  закрывается на всех ранних выходах.
 
-### 2.5 Файлы
+### 2.4 Протокол v3
 
-- `src/platform/win32/win_elevate.h` — v3, поля/флаги, API
-  `win_elevate_modal_active`.
-- `src/platform/win32/win_elevate.c` — codec v3, wait-окно/класс/paint/
-  position, input filter, modal pump, foreground/focus restore, child
-  positioning/flash, parent handle early, SEE_MASK_NOASYNC.
-- `src/platform/win32/win_main.c` — `WM_CLOSE` guard, `WM_MOUSEACTIVATE`
-  guard на elevated-modal.
-- `src/platform/win32/win_main_save.c` — захват focus, удержание
-  `g_dlg_depth` до commit, restore focus на всех исходах, рефакторинг
-  выходов.
-- `tests/test_elevate_win32.c` — codec v3 (roundtrip/tamper/version
-  mismatch), size asserts, pure helper для blocked-input классификатора,
-  при возможности pure rect-clamp.
-- `tools/accept_vm/guest/driver.ps1` — S9 расширить: фоновое окно за Bred4,
-  проверка wait-окна (класс/owner/visible), клик по main во время child-
-  диалога не перекрывает/не ломает его, после Continue — foreground==main,
-  focus==edit pane, wait-окно уничтожено; проверить отсутствие регрессии
-  Cancel/CHANGED/read-only/parent-kill.
+- `WIN_ELEVATE_PROTOCOL_VERSION 3u`, `WIN_ELEVATE_REQ_FIXED 132u`
+  (v2 116 + 4×int32), `WIN_ELEVATE_RES_FIXED 144u` без изменений.
+- Флаги: `WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED 1u`,
+  `WIN_ELEVATE_REQ_FLAG_PARENT_RECT 2u`.
+- `WinElevateRequestHeader`: `int32_t parent_left, parent_top,
+  parent_right, parent_bottom` (little-endian codec; decode отвергает
+  чужую версию/размер/неизвестные флаги; response тоже version=3).
+- Parent заполняет rect из `GetWindowRect(owner)` только если owner не
+  iconic и rect валиден; иначе флаг не ставится (child fallback primary).
+- `test_elevate_win32`: v3 sizes, roundtrip полей/rect, tamper
+  magic/version/flags; response version mismatch.
+
+### 2.5 Прочее
+
+- `ShellExecuteExW`: `SEE_MASK_NOASYNC` (worker уже делает
+  `CoInitializeEx(APARTMENTTHREADED|DISABLE_OLE1DDE)`).
+- `win_elevate_run_modal`: без `EnableWindow(owner, FALSE)`, без input
+  filter/WM_CLOSE guard (owner disabled самим modal dialog); старый
+  `restore_owner_foreground`/AttachThreadInput удалён.
+- «Stop waiting»/Cancel в wait-диалоге — backlog: таймауты worker
+  (child confirm 10 мин, result 15 мин, process wait 30 с) ограничивают
+  ожидание; wait-диалог закрывается автоматически.
 - `docs/notes/vm_save_elevation_2026-12-21.md`, `tools/accept_vm/README.md`,
-  `memo/facts-windows.md`, `memo/log-windows.md` — обновить после прогонов.
+  `memo/facts-windows.md`, `memo/log-windows.md` обновлены.
 
 ## 3. Тестирование
 
-- Unit: `test_elevate_win32` (v3 codec, размеры/версии, classifier,
-  rect-clamp при наличии); `test_cli_win32` без изменений.
-- `build.bat Debug`, `test.bat fast` / `gate.bat` (Debug `/WX`, 83+ тестов,
-  perf, fs_policy, hermetic).
-- VM `S9` (auto-approve, `DebugStatic`): все существующие 32 шага + новые
-  проверки foreground/focus/wait-window/клика по main; фоновое окно
-  `Bred4BgWindow` обязательно.
-- Ручные host-проверки (чек-лист):
-  - UAC Cancel / deny: после Cancel Bred4 активен, ввод идёт в Bred4 без
-    клика; `saved elevated cancelled`; файл не изменён.
-  - UAC Yes + child Cancel/Enter/Continue, default Cancel; после Continue
-    ввод в Bred4, ZCode нормально активируется кликом; `saved elevated ok`.
-  - OTS (standard-пользователь + admin credentials) — проверить
-    активацию/фокус и `AllowSetForegroundWindow`/`OpenProcess`.
-  - Minimize во время wait-окна; timeout/уход в другое приложение (если
-    проверяемо); не должно быть кражи фокуса/разворачивания.
-  - DPI 150% и multi-monitor (если доступен второй монитор): child-диалог
-    на мониторе Bred4, не обрезан, читаем.
-  - Тёмная тема/HC: wait-окно и child-диалог читаемы.
-- Артефакты VM: `C:\HyperV\WinRT\projects\bred4win32\results\<clone>\<tag>\`.
+- Unit `test_elevate_win32` — 8/8 (v3 codec/roundtrip/tamper).
+- `gate.bat` Debug — 83/83 + perf 6/6, skip нет, `/WX` чисто.
+- VM S9 (`DebugStatic`, auto-approve, фоновое окно `Bred4BgWindow`) — **38/38
+  PASS**: wait-диалог найден/owner=main/текст/не закрывается
+  WM_CLOSE/IDOK/IDCANCEL/SC_CLOSE; child `WS_EX_TOPMOST`; клик по main не
+  снимает child с топа; foreground/focus после Continue, Cancel и CHANGED;
+  Cancel/CHANGED/read-only/parent-kill прежние; artifact
+  `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261222-010643\`.
+- Host manual (pending/выполняется): реальный UAC Cancel/deny + ввод в
+  Bred4 после Cancel; UAC Yes + child Cancel/Continue; taskbar Bred4,
+  Alt-Tab, Win+D при открытом child-диалоге; OTS; minimize/Alt-Tab;
+  DPI 150%/multi-monitor; тёмная тема.
 
 ## 4. Вне рамок
 
-- Кнопка Cancel в wait-окне (отмена UAC/child из parent-процесса) — не в
-  этом этапе (нужен отменяемый worker/pipe abort).
-- Early «confirmed/dismissed» сообщение в pipe (не нужно при parent-owned
-  wait-окне; протокол v3 только геометрия/DPI).
-- Cross-process `hwndParent` elevated-диалога (аудиты: нежизнеспособно).
-- Смена UX подтверждения/формулировок child-диалога.
+- Кнопка Cancel/«Stop waiting» в wait-диалоге (отменяемый worker/pipe
+  abort, результат unknown) — backlog.
+- Early «confirmed/dismissed» pipe message (не нужен при modal wait-диалоге).
+- Cross-process `hwndParent` elevated-диалога.

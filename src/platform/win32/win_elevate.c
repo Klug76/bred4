@@ -19,7 +19,14 @@
 static const uint8_t k_req_magic[8] = { 'B','R','D','4','P','I','P','1' };
 static const uint8_t k_res_magic[8] = { 'B','R','D','4','R','E','S','1' };
 
-_Static_assert(WIN_ELEVATE_REQ_FIXED == 116u, "request header size");
+static WinElevateThemeHook s_theme_hook;
+
+void win_elevate_set_theme_hook(WinElevateThemeHook hook)
+{
+    s_theme_hook = hook;
+}
+
+_Static_assert(WIN_ELEVATE_REQ_FIXED == 132u, "request header size");
 _Static_assert(WIN_ELEVATE_RES_FIXED == 144u, "response header size");
 
 static uint64_t ft_u64(FILETIME ft)
@@ -97,6 +104,10 @@ bool win_elevate_encode_request_header(const WinElevateRequestHeader *req,
     put64(p, req->baseline_mtime); p += 8;
     put32(p, req->baseline_volume); p += 4;
     put64(p, req->baseline_index); p += 8;
+    put32(p, (uint32_t)req->parent_left); p += 4;
+    put32(p, (uint32_t)req->parent_top); p += 4;
+    put32(p, (uint32_t)req->parent_right); p += 4;
+    put32(p, (uint32_t)req->parent_bottom); p += 4;
     put64(p, req->payload_size); p += 8;
     memcpy(p, req->payload_sha256, 32);
     return true;
@@ -112,7 +123,9 @@ bool win_elevate_decode_request_header(
     uint32_t ver = get32(p); p += 4;
     if (ver != WIN_ELEVATE_PROTOCOL_VERSION) return false;
     out->flags = get32(p); p += 4;
-    if (out->flags & ~1u) return false;
+    if (out->flags & ~(WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED
+                       | WIN_ELEVATE_REQ_FLAG_PARENT_RECT))
+        return false;
     out->target_chars = get32(p); p += 4;
     memcpy(out->nonce, p, 16); p += 16;
     out->parent_pid = get32(p); p += 4;
@@ -121,6 +134,10 @@ bool win_elevate_decode_request_header(
     out->baseline_mtime = get64(p); p += 8;
     out->baseline_volume = get32(p); p += 4;
     out->baseline_index = get64(p); p += 8;
+    out->parent_left = (int32_t)get32(p); p += 4;
+    out->parent_top = (int32_t)get32(p); p += 4;
+    out->parent_right = (int32_t)get32(p); p += 4;
+    out->parent_bottom = (int32_t)get32(p); p += 4;
     out->payload_size = get64(p); p += 8;
     memcpy(out->payload_sha256, p, 32);
     return true;
@@ -774,11 +791,15 @@ typedef struct {
     size_t            len;
     WinFileIdentity   baseline;
     bool              target_existed;
+    HWND              wait_hwnd;
+    RECT              parent_rect;
+    bool              has_parent_rect;
+    DWORD             child_pid;
     WinElevateResult  result;
     HANDLE            done;
 } ElevJob;
 
-static bool launch_elevated_child(const WCHAR *pipe_name,
+static bool launch_elevated_child(const WCHAR *pipe_name, HWND hwnd,
                                   PROCESS_INFORMATION *pi, DWORD *out_err)
 {
     WCHAR exe[MAX_PATH];
@@ -797,7 +818,8 @@ static bool launch_elevated_child(const WCHAR *pipe_name,
     SHELLEXECUTEINFOW si;
     memset(&si, 0, sizeof si);
     si.cbSize = sizeof si;
-    si.fMask = SEE_MASK_NOCLOSEPROCESS;
+    si.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    si.hwnd = hwnd;
     si.lpVerb = L"runas";
     si.lpFile = exe;
     si.lpParameters = params;
@@ -930,7 +952,7 @@ static void execute_elevation(ElevJob *job)
     }
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof pi);
-    if (!launch_elevated_child(pipe_name, &pi, &err)) {
+    if (!launch_elevated_child(pipe_name, job->wait_hwnd, &pi, &err)) {
         if (err == ERROR_CANCELLED)
             job->result.status = WIN_ELEVATE_CANCELLED_UAC;
         else {
@@ -950,6 +972,7 @@ static void execute_elevation(ElevJob *job)
         CloseHandle(pipe);
         return;
     }
+    job->child_pid = child_pid;
 
     ULONGLONG deadline = GetTickCount64() + WIN_ELEVATE_CONNECT_TIMEOUT_MS;
     bool connected = false;
@@ -978,7 +1001,7 @@ static void execute_elevation(ElevJob *job)
 
     WinElevateRequestHeader req;
     memset(&req, 0, sizeof req);
-    req.flags = job->target_existed ? 1u : 0u;
+    req.flags = job->target_existed ? WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED : 0u;
     size_t chars = wcslen(job->path) + 1;
     req.target_chars = (uint32_t)chars;
     memcpy(req.nonce, nonce, 16);
@@ -986,6 +1009,13 @@ static void execute_elevation(ElevJob *job)
     uint64_t pct = 0;
     (void)process_creation_time(GetCurrentProcess(), &pct);
     req.parent_creation_time = pct;
+    if (job->has_parent_rect) {
+        req.flags |= WIN_ELEVATE_REQ_FLAG_PARENT_RECT;
+        req.parent_left = job->parent_rect.left;
+        req.parent_top = job->parent_rect.top;
+        req.parent_right = job->parent_rect.right;
+        req.parent_bottom = job->parent_rect.bottom;
+    }
     if (job->baseline.exists) {
         req.baseline_size = job->baseline.size;
         req.baseline_mtime = job->baseline.mtime;
@@ -1065,18 +1095,247 @@ static unsigned __stdcall elevate_worker(void *ud)
     return 0;
 }
 
-static void restore_owner_foreground(HWND owner)
+#define WAIT_DLG_ID 1001
+#define WAIT_DLG_START (WM_APP + 1)
+#define WAIT_DLG_TIMER 7
+
+typedef struct {
+    ElevJob  *job;
+    uintptr_t thread;
+    bool      started;
+    bool      thread_failed;
+    bool      was_foreground;
+    HFONT     font;
+} WaitDlgCtx;
+
+static uint8_t *dlg_put16(uint8_t *p, uint16_t v)
 {
-    if (!owner || GetForegroundWindow() == owner) return;
-    if (IsIconic(owner)) ShowWindow(owner, SW_RESTORE);
-    if (SetForegroundWindow(owner)) return;
-    HWND fg = GetForegroundWindow();
-    DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
-    DWORD tid = GetCurrentThreadId();
-    if (fg_tid && fg_tid != tid && AttachThreadInput(tid, fg_tid, TRUE)) {
-        SetForegroundWindow(owner);
-        AttachThreadInput(tid, fg_tid, FALSE);
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    return p + 2;
+}
+
+static uint8_t *dlg_put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+    return p + 4;
+}
+
+static uint8_t *dlg_put_wstr(uint8_t *p, const WCHAR *s)
+{
+    size_t n = (wcslen(s) + 1) * sizeof(WCHAR);
+    memcpy(p, s, n);
+    return p + n;
+}
+
+static uint8_t *dlg_align4(uint8_t *p, uint8_t *base)
+{
+    while (((size_t)(p - base) & 3u) != 0) *p++ = 0;
+    return p;
+}
+
+static bool build_wait_dialog_template(uint8_t *buf, size_t cap,
+                                       const WCHAR *text)
+{
+    if (!buf || !text || cap < 256) return false;
+    uint8_t *p = buf;
+    p = dlg_put32(p, (uint32_t)(WS_POPUP | WS_CAPTION | WS_VISIBLE
+                                | DS_MODALFRAME));
+    p = dlg_put32(p, (uint32_t)WS_EX_TOOLWINDOW);
+    p = dlg_put16(p, 1);
+    p = dlg_put16(p, 0);
+    p = dlg_put16(p, 0);
+    p = dlg_put16(p, 200);
+    p = dlg_put16(p, 40);
+    p = dlg_put16(p, 0);
+    p = dlg_put16(p, 0);
+    p = dlg_put_wstr(p, L"Bred4");
+    p = dlg_align4(p, buf);
+    p = dlg_put32(p, (uint32_t)(WS_CHILD | WS_VISIBLE | SS_CENTER
+                                | SS_NOPREFIX));
+    p = dlg_put32(p, 0);
+    p = dlg_put16(p, 10);
+    p = dlg_put16(p, 10);
+    p = dlg_put16(p, 180);
+    p = dlg_put16(p, 20);
+    p = dlg_put16(p, WAIT_DLG_ID);
+    p = dlg_put16(p, 0xFFFF);
+    p = dlg_put16(p, 0x0082);
+    p = dlg_put_wstr(p, text);
+    p = dlg_put16(p, 0);
+    return (size_t)(p - buf) <= cap;
+}
+
+static UINT window_dpi(HWND hwnd)
+{
+    typedef UINT (WINAPI *GetDpiForWindowProc)(HWND);
+    static GetDpiForWindowProc fn;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        HMODULE u = GetModuleHandleW(L"user32.dll");
+        if (u) {
+            fn = (GetDpiForWindowProc)(void *)GetProcAddress(
+                u, "GetDpiForWindow");
+        }
     }
+    UINT dpi = fn && hwnd ? fn(hwnd) : 0;
+    if (!dpi) {
+        HDC dc = GetDC(NULL);
+        if (dc) {
+            dpi = (UINT)GetDeviceCaps(dc, LOGPIXELSX);
+            ReleaseDC(NULL, dc);
+        }
+    }
+    return dpi ? dpi : 96;
+}
+
+static void wait_dlg_layout(HWND dlg, WaitDlgCtx *ctx)
+{
+    HWND owner = GetWindow(dlg, GW_OWNER);
+    HWND st = GetDlgItem(dlg, WAIT_DLG_ID);
+    if (!st) return;
+    UINT dpi = window_dpi(owner ? owner : dlg);
+    HFONT font = NULL;
+    LOGFONTW lf;
+    memset(&lf, 0, sizeof lf);
+    lf.lfHeight = -MulDiv(9, (int)dpi, 72);
+    lf.lfWeight = FW_NORMAL;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    wcsncpy(lf.lfFaceName, L"Segoe UI", LF_FACESIZE - 1);
+    font = CreateFontIndirectW(&lf);
+    HFONT use_font = font ? font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    ctx->font = font;
+    SendMessageW(dlg, WM_SETFONT, (WPARAM)use_font, FALSE);
+    SendMessageW(st, WM_SETFONT, (WPARAM)use_font, FALSE);
+
+    WCHAR text[128];
+    text[0] = 0;
+    GetWindowTextW(st, text, ARRAYSIZE(text));
+    SIZE sz;
+    sz.cx = 0;
+    sz.cy = 0;
+    HDC dc = GetDC(dlg);
+    if (dc) {
+        HGDIOBJ old = SelectObject(dc, use_font);
+        GetTextExtentPoint32W(dc, text, (int)wcslen(text), &sz);
+        SelectObject(dc, old);
+        ReleaseDC(dlg, dc);
+    }
+    int pad_x = MulDiv(20, (int)dpi, 96);
+    int pad_y = MulDiv(14, (int)dpi, 96);
+    int client_w = sz.cx + pad_x * 2;
+    int client_h = sz.cy + pad_y * 2;
+    int min_w = MulDiv(200, (int)dpi, 96);
+    if (client_w < min_w) client_w = min_w;
+    RECT wr = { 0, 0, client_w, client_h };
+    DWORD style = (DWORD)GetWindowLongPtrW(dlg, GWL_STYLE);
+    DWORD ex = (DWORD)GetWindowLongPtrW(dlg, GWL_EXSTYLE);
+    AdjustWindowRectEx(&wr, style, FALSE, ex);
+    int ww = wr.right - wr.left;
+    int wh = wr.bottom - wr.top;
+
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    HMONITOR mon = NULL;
+    if (owner && !IsIconic(owner)) {
+        RECT orc;
+        if (GetWindowRect(owner, &orc))
+            mon = MonitorFromRect(&orc, MONITOR_DEFAULTTONEAREST);
+    }
+    if (!mon)
+        mon = MonitorFromWindow(owner ? owner : dlg,
+                                MONITOR_DEFAULTTONEAREST);
+    RECT work;
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        work = mi.rcWork;
+    } else {
+        work.left = 0;
+        work.top = 0;
+        work.right = GetSystemMetrics(SM_CXSCREEN);
+        work.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+    int x = work.left + ((work.right - work.left) - ww) / 2;
+    int y = work.top + ((work.bottom - work.top) - wh) / 2;
+    if (x < work.left) x = work.left;
+    if (y < work.top) y = work.top;
+    if (x + ww > work.right) x = work.right - ww;
+    if (y + wh > work.bottom) y = work.bottom - wh;
+    SetWindowPos(dlg, NULL, x, y, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT cr;
+    GetClientRect(dlg, &cr);
+    if (cr.right > cr.left && cr.bottom > cr.top) {
+        MoveWindow(st, pad_x, pad_y, cr.right - pad_x * 2,
+                   cr.bottom - pad_y * 2, TRUE);
+    }
+    if (s_theme_hook) s_theme_hook(dlg);
+}
+
+static INT_PTR CALLBACK wait_dlg_proc(HWND dlg, UINT msg, WPARAM wp,
+                                      LPARAM lp)
+{
+    WaitDlgCtx *ctx = (WaitDlgCtx *)(LONG_PTR)GetWindowLongPtrW(dlg,
+                                                                DWLP_USER);
+    switch (msg) {
+    case WM_INITDIALOG:
+        ctx = (WaitDlgCtx *)lp;
+        SetWindowLongPtrW(dlg, DWLP_USER, (LONG_PTR)ctx);
+        PostMessageW(dlg, WAIT_DLG_START, 0, 0);
+        return TRUE;
+    case WAIT_DLG_START:
+        if (!ctx || ctx->started) return TRUE;
+        ctx->started = true;
+        wait_dlg_layout(dlg, ctx);
+        if (GetForegroundWindow() != dlg) SetForegroundWindow(dlg);
+        ctx->job->wait_hwnd = dlg;
+        ctx->thread = _beginthreadex(NULL, 0, elevate_worker, ctx->job, 0,
+                                     NULL);
+        if (!ctx->thread) {
+            ctx->thread_failed = true;
+            SetEvent(ctx->job->done);
+        }
+        SetTimer(dlg, WAIT_DLG_TIMER, 100, NULL);
+        return TRUE;
+    case WM_TIMER:
+        if (wp == WAIT_DLG_TIMER && ctx && ctx->job) {
+            if (WaitForSingleObject(ctx->job->done, 0) == WAIT_OBJECT_0) {
+                ctx->was_foreground = GetForegroundWindow() == dlg;
+                KillTimer(dlg, WAIT_DLG_TIMER);
+                EndDialog(dlg, 1);
+            }
+        }
+        return TRUE;
+    case WM_COMMAND:
+        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) return TRUE;
+        return FALSE;
+    case WM_CLOSE:
+        return TRUE;
+    case WM_SYSCOMMAND:
+        if ((wp & 0xFFF0) == SC_CLOSE) return TRUE;
+        return FALSE;
+    case WM_DESTROY:
+        KillTimer(dlg, WAIT_DLG_TIMER);
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static void flash_tray(HWND hwnd)
+{
+    if (!hwnd) return;
+    FLASHWINFO fi;
+    memset(&fi, 0, sizeof fi);
+    fi.cbSize = (UINT)sizeof fi;
+    fi.hwnd = hwnd;
+    fi.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+    fi.uCount = 3;
+    FlashWindowEx(&fi);
 }
 
 bool win_elevate_run_modal(HWND owner, const WCHAR *path,
@@ -1096,41 +1355,56 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
     job.target_existed = target_existed;
     job.done = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!job.done) return false;
-    BOOL was_enabled = owner && IsWindowEnabled(owner);
-    if (owner && was_enabled) EnableWindow(owner, FALSE);
-    HCURSOR prev_cursor = GetCursor();
-    HCURSOR wait_cursor = LoadCursorW(NULL, IDC_WAIT);
-    if (wait_cursor) SetCursor(wait_cursor);
-    uintptr_t th = _beginthreadex(NULL, 0, elevate_worker, &job, 0, NULL);
-    if (!th) {
-        if (owner && was_enabled) EnableWindow(owner, TRUE);
-        SetCursor(prev_cursor ? prev_cursor : LoadCursorW(NULL, IDC_ARROW));
+    if (owner) {
+        RECT pr;
+        if (!IsIconic(owner) && GetWindowRect(owner, &pr)
+            && pr.right > pr.left && pr.bottom > pr.top) {
+            job.parent_rect = pr;
+            job.has_parent_rect = true;
+        }
+    }
+
+    static const WCHAR k_text[] =
+        L"Waiting for administrator confirmation...";
+    uint8_t tpl[512];
+    if (!build_wait_dialog_template(tpl, sizeof tpl, k_text)) {
         CloseHandle(job.done);
         return false;
     }
-    for (;;) {
-        DWORD w = MsgWaitForMultipleObjectsEx(1, &job.done, INFINITE,
-                                              QS_ALLINPUT,
-                                              MWMO_INPUTAVAILABLE);
-        if (w == WAIT_OBJECT_0) break;
-        if (w == WAIT_OBJECT_0 + 1) {
-            MSG msg;
-            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
-            if (wait_cursor) SetCursor(wait_cursor);
-            continue;
+    HWND prev_fg = owner ? GetForegroundWindow() : NULL;
+    bool owner_was_fg = owner && prev_fg == owner;
+    bool owner_was_iconic = owner && IsIconic(owner);
+    WaitDlgCtx ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.job = &job;
+    INT_PTR dret = DialogBoxIndirectParamW(
+        GetModuleHandleW(NULL), (LPCDLGTEMPLATEW)tpl, owner, wait_dlg_proc,
+        (LPARAM)&ctx);
+    if (ctx.font) DeleteObject(ctx.font);
+    if (ctx.thread) {
+        WaitForSingleObject((HANDLE)ctx.thread, INFINITE);
+        CloseHandle((HANDLE)ctx.thread);
+    }
+    if (dret == -1 || ctx.thread_failed) {
+        CloseHandle(job.done);
+        return false;
+    }
+    if (owner) {
+        HWND fg = GetForegroundWindow();
+        bool minimized_during = !owner_was_iconic && IsIconic(owner);
+        bool fg_is_child = false;
+        if (fg && job.child_pid) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(fg, &pid);
+            fg_is_child = pid == job.child_pid;
         }
-        break;
+        if (!minimized_during && fg != owner
+            && (ctx.was_foreground || fg == NULL || fg_is_child)) {
+            if (!SetForegroundWindow(owner)) flash_tray(owner);
+        } else if (owner_was_fg && fg != owner && !minimized_during) {
+            flash_tray(owner);
+        }
     }
-    WaitForSingleObject((HANDLE)th, INFINITE);
-    CloseHandle((HANDLE)th);
-    if (owner && was_enabled) {
-        EnableWindow(owner, TRUE);
-        restore_owner_foreground(owner);
-    }
-    SetCursor(prev_cursor ? prev_cursor : LoadCursorW(NULL, IDC_ARROW));
     CloseHandle(job.done);
     *out = job.result;
     return true;
@@ -1140,9 +1414,51 @@ typedef struct {
     HANDLE   pipe;
     HANDLE   parent_proc;
     DWORD    parent_pid;
+    RECT     parent_rect;
+    bool     has_parent_rect;
     ULONGLONG start_ms;
     DWORD    timeout_ms;
 } ConfirmCtx;
+
+static void position_confirm_dialog(HWND hwnd, const RECT *parent_rect,
+                                    bool has_parent_rect)
+{
+    HMONITOR mon = NULL;
+    if (has_parent_rect && parent_rect && parent_rect->right > parent_rect->left
+        && parent_rect->bottom > parent_rect->top) {
+        mon = MonitorFromRect(parent_rect, MONITOR_DEFAULTTONEAREST);
+    }
+    if (!mon) {
+        POINT pt = { 0, 0 };
+        mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+    }
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    RECT work;
+    if (mon && GetMonitorInfoW(mon, &mi)) {
+        work = mi.rcWork;
+    } else if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
+        work.left = 0;
+        work.top = 0;
+        work.right = GetSystemMetrics(SM_CXSCREEN);
+        work.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+    RECT wr;
+    if (!GetWindowRect(hwnd, &wr)) return;
+    int w = wr.right - wr.left;
+    int h = wr.bottom - wr.top;
+    int work_w = work.right - work.left;
+    int work_h = work.bottom - work.top;
+    int x = work.left + (work_w - w) / 2;
+    int y = work.top + (work_h - h) / 2;
+    if (x < work.left) x = work.left;
+    if (y < work.top) y = work.top;
+    if (x + w > work.right) x = work.right - w;
+    if (y + h > work.bottom) y = work.bottom - h;
+    SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0,
+                 SWP_NOSIZE | SWP_NOACTIVATE);
+}
 
 static HRESULT CALLBACK confirm_cb(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                    LONG_PTR data)
@@ -1151,8 +1467,12 @@ static HRESULT CALLBACK confirm_cb(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
     ConfirmCtx *ctx = (ConfirmCtx *)data;
     switch (msg) {
     case TDN_CREATED:
+        if (ctx)
+            position_confirm_dialog(hwnd, &ctx->parent_rect,
+                                    ctx->has_parent_rect);
         SetForegroundWindow(hwnd);
         BringWindowToTop(hwnd);
+        if (GetForegroundWindow() != hwnd) flash_tray(hwnd);
         return S_OK;
     case TDN_TIMER:
         if (!ctx) return S_OK;
@@ -1310,106 +1630,6 @@ int win_elevate_child_main(const WCHAR *pipe_name)
         return rc;
     }
     wcscpy(target, norm);
-    uint8_t *payload = NULL;
-    if (req.payload_size > 0) {
-        payload = (uint8_t *)malloc((size_t)req.payload_size);
-        if (!payload) {
-            int rc = child_fail(&io, req.nonce,
-                                WIN_ELEVATE_PROTO_WRITE_FAILED,
-                                ERROR_NOT_ENOUGH_MEMORY, 0,
-                                req.payload_sha256);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return rc;
-        }
-        bool rok = pipe_read_all(&io, payload, (size_t)req.payload_size,
-                                 WIN_ELEVATE_IO_TIMEOUT_MS, &io_err);
-        if (!rok) {
-            free(payload);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return 13;
-        }
-    }
-    uint8_t payload_sha[32];
-    if (!win_elevate_sha256(payload, (size_t)req.payload_size, payload_sha)
-        || memcmp(payload_sha, req.payload_sha256, 32) != 0) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
-                            ERROR_CRC, req.payload_size, req.payload_sha256);
-        free(payload);
-        CloseHandle(ev);
-        CloseHandle(pipe);
-        return rc;
-    }
-
-    bool target_existed = (req.flags & 1u) != 0;
-    WinFileIdentity baseline;
-    memset(&baseline, 0, sizeof baseline);
-    baseline.exists = target_existed;
-    baseline.size = req.baseline_size;
-    baseline.mtime = req.baseline_mtime;
-    baseline.volume = req.baseline_volume;
-    baseline.index = req.baseline_index;
-
-    WinFileIdentity cur;
-    DWORD cerr = 0;
-    if (!win_file_identity_get(target, &cur, &cerr)) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
-                            cerr, req.payload_size, payload_sha);
-        free(payload);
-        CloseHandle(ev);
-        CloseHandle(pipe);
-        return rc;
-    }
-    if (target_existed) {
-        if (!cur.exists) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
-                                ERROR_FILE_NOT_FOUND, req.payload_size,
-                                payload_sha);
-            free(payload);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return rc;
-        }
-        if (cur.attrs & FILE_ATTRIBUTE_DIRECTORY) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
-                                ERROR_DIRECTORY, req.payload_size,
-                                payload_sha);
-            free(payload);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return rc;
-        }
-        if (!win_file_identity_equal(&cur, &baseline)) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
-                                ERROR_FILE_INVALID, req.payload_size,
-                                payload_sha);
-            free(payload);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return rc;
-        }
-        if (cur.attrs & FILE_ATTRIBUTE_READONLY) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
-                                ERROR_ACCESS_DENIED, req.payload_size,
-                                payload_sha);
-            free(payload);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return rc;
-        }
-    } else {
-        if (cur.exists) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
-                                ERROR_FILE_EXISTS, req.payload_size,
-                                payload_sha);
-            free(payload);
-            CloseHandle(ev);
-            CloseHandle(pipe);
-            return rc;
-        }
-    }
-
     HANDLE parent_proc = NULL;
     bool parent_dead = false;
     if (req.parent_pid) {
@@ -1428,6 +1648,115 @@ int win_elevate_child_main(const WCHAR *pipe_name)
             }
         }
     }
+    uint8_t *payload = NULL;
+    if (req.payload_size > 0) {
+        payload = (uint8_t *)malloc((size_t)req.payload_size);
+        if (!payload) {
+            int rc = child_fail(&io, req.nonce,
+                                WIN_ELEVATE_PROTO_WRITE_FAILED,
+                                ERROR_NOT_ENOUGH_MEMORY, 0,
+                                req.payload_sha256);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+        bool rok = pipe_read_all(&io, payload, (size_t)req.payload_size,
+                                 WIN_ELEVATE_IO_TIMEOUT_MS, &io_err);
+        if (!rok) {
+            free(payload);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return 13;
+        }
+    }
+    uint8_t payload_sha[32];
+    if (!win_elevate_sha256(payload, (size_t)req.payload_size, payload_sha)
+        || memcmp(payload_sha, req.payload_sha256, 32) != 0) {
+        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
+                            ERROR_CRC, req.payload_size, req.payload_sha256);
+        free(payload);
+        if (parent_proc) CloseHandle(parent_proc);
+        CloseHandle(ev);
+        CloseHandle(pipe);
+        return rc;
+    }
+
+    bool target_existed = (req.flags & WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED) != 0;
+    WinFileIdentity baseline;
+    memset(&baseline, 0, sizeof baseline);
+    baseline.exists = target_existed;
+    baseline.size = req.baseline_size;
+    baseline.mtime = req.baseline_mtime;
+    baseline.volume = req.baseline_volume;
+    baseline.index = req.baseline_index;
+
+    WinFileIdentity cur;
+    DWORD cerr = 0;
+    if (!win_file_identity_get(target, &cur, &cerr)) {
+        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
+                            cerr, req.payload_size, payload_sha);
+        free(payload);
+        if (parent_proc) CloseHandle(parent_proc);
+        CloseHandle(ev);
+        CloseHandle(pipe);
+        return rc;
+    }
+    if (target_existed) {
+        if (!cur.exists) {
+            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
+                                ERROR_FILE_NOT_FOUND, req.payload_size,
+                                payload_sha);
+            free(payload);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+        if (cur.attrs & FILE_ATTRIBUTE_DIRECTORY) {
+            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
+                                ERROR_DIRECTORY, req.payload_size,
+                                payload_sha);
+            free(payload);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+        if (!win_file_identity_equal(&cur, &baseline)) {
+            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
+                                ERROR_FILE_INVALID, req.payload_size,
+                                payload_sha);
+            free(payload);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+        if (cur.attrs & FILE_ATTRIBUTE_READONLY) {
+            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
+                                ERROR_ACCESS_DENIED, req.payload_size,
+                                payload_sha);
+            free(payload);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+    } else {
+        if (cur.exists) {
+            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
+                                ERROR_FILE_EXISTS, req.payload_size,
+                                payload_sha);
+            free(payload);
+            if (parent_proc) CloseHandle(parent_proc);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+    }
+
     if (parent_dead || !pipe_alive(pipe)) {
         int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CANCELLED,
                             ERROR_CANCELLED, req.payload_size, payload_sha);
@@ -1461,9 +1790,19 @@ int win_elevate_child_main(const WCHAR *pipe_name)
                                 : L"creating new file");
     }
     ConfirmCtx ctx;
+    memset(&ctx, 0, sizeof ctx);
     ctx.pipe = pipe;
     ctx.parent_proc = parent_proc;
     ctx.parent_pid = req.parent_pid;
+    if ((req.flags & WIN_ELEVATE_REQ_FLAG_PARENT_RECT)
+        && req.parent_right > req.parent_left
+        && req.parent_bottom > req.parent_top) {
+        ctx.has_parent_rect = true;
+        ctx.parent_rect.left = req.parent_left;
+        ctx.parent_rect.top = req.parent_top;
+        ctx.parent_rect.right = req.parent_right;
+        ctx.parent_rect.bottom = req.parent_bottom;
+    }
     ctx.start_ms = GetTickCount64();
     ctx.timeout_ms = WIN_ELEVATE_CONFIRM_TIMEOUT_MS;
     static const TASKDIALOG_BUTTON k_btns[] = {

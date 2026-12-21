@@ -1,0 +1,9 @@
+This is a solid architectural trade-off—Option B (standard modal parent-owned wait dialog) is the right call because relying on Win32's native modal ownership chain avoids fighting the window manager over Z-order and shell activation.
+Here are a few targeted Win32 edge cases to keep in mind as you implement Option B:
+
+Edge Cases to Watch in Option B
+
+• Programmatic Dismissal vs. User Cancel: If using TDF_ALLOW_DIALOG_CANCELLATION with TDM_CLICK_BUTTON(IDCANCEL) to close the TaskDialog, set an atomic/shared flag right before posting the message. That way, your TDN_BUTTON_CLICKED callback only returns S_OK when your timer/worker triggers it, while returning S_FALSE for user Esc or Alt+F4 presses.
+• Custom Dialog vs. TaskDialogIndirect: Since plain TaskDialogIndirect bypasses darkmodelib and needs the IDCANCEL workaround to close cleanly without a button, a lightweight custom DialogBoxIndirectParam resource template might be cleaner. You get native darkmodelib styling, standard EndDialog() closure directly from a WM_APP message posted by the worker, and no S_FALSE cancellation hacks—while keeping the exact same Win32 modal owner behavior.
+• Z-Order Handoff to Elevated Child: Ensure the elevated child process creates its confirmation dialog after the wait dialog has already shown and claimed foreground, and pass the wait dialog's HWND (or let the elevated process attach/position relative to the main rect) so Windows doesn't drop the elevated prompt behind the wait dialog on non-secure-desktop UAC configurations.
+• Early OpenProcess Handle Cleanup: Make sure the handle opened for process synchronization/wait-exit is closed on all error paths (including ShellExecuteEx failure or UAC ERROR_CANCELLED) before tearing down the modal loop so you don't leak handles across repeated save attempts.

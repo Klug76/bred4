@@ -4,10 +4,12 @@
 #include <stdbool.h>
 #include "win_file_io.h"
 
-#define WIN_ELEVATE_PROTOCOL_VERSION 2u
+#define WIN_ELEVATE_PROTOCOL_VERSION 3u
 #define WIN_ELEVATE_MAX_PAYLOAD (600ull * 1024ull * 1024ull)
-#define WIN_ELEVATE_REQ_FIXED 116u
+#define WIN_ELEVATE_REQ_FIXED 132u
 #define WIN_ELEVATE_RES_FIXED 144u
+#define WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED 1u
+#define WIN_ELEVATE_REQ_FLAG_PARENT_RECT 2u
 #define WIN_ELEVATE_CONFIRM_TIMEOUT_MS (10u * 60u * 1000u)
 #define WIN_ELEVATE_RESULT_TIMEOUT_MS (15u * 60u * 1000u)
 
@@ -56,6 +58,10 @@ typedef struct {
     uint64_t baseline_mtime;
     uint32_t baseline_volume;
     uint64_t baseline_index;
+    int32_t  parent_left;
+    int32_t  parent_top;
+    int32_t  parent_right;
+    int32_t  parent_bottom;
     uint64_t payload_size;
     uint8_t  payload_sha256[32];
 } WinElevateRequestHeader;
@@ -107,6 +113,9 @@ bool win_elevate_display_path(const WCHAR *path, WCHAR *out, size_t cap);
 
 WinElevateGuard win_elevate_guard(const WCHAR *path, WinElevateGuardInfo *out,
                                   DWORD *out_err);
+typedef void (*WinElevateThemeHook)(HWND wnd);
+void win_elevate_set_theme_hook(WinElevateThemeHook hook);
+
 bool win_elevate_run_modal(HWND owner, const WCHAR *path,
                            const uint8_t *bytes, size_t len,
                            const WinFileIdentity *baseline,

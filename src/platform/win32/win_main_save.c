@@ -185,6 +185,69 @@ static void elevate_failure_toast(const WCHAR *path,
     win_toast_show(msg);
 }
 
+static void restore_elevation_focus(HWND prev_focus)
+{
+    HWND target = prev_focus;
+    if (!target || !IsWindow(target) || target == g_main
+        || !IsChild(g_main, target)) {
+        target = g_active_pane;
+    }
+    if (target && IsWindow(target) && !IsIconic(g_main)
+        && GetForegroundWindow() == g_main)
+        SetFocus(target);
+}
+
+static bool handle_elevate_result(const WCHAR *path, const WCHAR *seen_target,
+                                  const char *what, bool ran,
+                                  const WinElevateResult *er,
+                                  uint64_t snap_state,
+                                  WCHAR seen_path[MAX_PATH],
+                                  WinFileIdentity *seen_id)
+{
+    if (!ran) {
+        win_toast_show(L"Cannot start the elevated save.");
+        return false;
+    }
+    if (er->status == WIN_ELEVATE_OK) {
+        if (g_session.doc && brd_doc_state_id(g_session.doc) != snap_state) {
+            win_log(WIN_LOG_WARN, "%s: document changed while saving: %ls",
+                    what, path);
+            win_toast_show(L"The document changed while saving; "
+                           L"the file was not marked as saved.");
+            return false;
+        }
+        if (er->final_identity.exists) {
+            wcsncpy(seen_path, seen_target, MAX_PATH - 1);
+            seen_path[MAX_PATH - 1] = 0;
+            *seen_id = er->final_identity;
+        }
+        win_log(WIN_LOG_INFO, "%s elevated ok: %ls (tier %d)",
+                what, path, er->tier);
+        return true;
+    }
+    if (er->status == WIN_ELEVATE_CANCELLED_UAC
+        || er->status == WIN_ELEVATE_CANCELLED_CHILD) {
+        win_log(WIN_LOG_INFO, "%s elevated cancelled: %ls", what, path);
+        return false;
+    }
+    if (er->status == WIN_ELEVATE_CHANGED) {
+        win_log(WIN_LOG_WARN, "%s elevated changed on disk: %ls",
+                what, path);
+        WinFileStat cur;
+        if (win_file_stat_ex(path, &cur))
+            win_session_note_disk_notice(&g_session, &cur);
+        doc_ui_refresh();
+        win_toast_show(L"The file changed on disk and was not saved. "
+                       L"Press Ctrl+S again to resolve.");
+        return false;
+    }
+    win_log(WIN_LOG_WARN,
+            "%s elevated failed: status %d winerr %lu: %ls",
+            what, (int)er->status, (unsigned long)er->winerr, path);
+    elevate_failure_toast(path, er);
+    return false;
+}
+
 /* Serialize, write and commit the document metadata for one save
  * operation (both Ctrl+S and Save As converge here). Toasts on failure
  * and on unrepresentable characters. */
@@ -223,7 +286,8 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     uint64_t snap_state = g_session.doc ? brd_doc_state_id(g_session.doc) : 0;
     DWORD werr = 0;
     bool ok = win_file_write_atomic(path, bytes, len, &werr);
-    bool elevate_ok = false;
+    bool elevate_modal = false;
+    HWND prev_focus = NULL;
     WCHAR seen_path[MAX_PATH] = L"";
     WinFileIdentity seen_id;
     memset(&seen_id, 0, sizeof seen_id);
@@ -278,60 +342,21 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
             }
             WinElevateResult er;
             memset(&er, 0, sizeof er);
+            prev_focus = GetFocus();
             win_modal_enter();
+            elevate_modal = true;
             bool ran = win_elevate_run_modal(g_main, gi.path, bytes, len,
                                              &gi.baseline, gi.target_existed,
                                              &er);
-            win_modal_leave();
-            if (!ran) {
+            bool cont = handle_elevate_result(path, gi.path, what, ran, &er,
+                                              snap_state, seen_path, &seen_id);
+            if (!cont) {
                 free(bytes);
-                win_toast_show(L"Cannot start the elevated save.");
+                restore_elevation_focus(prev_focus);
+                win_modal_leave();
                 return false;
             }
-            if (er.status == WIN_ELEVATE_OK) {
-                if (g_session.doc
-                    && brd_doc_state_id(g_session.doc) != snap_state) {
-                    free(bytes);
-                    win_log(WIN_LOG_WARN,
-                            "%s: document changed while saving: %ls",
-                            what, path);
-                    win_toast_show(L"The document changed while saving; "
-                                   L"the file was not marked as saved.");
-                    return false;
-                }
-                ok = true;
-                elevate_ok = true;
-                if (er.final_identity.exists) {
-                    wcscpy(seen_path, gi.path);
-                    seen_id = er.final_identity;
-                }
-                win_log(WIN_LOG_INFO, "%s elevated ok: %ls (tier %d)",
-                        what, path, er.tier);
-            } else if (er.status == WIN_ELEVATE_CANCELLED_UAC
-                       || er.status == WIN_ELEVATE_CANCELLED_CHILD) {
-                win_log(WIN_LOG_INFO, "%s elevated cancelled: %ls",
-                        what, path);
-                free(bytes);
-                return false;
-            } else if (er.status == WIN_ELEVATE_CHANGED) {
-                win_log(WIN_LOG_WARN, "%s elevated changed on disk: %ls",
-                        what, path);
-                WinFileStat cur;
-                if (win_file_stat_ex(path, &cur))
-                    win_session_note_disk_notice(&g_session, &cur);
-                free(bytes);
-                doc_ui_refresh();
-                win_toast_show(L"The file changed on disk and was not saved. "
-                               L"Press Ctrl+S again to resolve.");
-                return false;
-            } else {
-                win_log(WIN_LOG_WARN,
-                        "%s elevated failed: status %d winerr %lu: %ls",
-                        what, (int)er.status, (unsigned long)er.winerr, path);
-                free(bytes);
-                elevate_failure_toast(path, &er);
-                return false;
-            }
+            ok = true;
         }
     }
     if (!ok) {
@@ -366,7 +391,10 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     }
     recovery_forget();
     doc_ui_refresh();
-    if (elevate_ok && g_active_pane) SetFocus(g_active_pane);
+    if (elevate_modal) {
+        restore_elevation_focus(prev_focus);
+        win_modal_leave();
+    }
     mru_touch_current();
     if (seen_path[0]) win_elevate_seen_set(seen_path, &seen_id);
     save_ext_warnings(g_session.meta.path, enc, bom, ascii_bytes);

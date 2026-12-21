@@ -80,6 +80,48 @@
 Добавлены логи исходов elevated-save: `elevated cancelled`,
 `elevated changed on disk`, `elevated failed: status … winerr …`.
 
+## Реализация v3 (22.12): modal wait-диалог, topmost child, протокол v3
+
+По итогам аудитов (`docs/notes/audit22.12.26/1-3`, см.
+`docs/notes/plan_elev_save_v3_2026-12-22.md`) механизм переработан:
+
+- Вместо `EnableWindow(owner, FALSE)` + ручного pump — стандартный modal
+  parent-owned wait-диалог (`DialogBoxIndirectParam`, в памяти
+  `DLGTEMPLATE` + `STATIC` id 1001 «Waiting for administrator
+  confirmation...», без кнопок/WS_SYSMENU). Worker стартует после показа
+  диалога (`WM_APP+1`), `ShellExecuteExW.hwnd = wait hwnd`, `WM_TIMER`
+  закрывает диалог по `job.done`; `WM_CLOSE`/`IDOK`/`IDCANCEL`/`SC_CLOSE`
+  пользователем игнорируются. Owner отключает dialog manager; wait-диалог —
+  active same-process якорь. Fallback отказа создания — fail closed
+  («Cannot start the elevated save.»).
+- Elevated-child TaskDialog получает `HWND_TOPMOST` и позиционируется по
+  центру work area монитора родителя (rect передан в протоколе v3);
+  foreground проверяется/флашится (`FlashWindowEx`), child делает
+  `AllowSetForegroundWindow(parent_pid)`.
+- Протокол v3: `WIN_ELEVATE_PROTOCOL_VERSION=3`, `REQ_FIXED=132`
+  (+`int32 parent_left/top/right/bottom`, флаг `PARENT_RECT`), response
+  version=3, codec отвергает v2/неизвестные флаги.
+- Focus: `GetFocus()` до modal, `g_dlg_depth` держится через обработку
+  результата/commit/`doc_ui_refresh`, focus восстанавливается на всех
+  исходах (OK/cancelled/changed/failed); CHANGED-уведомление ставится до
+  focus. Gated restore foreground: не форсировать после minimize/ухода в
+  другое окно; `AttachThreadInput` удалён.
+- Child раньше открывает `OpenProcess(parent_pid)` (до чтения payload),
+  сверяет creation time, закрывает handle на всех ранних выходах;
+  `SEE_MASK_NOASYNC`.
+
+VM S9 (фоновое окно `Bred4BgWindow` + проверки wait-диалога/owner/текста/
+блокировки закрытия, `HWND_TOPMOST` child, клика по main во время child-
+диалога, foreground/focus после Continue/Cancel/CHANGED) — **38/38 PASS**,
+artifact
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261222-010643\`.
+Найден и исправлен в ходе VM-прогона дефект раскладки wait-диалога:
+`SetWindowPos` в `WM_INITDIALOG` перекрывался менеджером диалога (окно
+оказывалось вверху слева); раскладка/центрирование перенесены в
+`WM_APP+1` после показа. Unit `test_elevate_win32` 8/8; `gate.bat` Debug —
+83/83 + perf 6/6. Ручная host-проверка реального secure-desktop UAC
+(Cancel/OTS/topmost/Alt-Tab/Win+D/DPI) для v3 — pending.
+
 ## Гейт
 
 - `gate.bat` Debug: 83/83 + perf 6/6, skip нет, `/WX` чисто.

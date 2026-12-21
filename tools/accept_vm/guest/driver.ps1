@@ -70,6 +70,8 @@ public static class Bred4Win {
     public static extern IntPtr SendMessageTimeoutW(IntPtr h, uint msg,
         IntPtr wp, string lp, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int idx);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
@@ -1116,6 +1118,8 @@ function Wait-SaveDialog([int]$parentPid, [int]$timeoutMs) {
         foreach ($w in @(Get-AllTopWindows)) {
             if ($w.cls -eq '#32770' -and $w.title -eq 'Bred4' -and $w.visible) {
                 if ($w.pid -eq $parentPid) {
+                    if ([Bred4Win]::GetDlgItem($w.hwnd, 1001) -ne
+                        [IntPtr]::Zero) { continue }
                     return [pscustomobject]@{ kind = 'first'; win = $w }
                 }
                 $p = Get-Process -Id $w.pid -ErrorAction SilentlyContinue
@@ -1379,6 +1383,64 @@ $f.Height = 120
         Step 's9-child-default-cancel' $focusedCancel `
             ("cancelFocused={0} focus=0x{1:X}" -f $focusedCancel,
              $focus.ToInt64())
+        $waitWin = @(Get-AllTopWindows | Where-Object {
+            $_.pid -eq $parentPid -and $_.cls -eq '#32770' -and
+            $_.title -eq 'Bred4' -and $_.visible }) | Select-Object -First 1
+        $waitOwnerOk = $false
+        $waitTextOk = $false
+        if ($waitWin) {
+            $ownerWnd = [Bred4Win]::GetWindow($waitWin.hwnd, 4)
+            $waitOwnerOk = ($ownerWnd -eq $parentHwnd)
+            $st = [Bred4Win]::GetDlgItem($waitWin.hwnd, 1001)
+            $wtxt = Get-CtlText $st
+            $script:extra.s9.wait_text = $wtxt
+            $waitTextOk = ($wtxt -match 'Waiting for administrator')
+        }
+        Step 's9-wait-dialog' (($null -ne $waitWin) -and $waitOwnerOk -and
+             $waitTextOk) ("found={0} owner={1} text={2}" -f
+             ($null -ne $waitWin), $waitOwnerOk, $waitTextOk)
+        if ($waitWin) {
+            [void][Bred4Win]::PostMessageW($waitWin.hwnd, 0x0010,
+                                           [IntPtr]::Zero, [IntPtr]::Zero)
+            [void][Bred4Win]::PostMessageW($waitWin.hwnd, 0x0111,
+                                           [IntPtr]2, [IntPtr]::Zero)
+            [void][Bred4Win]::PostMessageW($waitWin.hwnd, 0x0112,
+                                           [IntPtr]0xF060, [IntPtr]::Zero)
+            Start-Sleep -Milliseconds 250
+            $waitStill = [Bred4Win]::IsWindow($waitWin.hwnd) -and
+                         [Bred4Win]::IsWindowVisible($waitWin.hwnd)
+            Step 's9-wait-close-blocked' $waitStill `
+                ("still={0}" -f $waitStill)
+        }
+        $childEx = [Bred4Win]::GetWindowLong($child.hwnd, -20)
+        $childTopmost = (($childEx -band 0x8) -ne 0)
+        Step 's9-child-topmost' $childTopmost `
+            ("ex=0x{0:X}" -f $childEx)
+        $mr = New-Object Bred4Rect
+        if ([Bred4Win]::GetWindowRect($parentHwnd, [ref]$mr)) {
+            $cx = $mr.Left + 80
+            $cy = $mr.Bottom - 140
+            [void][Bred4Win]::SetCursorPos($cx, $cy)
+            Start-Sleep -Milliseconds 80
+            [Bred4Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 60
+            [Bred4Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 250
+        }
+        $fgAfterClick = [Bred4Win]::GetForegroundWindow()
+        $fgPid = [uint32]0
+        if ($fgAfterClick -ne [IntPtr]::Zero) {
+            [void][Bred4Win]::GetWindowThreadProcessId($fgAfterClick, [ref]$fgPid)
+        }
+        $childEx2 = [Bred4Win]::GetWindowLong($child.hwnd, -20)
+        $childStillTop = [Bred4Win]::IsWindowVisible($child.hwnd) -and
+            (($childEx2 -band 0x8) -ne 0)
+        $fgOk = ($fgAfterClick -eq $child.hwnd) -or
+                ($fgPid -eq $parentPid)
+        Step 's9-child-click-main' ($childStillTop -and $fgOk) `
+            ("fg=0x{0:X} pid={1} child=0x{2:X} top={3}" -f
+             $fgAfterClick.ToInt64(), $fgPid, $child.hwnd.ToInt64(),
+             $childStillTop)
         $mc = Click-TaskButton -dlg $child.hwnd -label 'Cancel' `
             -fallbackId 2
         $goneC = Wait-WindowClosed $child.hwnd 4000
@@ -1391,6 +1453,13 @@ $f.Height = 120
              $dirtyC -and $enabledC) `
             ("method={0} gone={1} childGone={2} same={3} dirty={4} enabled={5}" `
              -f $mc, $goneC, $childGoneC, $sameC, $dirtyC, $enabledC)
+        Start-Sleep -Milliseconds 250
+        $fgCancel = [Bred4Win]::GetForegroundWindow()
+        $focusCancel = Get-FocusOf $parentHwnd
+        Step 's9-cancel-fg-focus' (($fgCancel -eq $parentHwnd) -and
+            ($focusCancel -eq $pane.hwnd)) `
+            ("fg=0x{0:X} focus=0x{1:X} want=0x{2:X}" -f
+             $fgCancel.ToInt64(), $focusCancel.ToInt64(), $pane.hwnd.ToInt64())
         Shot 's9-after-cancel'
         if (-not ($goneC -and $childGoneC -and $sameC -and $dirtyC -and
                   $enabledC)) { return }
@@ -1562,6 +1631,13 @@ $f.Height = 120
              -f $mE, $goneE, $childGoneE, $extPreserved, $dirtyE, $enabledE)
         Step 's9-changed-toast' $toastVisible `
             ("toastVisible={0}" -f $toastVisible)
+        $fgChanged = [Bred4Win]::GetForegroundWindow()
+        $focusChanged = Get-FocusOf $parentHwnd
+        Step 's9-changed-fg-focus' (($fgChanged -eq $parentHwnd) -and
+            ($focusChanged -eq $pane.hwnd)) `
+            ("fg=0x{0:X} focus=0x{1:X} want=0x{2:X}" -f
+             $fgChanged.ToInt64(), $focusChanged.ToInt64(),
+             $pane.hwnd.ToInt64())
 
         $closed = Close-S9App -procId $parentPid -hwnd $parentHwnd `
             -discardLabel "Don't Save"

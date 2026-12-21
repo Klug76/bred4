@@ -97,9 +97,12 @@ UTEST(Elevate, Sha256Vector)
 
 UTEST(Elevate, RequestRoundtrip)
 {
+    ASSERT_EQ(132u, WIN_ELEVATE_REQ_FIXED);
+    ASSERT_EQ(144u, WIN_ELEVATE_RES_FIXED);
     WinElevateRequestHeader req;
     memset(&req, 0, sizeof req);
-    req.flags = 1;
+    req.flags = WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED
+              | WIN_ELEVATE_REQ_FLAG_PARENT_RECT;
     req.target_chars = 7;
     for (int i = 0; i < 16; i++) req.nonce[i] = (uint8_t)(i + 1);
     req.parent_pid = 4242;
@@ -108,6 +111,10 @@ UTEST(Elevate, RequestRoundtrip)
     req.baseline_mtime = 987654321ull;
     req.baseline_volume = 0xABCDEF01u;
     req.baseline_index = 0x0102030405060708ull;
+    req.parent_left = -1200;
+    req.parent_top = 40;
+    req.parent_right = -200;
+    req.parent_bottom = 720;
     req.payload_size = 0x10203040ull;
     for (int i = 0; i < 32; i++) req.payload_sha256[i] = (uint8_t)(255 - i);
 
@@ -123,6 +130,10 @@ UTEST(Elevate, RequestRoundtrip)
     ASSERT_EQ(req.baseline_mtime, got.baseline_mtime);
     ASSERT_EQ(req.baseline_volume, got.baseline_volume);
     ASSERT_EQ(req.baseline_index, got.baseline_index);
+    ASSERT_EQ(req.parent_left, got.parent_left);
+    ASSERT_EQ(req.parent_top, got.parent_top);
+    ASSERT_EQ(req.parent_right, got.parent_right);
+    ASSERT_EQ(req.parent_bottom, got.parent_bottom);
     ASSERT_EQ(req.payload_size, got.payload_size);
     ASSERT_TRUE(memcmp(req.nonce, got.nonce, 16) == 0);
     ASSERT_TRUE(memcmp(req.payload_sha256, got.payload_sha256, 32) == 0);
@@ -130,10 +141,10 @@ UTEST(Elevate, RequestRoundtrip)
     buf[0] = 0;
     ASSERT_FALSE(win_elevate_decode_request_header(buf, &got));
     ASSERT_TRUE(win_elevate_encode_request_header(&req, buf));
-    buf[8] = 3;
+    buf[8] = 2;
     ASSERT_FALSE(win_elevate_decode_request_header(buf, &got));
     ASSERT_TRUE(win_elevate_encode_request_header(&req, buf));
-    buf[12] = 2;
+    buf[12] = 4;
     ASSERT_FALSE(win_elevate_decode_request_header(buf, &got));
 }
 
@@ -172,6 +183,9 @@ UTEST(Elevate, ResponseRoundtrip)
     ASSERT_TRUE(memcmp(res.payload_sha256, got.payload_sha256, 32) == 0);
     ASSERT_TRUE(memcmp(res.final_sha256, got.final_sha256, 32) == 0);
     buf[7] = 0;
+    ASSERT_FALSE(win_elevate_decode_response_header(buf, &got));
+    ASSERT_TRUE(win_elevate_encode_response_header(&res, buf));
+    buf[8] = 2;
     ASSERT_FALSE(win_elevate_decode_response_header(buf, &got));
 }
 
