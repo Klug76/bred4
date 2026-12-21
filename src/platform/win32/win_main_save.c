@@ -223,6 +223,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     uint64_t snap_state = g_session.doc ? brd_doc_state_id(g_session.doc) : 0;
     DWORD werr = 0;
     bool ok = win_file_write_atomic(path, bytes, len, &werr);
+    bool elevate_ok = false;
     WCHAR seen_path[MAX_PATH] = L"";
     WinFileIdentity seen_id;
     memset(&seen_id, 0, sizeof seen_id);
@@ -282,7 +283,6 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
                                              &gi.baseline, gi.target_existed,
                                              &er);
             win_modal_leave();
-            if (g_active_pane) SetFocus(g_active_pane);
             if (!ran) {
                 free(bytes);
                 win_toast_show(L"Cannot start the elevated save.");
@@ -300,6 +300,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
                     return false;
                 }
                 ok = true;
+                elevate_ok = true;
                 if (er.final_identity.exists) {
                     wcscpy(seen_path, gi.path);
                     seen_id = er.final_identity;
@@ -308,14 +309,25 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
                         what, path, er.tier);
             } else if (er.status == WIN_ELEVATE_CANCELLED_UAC
                        || er.status == WIN_ELEVATE_CANCELLED_CHILD) {
+                win_log(WIN_LOG_INFO, "%s elevated cancelled: %ls",
+                        what, path);
                 free(bytes);
                 return false;
             } else if (er.status == WIN_ELEVATE_CHANGED) {
+                win_log(WIN_LOG_WARN, "%s elevated changed on disk: %ls",
+                        what, path);
+                WinFileStat cur;
+                if (win_file_stat_ex(path, &cur))
+                    win_session_note_disk_notice(&g_session, &cur);
                 free(bytes);
+                doc_ui_refresh();
                 win_toast_show(L"The file changed on disk and was not saved. "
                                L"Press Ctrl+S again to resolve.");
                 return false;
             } else {
+                win_log(WIN_LOG_WARN,
+                        "%s elevated failed: status %d winerr %lu: %ls",
+                        what, (int)er.status, (unsigned long)er.winerr, path);
                 free(bytes);
                 elevate_failure_toast(path, &er);
                 return false;
@@ -354,6 +366,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     }
     recovery_forget();
     doc_ui_refresh();
+    if (elevate_ok && g_active_pane) SetFocus(g_active_pane);
     mru_touch_current();
     if (seen_path[0]) win_elevate_seen_set(seen_path, &seen_id);
     save_ext_warnings(g_session.meta.path, enc, bom, ascii_bytes);

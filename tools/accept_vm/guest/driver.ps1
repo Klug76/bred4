@@ -962,11 +962,674 @@ function Invoke-S8($app) {
     return $app
 }
 
+# ---------------------------------------------------------------- S9
+function Get-AllTopWindows {
+    $script:topWins = @()
+    $cb = [Bred4Win+EnumWindowsProc]{
+        param($h, $l)
+        $wpid = [uint32]0
+        [void][Bred4Win]::GetWindowThreadProcessId($h, [ref]$wpid)
+        $c = New-Object System.Text.StringBuilder 128
+        [void][Bred4Win]::GetClassNameW($h, $c, 128)
+        $txt = New-Object System.Text.StringBuilder 512
+        [void][Bred4Win]::GetWindowTextW($h, $txt, 512)
+        $script:topWins += [pscustomobject]@{
+            hwnd = $h; pid = [int]$wpid; cls = $c.ToString()
+            title = $txt.ToString()
+            visible = [Bred4Win]::IsWindowVisible($h)
+            enabled = [Bred4Win]::IsWindowEnabled($h)
+        }
+        return $true
+    }
+    [void][Bred4Win]::EnumWindows($cb, [IntPtr]::Zero)
+    return $script:topWins
+}
+function Get-DialogInfo([IntPtr]$dlg) {
+    $names = @()
+    $buttons = @()
+    $focusedNames = @()
+    $uiaOk = $false
+    $uiaErr = ''
+    try {
+        if (-not ('System.Windows.Automation.AutomationElement' -as [type])) {
+            Add-Type -AssemblyName UIAutomationClient
+            Add-Type -AssemblyName UIAutomationTypes
+        }
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($dlg)
+        if ($root) {
+            $all = $root.FindAll(
+                [System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.Condition]::TrueCondition)
+            for ($i = 0; $i -lt $all.Count; $i++) {
+                $e = $all.Item($i)
+                $n = [string]$e.Current.Name
+                if ($n -ne '') {
+                    $names += $n
+                    if ([bool]$e.Current.HasKeyboardFocus) {
+                        $focusedNames += $n
+                    }
+                }
+            }
+            $uiaOk = $true
+        }
+    } catch { $uiaErr = $_.Exception.Message }
+    foreach ($d in @(Get-Descendants $dlg)) {
+        if ($d.text -ne '' -and ($names -notcontains $d.text)) {
+            $names += $d.text
+        }
+        if ($d.cls -eq 'Button' -and $d.text -ne '') {
+            $r = New-Object Bred4Rect
+            $hasRect = [Bred4Win]::GetWindowRect($d.hwnd, [ref]$r)
+            $buttons += [pscustomobject]@{
+                name = $d.text
+                hwnd = $d.hwnd
+                cx = if ($hasRect) { [int](($r.Left + $r.Right) / 2) } else { 0 }
+                cy = if ($hasRect) { [int](($r.Top + $r.Bottom) / 2) } else { 0 }
+                left = if ($hasRect) { $r.Left } else { 0 }
+                top = if ($hasRect) { $r.Top } else { 0 }
+                right = if ($hasRect) { $r.Right } else { 0 }
+                bottom = if ($hasRect) { $r.Bottom } else { 0 }
+                enabled = [bool]$d.enabled
+                visible = [bool]$d.visible
+                focused = ($focusedNames -contains $d.text)
+            }
+        }
+    }
+    return [pscustomobject]@{
+        names = $names; buttons = $buttons; uia = $uiaOk; error = $uiaErr
+        text = ($names -join "`n")
+    }
+}
+function Get-Bred4Pids {
+    return @(Get-Process -Name bred4 -ErrorAction SilentlyContinue |
+             ForEach-Object { $_.Id })
+}
+function Get-TopSnapshot {
+    $list = @()
+    foreach ($w in @(Get-AllTopWindows)) {
+        $list += ("{0}:{1}:{2}:{3}:{4}" -f $w.pid, $w.cls, $w.title,
+                  $w.visible, ('0x{0:X}' -f $w.hwnd.ToInt64()))
+    }
+    return $list
+}
+function Click-TaskButton([IntPtr]$dlg, [string]$label, [int]$fallbackId) {
+    $info = Get-DialogInfo $dlg
+    $btn = @($info.buttons | Where-Object { $_.name -eq $label }) |
+           Select-Object -First 1
+    if (-not $btn) {
+        $btn = @($info.buttons | Where-Object { $_.name -like "*$label*" }) |
+               Select-Object -First 1
+    }
+    $cx = 0
+    $cy = 0
+    if ($btn -and $btn.cx -gt 0 -and $btn.cy -gt 0) {
+        $cx = $btn.cx
+        $cy = $btn.cy
+    } else {
+        $native = @(Get-Descendants $dlg | Where-Object {
+            $_.cls -eq 'Button' -and $_.text -eq $label }) |
+            Select-Object -First 1
+        if ($native) {
+            $r = New-Object Bred4Rect
+            if ([Bred4Win]::GetWindowRect($native.hwnd, [ref]$r)) {
+                $cx = [int](($r.Left + $r.Right) / 2)
+                $cy = [int](($r.Top + $r.Bottom) / 2)
+            }
+        }
+    }
+    if ($cx -gt 0 -and $cy -gt 0) {
+        for ($i = 0; $i -lt 3; $i++) {
+            [void][Bred4Win]::SetForegroundWindow($dlg)
+            Start-Sleep -Milliseconds 150
+            [void][Bred4Win]::SetCursorPos($cx, $cy)
+            Start-Sleep -Milliseconds 80
+            [Bred4Win]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 60
+            [Bred4Win]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 350
+            if (-not [Bred4Win]::IsWindow($dlg) -or
+                -not [Bred4Win]::IsWindowVisible($dlg)) {
+                return ("mouse@{0},{1}" -f $cx, $cy)
+            }
+        }
+    }
+    [void][Bred4Win]::SendMessageW($dlg, 0x0466, [IntPtr]$fallbackId,
+                                   [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 250
+    return ("tdm@{0},{1}" -f $cx, $cy)
+}
+function Wait-AppDialog([int]$procId, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        foreach ($w in @(Get-AllTopWindows)) {
+            if ($w.pid -eq $procId -and $w.cls -eq '#32770' -and
+                $w.title -eq 'Bred4' -and $w.visible) { return $w }
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $null
+}
+function Wait-SaveDialog([int]$parentPid, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        foreach ($w in @(Get-AllTopWindows)) {
+            if ($w.cls -eq '#32770' -and $w.title -eq 'Bred4' -and $w.visible) {
+                if ($w.pid -eq $parentPid) {
+                    return [pscustomobject]@{ kind = 'first'; win = $w }
+                }
+                $p = Get-Process -Id $w.pid -ErrorAction SilentlyContinue
+                if ($p -and $p.ProcessName -eq 'bred4') {
+                    return [pscustomobject]@{ kind = 'child'; win = $w }
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return [pscustomobject]@{ kind = ''; win = $null }
+}
+function Wait-WindowClosed([IntPtr]$hwnd, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        if (-not [Bred4Win]::IsWindow($hwnd)) { return $true }
+        if (-not [Bred4Win]::IsWindowVisible($hwnd)) { return $true }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
+function Wait-OnlyBred4Pid([int]$keepPid, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        $others = @(Get-Process -Name bred4 -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Id -ne $keepPid })
+        if ($others.Count -eq 0) { return $true }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
+function Wait-NoBred4([int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        $ps = @(Get-Process -Name bred4 -ErrorAction SilentlyContinue)
+        if ($ps.Count -eq 0) { return $true }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
+function Wait-DirtyState([int]$procId, [bool]$dirty, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        $w = @(Get-AppWindows $procId 'Bred4MainWnd') | Select-Object -First 1
+        if ($w -and ($w.title.Contains('*') -eq $dirty)) { return $true }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $false
+}
+function Get-MainTitle([int]$procId) {
+    $w = @(Get-AppWindows $procId 'Bred4MainWnd') | Select-Object -First 1
+    if ($w) { return $w.title }
+    return ''
+}
+function Wait-NewMainWindow([int[]]$oldPids, [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        foreach ($w in @(Get-AllTopWindows)) {
+            if ($w.cls -eq 'Bred4MainWnd' -and $w.visible -and
+                ($oldPids -notcontains $w.pid)) { return $w }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ((Get-Date) -lt $deadline)
+    return $null
+}
+function Get-EditPane([IntPtr]$hwnd) {
+    return @(Get-Descendants $hwnd | Where-Object {
+        $_.cls -eq 'Bred4EditCtrl' -and $_.visible }) | Select-Object -First 1
+}
+function Test-BytesEqual([byte[]]$a, [byte[]]$b) {
+    if ($a.Length -ne $b.Length) { return $false }
+    for ($i = 0; $i -lt $a.Length; $i++) {
+        if ($a[$i] -ne $b[$i]) { return $false }
+    }
+    return $true
+}
+function Start-LimitedBred4([string]$target, [string]$logFile,
+                            [string]$launcher, [string]$taskName) {
+    $oldPids = @(Get-Process -Name bred4 -ErrorAction SilentlyContinue |
+                  ForEach-Object { $_.Id })
+    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false `
+        -ErrorAction SilentlyContinue
+    $arg = ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass ' +
+            '-File "{0}" -Target "{1}" -LogFile "{2}"') -f
+           $launcher, $target, $logFile
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg
+    $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME `
+        -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $taskName -Action $action `
+        -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName $taskName
+    return (Wait-NewMainWindow -oldPids $oldPids -timeoutMs 15000)
+}
+function Close-S9App([int]$procId, [IntPtr]$hwnd, [string]$discardLabel) {
+    [void][Bred4Win]::PostMessageW($hwnd, 0x0010, [IntPtr]::Zero,
+                                   [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+    if (-not (Get-Process -Id $procId -ErrorAction SilentlyContinue)) {
+        return $true
+    }
+    $dlg = Wait-AppDialog $procId 2500
+    if ($dlg) {
+        [void](Click-TaskButton -dlg $dlg.hwnd -label $discardLabel `
+              -fallbackId 105)
+        [void](Wait-WindowClosed $dlg.hwnd 3000)
+    }
+    $deadline = (Get-Date).AddSeconds(8)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Get-Process -Id $procId -ErrorAction SilentlyContinue)) {
+            return $true
+        }
+        Start-Sleep -Milliseconds 150
+    }
+    return $false
+}
+function Invoke-S9 {
+    $protDir = 'C:\Program Files\Bred4ElevTest'
+    $target = Join-Path $protDir 'target.txt'
+    $launcher = Join-Path $AppDir 's9_launch.ps1'
+    $taskName = 'Bred4ElevS9'
+    $log = $Log
+    $initial = [Text.Encoding]::ASCII.GetBytes("base line`r`n")
+    $policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+    $p0 = Get-ItemProperty $policyPath
+    $policyBefore = ("{0}|{1}|{2}|{3}" -f $p0.EnableLUA,
+        $p0.ConsentPromptBehaviorAdmin, $p0.ConsentPromptBehaviorUser,
+        $p0.PromptOnSecureDesktop)
+    $script:extra.s9 = @{ policy_before = $policyBefore }
+    $parentPid = 0
+    $parentHwnd = [IntPtr]::Zero
+    try {
+        Step 's9-policy-before' ($policyBefore -eq '1|5|3|1') $policyBefore
+        if (Test-Path $protDir) {
+            Remove-Item $protDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        New-Item -ItemType Directory -Path $protDir -Force | Out-Null
+        [IO.File]::WriteAllBytes($target, $initial)
+        Remove-Item $log -Force -ErrorAction SilentlyContinue
+        $wrapText = @'
+param([string]$Target, [string]$LogFile)
+$env:BRED4_LOG = 'info'
+$env:BRED4_LOG_FILE = $LogFile
+Start-Process -FilePath (Join-Path $PSScriptRoot 'bred4.exe') -ArgumentList ('"' + $Target + '"') -WorkingDirectory $PSScriptRoot
+'@
+        [IO.File]::WriteAllText($launcher, $wrapText,
+            (New-Object Text.UTF8Encoding($false)))
+
+        Set-ItemProperty -Path $policyPath -Name ConsentPromptBehaviorAdmin `
+            -Value 0 -Type DWord
+        $script:extra.s9.policy_set = (Get-ItemProperty $policyPath).ConsentPromptBehaviorAdmin
+        $mw = Start-LimitedBred4 -target $target -logFile $log `
+            -launcher $launcher -taskName $taskName
+        $startDetail = if ($mw) { "pid=$($mw.pid)" } else { 'no window' }
+        Step 's9-start' ($null -ne $mw) $startDetail
+        if (-not $mw) { return }
+        $parentPid = $mw.pid
+        $parentHwnd = $mw.hwnd
+        [void][Bred4Win]::SetForegroundWindow($parentHwnd)
+        Start-Sleep -Milliseconds 600
+        Shot 's9-start'
+        $pane = Get-EditPane $parentHwnd
+        $paneDetail = if ($pane) { ('0x{0:X}' -f $pane.hwnd.ToInt64()) } else { 'none' }
+        Step 's9-pane' ($null -ne $pane) $paneDetail
+        if (-not $pane) { return }
+
+        # A: first save, elevated-child Cancel
+        [void][Bred4Win]::PostMessageW($pane.hwnd, 0x0102, [IntPtr]0x41,
+                                       [IntPtr]1)
+        $dirtyA = Wait-DirtyState $parentPid $true 3000
+        Step 's9-dirty-a' $dirtyA (Get-MainTitle $parentPid)
+        Post-Cmd $parentHwnd 202 | Out-Null
+        $first = Wait-AppDialog $parentPid 8000
+        Step 's9-first-dialog' ($null -ne $first) 'access denied dialog'
+        if (-not $first) { return }
+        $script:extra.s9.first_snapshot = Get-TopSnapshot
+        [void][Bred4Win]::SetForegroundWindow($first.hwnd)
+        Start-Sleep -Milliseconds 250
+        Shot 's9-first-dialog'
+        $fi = Get-DialogInfo $first.hwnd
+        $ftext = $fi.text
+        $script:extra.s9.first_dialog = $ftext
+        $script:extra.s9.first_buttons = @($fi.buttons | ForEach-Object {
+            ("{0}@{1},{2}-{3},{4} vis={5} en={6} foc={7}" -f
+             $_.name, $_.left, $_.top, $_.right, $_.bottom, $_.visible,
+             $_.enabled, $_.focused) })
+        $hasElev = @($fi.buttons | Where-Object {
+            $_.name -eq 'Save with administrator rights' }).Count -gt 0
+        $hasSaveAs = @($fi.buttons | Where-Object {
+            $_.name -eq 'Save As...' }).Count -gt 0
+        $hasCancel = @($fi.buttons | Where-Object {
+            $_.name -eq 'Cancel' }).Count -gt 0
+        $fContentOk = ($ftext -match 'access is denied') -and
+            ($ftext.IndexOf($target, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        Step 's9-first-content' ($fContentOk -and $hasElev -and $hasSaveAs -and
+             $hasCancel) ("content={0} elev={1} saveAs={2} cancel={3}" -f
+             $fContentOk, $hasElev, $hasSaveAs, $hasCancel)
+        $m1 = Click-TaskButton -dlg $first.hwnd `
+            -label 'Save with administrator rights' -fallbackId 107
+        $gone1 = Wait-WindowClosed $first.hwnd 4000
+        Step 's9-first-click' $gone1 ("method={0}" -f $m1)
+        if (-not $gone1) { return }
+        Start-Sleep -Milliseconds 800
+        $script:extra.s9.after_click_pids = Get-Bred4Pids
+        $script:extra.s9.after_click_snapshot = Get-TopSnapshot
+
+        $ch = Wait-SaveDialog $parentPid 15000
+        Step 's9-child-dialog' ($ch.kind -eq 'child') ("kind={0}" -f $ch.kind)
+        $script:extra.s9.child_wait_pids = Get-Bred4Pids
+        $script:extra.s9.child_wait_snapshot = Get-TopSnapshot
+        if ($ch.kind -ne 'child') { return }
+        $child = $ch.win
+        $script:extra.s9.child_pid = $child.pid
+        Shot 's9-child-dialog'
+        $ci = Get-DialogInfo $child.hwnd
+        $ctext = $ci.text
+        $script:extra.s9.child_text = $ctext
+        $cPath = $ctext.IndexOf($target,
+            [StringComparison]::OrdinalIgnoreCase) -ge 0
+        $cSize = $ctext -match 'Size:\s*\d+\s+bytes'
+        $cAct = $ctext -match 'replacing existing file'
+        $cInstr = $ctext -match 'will save this file with administrator rights'
+        Step 's9-child-content' ($cPath -and $cSize -and $cAct -and $cInstr) `
+            ("path={0} size={1} action={2} instr={3}" -f
+             $cPath, $cSize, $cAct, $cInstr)
+        $cancelBtn = @($ci.buttons | Where-Object { $_.name -eq 'Cancel' }) |
+                     Select-Object -First 1
+        $focus = Get-FocusOf $child.hwnd
+        $focusedCancel = $false
+        if ($cancelBtn) {
+            $focusedCancel = [bool]$cancelBtn.focused -or
+                ($cancelBtn.hwnd -ne [IntPtr]::Zero -and
+                 $focus -eq $cancelBtn.hwnd)
+        }
+        $script:extra.s9.cancel_focused = $focusedCancel
+        Step 's9-child-default-cancel' $focusedCancel `
+            ("cancelFocused={0} focus=0x{1:X}" -f $focusedCancel,
+             $focus.ToInt64())
+        $mc = Click-TaskButton -dlg $child.hwnd -label 'Cancel' `
+            -fallbackId 2
+        $goneC = Wait-WindowClosed $child.hwnd 4000
+        $childGoneC = Wait-OnlyBred4Pid $parentPid 5000
+        $bytesC = [IO.File]::ReadAllBytes($target)
+        $sameC = Test-BytesEqual $bytesC $initial
+        $dirtyC = (Get-MainTitle $parentPid).Contains('*')
+        $enabledC = [Bred4Win]::IsWindowEnabled($parentHwnd)
+        Step 's9-child-cancel' ($goneC -and $childGoneC -and $sameC -and
+             $dirtyC -and $enabledC) `
+            ("method={0} gone={1} childGone={2} same={3} dirty={4} enabled={5}" `
+             -f $mc, $goneC, $childGoneC, $sameC, $dirtyC, $enabledC)
+        Shot 's9-after-cancel'
+        if (-not ($goneC -and $childGoneC -and $sameC -and $dirtyC -and
+                  $enabledC)) { return }
+
+        # B: first save, elevated-child Continue
+        Start-Sleep -Milliseconds 300
+        Post-Cmd $parentHwnd 202 | Out-Null
+        $firstB = Wait-AppDialog $parentPid 8000
+        Step 's9-first-dialog-again' ($null -ne $firstB) 'seen not set on cancel'
+        if (-not $firstB) { return }
+        $mB = Click-TaskButton -dlg $firstB.hwnd `
+            -label 'Save with administrator rights' -fallbackId 107
+        $goneB0 = Wait-WindowClosed $firstB.hwnd 4000
+        $chB = Wait-SaveDialog $parentPid 15000
+        Step 's9-child-dialog-b' ($chB.kind -eq 'child') `
+            ("kind={0} gone={1} method={2}" -f $chB.kind, $goneB0, $mB)
+        if ($chB.kind -ne 'child') { return }
+        $childB = $chB.win
+        $mB2 = Click-TaskButton -dlg $childB.hwnd -label 'Continue' `
+            -fallbackId 100
+        $goneB = Wait-WindowClosed $childB.hwnd 4000
+        $childGoneB = Wait-OnlyBred4Pid $parentPid 5000
+        $cleanB = Wait-DirtyState $parentPid $false 5000
+        $bytesB = [IO.File]::ReadAllBytes($target)
+        $textB = [Text.Encoding]::ASCII.GetString($bytesB)
+        $contentB = ($bytesB.Length -eq ($initial.Length + 1)) -and
+                    $textB.Contains('A')
+        $tempsB = @(Get-ChildItem $protDir -Force |
+                    Where-Object { $_.Name -ne 'target.txt' })
+        $script:extra.s9.first_saved = $textB
+        Step 's9-save-first' ($goneB -and $childGoneB -and $cleanB -and
+             $contentB -and ($tempsB.Count -eq 0)) `
+            ("method={0} gone={1} childGone={2} clean={3} len={4} hasA={5} temps={6}" `
+             -f $mB2, $goneB, $childGoneB, $cleanB, $bytesB.Length,
+             $textB.Contains('A'), $tempsB.Count)
+        Shot 's9-after-first-save'
+        if (-not ($goneB -and $childGoneB -and $cleanB -and $contentB)) {
+            return
+        }
+
+        # C: second save, seen skip (no first-time dialog)
+        [void][Bred4Win]::PostMessageW($pane.hwnd, 0x0102, [IntPtr]0x42,
+                                       [IntPtr]1)
+        $dirtyB2 = Wait-DirtyState $parentPid $true 3000
+        Step 's9-dirty-b' $dirtyB2 (Get-MainTitle $parentPid)
+        Post-Cmd $parentHwnd 202 | Out-Null
+        $kindC = Wait-SaveDialog $parentPid 8000
+        Step 's9-seen-skip' ($kindC.kind -eq 'child') `
+            ("kind={0}" -f $kindC.kind)
+        if ($kindC.kind -eq 'first') {
+            [void](Click-TaskButton -dlg $kindC.win.hwnd `
+                  -label 'Save with administrator rights' -fallbackId 107)
+            [void](Wait-WindowClosed $kindC.win.hwnd 4000)
+            $kindC = Wait-SaveDialog $parentPid 15000
+        }
+        if ($kindC.kind -ne 'child') { return }
+        $childC = $kindC.win
+        $mC = Click-TaskButton -dlg $childC.hwnd -label 'Continue' `
+            -fallbackId 100
+        $goneC2 = Wait-WindowClosed $childC.hwnd 4000
+        $childGoneC2 = Wait-OnlyBred4Pid $parentPid 5000
+        $cleanC = Wait-DirtyState $parentPid $false 5000
+        $bytesC2 = [IO.File]::ReadAllBytes($target)
+        $textC2 = [Text.Encoding]::ASCII.GetString($bytesC2)
+        $contentC = ($bytesC2.Length -eq ($initial.Length + 2)) -and
+                    $textC2.Contains('A') -and $textC2.Contains('B')
+        $tempsC = @(Get-ChildItem $protDir -Force |
+                    Where-Object { $_.Name -ne 'target.txt' })
+        $script:extra.s9.second_saved = $textC2
+        Step 's9-save-second' ($goneC2 -and $childGoneC2 -and $cleanC -and
+             $contentC -and ($tempsC.Count -eq 0)) `
+            ("method={0} gone={1} childGone={2} clean={3} len={4} hasAB={5}/{6} temps={7}" `
+             -f $mC, $goneC2, $childGoneC2, $cleanC, $bytesC2.Length,
+             $textC2.Contains('A'), $textC2.Contains('B'), $tempsC.Count)
+        if (-not ($goneC2 -and $childGoneC2 -and $cleanC -and $contentC)) {
+            return
+        }
+
+        # D: read-only target -> Save As offer, Cancel keeps dirty
+        [IO.File]::SetAttributes($target, [IO.FileAttributes]::ReadOnly)
+        [void][Bred4Win]::PostMessageW($pane.hwnd, 0x0102, [IntPtr]0x43,
+                                       [IntPtr]1)
+        [void](Wait-DirtyState $parentPid $true 3000)
+        Post-Cmd $parentHwnd 202 | Out-Null
+        $roDlg = Wait-AppDialog $parentPid 8000
+        Step 's9-readonly-dialog' ($null -ne $roDlg) 'Save As offer'
+        if ($roDlg) {
+            $ri = Get-DialogInfo $roDlg.hwnd
+            $script:extra.s9.readonly_text = $ri.text
+            $roCancel = @($ri.buttons | Where-Object {
+                $_.name -eq 'Cancel' }).Count -gt 0
+            $roSaveAs = @($ri.buttons | Where-Object {
+                $_.name -eq 'Save As...' }).Count -gt 0
+            $roContent = ($ri.text -match 'read-only') -and $roCancel -and
+                         $roSaveAs
+            Step 's9-readonly-content' $roContent `
+                ("readonly={0} cancel={1} saveAs={2}" -f
+                 ($ri.text -match 'read-only'), $roCancel, $roSaveAs)
+            Shot 's9-readonly-dialog'
+            $mRO = Click-TaskButton -dlg $roDlg.hwnd -label 'Cancel' `
+                -fallbackId 2
+            $goneD = Wait-WindowClosed $roDlg.hwnd 4000
+            $bytesD = [IO.File]::ReadAllBytes($target)
+            $sameD = Test-BytesEqual $bytesD $bytesC2
+            $dirtyD = (Get-MainTitle $parentPid).Contains('*')
+            $enabledD = [Bred4Win]::IsWindowEnabled($parentHwnd)
+            $childNone = Wait-OnlyBred4Pid $parentPid 1000
+            Step 's9-readonly' ($goneD -and $sameD -and $dirtyD -and
+                 $enabledD -and $childNone) `
+                ("method={0} gone={1} same={2} dirty={3} enabled={4} noChild={5}" `
+                 -f $mRO, $goneD, $sameD, $dirtyD, $enabledD, $childNone)
+            Shot 's9-after-readonly-cancel'
+        }
+        [IO.File]::SetAttributes($target, [IO.FileAttributes]::Normal)
+
+        # E: target changed while child dialog is open -> changed, no write
+        [void][Bred4Win]::PostMessageW($pane.hwnd, 0x0102, [IntPtr]0x44,
+                                       [IntPtr]1)
+        [void](Wait-DirtyState $parentPid $true 3000)
+        Post-Cmd $parentHwnd 202 | Out-Null
+        $kindE = Wait-SaveDialog $parentPid 8000
+        if ($kindE.kind -eq 'first') {
+            Step 's9-changed-no-first' $false 'first dialog repeated'
+            [void](Click-TaskButton -dlg $kindE.win.hwnd `
+                  -label 'Save with administrator rights' -fallbackId 107)
+            [void](Wait-WindowClosed $kindE.win.hwnd 4000)
+            $kindE = Wait-SaveDialog $parentPid 15000
+        } else {
+            Step 's9-changed-no-first' ($kindE.kind -eq 'child') `
+                ("kind={0}" -f $kindE.kind)
+        }
+        if ($kindE.kind -ne 'child') { return }
+        $childE = $kindE.win
+        $external = [Text.Encoding]::ASCII.GetBytes("external change`r`n")
+        [IO.File]::WriteAllBytes($target, $external)
+        Start-Sleep -Milliseconds 400
+        $mE = Click-TaskButton -dlg $childE.hwnd -label 'Continue' `
+            -fallbackId 100
+        $goneE = Wait-WindowClosed $childE.hwnd 4000
+        $childGoneE = Wait-OnlyBred4Pid $parentPid 5000
+        Start-Sleep -Milliseconds 400
+        $bytesE = [IO.File]::ReadAllBytes($target)
+        $extPreserved = Test-BytesEqual $bytesE $external
+        $dirtyE = (Get-MainTitle $parentPid).Contains('*')
+        $enabledE = [Bred4Win]::IsWindowEnabled($parentHwnd)
+        $toast = @(Get-AllTopWindows | Where-Object {
+            $_.cls -eq 'Bred4ToastWnd' -and $_.pid -eq $parentPid -and
+            $_.visible })
+        $toastVisible = $toast.Count -gt 0
+        Shot 's9-changed-toast'
+        Step 's9-changed' ($goneE -and $childGoneE -and $extPreserved -and
+             $dirtyE -and $enabledE) `
+            ("method={0} gone={1} childGone={2} ext={3} dirty={4} enabled={5}" `
+             -f $mE, $goneE, $childGoneE, $extPreserved, $dirtyE, $enabledE)
+        Step 's9-changed-toast' $toastVisible `
+            ("toastVisible={0}" -f $toastVisible)
+
+        $closed = Close-S9App -procId $parentPid -hwnd $parentHwnd `
+            -discardLabel "Don't Save"
+        Step 's9-close' $closed ("closed={0}" -f $closed)
+        Start-Sleep -Milliseconds 500
+        $logText = ''
+        if (Test-Path $log) { $logText = Get-Content $log -Raw }
+        $okCount = ([regex]::Matches($logText, 'saved elevated ok:')).Count
+        $roLog = $logText -match 'read-only target'
+        $floOk = $logText -match 'flo exit: 0'
+        $leak = $logText -match 'LEAK'
+        $script:extra.s9.log_elevated_ok = $okCount
+        Step 's9-log' ($okCount -eq 2 -and $roLog -and $floOk -and (-not $leak)) `
+            ("elevated_ok={0} readonly={1} flo={2} leak={3}" -f
+             $okCount, $roLog, $floOk, $leak)
+
+        # F: parent killed while child confirmation dialog is open
+        $mw2 = Start-LimitedBred4 -target $target -logFile $log `
+            -launcher $launcher -taskName $taskName
+        $s2detail = if ($mw2) { "pid=$($mw2.pid)" } else { 'no window' }
+        Step 's9-start2' ($null -ne $mw2) $s2detail
+        if ($mw2) {
+            $pid2 = $mw2.pid
+            $hwnd2 = $mw2.hwnd
+            [void][Bred4Win]::SetForegroundWindow($hwnd2)
+            Start-Sleep -Milliseconds 600
+            $pane2 = Get-EditPane $hwnd2
+            if ($pane2) {
+                [void][Bred4Win]::PostMessageW($pane2.hwnd, 0x0102,
+                                               [IntPtr]0x45, [IntPtr]1)
+                [void](Wait-DirtyState $pid2 $true 3000)
+                Post-Cmd $hwnd2 202 | Out-Null
+                $first2 = Wait-AppDialog $pid2 8000
+                if ($first2) {
+                    [void](Click-TaskButton -dlg $first2.hwnd `
+                          -label 'Save with administrator rights' `
+                          -fallbackId 107)
+                    [void](Wait-WindowClosed $first2.hwnd 4000)
+                    $ch2 = Wait-SaveDialog $pid2 15000
+                    if ($ch2.kind -eq 'child') {
+                        $script:extra.s9.kill_child_pid = $ch2.win.pid
+                        Stop-Process -Id $pid2 -Force `
+                            -ErrorAction SilentlyContinue
+                        $goneDlg2 = Wait-WindowClosed $ch2.win.hwnd 8000
+                        $childGone2 = Wait-NoBred4 8000
+                        $bytesF = [IO.File]::ReadAllBytes($target)
+                        $extStill = Test-BytesEqual $bytesF $external
+                        Step 's9-parent-kill' ($goneDlg2 -and $childGone2 -and
+                             $extStill) `
+                            ("dialogGone={0} childGone={1} ext={2}" `
+                             -f $goneDlg2, $childGone2, $extStill)
+                    } else {
+                        Step 's9-parent-kill' $false `
+                            ("child dialog kind={0}" -f $ch2.kind)
+                    }
+                } else {
+                    Step 's9-parent-kill' $false 'first dialog missing'
+                }
+            } else {
+                Step 's9-parent-kill' $false 'pane missing'
+            }
+        }
+    } finally {
+        try {
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false `
+                -ErrorAction SilentlyContinue
+        } catch { }
+        try {
+            Get-Process -Name bred4 -ErrorAction SilentlyContinue |
+                ForEach-Object {
+                    Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+                }
+        } catch { }
+        try {
+            Set-ItemProperty -Path $policyPath -Name ConsentPromptBehaviorAdmin `
+                -Value $p0.ConsentPromptBehaviorAdmin -Type DWord
+        } catch { }
+        try {
+            if (Test-Path $protDir) {
+                Get-ChildItem $protDir -Force -ErrorAction SilentlyContinue |
+                    ForEach-Object {
+                        try {
+                            $_.Attributes = [IO.FileAttributes]::Normal
+                        } catch { }
+                    }
+                Remove-Item $protDir -Recurse -Force `
+                    -ErrorAction SilentlyContinue
+            }
+            Remove-Item $launcher -Force -ErrorAction SilentlyContinue
+        } catch { }
+        $p1 = Get-ItemProperty $policyPath
+        $policyAfter = ("{0}|{1}|{2}|{3}" -f $p1.EnableLUA,
+            $p1.ConsentPromptBehaviorAdmin, $p1.ConsentPromptBehaviorUser,
+            $p1.PromptOnSecureDesktop)
+        $script:extra.s9.policy_after = $policyAfter
+        Step 's9-policy-restored' ($policyAfter -eq $policyBefore) $policyAfter
+    }
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
     Step 'exe' (Test-Path $Exe) $Exe
     if (-not (Test-Path $Exe)) { Save-Result }
+
+    $onlyS9 = ($want.Count -eq 1 -and $want[0] -eq 'S9')
+    if ($onlyS9) {
+        Invoke-S9
+        Save-Result
+    }
 
     if (Want 'S3') {
         $env:BRED4_PRINT_BACKEND = 'gdi'

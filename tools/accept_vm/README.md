@@ -37,9 +37,23 @@
   фолбэк несёт 1.37 em — `s8-emoji-mono` показывает его вписанным
   (`draw_mono_fitted`), в логе `render: target=d2d`, `font slot 3: 'Segoe UI
   Symbol'` и строка `color: run ... (scale ...)`; settings удаляются после.
+- **S9**: elevated save end-to-end. Ограниченный (`RunLevel Limited`)
+  `bred4.exe` открывает `C:\Program Files\Bred4ElevTest\target.txt`;
+  `ConsentPromptBehaviorAdmin` временно `0` (auto-approve, восстанавливается в
+  `finally` до исходного `1|5|3|1`). Проверяются: первый диалог доступа с
+  кнопками `Save with administrator rights`/`Save As...`/`Cancel` (default
+  Cancel), видимость и содержимое elevated-child TaskDialog (полный путь,
+  размер, `replacing existing file`, default Cancel), Cancel без записи и без
+  seen-флага, Continue с записью и `saved elevated ok … (tier 1)`, пропуск
+  первого диалога после успеха, read-only → Save As offer, изменение файла
+  при открытом child-диалоге → `changed` + тост без автоконфликта, kill parent
+  → child cancels без записи, `flo exit: 0` без `LEAK`. Реальный secure-desktop
+  UAC (Cancel/OTS/standard deny), DPI/HC/bidi остаются ручным чек-листом
+  `docs/notes/manual_save_elevation_checklist_2026-12-19.md`.
 
 Первый прогон — L0 (пробы лабы) + S1/S5. Второй — S1–S8 (S6 — тема/toolbar,
-S7 — end-session, S8 — эмодзи) на той же VM после зелёного smoke.
+S7 — end-session, S8 — эмодзи) на той же VM после зелёного smoke. S9
+запускается отдельно: `-Mode smoke -Scenarios S9`.
 
 ## Параллельные запуски
 

@@ -1,5 +1,10 @@
 # Ручной чек-лист: elevated save / pipe (пункт 3) — 2026-12-19
 
+Автоматизированная функциональная VM-приёмка `S9` (UAC auto-approve,
+TaskDialog, Cancel/Continue, read-only, changed, kill parent) пройдена
+21.12 — см. `docs/notes/vm_save_elevation_2026-12-21.md`. Пункты ниже
+остаются ручными: реальный secure desktop UAC, OTS/credentials, DPI/HC/bidi.
+
 Выполняется вручную на **интерактивном** рабочем столе VM-клона с
 **штатным UAC** (`EnableLUA=1`, `ConsentPromptBehaviorAdmin=5`,
 `ConsentPromptBehaviorUser=3`, `PromptOnSecureDesktop=1`). На host не

@@ -1,0 +1,79 @@
+# VM-приёмка elevated save (S9) — 2026-12-21
+
+## Стенд и метод
+
+- Hyper-V клон `bred4win32-20261219-153927-01` (Windows 11 Pro 24H2,
+  headless, `ciadmin`, session 1), сборка `DebugStatic` от 21.12.
+- Сценарий `S9` добавлен в `tools/accept_vm/guest/driver.ps1`; запуск:
+  `powershell -File tools/accept_vm/run-acceptance.ps1 -Mode smoke -Scenarios S9`.
+- Гость: политика UAC до/после — `1|5|3|1` (`EnableLUA=1`,
+  `ConsentPromptBehaviorAdmin=5`, `ConsentPromptBehaviorUser=3`,
+  `PromptOnSecureDesktop=1`). На время автоматического прогона
+  выставлялось `ConsentPromptBehaviorAdmin=0` (UAC auto-approve, как в
+  probe), затем восстановлено; `s9-policy-restored` PASS.
+- Ограниченный `bred4.exe` запускался scheduled task `RunLevel Limited` и
+  открывал `C:\Program Files\Bred4ElevTest\target.txt` (наследуемые ACL:
+  чтение разрешено, запись обычному токену запрещена). Драйвер работал с
+  `RunLevel Highest`, клики — реальной мышью, скриншоты — изнутри гостя.
+- Всего 29/29 шагов PASS; артефакты:
+  `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261221-151915\`
+  (`result.json`, `driver.log`, `bred4_dbg.log`, `screens\s9-*.png`).
+
+## Что проверено (S9)
+
+| Проверка | Результат |
+|---|---|
+| Первый Save в Program Files: TaskDialog «Cannot save file / … access is denied», кнопки `Save with administrator rights`, `Save As...`, `Cancel`; default — `Cancel` (фокус на Cancel) | PASS |
+| UAC auto-approve, elevated-child TaskDialog видим: полный путь, `Size: 12 bytes`, `Action: replacing existing file`, инструкция; default — `Cancel` (фокус) | PASS |
+| Cancel в child: child завершён, target не изменён, dirty сохранён, главное окно снова enabled; seen-флаг не выставлен (повторный Save снова показывает первый диалог) | PASS |
+| Continue: запись выполнена, `saved elevated ok: … (tier 1)`, dirty снят, `Abase line\r\n` (12 байт), временных файлов в каталоге нет | PASS |
+| Второй Save после успеха: первый диалог пропущен (seen), сразу child-подтверждение; файл обновлён (`ABbase line\r\n`, 13 байт), dirty снят | PASS |
+| Read-only target: диалог «The file is read-only. Save under a different name?» с `Save As...`/`Cancel`; Cancel — файл не изменён, dirty сохранён, child не запускался; в логе `read-only target` | PASS |
+| Target изменён другим процессом при открытом child-диалоге → Continue: child вернул `changed`, внешнее содержимое сохранено, dirty остался, тост «The file changed on disk and was not saved. Press Ctrl+S again to resolve.» видим (`Bred4ToastWnd`), автоматического конфликт-диалога нет | PASS |
+| Штатное закрытие (dirty → «Don't Save»): `flo exit: 0`, `LEAK` отсутствует; в логе два `saved elevated ok` (tier 1), `read-only target`, `elevated changed on disk` | PASS |
+| Kill parent во время открытого child-диалога: child завершился `cancelled`, target не изменён, child-процесс не остался | PASS |
+| Политика UAC после прогона | `1|5|3|1` PASS |
+
+Отдельный smoke `-Scenarios S1,S5` на той же сборке/клоне — 8/8 PASS
+(`20261221-152243`).
+
+## Найденные и исправленные дефекты
+
+1. **Elevated-child TaskDialog был невидим.** `launch_elevated_child()`
+   запускал child через `ShellExecuteExW(runas)` с `si.nShow = SW_HIDE`;
+   окно `#32770` создавалось (`visible=False`), процесс child жил, но
+   пользователь диалога не видел. Исправлено: `si.nShow = SW_SHOWNORMAL`
+   (у child нет своего главного окна, только TaskDialog).
+2. **После успешной записи показывался ложный «changed on disk» вместо
+   commit.** `SetFocus(g_active_pane)` вызывался сразу после
+   `win_elevate_run_modal` до обработки результата и
+   `win_session_save_committed`; активация главного окна запускала
+   `activate_disk_check`, который видел новый файл на диске против старой
+   меты и открывал модальный диалог «Reload and discard your unsaved
+   changes?», оставляя документ dirty. Исправлено: фокус возвращается
+   только после commit и `doc_ui_refresh()` (флаг `elevate_ok`).
+3. **После результата `changed` автоматически открывался конфликт-диалог**
+   (из-за того же `activate_disk_check` при активации), хотя по решению
+   Q23 нужен только тост и dirty. Исправлено: ветка `WIN_ELEVATE_CHANGED`
+   логирует событие, помечает текущее состояние диска через
+   `win_session_note_disk_notice()` + `doc_ui_refresh()` (статусбар
+   «changed on disk»), показывает тост; следующий Ctrl+S открывает
+   обычный диалог разрешения конфликта.
+
+Добавлены логи исходов elevated-save: `elevated cancelled`,
+`elevated changed on disk`, `elevated failed: status … winerr …`.
+
+## Гейт
+
+- `gate.bat` Debug: 83/83 + perf 6/6, skip нет, `/WX` чисто.
+- `build.bat DebugStatic` — чисто.
+
+## Осталось ручным (не покрыто S9)
+
+- Реальный интерактивный secure desktop UAC: Cancel (`ERROR_CANCELLED`
+  1223), over-the-shoulder credentials, standard-user auto-deny — см.
+  `manual_save_elevation_checklist_2026-12-19.md` M1–M3.
+- Визуальная проверка TaskDialog при 150% DPI, High Contrast,
+  bidi/управляющих символах, Narrator.
+- Ветки `Save As...` из первого диалога и read-only/unreadable предложения
+  Save As; создание нового файла (`creating new file`) через elevated-save.

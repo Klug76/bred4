@@ -802,7 +802,7 @@ static bool launch_elevated_child(const WCHAR *pipe_name,
     si.lpFile = exe;
     si.lpParameters = params;
     si.lpDirectory = L"C:\\Windows\\System32";
-    si.nShow = SW_HIDE;
+    si.nShow = SW_SHOWNORMAL;
     BOOL ok = ShellExecuteExW(&si);
     if (!ok) {
         if (out_err) *out_err = GetLastError();

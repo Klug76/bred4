@@ -5,8 +5,9 @@
 (временные файлы/%TEMP%/CRC32) заменены на named pipe, SHA-256,
 PID-binding, Tier 1/Tier 2 проверку и подтверждение child. Код:
 `win_elevate.[ch]`, `win_file_io.[ch]`, `win_main_save.c`, `win_cli.[ch]`,
-`win_main.c`, тесты `test_elevate_win32`; ручная UAC-приёмка в VM —
-pending. Дата: 2026-12-19.
+`win_main.c`, тесты `test_elevate_win32`; автоматизированная VM-приёмка S9
+(21.12) — PASS, см. `docs/notes/vm_save_elevation_2026-12-21.md`; ручная
+UAC secure-desktop приёмка в VM — pending. Дата: 2026-12-19.
 Основание: backlog `docs/PLAN.md:1392`, аудит
 `docs/notes/audit_backlog_2026-11-23.md:55-56`, аудит плана
 `docs/notes/audit_plan_save_elevation_2026-12-19.md`, план и аудит пробы
