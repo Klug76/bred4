@@ -209,3 +209,9 @@ Release не собирался (только по указанию).
 **Тесты.** `testDiagPainting` проверяет усиленный зигзаг (пиксели выше старой амплитуды), tint-бейдж справа от номера и у верха, белые поля сверху/снизу и слева, тёмные пиксели цифры поверх фона. `./build.sh Debug` — exit 0; `ctest --test-dir build -LE perf --output-on-failure` — **78/78 passed**, 81.9 с.
 
 **GUI-приёмка.** `build/bred4.app` с `/tmp/bred4_gui_accept/diag.json` (ошибки на строках 2, 3, 12, 13): в светлой и тёмной теме видны усиленные красные волны и розовые rounded-rect подложки под номерами (1- и 2-значными), красной точки слева нет; тема возвращена в System; `Cmd+Q` → `flo exit: 0 live blocks, 0 bytes`, файл не изменён.
+
+## 2026-12-21 — pull f51e612: проверка mac после win32/tty-правок
+
+**Что притянуто.** `git pull` `5eddb55..f51e612` (45 файлов, +2037/−143): Win-лог перенесён в `%LOCALAPPDATA%\Bred4\bred4_dbg.log` + `BRED4_LOG_FILE`, тихий Release-выход tty, Win32-диагностика (бейдж под номером и масштабируемый зигзаг), рекурсивный `win_file_dir_ensure`, рекурсивный `tty_file_make_dir`, `tty_render` красит номера строк с диагностикой в `theme.error`, планы/аудит/handoff. Mac-код (`src/platform/mac`, `src/core`) не менялся, но затронуты разделяемые tty-исходники (`tty_app.c`, `tty_render.c`, `tty_file_io.c`, `tty_main.c`), tty-тесты (`test_tty_app`, `test_tty_file_io`, `test_tty_scan`), `CMakeLists.txt` (win-цели) и `tests/check_fs_policy.cmake`.
+
+**Проверка.** Переконфигурен `build/` (Ninja Debug), `cmake --build build --parallel` — без ошибок; `ctest --test-dir build -LE perf --output-on-failure` — **78/78 passed** (82.4 с), `ctest -L perf --repeat until-pass:3` — **2/2 passed** (4.3 с). Правок для mac не потребовалось.
