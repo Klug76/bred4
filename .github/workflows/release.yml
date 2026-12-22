@@ -172,20 +172,23 @@ jobs:
               `br4`, the terminal front-end.
 
             **In this build**
-            - SystemVerilog: missing backtick, comma, semicolon and separator
-              diagnostics; better recovery; `checker`/`endchecker`, SVA and
-              modern keyword highlighting, inline instances and header
-              imports; fixed `always @(*)` attributes.
-            - Brackets: enclosing-pair and red unmatched-bracket highlights
-              on Windows, macOS and `br4`.
-            - Diagnostics: line-number badge and scaled squiggles on Windows
-              and macOS; error-colored line numbers in `br4`.
-            - Emoji: fitted to grid cells on Windows; skin-tone paste and
-              axis insertion count as one cluster.
-            - Windows and `br4`: recursive state/config directories; clean
-              Release exit writes no Windows log and prints no `br4`
-              `flo exit` line. Windows log moved to
-              `%LOCALAPPDATA%\Bred4\bred4_dbg.log` (`BRED4_LOG_FILE` override).
+            - Windows: saving an existing protected file (for example under
+              `Program Files`) now offers `Save with administrator rights`: a
+              UAC prompt, a confirmation dialog with the target path and size,
+              and a verified elevated write over a secured named pipe.
+            - Diagnostics: warnings are now separate from errors — yellow
+              squiggle and gutter badge, `N err` / `M warn` in the status bar,
+              and errors take precedence where they overlap.
+              CSV/HTML/Markdown/INI advisory checks are warnings;
+              SystemVerilog gains missing-comma diagnostics in ANSI port lists
+              and a warning for a suspicious single `/`.
+            - macOS: `Line Numbers`, `Word Wrap` and `Show Invisibles`
+              checkboxes in Settings, synced with the View menu and split panes.
+            - `br4`: View toggles (line numbers, wrap, invisibles) persist in
+              `settings.ini` on exit; wrapped rows below the document stay
+              blank.
+            - Windows: a persisted `Show line numbers = 0` now starts with the
+              gutter hidden.
 
             **Known issues**
             - Printing to paper has been verified with virtual printers
