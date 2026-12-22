@@ -114,3 +114,15 @@
 ## 2026-12-22 — README: бейдж Download на страницу релизов
 
 **Правка.** В `README.md` и `README_RU.md` под переключателем языка добавлен бейдж `download | Windows x64` (shields.io, for-the-badge) со ссылкой на `https://github.com/Klug76/bred4/releases`. Прямой `releases/latest/download` не используется: 0.x-релизы prerelease, поэтому GitHub не считает их latest, а имена ассетов версионные.
+
+## 2026-12-22 — Релиз 0.3.2: elevated save, warning diagnostics и UI-фиксы
+
+**Что вошло**: Windows elevated save существующих защищённых файлов (`Save with administrator rights`, UAC, wait-диалог, подтверждение child, запись через protected named pipe, v3-протокол); диагностика WARN-уровня (жёлтая волна/бейдж, `N err`/`M warn` в статус-баре, приоритет error, CSV/HTML/Markdown/INI-предупреждения, SV port-list commas и одиночный `/`); macOS Settings checkboxes `Line Numbers`/`Word Wrap`/`Show Invisibles`; `br4` — сохранение View-переключателей в `settings.ini` при выходе, пустые wrap-строки ниже документа; Windows fix `Show line numbers = 0` при старте; README Download badge на страницу релизов.
+
+**Release notes**: тело релиза сокращено до пяти пунктов; после публикации по просьбе автора уточнена формулировка (isolated elevated helper, stray `/`, clean and blank, startup bug); обновлены опубликованное тело `v0.3.2` (`gh release edit`) и блок `In this build` в `.github/workflows/release.yml`.
+
+**Проверки**: `gate.bat release` — Debug 83/83 + perf 6/6, ReleaseStatic 83/83 + perf 6/6, skip'ов нет; WSL Ubuntu 24.04 свежий Release `~/bred4-release-032` — сборка без ошибок, `ctest -LE perf` 65/65 (145.7 с); `VersionInfo` `build/ReleaseStatic/bred4.exe` — 0.3.2/0.3.2, `Bred4 text editor`.
+
+**CI и публикация**: tag `v0.3.2` → `4855571b`; Release run `51131681104` — success; macOS run `51131681558` — success, artifact `bred4-0.3.2-macos` (5 743 226 Б, не истёк). Release https://github.com/Klug76/bred4/releases/tag/v0.3.2: title `Bred4 0.3.2`, prerelease, assets `bred4-0.3.2-windows-x64.exe` (6 760 448 Б, sha256 `7776e468…`) и `bred4-0.3.2-linux-x86_64.tar.gz` (5 358 433 Б, sha256 `59ab1684…`). Скачанный exe — VersionInfo 0.3.2/0.3.2, `Bred4 text editor`; архив содержит `br4` (6 609 200 Б, `-rwxr-xr-x`), максимальный символ `GLIBC_2.34` (пол ≤ 2.35).
+
+**Осталось**: открытых блокеров нет; прежние известные ограничения (физические принтеры, English-only UI, экзотические шрифты/D3D). TTY elevated-save — только план, не вошёл.
