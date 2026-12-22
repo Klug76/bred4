@@ -1,286 +1,359 @@
 # План: elevated-save в TTY (`br4`, Linux-first) через sudo + Unix socket
 
-Статус: ред. 1 — план этапа на 2026-12-22, реализация **не начата**.
-Основание: grilling Q1–Q16, архитектурные заметки
-`docs/notes/audit/audit22.12.26/2/tty_elevate_architecture_notes.md`,
-Windows-реализация elevated save (`win_elevate.[ch]`) как эталон
-security-контура, но без переноса Win32-кода в POSIX.
+Статус: ред. 2 — план этапа на 2026-12-22, реализация **не начата**.
+Основание: grilling Q1–Q16 (`docs/notes/audit/audit22.12.26/2/`), аудит
+`docs/notes/audit_plan_tty_elevate_2026-12-22.md`, second opinion
+`docs/notes/audit/audit22.12.26/3/`, решения раунда 2026-12-22 (ниже —
+итоговый контракт). Windows-реализация elevated save (`win_elevate.[ch]`) —
+ориентир по security-контуру, но без переноса Win32-кода в POSIX.
 
 ## 1. Цель и границы
 
 Дать TUI-редактору `br4` на Linux возможность сохранить открытый
 защищённый файл (например root-owned `0644`/`0600` в `/etc`), когда
-обычный `tty_file_write_atomic` вернул `EACCES`, через явное подтверждение
-в TUI, `sudo` и обязательное подтверждение в elevated-child, с атомарной
-записью, сохранением метаданных и fail-closed проверкой результата.
+обычный `tty_file_write_atomic` вернул `EACCES`/`EPERM`, через явное
+подтверждение в TUI, `sudo` и обязательное подтверждение в elevated-child,
+с атомарной записью `temp + renameat`, сохранением метаданных и
+fail-closed проверкой результата.
 
 Не входит в этап:
-- macOS GUI (не трогаем) и macOS TTY (отдельный этап позже; код держим
+- macOS GUI (не трогаем) и macOS TTY (отдельный этап позже; код
   Linux-first с `#ifdef __linux__`/заготовками под POSIX);
 - создание нового файла в защищённом каталоге (Q7 — только существующий
-  файл; `creating new file` не поддерживаем);
-- `doas`/`pkexec`/`sudo` из `$PATH` (Q11 — только фиксированные пути);
+  файл; при `ENOENT` elevated-save не предлагается);
+- запись в файлы с несколькими жёсткими ссылками (`st_nlink > 1`) —
+  отказ без sudo; in-place ветки нет (решение раунда);
+- файлы со special bits (`07000`: setuid/setgid/sticky) и
+  `security.capability`/`security.ima`/`security.evm` — отказ без sudo;
+- `doas`/`pkexec`/`sudo` из `$PATH`, NixOS `/run/wrappers/bin/sudo`
+  (backlog);
 - принудительный `sudo -k` (Q3 — штатный кэш sudo);
-- таймер/кнопка Cancel в child-подтверждении (Q5 — интерактивный терминал,
-  отмена Ctrl+C/EOF/сигнал/закрытие сокета parent'а);
+- таймер/Cancel-кнопка в child-подтверждении (Q5 — интерактивный
+  терминал, отмена по Ctrl+C/EOF/сигналу/закрытию сокета parent'а);
 - изменение core и Win32-кода (Q12);
 - seen-флаги/кэширование разрешения в редакторе (Q2 — всегда явный вопрос);
-- NixOS-путь `/run/wrappers/bin/sudo` (backlog, при необходимости
-  добавляется третьим элементом фиксированного списка).
+- content-hash в `disk_changed` (`s->disk` остаётся stat-only; hash-at-load —
+  отдельная задача на потом);
+- приёмка на sudo-rs — пункт отдельного чек-листа на другой машине,
+  не блокирует этап.
 
 ## 2. Пользовательский сценарий и состояния
 
 1. `Ctrl+S` / Save As проходит существующий путь `tty_session`:
    `tty_file_write_atomic` возвращает ошибку доступа (`EACCES`/`EPERM`);
    для disk-changed сначала работает существующий `TTY_CONFIRM_OVERWRITE`.
-2. Guard (раздел 3) решает, можно ли предлагать повышение. Если да —
-   TUI-режим подтверждения: `Save with administrator rights? [y/N]`
-   (default **No**; `n/N/Enter/Esc` = No; только явный `y/Y` = Yes;
-   без seen-флага, спрашивать каждый раз).
-3. На `No`: сообщение `Save cancelled`, документ dirty, recovery не
-   трогаем, никаких автоматических Save As/диалогов.
-4. На `y`: перед suspend актуализировать recovery snapshot
+2. `tty_session_save` возвращает явный результат `OK` / `FAILED` /
+   `NEED_ELEVATE`; обновляются все call sites (`tty_session_save_flow`,
+   `TTY_CONFIRM_OVERWRITE` в `tty_keys.c`, Save As в `tty_prompt.c`).
+3. Guard/preflight (раздел 3) решает, можно ли предлагать повышение, и
+   выполняется **до** перехода в `TTY_MODE_CONFIRM`. Если можно — TUI-режим
+   подтверждения `TTY_CONFIRM_ELEVATE` с целью
+   `Save with administrator rights? [y/N]` (default **No**; только явный
+   `y/Y` = Yes; `n/N/Enter/Esc` = No; без seen-флага, спрашивать каждый раз).
+   При `NEED_ELEVATE` исходные `confirm_goal` и `save_resume` сохраняются.
+4. На `No` (или `Enter`/`Esc`): сообщение `Save cancelled`, документ dirty,
+   recovery не трогаем, `save_resume = false`, выход из confirm-mode; никаких
+   автоматических Save As/диалогов.
+5. На `y`: перед suspend актуализировать recovery snapshot
    (`tty_recovery_flush`), снять TUI (`tty_app_suspend`: выход из
    alt-screen, восстановление termios/cursor, сброс decoder/paste).
    Терминал становится обычным; parent запускает `sudo` (раздел 5) и
    обслуживает UDS-сокет, пока child работает.
-5. `sudo` может спросить пароль/показать ошибку в терминале; child печатает
-   в `/dev/tty` подтверждение `Continue? [y/N]` (полный экранированный
-   путь, размер, `replacing existing file`, default No; без таймера;
-   отмена по `Ctrl+C`/EOF/сигналам/закрытию сокета parent'а).
-6. После `waitpid` parent восстанавливает foreground pgrp/TUI
-   (`tty_app_resume`), делает `tcflush(STDIN_FILENO, TCIFLUSH)`, проверяет
-   результат (раздел 8), обновляет состояние или оставляет dirty и
-   показывает короткое сообщение:
-   - успех — обычное поведение save; при read-back `EACCES`, принятом по
-     child-ответу, `Saved (elevated; verified by child)`;
-   - `No`/`Cancel`/ошибка sudo/ошибка записи — `Save cancelled` или
-     `Cannot save file: ...`;
-   - `CHANGED` — `The file changed on disk and was not saved. Press Ctrl+S
-     again to resolve.` (следующий Ctrl+S идёт через существующий
-     `disk_changed`/`TTY_CONFIRM_OVERWRITE`).
-7. Если child ни разу не подключился к UDS до выхода `sudo` — это отказ
-   sudo/аутентификации (а не `Save cancelled`): сообщение с диагностикой
-   sudo.
+6. `sudo` может спросить пароль/показать ошибку в терминале; child печатает
+   в `/dev/tty` подтверждение `Continue? [y/N]` (канонический путь и
+   `Requested path` при отличии, размер, `replacing existing file`,
+   санитизация, default No; без таймера; отмена по
+   `Ctrl+C`/EOF/сигналам/закрытию сокета parent'а).
+7. После `waitpid` parent восстанавливает обработчики/терминал/TUI
+   (`tty_app_resume`), делает `tcflush(STDIN_FILENO, TCIFLUSH)`,
+   перечитывает `TIOCGWINSZ`, перерисовывается, проверяет результат
+   (раздел 8), обновляет состояние или оставляет dirty и показывает
+   короткое сообщение (раздел 8, тексты — раздел 10).
 8. После успешного Save As/сохранения — обычный `save_resume`-контур
-   (`tty_keys_confirm_resume`), как у обычного Save; при ошибке
+   (`tty_keys_confirm_resume`), как у обычного Save; при ошибке/отмене
    `save_resume` сбрасывается.
 
 ## 3. Preflight-guard'ы и baseline
 
-Выполняются в parent до TUI-вопроса (и по возможности без sudo):
+Выполняются в parent до TUI-вопроса (без sudo):
 
 - Уже `geteuid() == 0` — sudo не предлагать, обычная ошибка/Save As.
-- `stat(path)` (следует symlink):
-  - ошибка `EACCES` (например каталог `0700 root:root`, нельзя проверить
-    тип/права) или `ENOENT` (новый файл — Q7) → не предлагать sudo,
-    сообщение/Save As;
-  - `!S_ISREG(st.st_mode)` (каталог/FIFO/device/socket) → отказ;
-  - `(st.st_mode & 0222) == 0` (0444/0440/0400) → трактовать как
-    read-only, не предлагать sudo (Q6);
-  - `statvfs(path)`: `ST_RDONLY` → отказ без sudo;
-  - immutable: если файл открывается на чтение (`O_RDONLY|O_CLOEXEC`,
-    включая root-only 0600, где parent получит `EACCES` — тогда проверку
-    immutable делает child до записи), `ioctl(FS_IOC_GETFLAGS)` +
-    `FS_IMMUTABLE_FL` → отказ;
-  - существующий root-only `0600`/`0640` с write-битом в mode
-    **разрешается** (Q15) без preflight `R_OK`; parent может делать
-    `stat`, baseline снимается непосредственно перед запуском sudo.
-- Baseline для child: **свежий `stat(target)`** непосредственно перед
-  запуском sudo (после TUI-вопроса и после любого `TTY_CONFIRM_OVERWRITE`),
-  поля: `st_dev`, `st_ino`, `st_size`, `st_mtim` (sec+nsec), `st_mode`,
-  `st_uid`, `st_gid`, `st_nlink`. Не использовать устаревший `s->disk`
-  после подтверждённого overwrite (см. аудит).
-- Перед показом TUI-вопроса проверяется наличие/исполняемость фиксированного
-  sudo, `/proc/self/exe` и валидность пути.
+- Целевой путь резолвится в canonical path до промпта (symlink следует за
+  целью); пользователю показывается реальная цель (и `Requested path`,
+  если отличается). Работаем только с canonical path.
+- Доверенная цепочка каталогов: все каталоги от `/` до родителя canonical
+  path — `st_uid == 0` и `(st_mode & 0022) == 0`; обход через
+  `openat(O_DIRECTORY|O_NOFOLLOW)`, работа через `dir_fd`. Любой непройденный
+  каталог — отказ без sudo.
+- `stat(canonical target)`:
+  - ошибка `EACCES`/`ENOENT` → не предлагать sudo;
+  - `!S_ISREG(st_mode)` (каталог/FIFO/device/socket) → отказ;
+  - `st_nlink > 1` → отказ (`Cannot save elevated: file has multiple hard links`);
+  - `(st_mode & 07000) != 0` или наличие `security.capability`/`security.ima`/
+    `security.evm` → отказ без sudo;
+  - `(st_mode & 0222) == 0` (0444/0440/0400) → отказ;
+  - `statvfs` → `ST_RDONLY` → отказ;
+  - immutable: parent пробует открыть target `O_RDONLY|O_CLOEXEC` (через
+    `dir_fd` с `O_NOFOLLOW`) и `ioctl(FS_IOC_GETFLAGS)`; найден
+    `FS_IMMUTABLE_FL` → отказ; если открыть не удалось по `EACCES`
+    (root-only `0600`), проверку выполняет child до записи;
+  - root-only `0600`/`0640` с write-битом разрешается (Q15) без preflight
+    `R_OK`.
+- Baseline для child: **свежий `stat(canonical target)`** непосредственно
+  перед запуском sudo (после TUI-ответа `y` и после любого
+  `TTY_CONFIRM_OVERWRITE`; для Save As — сразу перед spawn). Поля:
+  `st_dev`, `st_ino`, `st_size`, `st_mtim` (sec+nsec), `st_ctim` (sec+nsec),
+  `st_mode`, `st_uid`, `st_gid`, `st_nlink`. `s->disk` как baseline не
+  использовать (после подтверждённого overwrite он описывает старую версию).
+- Детект `disk_changed` в parent до промпта — по-прежнему `s->disk` vs
+  свежий `stat` (stat-only). Content-hash — отдельная задача.
+- Перед показом TUI-вопроса проверяются наличие/исполняемость фиксированного
+  sudo, `/proc/self/exe` (не `" (deleted)"`) и валидность пути.
 
-## 4. TTY-вопрос и новые состояния
+## 4. TTY-вопрос и state machine
 
 - Новый `TtyConfirmGoal` `TTY_CONFIRM_ELEVATE` (в `tty_prompt.h`), отрисовка
   строки `Save with administrator rights? [y/N]` в `tty_render.c`.
-- `tty_keys.c`: для `TTY_CONFIRM_ELEVATE` **не** использовать текущее
-  поведение `Enter -> 'y'`; только `y/Y` = yes, `n/N/Enter/Esc` = no;
-  на yes вызвать elevated-save-flow, на no — сообщение и dirty.
-- `tty_session_save`: ввести явный результат/флаг
-  (`OK`/`FAILED`/`NEED_ELEVATE` или эквивалент), чтобы корректно
-  обработать все точки входа: `tty_session_save_flow`,
-  `TTY_CONFIRM_OVERWRITE` в `tty_keys.c`, Save As (`tty_prompt.c`),
-  `save_resume`; при `NEED_ELEVATE` переходить в `TTY_MODE_CONFIRM` без
-  потери `confirm_goal`/`save_resume`.
-- Guard и preflight выполняются до перехода в `TTY_MODE_CONFIRM`.
+- `tty_keys.c`: для `TTY_CONFIRM_ELEVATE` **не** использовать общее правило
+  `Enter -> 'y'`; только `y/Y` = Yes, `n/N/Enter/Esc` = No. На Yes —
+  elevated-save-flow; на No — `Save cancelled`, dirty/recovery нетронуты,
+  `save_resume = false`, выход из confirm-mode.
+- `tty_session_save` возвращает `OK`/`FAILED`/`NEED_ELEVATE`. При
+  `NEED_ELEVATE` вызывающий код переходит в `TTY_MODE_CONFIRM` с целью
+  `TTY_CONFIRM_ELEVATE`, сохраняя исходные `confirm_goal` и `save_resume`.
+  Все call sites обновить; для `TTY_CONFIRM_OVERWRITE` после `y` — свежий
+  baseline (раздел 3).
+- Guard и preflight — до перехода в `TTY_MODE_CONFIRM`.
+- После elevated success — обновление состояния как в `tty_session_save`,
+  затем `tty_keys_confirm_resume`, если `save_resume`. При ошибке/отмене/
+  `CHANGED`/`UNKNOWN` — dirty, recovery нетронуты, `save_resume = false`.
 
 ## 5. Терминал, sudo и elevated-child
 
 ### 5.1 Suspend/resume и job control
 
 - Parent: `tty_app_suspend(a)` (выход из alt-screen, `term_raw_leave`,
-  сброс decode/paste) + сброс курсора; перед suspend — recovery flush.
-- Запуск `sudo` в отдельной process group:
-  `fork` → `setpgid(0,0)` → `tcsetpgrp(STDIN_FILENO, child_pgid)` →
-  `execve`; parent временно игнорирует/маскирует `SIGTTOU` вокруг
-  `tcsetpgrp` и восстанавливает обработчики; waitpid с учётом
-  `WUNTRACED`/сигналов; после завершения — `tcsetpgrp` обратно на pgrp
-  parent'а, `tcflush(STDIN_FILENO, TCIFLUSH)`, восстановление терминала.
-- `Ctrl+C`/`Ctrl+Z` на промпте sudo/child идут только в foreground pgrp
-  child/sudo, не в parent TUI; на всех путях (fork/exec fail, signal,
-  kill) терминал/foreground pgrp/обработчики восстанавливаются.
-- Если stdin не tty/нет controlling tty — повышение не предлагать,
+  сброс decode/paste) + сброс курсора; перед suspend — `tty_recovery_flush`.
+- Same-pgrp модель (как `system()`-shell-out): `sudo` запускается в
+  **той же** foreground process group `br4`, **без** `setpgid` и
+  `tcsetpgrp`. На время elevated-flow parent игнорирует `SIGINT`/`SIGQUIT`,
+  а `SIGTSTP`/`SIGCONT` переводит в default (чтобы resume не входил в raw
+  mode во время чужого промпта). Child перед `exec` сбрасывает `SIGINT`/
+  `SIGQUIT` в default.
+- `Ctrl+C` на пароле/child-промпте убивает только sudo/child (parent
+  игнорирует), `Ctrl+Z` останавливает весь job и обрабатывается shell;
+  после `waitpid` parent восстанавливает обработчики, терминал, перечитывает
+  `TIOCGWINSZ` и перерисовывается (не полагаться на пришедший `SIGWINCH`).
+- Учитывать `use_pty` по умолчанию в sudo ≥1.9.14 и sudo-rs: child может
+  получить отдельный pty/сессию; протокол идёт только через UDS, не через
+  tty; модель терминала на это не опирается.
+- Восстановление терминала/обработчиков/foreground — на всех путях
+  (fork/exec fail, ошибка, сигнал, kill).
+- Если stdin не tty / нет controlling tty — повышение не предлагать,
   понятная ошибка.
 
 ### 5.2 Запуск sudo
 
 - Только фиксированные пути: `/usr/bin/sudo`, `/bin/sudo` (без `$PATH`);
-  `stat` проверяет `st_uid == 0` и `S_ISUID`; иначе отказ без запуска.
-- Абсолютный путь к `br4`: `readlink("/proc/self/exe")`; если строка
-  заканчивается на `" (deleted)"` или stat невалиден — отказ с
-  `Cannot elevate: editor binary was updated on disk, please restart br4`;
-  зафиксировать `st_dev/st_ino` self exe до spawn для peer-check.
-- argv строго: `sudo`, `--`, `<abs_br4>`, `--elevated-save`, `<socket>`.
-  `nonce` и payload в argv **не** передаются (только по UDS). `sudo -k`
-  не используется (Q3).
+  `stat` проверяет `st_uid == 0`, `S_ISUID`, отсутствие group/other write
+  (`(st_mode & 0022) == 0`); symlink (например `/bin/sudo -> /usr/bin/sudo`)
+  допустим, `stat` следует по нему; иначе отказ без запуска.
+- Абсолютный путь к `br4`: `/proc/self/exe`; если строка заканчивается на
+  `" (deleted)"` или stat невалиден — отказ
+  `Cannot elevate: editor binary was updated on disk, please restart br4`.
+- argv строго: `sudo -- <abs_br4> --elevated-save <socket>`. `nonce` и
+  payload в argv **не** передаются (только по UDS). `sudo -k` не используется.
 - Очищенный `envp`: только `TERM`, `LANG`/`LC_ALL` (если валидны) и
-  `PATH=/usr/sbin:/usr/bin:/sbin:/bin`; без `LD_PRELOAD`, `SUDO_ASKPASS`,
-  `HOME`/пользовательских переменных.
+  `PATH=/usr/sbin:/usr/bin:/sbin:/bin`; без `HOME`, `LD_PRELOAD`,
+  `SUDO_ASKPASS`, пользовательских переменных.
 - `--elevated-save <socket>` обрабатывается в `tty_main` до `tty_app_init`,
   prefs, истории и recovery; строго `argc == 3`; при смешивании с другими
   аргументами — fatal exit; child не создаёт файлов в `$HOME`.
-- Sudo/child печатают в терминал; после их завершения parent возвращает
-  alt-screen и выводит итог в статусной строке.
+
+### 5.3 Child: подтверждение и сигналы
+
+- Child проверяет `geteuid() == 0` (иначе `not_root`), читает и валидирует
+  request (magic/version/длины/SHA/target path: абсолютный, UTF-8, без NUL
+  внутри, длина ≤ PATH_MAX) **целиком до промпта и до касания target**.
+- Открывает `/dev/tty` (`O_RDWR|O_NOCTTY|O_CLOEXEC`); при ошибке — fail без
+  записи.
+- Перед промптом — `tcflush(TCIFLUSH)`. Печатает канонический путь (при
+  отличии `Requested path`), размер, `replacing existing file`; экранирует
+  управляющие ASCII `0x00–0x1F`, DEL `0x7F`, C1 `0x80–0x9F`, bidi
+  `U+202A–U+202E`, `U+2066–U+2069`, `U+200E/U+200F/061C`.
+- `Continue? [y/N]`: только явное `y/Y` = Yes; всё остальное (пустой
+  `Enter`, `n/N`, любой другой символ) = No, без повторного цикла.
+  `Ctrl+C`/EOF/сигнал/`POLLHUP|POLLERR` сокета parent'а — отмена без записи.
+  Без таймера. `poll` одновременно `/dev/tty` и сокет.
+- До начала commit любой из `INT/QUIT/TERM/HUP/TSTP` (или EOF/HUP сокета) —
+  отмена без записи, temp удаляется. После входа в commit эти сигналы
+  блокируются; операция доводится до конца, response отправляется;
+  `SIGHUP` после commit'а не отменяет результат. `SIGKILL`/пропадание
+  питания не покрываются (target не тронут до rename, temp может остаться).
 
 ## 6. UDS IPC и протокол
 
-- Каталог сокета: `$XDG_RUNTIME_DIR` (проверить, что каталог существует,
-  owned euid, mode `0700`), иначе `mkdtemp("/tmp/bred4-elevate.XXXXXX")`
-  (`0700`); сокет `sock` внутри, `chmod 0600`; длина `sun_path` проверяется;
-  cleanup (`unlink` сокета, `rmdir` каталога) на всех путях.
-- `AF_UNIX`, `SOCK_STREAM|SOCK_CLOEXEC` (listen в parent). После accept:
-  - `SO_PEERCRED` (Linux): проверить `uid == 0` и `euid == 0` (дополнительно
-    `/proc/<pid>/status` Uid строка при необходимости), а также
-    `stat("/proc/<pid>/exe")` совпадает по `st_dev`/`st_ino` с заранее
-    снятым `stat("/proc/self/exe")` (сравнение строк readlink ненадёжно
-    из-за `" (deleted)"`);
-  - при несоответствии — закрыть соединение/отказ без отправки payload.
-- Parent после успешной аутентификации отправляет request header + target
-  path (UTF-8 с NUL) + payload; параллельно poll'ит сокет и `waitpid(...,
-  WNOHANG)`, чтобы обнаружить отказ sudo (child не подключился/вышел) и
-  корректно дождаться результата; без блокирующего accept навсегда.
-- Framed binary-протокол (explicit little-endian codec, `_Static_assert`
-  размеров, magic/version, лимит payload, проверки длин/overflow):
-  - request: magic/version/flags, nonce[16], target_len, baseline
-    (dev/ino/size/mtime_sec/mtime_nsec/mode/uid/gid/nlink), payload_len,
-    payload_sha256[32]; далее target bytes и payload;
-  - response: magic/version/status/errno, nonce[16], payload_size,
-    payload_sha256[32], final_size, final_sha256[32], final stat
-    (dev/ino/mtime_sec/nsec/mode/uid/gid/nlink);
-  - статусы/exit code по образцу Windows: `ok=0`, `changed=10`,
-    `write_failed=11`, `cancelled=12`, `bad_request=13`, `not_root=14`,
-    `verify_failed=15`.
-- Nonce генерируется parent (`getrandom`/`/dev/urandom`) и передаётся
-  только по сокету; child проверяет/эхо-возвращает его.
-- После передачи/обработки payload буферы с документом/SHA-контексты
-  затираются (`explicit_bzero`/volatile-zero) перед `free`.
+### 6.1 Каталог сокета
 
-## 7. Child: подтверждение, запись, метаданные
+- Если `$XDG_RUNTIME_DIR` задан, существует, владелец — `euid`, mode
+  `0700`, и путь помещается в `sun_path` (≤ 107 байт) — создаём подкаталог
+  `mkdtemp` внутри него; иначе `mkdtemp("/tmp/bred4-elevate.XXXXXX")`
+  (`0700`). Сокет `sock` внутри, `chmod 0600`.
+- Сокет создаётся/привязывается до spawn sudo; при ошибке bind/accept —
+  падение до запуска sudo.
+- Очистка (`unlink` сокета + `rmdir` каталога) на всех путях; при
+  `parent`, убитом `SIGKILL`, — cleanup в child при `POLLHUP`/выходе;
+  остаток в `/tmp` приватный (`0700`).
+- Все FS-вызовы — через `tty_file_io`-обёртки.
 
-- Child (root): проверяет `geteuid()==0` (иначе `not_root`), читает
-  request по сокету, валидирует magic/version/длины/SHA/target path
-  (абсолютный, без NUL внутри, длина <= PATH_MAX, не каталог).
-- Открывает `/dev/tty` (`O_RDWR|O_NOCTTY`); при ошибке — fail без записи.
-- Открывает target `base_fd = open(target, O_RDONLY|O_CLOEXEC)` (без
-  `O_NOFOLLOW`, symlink разрешается); `fstat(base_fd)` сверяет baseline
-  (`dev/ino/size/mtime/mode/uid/gid/nlink`); mismatch → `CHANGED` без
-  записи. Канонический реальный путь получает через
-  `readlink("/proc/self/fd/<base_fd>")`, родительский каталог открывает
-  `dir_fd = open(dir, O_DIRECTORY|O_RDONLY|O_CLOEXEC)`; проверяет
-  `S_ISREG`, write-бит, `statvfs` `ST_RDONLY`, `FS_IMMUTABLE_FL` (root
-  может проверить даже 0600/нечитаемый parent'у файл).
-- Child-подтверждение: печатает в `/dev/tty` (после санитизации
-  управляющих ASCII `0x00–0x1F`, DEL `0x7F`, C1 `0x80–0x9F`, bidi
-  `U+202A–U+202E`, `U+2066–U+2069`) `Full path: <final>` (и `Requested
-  path`, если symlink изменил путь), `Size: ... bytes`, `Action:
-  replacing existing file`, затем `Continue? [y/N] `; читает строку с
-  default No; `poll` одновременно `/dev/tty` и сокет (`POLLHUP|POLLERR` —
-  отмена если parent умер/закрыл сокет); Ctrl+C/EOF/SIGTERM/SIGHUP —
-  отмена без записи; без таймера.
-- После подтверждения повторно проверяет, что `fstatat(dir_fd, leaf)`
-  (и/или повторно открытый target) всё ещё совпадает с baseline/base_fd
-  (TOCTOU); иначе `CHANGED`.
-- Запись:
-  - **`st_nlink > 1`**: открыть target на запись (канонический путь,
-    `O_WRONLY|O_CLOEXEC|O_NOFOLLOW`, проверить fstat == baseline),
-    `ftruncate(0)`, write всех байт, `fsync`; метаданные/inode/hardlinks
-    сохраняются; при ошибке/частичной записи — ошибка, parent read-back
-    не даст ложный успех.
-  - **Иначе**: temp в `dir_fd` с случайным именем (`getrandom`),
-    `openat(dir_fd, tmp, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,
-    0600)`; запись всех байт; `fsync(temp_fd)`; вычислить SHA-256
-    перечитыванием temp_fd с offset 0; сверить с payload SHA; затем
-    `fchown(temp_fd, base_uid, base_gid)` (до `fchmod`), `fchmod(temp_fd,
-    base_mode & 0777)` (setuid/setgid сбрасываются), скопировать все
-    xattrs из `base_fd` (`flistxattr`/`fgetxattr`/`fsetxattr`, включая
-    `system.posix_acl_access` и `security.selinux`/capability); ошибки
-    `ENOSPC`/`EPERM`/`EIO`/прочие — fail-closed (unlink temp, target не
-    менять); `ENOTSUP`/`EOPNOTSUPP` для неподдерживаемого namespace/ФС
-    допустимо пропустить; `fsync(temp_fd)` ещё раз; повторно проверить
-    `fstatat(dir_fd, leaf)` == baseline; `renameat(dir_fd, tmp, dir_fd,
-    leaf)`; `fsync(dir_fd)`. При любой ошибке до rename — `unlinkat`
-    временного файла.
-- После записи child считает SHA-256 итогового содержимого (для temp —
-  уже посчитанный/после rename тот же inode; для in-place — перечитать
-  target), `fstat` final, отправляет response (status/errno/SHA/final
-  stat), возвращает exit code; на ошибках/отмене закрывает сокет/tty и
-  выходит с соответствующим кодом.
+### 6.2 Аутентификация peer'а
 
-## 8. Parent: сбор результата, верификация, commit
+- После `accept`: `SO_PEERCRED` (`uid == 0`), nonce 128-bit (CSPRNG) только
+  по сокету + эхо от child, при наличии `pidfd`/`SO_PEERPIDFD` для привязки
+  к PID и контроля выхода. Проверки `stat("/proc/<pid>/exe")` **нет**:
+  non-root parent не проходит ptrace-проверку root-процесса (`EACCES`).
+- В parent до spawn — только проверка своего `/proc/self/exe` на
+  `" (deleted)"` и сравнение dev/ino при необходимости.
+- Честно зафиксировать: это защита от путаницы/случайного подключения,
+  не security boundary против root-процессов.
 
-- Parent poll-цикл обслуживает UDS и `waitpid`; после завершения child:
-  - если соединения не было / child не подключился → отказ sudo/
-    аутентификации; сообщение, dirty, recovery не трогаем;
-  - если было подключение: прочитать response, дождаться exit code.
-- Проверка: `exit_code == 0`, response magic/version/status OK, nonce
-  совпадает, payload_size/размер и SHA-256 совпадают с отправленным
-  payload, final_size/final_sha совпадают.
-- Независимый read-back в parent:
-  - открыть target на чтение; при успехе — сравнить размер/байты (или
-    SHA-256) с payload и `stat` с final stat (dev/ino/size/mtim);
-    несовпадение → fail-closed (dirty, recovery не трогаем, ошибка);
-  - `open` → `EACCES` (например `0600 root:root`), но `stat(target)`
-    совпадает с final stat из response → успех с предупреждением
-    `Saved (elevated; verified by child)`;
-  - `stat(target)` тоже `EACCES` (права каталога изменились после
-    preflight), но response прошёл проверку nonce/SHA/размера → успех с
-    тем же предупреждением (задокументированный fallback; см. аудит).
-- При успехе обновить состояние как в `tty_session_save`: `s->path`/
-  canonical/abs, `tty_session_note_path`, `s->disk` из final stat
-  (`exists=true`, `size`, `mtime_ns`), `saved_once=true`,
+### 6.3 Event-loop parent'а
+
+- Неблокирующий poll-цикл: слушающий/клиентский сокет + `pidfd` (или
+  self-pipe по `SIGCHLD`), неблокирующий `accept`, обработка partial
+  read/write, `EINTR`, сигналов, `POLLHUP`, `MSG_NOSIGNAL`/игнор `SIGPIPE`.
+- sudo завершился, а child **ни разу не подключился** → отказ
+  sudo/аутентификации с диагностикой (не `Save cancelled`).
+- child подключился, но вышел/закрыл сокет без финального record → статус
+  `UNKNOWN` (раздел 8).
+- После получения результата/выхода — `kill`/`wait` оставшегося child при
+  ошибке, закрытие сокета, очистка каталога сокета на всех путях.
+- Parent не держит raw mode/alt-screen, пока работает sudo/child.
+
+### 6.4 Формат и лимиты
+
+- Framed binary, явный little-endian codec, `_Static_assert` на размеры,
+  magic + version, unknown flags/version → fail-closed; все длины/размеры
+  проверяются до выделения памяти, overflow-safe.
+- Лимит payload — **600 MiB** (паритет с `WIN_ELEVATE_MAX_PAYLOAD`), только
+  память, без спилла на диск; child принимает и проверяет длину/SHA до
+  промпта и до касания target.
+- request: magic/version/flags, nonce[16], target_len, target path (UTF-8,
+  абсолютный, без NUL), baseline (dev/ino/size/mtime_sec/mtime_nsec/
+  ctime_sec/ctime_nsec/mode/uid/gid/nlink), payload_len,
+  payload_sha256[32], далее target bytes и payload.
+- response: magic/version/status, errno, nonce[16], payload_size,
+  payload_sha256[32], final_size, final_sha256[32], final stat
+  (dev/ino/size/mtime_sec/mtime_nsec/ctime_sec/ctime_nsec/mode/uid/gid/nlink).
+- Exit codes child: `0` успех, `10` changed, `11` write_failed, `12`
+  cancelled, `13` bad_request, `14` not_root, `15` verify_failed (не `1`,
+  который использует sudo). Отсутствие/невалидность финального record при
+  состоявшемся подключении → `UNKNOWN`, не «не записано».
+- SHA-256 — локальная реализация без внешних криптозависимостей.
+- После передачи/обработки payload буферы и SHA-контексты затираются
+  (`explicit_bzero`) перед `free`.
+
+## 7. Child: запись, метаданные, revalidation
+
+- Canonical path и `base_fd`: child проходит canonical path через тот же
+  `dir_fd`-walk (все предки root-owned, не group/world-writable,
+  `O_DIRECTORY|O_NOFOLLOW`), открывает target через `dir_fd` с
+  `O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC`, требует `S_ISREG`, сверяет
+  `fstat(base_fd)` с baseline (dev/ino/size/mtime/ctime/mode/uid/gid/nlink);
+  mismatch → `CHANGED` без записи.
+- Child повторно проверяет: `(mode & 0222) != 0`, `st_nlink == 1`,
+  `(mode & 07000) == 0`, отсутствие `security.capability`/`ima`/`evm`,
+  `statvfs` (`ST_RDONLY`), `FS_IMMUTABLE_FL` на `base_fd` — всё до записи.
+- После подтверждения пользователя — **повторная** сверка
+  `fstatat(dir_fd, leaf, AT_SYMLINK_NOFOLLOW)` и `fstat(base_fd)` перед
+  созданием temp, и ещё раз непосредственно перед `renameat`. При
+  расхождении — `CHANGED` без записи.
+- Ветки in-place для `st_nlink > 1` **нет** (файлы с `nlink > 1`
+  отклоняются preflight'ом/child'ом).
+- Temp: `openat(dir_fd, tmp, O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,
+  0600)` с случайным именем (`getrandom`), запись всех байт с обработкой
+  short write.
+- Порядок метаданных (после данных):
+  1. `fsync(temp_fd)` после записи контента;
+  2. `fchown(temp_fd, base_uid, base_gid)`;
+  3. `fchmod(temp_fd, base_mode & 0777)`;
+  4. копирование xattr из `base_fd` (`flistxattr`/`fgetxattr`/`fsetxattr`):
+     набор **точный** — все атрибуты из base, лишние на temp (например,
+     унаследованный default ACL) удаляются (`fremovexattr`);
+     `ENOTSUP`/`EOPNOTSUPP` допустим **только** если атрибута нет на
+     source; если атрибут есть на source, а установить не удалось —
+     fail-closed; `EPERM/ENOSPC/EIO/EDQUOT` — всегда fail-closed;
+  5. повторное чтение/верификация xattr temp против base;
+  6. `fsync(temp_fd)`;
+  7. повторная сверка `fstatat(dir_fd, leaf)` и `fstat(base_fd)` с baseline;
+  8. `renameat(dir_fd, tmp, dir_fd, leaf)`;
+  9. `fsync(dir_fd)`.
+- При любой ошибке до `renameat` — `unlinkat(dir_fd, tmp)`; при ошибке
+  после `renameat` (например, `fsync(dir_fd)` или чтение SHA/stat) target
+  не удаляется.
+- После записи child считает SHA-256 итогового содержимого (через fd),
+  `fstat` final, отправляет response (status/errno/.../final SHA/final stat)
+  и выходит с кодом. Ошибка `fsync(dir_fd)` → `COMMITTED_NOT_DURABLE`.
+
+## 8. Parent: результат, верификация, commit
+
+Статусы:
+- `NOT_WRITTEN` — отказ/`CHANGED`/cancel/ошибка до rename: target не тронут,
+  dirty, recovery не трогаем.
+- `COMMITTED` — записано и синхронизировано; parent read-back совпал.
+- `COMMITTED_UNVERIFIED` — child подтвердил запись (nonce + SHA), но
+  parent не смог перечитать: `open(target)` → `EACCES`, а `stat(target)`
+  совпал с `final_stat`; либо `stat(target)` тоже `EACCES` (тогда нет
+  независимой проверки parent'ом). Считается успехом с предупреждением.
+- `COMMITTED_NOT_DURABLE` — `renameat` прошёл, `fsync(dir_fd)` упал:
+  target уже изменён, но буфер остаётся dirty, предупреждение.
+- `UNKNOWN` — child подключился, но умер/закрыл сокет без финального
+  record (commit мог начаться): dirty, без автоповтора, сообщение о
+  неизвестном состоянии.
+- read-back mismatch — конфликт (возможна чужая легитимная запись): dirty,
+  не перезаписываем.
+
+Проверка:
+- `exit_code == 0`, response magic/version/status OK, nonce совпадает,
+  `payload_size`/SHA совпадают с отправленным payload, `final_size`/
+  `final_sha` согласованы с final stat.
+- Независимый read-back parent'а: открыть target на чтение (через тот же
+  `dir_fd`/canonical path, `O_NOFOLLOW`), сверить размер и содержимое с
+  payload; `stat(target)` сверить с `final_stat` (dev/ino/size/mtime/ctime/
+  mode/uid/gid/nlink). Ошибка открытия `EACCES` или `stat EACCES` — по
+  правилам `COMMITTED_UNVERIFIED` выше.
+- При `COMMITTED`/`COMMITTED_UNVERIFIED`: обновить состояние как в
+  `tty_session_save` — `s->path`/canonical/abs, `tty_session_note_path`,
+  `s->disk` из `final_stat` (`exists=true`, `size`, `mtime_ns`), без
+  `tty_file_stat_ex` для 0600, `saved_once=true`,
   `brd_doc_mark_saved`, `tty_recovery_drop`, `brd_mru_touch`, encoding в
   MRU, `flo_squeeze`; затем `save_resume`/`tty_keys_confirm_resume`.
-  Обычное сообщение save; при fallback — предупреждение Q13.
-- При `CHANGED`/`cancelled`/ошибке — dirty/recovery не менять, короткое
-  сообщение (Q15), `save_resume=false`; на `CHANGED` следующий Ctrl+S
-  использует существующий `tty_session_disk_changed` →
-  `TTY_CONFIRM_OVERWRITE`.
+- При `CHANGED`/`cancelled`/ошибке/`UNKNOWN`/`COMMITTED_NOT_DURABLE`:
+  dirty/recovery не менять, короткое сообщение, `save_resume = false`;
+  на `CHANGED` следующий Ctrl+S идёт через существующий
+  `tty_session_disk_changed` → `TTY_CONFIRM_OVERWRITE`.
+- Тексты сообщений — раздел 10.
 
 ## 9. Файлы, fs policy, CMake
 
 - `src/platform/tty/tty_elevate.[ch]` — UDS, peer-check, протокол/SHA-256,
-  spawn sudo/child, parent poll/wait, child confirmation/flow, statuses;
+  spawn sudo/child, parent poll/wait, child confirmation/flow, статусы;
   без прямых POSIX FS-вызовов (кроме socket/poll/fork/exec/wait/tty?).
 - `src/platform/tty/tty_file_io.[ch]` — расширение единственного
   FS-владельца (политика `check_fs_policy_tty.cmake`):
-  - identity/stat для preflight (stat/statvfs/immutable/readable);
-  - private runtime dir/socket path (`mkdtemp`/chmod/unlink);
-  - `/dev/tty` open helper (если политика требует);
-  - `/proc/self/exe`, `/proc/<pid>/exe` stat/readlink, sudo stat;
-  - canonical target через `/proc/self/fd`, verified elevated write
-    (`openat`/temp/xattrs/fchown/fchmod/renameat/in-place/fsync/cleanup),
-    read-back compare, final stat; Linux-специфика под `#ifdef __linux__`,
-    macOS-компиляция сохраняется (stub/guard).
+  - canonical path / dirfd-walk с проверкой цепочки;
+  - identity/stat/statvfs/immutable/readable/xattr-list для preflight;
+  - private runtime dir/socket path (`mkdtemp`/`chmod`/`unlink`/`rmdir`);
+  - `/dev/tty` open helper;
+  - `/proc/self/exe`, sudo stat;
+  - verified elevated write (`openat`/temp/xattrs/fchown/fchmod/renameat/
+    fsync/cleanup), read-back compare, final stat; Linux-специфика под
+    `#ifdef __linux__`, macOS-компиляция сохраняется (stub/guard).
 - `check_fs_policy_tty.cmake`: новые wrapper'ы и allowlist вызовов
   (`tty_elevate.c`, `tty_session.c` при необходимости); `tty_elevate.c`
   не получает прямых FS-токенов.
 - `tty_main.c`: ранний разбор `--elevated-save` до `tty_app_init`/prefs/
-  истории/recovery, строгий `argc==3`, fatal при смешении.
+  истории/recovery, строгий `argc == 3`, fatal при смешении.
 - `tty_prompt.h`/`tty_keys.c`/`tty_render.c`: `TTY_CONFIRM_ELEVATE`,
   `[y/N]` с Enter/Esc=No, вызов elevated-flow.
 - `tty_session.c`: результат save с `NEED_ELEVATE`, обновление состояния
@@ -290,45 +363,80 @@ security-контура, но без переноса Win32-кода в POSIX.
   реализации с учётом `test_tty_*`), новый `test_tty_elevate` с seam;
   WSL/Linux сборка; Windows `gate.bat` не ломается (tty файлы не в
   Win32-сборке, но `check_fs_policy_tty` и mac-компиляция проверяются).
-- `tests/test_tty_file_io`/новый `tests/test_tty_elevate.c`: unit-тесты
-  seam (protocol/SHA/guard/metadata/symlink/hardlink/readback/статусы);
-  ручной WSL чек-лист в `docs/notes/`.
 
-## 10. Тестирование и приёмка
+## 10. Тексты сообщений
 
-- CTest/unit на Linux без sudo: fake spawn/peer seam (как
-  `tty_print_exec`/`tty_clip_exec`), проверка: SHA-256, codec
-  roundtrip/tamper/limits, guard'ы (EACCES/0444/EROFS/immutable/каталог/
-  ENOENT/stat EACCES/уже root), baseline/CHANGED, metadata copy (uid/gid/
-  mode/user xattr/ACL при наличии), symlink/hardlink, readback normal/
-  EACCES/stat EACCES/несовпадение, статусы/сообщения, cleanup temp/socket.
+UI English-only, через `session_message`/`session_set_error`; dirty/recovery
+не затираются:
+- вопрос: `Save with administrator rights? [y/N]`;
+- No / отмена в child: `Save cancelled`;
+- sudo не запустился / нет прав / неверный пароль / `Ctrl+C` на пароле
+  (child не подключился): `Cannot save file: sudo ...` с диагностикой sudo;
+- `CHANGED`: `The file changed on disk and was not saved. Press Ctrl+S
+  again to resolve.`;
+- успех с fallback-проверкой: `Saved (elevated; verified by child)`;
+  если parent не смог даже `stat` — добавить, что независимая проверка не
+  выполнена;
+- `COMMITTED_NOT_DURABLE`: `Saved (elevated) but directory sync failed;
+  file may not be durable`;
+- `UNKNOWN`: `Cannot save file: elevated save result unknown; file may have
+  changed on disk`;
+- отказы preflight (hardlink, спецбиты/caps, read-only, immutable, не
+  regular, symlink/недоверенный каталог, нет sudo): короткая причина в
+  `Cannot save ...`/`Cannot elevate ...`;
+- редкие ошибки (xattr/`EPERM`/`ENOSPC` и т.п.) — по образцу существующих
+  `session_set_error`.
+
+## 11. Тестирование и приёмка
+
+- CTest/unit на Linux без sudo: `test_tty_elevate` с fake spawn/peer seam —
+  codec/SHA-256, лимиты/overflow, guard'ы (EACCES/0444/EROFS/immutable/
+  каталог/ENOENT/stat EACCES/уже root/hardlink/special bits/caps/symlink/
+  недоверенный каталог), baseline/`CHANGED`/revalidation, xattr-точность
+  (на temp под текущим uid), статусы/сообщения, cleanup temp/сокета,
+  signal/commit-модель через seam.
 - `test_tty_file_io`/`test_tty_app`/`test_tty_prompt` (если затронуты)
   зелёные; `check_fs_policy_tty`, `test_hermetic`, `policy_selftest`
   зелёные; WSL Linux-сборка (`cmake`/ctest) без регрессий; Windows
-  `gate.bat` Debug 83/83 + perf 6/6 без изменений.
-- Ручная WSL-приёмка с настоящим sudo (пароль вводит пользователь):
+  `gate.bat` Debug + perf без изменений.
+- Ручная WSL-приёмка с настоящим `sudo` (sudo.ws, `use_pty` on/off;
+  пароль вводит пользователь):
   - обычный Save защищённого root-owned `0644`/`0600` в `/etc`-подобном
     каталоге: TUI `[y/N]`, пароль sudo, child `Continue? [y/N]`, `y` —
     запись/проверка/сообщение; `Enter`/`Esc` — отмена;
-  - неверный пароль/Ctrl+C на sudo, нет sudo/не в sudoers, не-tty;
-  - child Cancel/Enter/EOF/Ctrl+C, kill parent во время child-подтверждения
-    (child завершается без записи), target изменён во время подтверждения
-    (`CHANGED` без перезаписи);
+  - неверный пароль/`Ctrl+C`/`Ctrl+Z` на пароле sudo, `Ctrl+C`/`Ctrl+Z` на
+    child-промпте, нет sudo/не в sudoers, не-tty;
+  - `Ctrl+C` на пароле не убивает parent; `Ctrl+Z` останавливает job и
+    корректно возобновляется;
+  - child Cancel/Enter/EOF, kill parent во время child-подтверждения
+    (child завершается без записи);
+  - внешнее изменение target после загрузки, во время пароля и во время
+    подтверждения → `CHANGED`/конфликт без перезаписи;
+  - kill child на каждом шаге commit; полный диск/`fsync` failure через
+    seam или отдельный тест;
   - Save As существующего `0600 root:root` (без preflight R_OK) и read-back
     `EACCES` → `Saved (elevated; verified by child)`;
-  - `0444`/immutable/EROFS/каталог/новый файл — отказ без sudo;
-  - symlink (сам symlink не меняется), hardlink `nlink>1` in-place,
-    owner/group/mode/xattr/ACL сохранены, temp-файлов/каталога сокета не
-    осталось;
+  - `0444`/immutable/EROFS/каталог/новый файл/hardlink/setuid/caps — отказ
+    без sudo;
+  - symlink (работа по canonical, `Requested path`), FIFO, default ACL,
+    SELinux enforcing (если доступен), owner/group/mode/xattr/ACL сохранены,
+    temp-файлов/каталога сокета не осталось;
   - изоляция: нет файлов root в `$HOME`, терминал восстановлен после
     ошибок/сигналов.
+- sudo-rs — пункт чек-листа на отдельной машине/дистрибутиве, не блокирует
+  этот этап.
 
-## 11. Риски/открытые вопросы для аудита
+## 12. Остаточные риски
 
-- Точный порядок revalidation перед `renameat` и остаточная TOCTOU-гонка.
-- Как обрабатывать `stat(target) -> EACCES` после preflight (fallback
-  notes vs строгий fail-closed).
-- Job-control/signal-детали parent при запуске sudo (SIGINT/SIGTSTP/
-  SIGTTOU, `tcsetpgrp`, восстановление на всех путях).
-- Формат точных сообщений статуса и совместимость с `TTY_CONFIRM_*`.
-- Границы Linux-only кода и сборка TTY на macOS.
+- Остаточная TOCTOU-гонка между последней сверкой и `renameat` (Linux не
+  даёт compare-and-swap rename): ограничена доверенной цепочкой каталогов —
+  гонка только с root-процессами; документируется и покрывается тестом.
+- `SIGKILL`/пропадание питания во время commit: target не тронут до
+  `renameat`, temp-файл может остаться; после rename — результат
+  неопределён.
+- Приватный каталог сокета в `/tmp` при `SIGKILL` parent'а может остаться
+  до уборки; права `0700` не дают доступа другим пользователям.
+- `security.selinux`/ACL/прочие xattr на специфических ФС: fail-closed при
+  невозможности точного переноса.
+- Hash-at-load для `disk_changed` — отдельная задача; текущий детект
+  stat-only.
