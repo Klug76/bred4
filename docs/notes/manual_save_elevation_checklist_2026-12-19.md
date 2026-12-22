@@ -5,6 +5,14 @@ TaskDialog, Cancel/Continue, read-only, changed, kill parent) пройдена
 21.12 — см. `docs/notes/vm_save_elevation_2026-12-21.md`. Пункты ниже
 остаются ручными: реальный secure desktop UAC, OTS/credentials, DPI/HC/bidi.
 
+Ручная host-приёмка v3 (22.12): UAC Yes+Continue/Cancel без flash и с
+возвратом ввода в Bred4; taskbar/Alt-Tab/Win+D при child — topmost;
+OTS под стандартным `bred4std` (admin credentials) — PASS; тёмная тема и
+High Contrast `Night sky` — читаемо; Save As нового файла в Program Files
+блокируется shell-диалогом (ограничение, `creating new file` только
+unit-тест). Pending/not available на хосте: minimize/timeout, DPI 150%/
+multi-monitor.
+
 Выполняется вручную на **интерактивном** рабочем столе VM-клона с
 **штатным UAC** (`EnableLUA=1`, `ConsentPromptBehaviorAdmin=5`,
 `ConsentPromptBehaviorUser=3`, `PromptOnSecureDesktop=1`). На host не

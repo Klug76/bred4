@@ -135,9 +135,19 @@ Commander) вместо wait-диалога, и gated restore делал flash; 
 (`restore setfg=1`, без flash). Host-лог подтверждает: Continue —
 `wait done was=1` → `modal closed fg=owner` → `restore skip`; Cancel —
 `restore setfg=1 fg=owner cancelled_uac=1`; ввод идёт в Bred4 в обоих
-случаях. Unit `test_elevate_win32` 8/8; `gate.bat` Debug — 83/83 + perf
-6/6. Остаётся pending: OTS, minimize/timeout, DPI 150%/multi-monitor,
-тёмная тема/HC.
+случаях. Дополнительно на host проверены: OTS под `KLUG\bred4std`
+(стандартный пользователь, UAC просит credentials admin; лог standard-
+пользователя: `wait shown fg=wait`, `wait done was=1`, `modal closed
+fg=owner child=10424`, `restore skip`, `saved elevated ok (tier 1)`, файл
+18 байт, без flash); тёмная тема и High Contrast (`Night sky`) — wait- и
+child-диалоги читаемы, путь не обрезан (скриншот dark child-диалога).
+Найдено ограничение: Save As в защищённый каталог для нового файла
+shell-диалог блокирует сам («You don't have permission to save in this
+location») до входа в elevated-save; `creating new file` остаётся
+unit-tested (`win_file_write_verified`), не UI-достижим. Unit
+`test_elevate_win32` 8/8; `gate.bat` Debug — 83/83 + perf 6/6. Остаётся
+pending/not available на этом хосте: minimize/timeout и DPI 150%/
+multi-monitor (хост 1920x1200 @96 DPI, один монитор).
 
 ## Гейт
 

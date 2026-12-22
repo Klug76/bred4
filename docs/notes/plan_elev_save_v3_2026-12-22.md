@@ -145,8 +145,13 @@ elevated-child TaskDialog — `HWND_TOPMOST`; протокол v3 с parent rect
   ввод в Bred4 (`restore skip`, wait foreground); UAC Cancel — `restore
   setfg=1 fg=owner cancelled_uac=1`, без мигания, ввод в Bred4; taskbar/
   Alt-Tab/Win+D при открытом child — подтверждение остаётся видимым
-  (topmost); юзер подтвердил «вроде норм». Остаётся pending: OTS,
-  minimize/timeout, DPI 150%/multi-monitor, тёмная тема/HC.
+  (topmost); OTS под `KLUG\bred4std` — UAC credentials admin, child
+  диалог/запись `saved elevated ok (tier 1)`, focus вернулся, без flash;
+  тёмная тема и High Contrast (`Night sky`) — wait-/child-диалоги читаемы.
+  Ограничение: Save As нового файла в защищённый каталог блокируется
+  shell-диалогом до elevated-save (`creating new file` только unit-тест).
+  Остаётся pending/not available на хосте: minimize/timeout и DPI 150%/
+  multi-monitor (один монитор 1920x1200 @96 DPI).
 
 ## 4. Вне рамок
 
