@@ -2,6 +2,8 @@
 
 **EN** | [RU](README_RU.md)
 
+[![Download for Windows x64](https://img.shields.io/badge/download-Windows%20x64-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Klug76/bred4/releases)
+
 bred4 is a from-scratch text editor — a Notepad replacement and the successor
 to bred2/bred3. It is built around its own monospace text grid rather than
 around a text layout engine: DirectWrite supplies the glyphs, while column

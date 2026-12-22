@@ -2,6 +2,8 @@
 
 [EN](README.md) | **RU**
 
+[![Download for Windows x64](https://img.shields.io/badge/download-Windows%20x64-2ea44f?style=for-the-badge&logo=windows)](https://github.com/Klug76/bred4/releases)
+
 bred4 — текстовый редактор, написанный с нуля как замена Notepad и наследник
 bred2/bred3. В его основе — собственная моноширинная сетка текста, а не движок
 раскладки: DirectWrite поставляет глифы, а позиции колонок, ширины и попадание

@@ -110,3 +110,7 @@
 ## 2026-12-22 — Retro: поправлен skill release-windows-tag
 
 **Правки.** В `.agents/skills/release-windows-tag/SKILL.md`: убраны дублирующие `build.bat ReleaseStatic`/`test.bat full ReleaseStatic` (их уже делает `gate.bat release` — checklist, секция 5, pitfalls); WSL-сборка переведена на свежий каталог на релиз (`$HOME/bred4-release-031` как пример) с пояснением про 9p mtime/`Clock skew`; `git add -A` заменён явным списком релизных файлов; устаревший шаблон тела релиза заменён правилом «менять только `**In this build**`, остальные блоки брать из текущего `release.yml`».
+
+## 2026-12-22 — README: бейдж Download на страницу релизов
+
+**Правка.** В `README.md` и `README_RU.md` под переключателем языка добавлен бейдж `download | Windows x64` (shields.io, for-the-badge) со ссылкой на `https://github.com/Klug76/bred4/releases`. Прямой `releases/latest/download` не используется: 0.x-релизы prerelease, поэтому GitHub не считает их latest, а имена ассетов версионные.
