@@ -907,6 +907,19 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         needsDisplay = true
     }
 
+    /* Settings-window display switches write the same store fields as the
+     * View menu; the controller fans the values out to every pane. */
+    func applyDisplay(lineNumbers: Bool, wrap: Bool, invisibles: Bool) {
+        setShowLineNumbers(lineNumbers)
+        setWordWrap(wrap)
+        guard let state = state, state.showInvisibles != invisibles else {
+            return
+        }
+        state.setShowInvisibles(invisibles)
+        refreshStatus()
+        needsDisplay = true
+    }
+
     /* MARK: - View persistence */
 
     func capturePersist() -> BrdViewPersist? {

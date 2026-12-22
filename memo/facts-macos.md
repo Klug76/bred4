@@ -517,7 +517,13 @@ ctest --test-dir build -LE perf --output-on-failure
   Настройки — `SettingsStore` (`settings.ini` v1 через `brd_ini_*`:
   line_numbers/invisibles/crosshair/highlight_brackets/font_pt/theme/wrap/indent).
   View-тоглы invisibles/crosshair читают активную панель (fallback
-  `session.state`) и применяются ко всем панелям (14.12).
+  `session.state`) и применяются ко всем панелям (14.12). Окно Settings
+  (22.12) получило display-чекбоксы Line Numbers / Word Wrap / Show
+  Invisibles (высота 460): `displayChanged` пишет те же поля store и зовёт
+  `onChange` → `settingsChanged` разносит их по всем панелям через
+  `EditView.applyDisplay(lineNumbers:wrap:invisibles:)`; View-тоглы зовут
+  `settingsWindow?.syncViewToggles()` для обратной синхронизации
+  чекбоксов.
 
 - **SettingsStore merge (15.12):** `update` считает field-level
   `SettingsPatch` (скаляры + set/remove для vspace/syntax/diag по

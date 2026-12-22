@@ -1097,6 +1097,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func settingsChanged() {
         guard let session = session else { return }
+        if let values = settings?.values {
+            for pane in panes {
+                pane.applyDisplay(lineNumbers: values.lineNumbers,
+                                  wrap: values.wrap,
+                                  invisibles: values.invisibles)
+            }
+        }
         applyLanguagePolicies(to: session)
         activePane?.needsDisplay = true
     }
@@ -1110,6 +1117,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let on = !view.showLineNumbers
         for pane in panes { pane.setShowLineNumbers(on) }
         settings?.update { $0.lineNumbers = on }
+        settingsWindow?.syncViewToggles()
     }
 
     @objc func toggleInvisibles(_ sender: Any?) {
@@ -1123,6 +1131,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             pane.refreshStatus()
         }
         settings?.update { $0.invisibles = on }
+        settingsWindow?.syncViewToggles()
     }
 
     @objc func toggleCrosshair(_ sender: Any?) {
@@ -1152,6 +1161,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let on = !view.wordWrap
         for pane in panes { pane.setWordWrap(on) }
         settings?.update { $0.wrap = on }
+        settingsWindow?.syncViewToggles()
     }
 
     /* Virtual space is a per-extension preference: the menu shows the

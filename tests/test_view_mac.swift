@@ -21,6 +21,7 @@ struct TestViewMac {
         testVirtualTime()
         testOverwriteCaret()
         testSplitPins()
+        testSettingsDisplaySync()
         testClipboardCut()
         testPersistSource()
         testEditNotice()
@@ -112,6 +113,30 @@ struct TestViewMac {
             }
             MacTest.expect(!brd_lex_row_spans_ready(doc, 1024),
                            "sweep row colliding with the pin was skipped")
+        }
+    }
+
+    /* Display switches from the Settings window reach both split panes;
+     * the View menu reads the same pane values back. */
+    private static func testSettingsDisplaySync() {
+        withSplit(4) { first, second, _ in
+            for (lineNumbers, wrap, invisibles) in [(false, true, true),
+                                                     (true, false, false)] {
+                for pane in [first, second] {
+                    pane.applyDisplay(lineNumbers: lineNumbers, wrap: wrap,
+                                      invisibles: invisibles)
+                }
+                for pane in [first, second] {
+                    let tag = pane === first ? "first" : "second"
+                    MacTest.expectEq(pane.showLineNumbers, lineNumbers,
+                                     "\(tag) pane line numbers \(lineNumbers)")
+                    MacTest.expectEq(pane.wordWrap, wrap,
+                                     "\(tag) pane wrap \(wrap)")
+                    MacTest.expectEq(pane.state?.showInvisibles ?? false,
+                                     invisibles,
+                                     "\(tag) pane invisibles \(invisibles)")
+                }
+            }
         }
     }
 

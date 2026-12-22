@@ -1,10 +1,10 @@
 import Bred4Core
 import AppKit
 
-/* Settings page (M9.5c): the two master switches plus the syntax and
- * diagnostics policy for one file type. Every change is written through
- * SettingsStore immediately and the controller reapplies it to the open
- * session. */
+/* Settings page (M9.5c): the master switches, the view display toggles
+ * plus the syntax and diagnostics policy for one file type. Every change
+ * is written through SettingsStore immediately and the controller
+ * reapplies it to the open session. */
 final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let settings: SettingsStore
     var onChange: (() -> Void)?
@@ -18,6 +18,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         checkboxWithTitle: "Structural diagnostics", target: nil, action: nil)
     private let tipsBox = NSButton(
         checkboxWithTitle: "Error tooltips", target: nil, action: nil)
+    private let lineNumbersBox = NSButton(
+        checkboxWithTitle: "Line Numbers", target: nil, action: nil)
+    private let wrapBox = NSButton(
+        checkboxWithTitle: "Word Wrap", target: nil, action: nil)
+    private let invisiblesBox = NSButton(
+        checkboxWithTitle: "Show Invisibles", target: nil, action: nil)
     private let extField = NSTextField(string: "")
     private let fontField = NSTextField(string: "")
     private let marginXField = NSTextField(string: "")
@@ -29,7 +35,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     init(settings: SettingsStore) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 460),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Settings"
         window.isReleasedWhenClosed = false
@@ -45,11 +51,21 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         syntaxBox.state = values.syntaxEnabled ? .on : .off
         diagBox.state = values.diagnosticsEnabled ? .on : .off
         tipsBox.state = values.diagTips ? .on : .off
+        syncViewToggles()
         fontField.stringValue = String(values.fontPt)
         marginXField.stringValue = String(values.printMarginXmm)
         marginYField.stringValue = String(values.printMarginYmm)
         loadOverrides()
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /* View-menu toggles change the same store fields while this window
+     * may stay open; keep the checkboxes in step. */
+    func syncViewToggles() {
+        let values = settings.values
+        lineNumbersBox.state = values.lineNumbers ? .on : .off
+        wrapBox.state = values.wrap ? .on : .off
+        invisiblesBox.state = values.invisibles ? .on : .off
     }
 
     private func loadOverrides() {
@@ -89,6 +105,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         diagBox.action = #selector(masterChanged)
         tipsBox.target = self
         tipsBox.action = #selector(masterChanged)
+        for box in [lineNumbersBox, wrapBox, invisiblesBox] {
+            box.target = self
+            box.action = #selector(displayChanged)
+        }
         fontField.target = self
         fontField.action = #selector(fontChanged)
         fontField.widthAnchor.constraint(equalToConstant: 48).isActive = true
@@ -143,6 +163,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             NSStackView(views: [diagBox]),
             NSStackView(views: [tipsBox]),
             NSBox.separator(),
+            NSStackView(views: [lineNumbersBox]),
+            NSStackView(views: [wrapBox]),
+            NSStackView(views: [invisiblesBox]),
             fontRow,
             marginRow,
             marginHint,
@@ -200,6 +223,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             $0.syntaxEnabled = syntaxBox.state == .on
             $0.diagnosticsEnabled = diagBox.state == .on
             $0.diagTips = tipsBox.state == .on
+        }
+        onChange?()
+    }
+
+    @objc private func displayChanged() {
+        settings.update {
+            $0.lineNumbers = lineNumbersBox.state == .on
+            $0.wrap = wrapBox.state == .on
+            $0.invisibles = invisiblesBox.state == .on
         }
         onChange?()
     }
