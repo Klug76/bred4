@@ -401,10 +401,10 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         a->quit = true;
         return;
     case TTY_ACT_WRAP:
-        brd_edit_set_wrap(st, !st->view.wrap, &a->vp[a->pane]);
+        tty_settings_toggle_wrap(a);
         return;
     case TTY_ACT_INVIS:
-        st->view.show_invisibles = !st->view.show_invisibles;
+        tty_settings_toggle_invis(a);
         return;
     case TTY_ACT_MENU:
         tty_menu_toggle(a);
@@ -522,8 +522,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         tty_minibuf_find_again(a, act == TTY_ACT_FIND_PREV);
         return;
     case TTY_ACT_GUTTER:
-        a->gutter = !a->gutter;
-        tty_app_on_resize(a);
+        tty_settings_toggle_gutter(a);
         return;
     case TTY_ACT_SPLIT:
         split_toggle(a);

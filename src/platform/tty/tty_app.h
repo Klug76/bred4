@@ -146,6 +146,7 @@ typedef struct BrdTtyApp {
     bool       settings_invis_set, settings_invis_on;
     bool       settings_wrap_set, settings_wrap_on;
     bool       settings_ambi_narrow;
+    bool       settings_dirty;        /* view settings await exit save */
     bool       settings_syntax;       /* [syntax] syntax: auto attach on */
     bool       settings_diag;         /* [syntax] diagnostics: master on */
     TtyTypePref type_prefs[TTY_TYPE_PREFS_MAX];

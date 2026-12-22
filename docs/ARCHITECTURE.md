@@ -1385,6 +1385,11 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   сохраняются), `find.ini`, `mru.ini`, `paths.ini`; read-merge-write
   коммиты этих файлов берут общий `<dir>/state.lock` (`flock`,
   non-reentrant), чтобы два экземпляра не теряли записи друг друга.
+  View-переключатели wrap/invisibles/gutter (`tty_settings_toggle_*`)
+  применяются к обеим панелям и ставят `settings_dirty`; Settings-диалог
+  коммитит `settings.ini` при закрытии, штатный выход —
+  `tty_session_commit_exit()` (MRU/paths/find + settings при dirty), флаг
+  снимается только после успешной atomic-записи.
 - tty-диагностика идёт только в `stderr` (файла лога нет): ошибки CLI/OOM,
   recovery и `flo exit:`. В Debug/DebugStatic (`FLO_DEBUG_MODE > 0`) чистый
   выход печатает `flo exit: 0 live blocks, 0 bytes`; в Release чистый выход

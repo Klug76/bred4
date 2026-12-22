@@ -1424,6 +1424,8 @@ void tty_session_commit_settings(BrdTtyApp *a)
         char reason[64];
         file_reason(reason, sizeof reason, werr, true);
         session_message(a, "settings: %s", reason);
+    } else {
+        a->settings_dirty = false;
     }
     free(out);
     if (locked) tty_file_lock_release(&lock);
@@ -1460,4 +1462,14 @@ void tty_session_commit_prefs(BrdTtyApp *a)
         free(text);
     }
     if (locked) tty_file_lock_release(&lock);
+}
+
+void tty_session_commit_exit(BrdTtyApp *a)
+{
+    tty_session_capture_view(a);
+    tty_session_commit_mru(a);
+    tty_session_commit_paths(a);
+    tty_session_commit_prefs(a);
+    if (a->settings_dirty)
+        tty_session_commit_settings(a);
 }

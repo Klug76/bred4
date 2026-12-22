@@ -136,3 +136,5 @@ void tty_settings_apply(struct BrdTtyApp *a);
 
 /* The pane view into the current MRU entry (exit path). */
 void tty_session_capture_view(struct BrdTtyApp *a);
+/* Normal shutdown: view/MRU/paths/find plus dirty settings. */
+void tty_session_commit_exit(struct BrdTtyApp *a);

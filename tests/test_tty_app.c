@@ -4147,7 +4147,7 @@ UTEST(TtyApp, SettingsDialogTogglesAndPersists)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
-    a.gutter = false;
+    ASSERT_TRUE(a.gutter);
 
     app_feed(&a, "\x1b\r");          /* Alt+Enter → Settings */
     app_step(&a);
@@ -4162,8 +4162,12 @@ UTEST(TtyApp, SettingsDialogTogglesAndPersists)
     app_step(&a);
     ASSERT_TRUE(a.edit[0].view.show_invisibles);
 
+    app_feed(&a, "\x1b[B\r");        /* Line Numbers off */
+    app_step(&a);
+    ASSERT_FALSE(a.gutter);
+
     out_reset(&a);
-    app_feed(&a, "\x1b[B\x1b[B\r");  /* Color 256 */
+    app_feed(&a, "\x1b[B\r");        /* Color 256 */
     app_step(&a);
     ASSERT_TRUE(a.color256);
     ASSERT_TRUE(out_has(&a, "\x1b[2J"));   /* palette: full repaint */
@@ -4184,6 +4188,7 @@ UTEST(TtyApp, SettingsDialogTogglesAndPersists)
     ASSERT_TRUE(strstr(buf, "[tty]") != NULL);
     ASSERT_TRUE(strstr(buf, "wrap=on") != NULL);
     ASSERT_TRUE(strstr(buf, "invisibles=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "gutter=off") != NULL);
     ASSERT_TRUE(strstr(buf, "color=256") != NULL);
     ASSERT_TRUE(strstr(buf, "ambiwidth=narrow") != NULL);
 
@@ -7937,6 +7942,72 @@ static void cfg_end(CfgEnv *e)
 {
     if (e->had) setenv("XDG_CONFIG_HOME", e->keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, ViewTogglesPersistOnExit)
+{
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[settings]\ntheme=dark\n");
+    CfgEnv env;
+    cfg_begin(&env, &cfg);
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(a.gutter);
+    ASSERT_FALSE(a.settings_dirty);
+
+    app_feed(&a, "\x1b[20~\x1b[C\x1b[C\x1b[C\x1b[B\x1b[B\r");
+    app_step(&a);
+    ASSERT_FALSE(a.gutter);
+
+    app_feed(&a, "\x1b[20~\x1b[C\x1b[C\x1b[C\r");
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    ASSERT_TRUE(a.edit[1].view.wrap);
+
+    app_feed(&a, "\x1b[20~\x1b[C\x1b[C\x1b[C\x1b[B\r");
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.show_invisibles);
+    ASSERT_TRUE(a.edit[1].view.show_invisibles);
+    ASSERT_TRUE(a.settings_dirty);
+
+    char buf[512];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "gutter=off") == NULL);
+
+    tty_session_commit_exit(&a);
+    ASSERT_FALSE(a.settings_dirty);
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "version=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
+    ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
+    ASSERT_TRUE(strstr(buf, "[tty]") != NULL);
+    ASSERT_TRUE(strstr(buf, "gutter=off") != NULL);
+    ASSERT_TRUE(strstr(buf, "wrap=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "invisibles=on") != NULL);
+    tty_app_close(&a);
+
+    FakeOps f2;
+    fake_init(&f2);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f2);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_FALSE(b.gutter);
+    ASSERT_TRUE(b.edit[0].view.wrap);
+    ASSERT_TRUE(b.edit[1].view.wrap);
+    ASSERT_TRUE(b.edit[0].view.show_invisibles);
+    ASSERT_TRUE(b.edit[1].view.show_invisibles);
+    tty_app_close(&b);
+
+    cfg_end(&env);
 }
 
 UTEST(TtyApp, PathsIniRoundTrip)

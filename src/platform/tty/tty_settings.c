@@ -221,21 +221,14 @@ static void settings_toggle(BrdTtyApp *a, int page, int i)
         return;
     }
     switch (i) {
-    case 0: {
-        bool on = !a->edit[a->pane].view.wrap;
-        for (int p = 0; p < 2; p++)
-            brd_edit_set_wrap(&a->edit[p], on, &a->vp[p]);
+    case 0:
+        tty_settings_toggle_wrap(a);
         break;
-    }
-    case 1: {
-        bool on = !a->edit[a->pane].view.show_invisibles;
-        a->edit[0].view.show_invisibles = on;
-        a->edit[1].view.show_invisibles = on;
+    case 1:
+        tty_settings_toggle_invis(a);
         break;
-    }
     case 2:
-        a->gutter = !a->gutter;
-        tty_app_on_resize(a);
+        tty_settings_toggle_gutter(a);
         break;
     case 3:
         a->color256 = !a->color256;
@@ -257,6 +250,36 @@ static void settings_toggle(BrdTtyApp *a, int page, int i)
         tty_session_apply_policy(a);
         break;
     }
+    a->needs_paint = true;
+}
+
+void tty_settings_toggle_wrap(BrdTtyApp *a)
+{
+    bool on = !a->edit[a->pane].view.wrap;
+    for (int p = 0; p < 2; p++)
+        brd_edit_set_wrap(&a->edit[p], on, &a->vp[p]);
+    a->settings_wrap_set = true;
+    a->settings_wrap_on = on;
+    a->settings_dirty = true;
+    a->needs_paint = true;
+}
+
+void tty_settings_toggle_invis(BrdTtyApp *a)
+{
+    bool on = !a->edit[a->pane].view.show_invisibles;
+    a->edit[0].view.show_invisibles = on;
+    a->edit[1].view.show_invisibles = on;
+    a->settings_invis_set = true;
+    a->settings_invis_on = on;
+    a->settings_dirty = true;
+    a->needs_paint = true;
+}
+
+void tty_settings_toggle_gutter(BrdTtyApp *a)
+{
+    a->gutter = !a->gutter;
+    tty_app_on_resize(a);
+    a->settings_dirty = true;
     a->needs_paint = true;
 }
 

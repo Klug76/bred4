@@ -90,3 +90,11 @@
 **Фикс.** `src/platform/win32/win_edit_ctl.c`: `win_edit_set_line_numbers()` синхронизирует `set_gutter(renderer, on && !preview)` сразу при смене флага, до проверок preview/документа; layout/scroll/reveal/invalidate по-прежнему только при наличии документа. Инвариант `renderer.show_gutter == show_line_numbers && !preview` сохраняется при любом порядке вызовов.
 
 **Тест/гейт.** Регресс `tests/test_edit_win32.c` `PersistedLineNumbersOffAppliesBeforeDocInstall`: панель без документа получает `line_numbers=false`, затем устанавливается документ; `win_edit_debug_geometry` даёт левый inset `1.0f`. `test.bat fast` — 80/80; `gate.bat` Debug — 83/83 + perf 6/6, skip нет.
+
+## 2026-12-22 — TTY: сохранение View-переключателей в `settings.ini`
+
+**Причина.** `TTY_ACT_WRAP`/`TTY_ACT_INVIS`/`TTY_ACT_GUTTER` меняли только runtime-состояние (wrap/invis — к тому же лишь активную панель), а `settings.ini` коммитился только при закрытии Settings-оверлея; штатный выход в `tty_main.c` сохранял MRU/paths/find, но не settings. Переключения из View-меню терялись после перезапуска, а split-панели расходились с глобальными ключами `[tty]`.
+
+**Фикс.** `tty_app.h` — флаг `settings_dirty`; `tty_settings.{c,h}` — общие `tty_settings_toggle_{wrap,invis,gutter}` (применяют wrap/invis к обеим панелям, gutter через `tty_app_on_resize`, обновляют `settings_*_set/on`, ставят dirty); `tty_keys.c` и Settings-оверлей используют эти хелперы. `tty_session_commit_settings()` сбрасывает dirty только после успешной atomic-записи; добавлен `tty_session_commit_exit()` (capture_view/MRU/paths/find + settings при dirty), вызван из `tty_main.c`. Settings-оверлей по-прежнему коммитит безусловно при закрытии.
+
+**Тесты/гейт.** `tests/test_tty_app.c`: новый `ViewTogglesPersistOnExit` (меню F9 → gutter off, wrap/invis on, чужой `[settings] theme=dark` сохраняется, `tty_session_commit_exit`, свежий `BrdTtyApp` восстанавливает состояние) и расширенный `SettingsDialogTogglesAndPersists` (строка Line Numbers → `gutter=off`). WSL Ubuntu 24.04: `test_tty_app` 228/228 (ctest Passed), `fs_policy_tty` Passed, `bred4_tty`/`br4` собран. Windows: `build.bat Debug` чисто, `test.bat fast` 80/80, `gate.bat` Debug — 83/83 + perf 6/6, skip нет. Обновлены `docs/ARCHITECTURE.md`, `docs/keys.md`, `memo/facts-common.md`.

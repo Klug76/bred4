@@ -17,6 +17,11 @@ void tty_settings_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 void tty_settings_click(struct BrdTtyApp *a, int32_t row, int32_t col);
 void tty_settings_render(struct BrdTtyApp *a);
 
+/* Window-wide view toggles shared by the View menu, keys and Settings. */
+void tty_settings_toggle_wrap(struct BrdTtyApp *a);
+void tty_settings_toggle_invis(struct BrdTtyApp *a);
+void tty_settings_toggle_gutter(struct BrdTtyApp *a);
+
 /* Help → About: an informational overlay; Esc/Enter or any click closes. */
 void tty_about_begin(struct BrdTtyApp *a);
 void tty_about_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
