@@ -17,7 +17,7 @@ Release body and the memo log.
 - [ ] Preflight: clean tree, `main == origin/main`, tag does not exist
 - [ ] Bump `CMakeLists.txt` and update version-bearing docs
 - [ ] Update the release body in `.github/workflows/release.yml`
-- [ ] Run `gate.bat release`, then `build.bat ReleaseStatic` + `test.bat full ReleaseStatic`
+- [ ] Run `gate.bat release` (Debug gate + ReleaseStatic build/tests)
 - [ ] Build and test the tty Release tree in WSL (`ctest -LE perf`)
 - [ ] Check `VersionInfo` of `build/ReleaseStatic/bred4.exe`
 - [ ] Commit and push `main`
@@ -66,35 +66,11 @@ value. Use a patch bump for fixes (`0.2.x`) and a minor bump for new features
 ## 4. Release notes
 
 The body is inline in `.github/workflows/release.yml` (the `Publish release`
-step). Keep it in English and keep the operational boilerplate: Windows 7 SP1+,
-self-contained exe, printing requirements, beta-format warning and the Issues
-link. Use the `${{ steps.version.outputs.version }}` placeholder, not a literal
-version.
-
-Current shape:
-
-```text
-Bred4 <version> — beta update.
-
-A from-scratch Windows text editor: a custom monospace grid,
-large-file editing, syntax highlighting, search and replace,
-dark theme, split view and crash recovery.
-
-**In this build**
-- <new features / fixes>
-
-**Requirements:** Windows 7 SP1 or later, 64-bit. The exe is
-self-contained: the C/C++ runtime is linked in, so no Visual C++
-Redistributable is required.
-
-**Printing** (Ctrl+P) uses the system print UI on Windows 10 version 1803
-and later; on Windows 7 a built-in print window with the classic print
-dialog takes over (no color emoji there).
-
-This is a beta: the settings, MRU and recovery formats may change
-between builds. Please report issues at
-https://github.com/Klug76/bred4/issues
-```
+step). Edit only the `**In this build**` block for the new release; copy the
+current release body as the base and keep the rest intact: the intro,
+`**Assets**`, `**Known issues**`, the Windows and Linux requirements, the
+Windows printing note and the beta warning. Keep it in English and use the
+`${{ steps.version.outputs.version }}` placeholder, not a literal version.
 
 Do not add a screenshot by default. The template intentionally has none; add
 one only if the user explicitly asks for it in that release.
@@ -105,22 +81,25 @@ Run from the repository root:
 
 ```sh
 MSYS_NO_PATHCONV=1 cmd /c gate.bat release
-MSYS_NO_PATHCONV=1 cmd /c build.bat ReleaseStatic
-MSYS_NO_PATHCONV=1 cmd /c test.bat full ReleaseStatic
 ```
 
-`gate.bat release` covers the Debug gate plus a `Release` build/tests. It does
-**not** build `ReleaseStatic`; the second pair is required because the published
-asset is `ReleaseStatic`.
+`gate.bat release` runs the Debug gate and then builds and tests
+`ReleaseStatic` (the published asset: full non-perf suite with the skip check,
+plus non-blocking perf). A separate `build.bat ReleaseStatic` /
+`test.bat full ReleaseStatic` is only needed if you want to re-run that part
+manually after a failure.
 
 The Linux job publishes the tty front-end, and GCC's `-O3` enables warnings that
 the Debug tree hides (`-Wformat-truncation`, `-Wunused-result`), so build and
-test the Release tty tree in WSL before tagging:
+test the Release tty tree in WSL before tagging. Use a fresh build directory
+for each release (for example `$HOME/bred4-release-031`, replacing the suffix
+with the new version): `/mnt/e` is a 9p mount whose mtimes can make a reused
+tree look up to date or print a `Clock skew detected` warning from gmake.
 
 ```sh
-wsl.exe -e bash -lc 'cmake -S /mnt/e/cpp/work/bred4 -B $HOME/bred4-build-release -DCMAKE_BUILD_TYPE=Release'
-wsl.exe -e bash -lc 'cmake --build $HOME/bred4-build-release --parallel 12'
-wsl.exe -e bash -lc 'ctest --test-dir $HOME/bred4-build-release -LE perf --output-on-failure'
+wsl.exe -e bash -lc 'cmake -S /mnt/e/cpp/work/bred4 -B $HOME/bred4-release-031 -DCMAKE_BUILD_TYPE=Release'
+wsl.exe -e bash -lc 'cmake --build $HOME/bred4-release-031 --parallel 12'
+wsl.exe -e bash -lc 'ctest --test-dir $HOME/bred4-release-031 -LE perf --output-on-failure'
 ```
 
 Inspect the shipped exe without launching it:
@@ -139,12 +118,21 @@ Project policy: commit and push without asking; do not discuss the commit in
 the chat.
 
 ```sh
-git add -A
+git status --short
+git add CMakeLists.txt \
+  .github/ISSUE_TEMPLATE/beta_feedback.yml \
+  .github/workflows/release.yml \
+  memo/facts-windows.md
+git diff --cached --stat
 git commit -m "Release X.Y.Z: <short summary>"
 git push
 git tag -a vX.Y.Z -m "Bred4 X.Y.Z - <short summary>"
 git push origin vX.Y.Z
 ```
+
+Add `README.md` / `README_RU.md` to `git add` only if section 3 changed them.
+Do not use `git add -A`: unrelated untracked files in the working tree must not
+be swept into the release commit.
 
 The tag must point at the commit that contains the `CMakeLists.txt` bump.
 Pushing the tag triggers the Windows and macOS release workflows.
@@ -215,7 +203,8 @@ Commit and push the memo entry.
 
 ## Pitfalls
 
-- `gate.bat release` builds `Release`, not `ReleaseStatic`; run both gates.
+- `gate.bat release` builds and tests `ReleaseStatic` itself; a bare `gate.bat`
+  runs only the Debug gate.
 - The tag guard only checks `CMakeLists.txt`, not README or the workflow body.
 - The release body is inline YAML; keep the indentation and the version
   placeholder intact.
