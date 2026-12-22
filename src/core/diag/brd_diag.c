@@ -198,7 +198,8 @@ static bool span_reserve(BrdDiag *d, uint32_t need)
 static bool span_adjacent(const BrdDiagSpan *p, const BrdDiagSpan *c)
 {
     return p->row == c->row && p->code == c->code
-        && p->flags == c->flags && p->end >= c->start;
+        && p->severity == c->severity && p->flags == c->flags
+        && p->end >= c->start;
 }
 
 static bool span_insert(BrdDiag *d, const BrdDiagSpan *in)
@@ -229,23 +230,42 @@ static bool span_insert(BrdDiag *d, const BrdDiagSpan *in)
     return true;
 }
 
-void brd_diag_add_ex(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
-                     uint16_t code, uint8_t flags)
+void brd_diag_add_ex_sev(BrdDiag *d, uint32_t row, uint32_t start,
+                         uint32_t end, uint16_t code, uint8_t flags,
+                         uint8_t severity)
 {
     BrdDiagSpan s;
     s.row = row;
     s.start = start;
     s.end = end < start ? start : end;
     s.code = code;
-    s.severity = BRD_DIAG_SEV_ERROR;
+    s.severity = severity;
     s.flags = flags;
     span_insert(d, &s);
+}
+
+void brd_diag_add_ex(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
+                     uint16_t code, uint8_t flags)
+{
+    brd_diag_add_ex_sev(d, row, start, end, code, flags, BRD_DIAG_SEV_ERROR);
 }
 
 void brd_diag_add(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
                   uint16_t code)
 {
     brd_diag_add_ex(d, row, start, end, code, 0);
+}
+
+void brd_diag_add_warn(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
+                       uint16_t code)
+{
+    brd_diag_add_ex_sev(d, row, start, end, code, 0, BRD_DIAG_SEV_WARN);
+}
+
+void brd_diag_add_ex_warn(BrdDiag *d, uint32_t row, uint32_t start,
+                          uint32_t end, uint16_t code, uint8_t flags)
+{
+    brd_diag_add_ex_sev(d, row, start, end, code, flags, BRD_DIAG_SEV_WARN);
 }
 
 static int span_cmp(const void *a, const void *b)
@@ -255,7 +275,8 @@ static int span_cmp(const void *a, const void *b)
     if (x->row != y->row) return x->row < y->row ? -1 : 1;
     if (x->start != y->start) return x->start < y->start ? -1 : 1;
     if (x->end != y->end) return x->end < y->end ? -1 : 1;
-    return x->code < y->code ? -1 : x->code > y->code;
+    if (x->code != y->code) return x->code < y->code ? -1 : 1;
+    return x->severity < y->severity ? -1 : x->severity > y->severity;
 }
 
 /* Merge a sorted batch into the sorted published list in O(count + n).
@@ -347,7 +368,7 @@ static void tail_normalize(BrdDiag *d)
         const BrdDiagSpan *p = &d->tail[w - 1];
         const BrdDiagSpan *c = &d->tail[i];
         if (p->row == c->row && p->start == c->start && p->end == c->end
-            && p->code == c->code)
+            && p->code == c->code && p->severity == c->severity)
             continue;
         d->tail[w++] = *c;
     }
@@ -633,6 +654,21 @@ uint32_t brd_diag_count(const BrdDoc *doc)
     return doc && doc->diag ? doc->diag->count : 0;
 }
 
+void brd_diag_counts(const BrdDoc *doc, uint32_t *errors,
+                     uint32_t *warnings)
+{
+    uint32_t e = 0, w = 0;
+    if (doc && doc->diag) {
+        const BrdDiag *d = doc->diag;
+        for (uint32_t i = 0; i < d->count; i++) {
+            if (d->spans[i].severity == BRD_DIAG_SEV_WARN) w++;
+            else e++;
+        }
+    }
+    if (errors) *errors = e;
+    if (warnings) *warnings = w;
+}
+
 uint32_t brd_diag_gen(const BrdDoc *doc)
 {
     return doc && doc->diag ? doc->diag->gen : 0;
@@ -763,6 +799,8 @@ const char *brd_diag_message(uint16_t code)
         return "Missing semicolon";
     case BRD_DIAG_SV_MISSING_SEPARATOR:
         return "Missing ',' or ';'";
+    case BRD_DIAG_SV_POSSIBLE_COMMENT:
+        return "Possible comment: use '//'";
     case BRD_DIAG_TCL_UNCLOSED_BRACE:
         return "Unclosed brace";
     case BRD_DIAG_TCL_UNCLOSED_BRACKET:

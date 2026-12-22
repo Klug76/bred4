@@ -112,6 +112,7 @@ typedef enum {
     BRD_DIAG_SV_MISSING_COMMA,
     BRD_DIAG_SV_MISSING_SEMICOLON,
     BRD_DIAG_SV_MISSING_SEPARATOR,
+    BRD_DIAG_SV_POSSIBLE_COMMENT,
     BRD_DIAG_TCL_UNCLOSED_BRACE,
     BRD_DIAG_TCL_UNCLOSED_BRACKET,
     BRD_DIAG_TCL_UNTERMINATED_STRING,
@@ -183,7 +184,7 @@ typedef struct {
     uint32_t end;        /* exclusive; end == start means a point error */
     uint16_t code;       /* BrdDiagCode */
     uint8_t  severity;   /* BrdDiagSeverity */
-    uint8_t  flags;      /* internal, BRD_DIAG_SPAN_*; 0 for normal errors */
+    uint8_t  flags;      /* internal, BRD_DIAG_SPAN_*; 0 for normal spans */
 } BrdDiagSpan;
 
 #define BRD_DIAG_MAX_SPANS_DEFAULT 100u
@@ -215,6 +216,8 @@ bool     brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget);
 bool     brd_diag_pending(const BrdDoc *doc);
 
 uint32_t brd_diag_count(const BrdDoc *doc);
+void     brd_diag_counts(const BrdDoc *doc, uint32_t *errors,
+                         uint32_t *warnings);
 uint32_t brd_diag_gen(const BrdDoc *doc);
 uint32_t brd_diag_valid_to(const BrdDoc *doc);
 bool     brd_diag_truncated(const BrdDoc *doc);

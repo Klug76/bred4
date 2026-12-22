@@ -126,6 +126,13 @@ void brd_diag_add(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
                   uint16_t code);
 void brd_diag_add_ex(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
                      uint16_t code, uint8_t flags);
+void brd_diag_add_ex_sev(BrdDiag *d, uint32_t row, uint32_t start,
+                         uint32_t end, uint16_t code, uint8_t flags,
+                         uint8_t severity);
+void brd_diag_add_warn(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
+                       uint16_t code);
+void brd_diag_add_ex_warn(BrdDiag *d, uint32_t row, uint32_t start,
+                          uint32_t end, uint16_t code, uint8_t flags);
 
 const BrdDiagImpl *brd_diag_json_impl(void);
 const BrdDiagImpl *brd_diag_html_impl(void);
