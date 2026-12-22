@@ -132,8 +132,8 @@ static void ini_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
     while (eq < n && p[eq] != '=') eq++;
     if (eq >= n || eq == i) {
         if (emit)
-            brd_diag_add(d, (uint32_t)row, i, eq < n ? eq : n,
-                         BRD_DIAG_INI_INVALID_LINE);
+            brd_diag_add_warn(d, (uint32_t)row, i, eq < n ? eq : n,
+                              BRD_DIAG_INI_INVALID_LINE);
         return;
     }
 

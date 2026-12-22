@@ -272,6 +272,69 @@ UTEST(TtyScan, GutterNumbersColorErrorLines)
     tty_app_close(&a);
 }
 
+UTEST(TtyScan, DiagnosticsWarningColorAndGutter)
+{
+    FakeOps f;
+    memset(&f, 0, sizeof f);
+    f.rows = 24;
+    f.cols = 80;
+    f.size_ok = f.raw_ok = f.write_ok = true;
+    BrdTtyOps ops = fake_ops(&f);
+    BrdTtyApp a;
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    const char body[] = "a,b,c\nx,y\n";
+    ASSERT_TRUE(td_write("warn.csv", body, sizeof body - 1));
+    ASSERT_TRUE(tty_app_load(&a, td_path("warn.csv",
+                                         (char[300]){0}, 300)));
+    a.gutter = true;
+    tty_app_on_resize(&a);
+    a.needs_paint = true;
+    ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
+
+    app_step(&a);
+    bool warn_under = false, err_under = false;
+    for (int32_t c = 0; c < 80; c++) {
+        BrdTtyCell *cell = tty_screen_at(&a.cur, 2, c);
+        if (!cell || !(cell->flags & BRD_TTY_CF_UNDERLINE)) continue;
+        if (cell->fg == a.theme.warn) warn_under = true;
+        if (cell->fg == a.theme.error) err_under = true;
+    }
+    ASSERT_TRUE(warn_under);
+    ASSERT_FALSE(err_under);
+
+    BrdTtyCell *num1 = tty_screen_at(&a.cur, 2, 1);
+    ASSERT_TRUE(num1 != NULL);
+    ASSERT_EQ((uint32_t)'2', num1->cp);
+    ASSERT_EQ(a.theme.warn, num1->fg);
+
+    char row[96];
+    for (int i = 0; i < 80; i++) {
+        BrdTtyCell *cell = tty_screen_at(&a.cur, 23, i);
+        row[i] = cell && cell->cp >= 0x20 && cell->cp < 0x7F
+                     ? (char)cell->cp : '.';
+    }
+    row[80] = 0;
+    ASSERT_TRUE(strstr(row, "warn") != NULL);
+
+    const char mix[] = "<div><legend>x\n";
+    ASSERT_TRUE(td_write("mix.html", mix, sizeof mix - 1));
+    ASSERT_TRUE(tty_app_load(&a, td_path("mix.html", (char[300]){0}, 300)));
+    a.gutter = true;
+    tty_app_on_resize(&a);
+    a.needs_paint = true;
+    app_step(&a);
+    bool mix_warn = false, mix_err = false;
+    for (int32_t c = 0; c < 80; c++) {
+        BrdTtyCell *cell = tty_screen_at(&a.cur, 1, c);
+        if (!cell || !(cell->flags & BRD_TTY_CF_UNDERLINE)) continue;
+        if (cell->fg == a.theme.warn) mix_warn = true;
+        if (cell->fg == a.theme.error) mix_err = true;
+    }
+    ASSERT_FALSE(mix_warn);
+    ASSERT_TRUE(mix_err);
+    tty_app_close(&a);
+}
+
 UTEST(TtyScan, JsoncBasenameOnPosixPath)
 {
     FakeOps f;

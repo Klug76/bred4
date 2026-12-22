@@ -8401,6 +8401,63 @@ UTEST(Statusbar, ShowsTruncatedDiagnosticCount)
     DestroyWindow(bar);
 }
 
+UTEST(Statusbar, ShowsWarningCount)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a,b,c\nx,y\n");
+    brd_diag_detach(g_doc);
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_CSV, BRD_DIAG_CSV_COMMA));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(g_doc));
+
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+    InitCommonControlsEx(&icc);
+    HWND bar = win_statusbar_create(GetParent(g_edit),
+                                    GetModuleHandleW(NULL));
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_TRUE(win_statusbar_layout(bar, 1000, 96) > 0);
+    WinSession s = {0};
+    s.doc = g_doc;
+    s.file = g_file;
+    s.meta.encoding = BRD_ENC_UTF8;
+    win_statusbar_set_doc(bar, &s);
+    WCHAR buf[64];
+    SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"1 warn", buf));
+    DestroyWindow(bar);
+}
+
+UTEST(Statusbar, ShowsErrorAndWarningCount)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("<div><legend>x\n");
+    brd_diag_detach(g_doc);
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_HTML, 0));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    uint32_t errors = 0, warnings = 0;
+    brd_diag_counts(g_doc, &errors, &warnings);
+    ASSERT_EQ(2u, errors);
+    ASSERT_EQ(1u, warnings);
+
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+    InitCommonControlsEx(&icc);
+    HWND bar = win_statusbar_create(GetParent(g_edit),
+                                    GetModuleHandleW(NULL));
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_TRUE(win_statusbar_layout(bar, 1000, 96) > 0);
+    WinSession s = {0};
+    s.doc = g_doc;
+    s.file = g_file;
+    s.meta.encoding = BRD_ENC_UTF8;
+    win_statusbar_set_doc(bar, &s);
+    WCHAR buf[64];
+    SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"2 err 1 warn", buf));
+    DestroyWindow(bar);
+}
+
 UTEST(EditDiag, NextPreviousErrorMovesCaret)
 {
     ASSERT_TRUE(env_ensure());
@@ -8454,6 +8511,44 @@ UTEST(EditDiag, HoverTextOverSpanAndGutter)
     brd_diag_detach(g_doc);
     ASSERT_FALSE(win_edit_debug_hover_text(g_edit, x, y, text,
                                            (int)ARRAYSIZE(text)));
+}
+
+UTEST(EditDiag, HoverWarningAndErrorPriority)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a,b,c\nx,y\n");
+    brd_diag_detach(g_doc);
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_CSV, BRD_DIAG_CSV_COMMA));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(g_doc));
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    WCHAR text[128];
+    int x = (int)(pl + 1.0f);
+    int y = (int)(pt + lh * 1.5f);
+    ASSERT_TRUE(win_edit_debug_hover_text(g_edit, x, y, text,
+                                          (int)ARRAYSIZE(text)));
+    ASSERT_EQ(0, wcscmp(L"Field count differs from the previous records",
+                        text));
+
+    open_text("<div><legend>x\n");
+    brd_diag_detach(g_doc);
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_HTML, 0));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    uint32_t errors = 0, warnings = 0;
+    brd_diag_counts(g_doc, &errors, &warnings);
+    ASSERT_EQ(2u, errors);
+    ASSERT_EQ(1u, warnings);
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    x = (int)(pl + 5.0f * cw + 1.0f);
+    y = (int)(pt + lh * 0.5f);
+    ASSERT_TRUE(win_edit_debug_hover_text(g_edit, x, y, text,
+                                          (int)ARRAYSIZE(text)));
+    ASSERT_EQ(0, wcscmp(L"Unclosed tag", text));
+    brd_diag_detach(g_doc);
 }
 
 UTEST(EditDiag, RefreshArmsScanTimer)

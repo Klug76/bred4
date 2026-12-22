@@ -132,19 +132,20 @@ static bool diag_span_at(EditState *st, int row, uint32_t col,
     if (!st->core.view.doc
         || brd_diag_line_view(st->core.view.doc, row, &spans, &n) <= 0)
         return false;
+    const BrdDiagSpan *hit = NULL;
     for (uint32_t i = 0; i < n; i++) {
         const BrdDiagSpan *s = &spans[i];
-        if (s->end <= s->start) {
-            if (col == s->start) {
-                *out = s;
-                return true;
-            }
-        } else if (col >= s->start && col < s->end) {
-            *out = s;
-            return true;
-        }
+        bool covers = s->end <= s->start
+            ? col == s->start
+            : col >= s->start && col < s->end;
+        if (!covers) continue;
+        if (!hit || (hit->severity == BRD_DIAG_SEV_WARN
+                     && s->severity != BRD_DIAG_SEV_WARN))
+            hit = s;
     }
-    return false;
+    if (!hit) return false;
+    *out = hit;
+    return true;
 }
 
 static bool diag_span_first(EditState *st, int row, const BrdDiagSpan **out)
@@ -154,7 +155,14 @@ static bool diag_span_first(EditState *st, int row, const BrdDiagSpan **out)
     if (!st->core.view.doc
         || brd_diag_line_view(st->core.view.doc, row, &spans, &n) <= 0)
         return false;
-    *out = &spans[0];
+    const BrdDiagSpan *best = &spans[0];
+    for (uint32_t i = 0; i < n; i++) {
+        if (spans[i].severity != BRD_DIAG_SEV_WARN) {
+            best = &spans[i];
+            break;
+        }
+    }
+    *out = best;
     return true;
 }
 

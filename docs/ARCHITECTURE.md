@@ -970,8 +970,10 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   `brd_diag_markup.c`) — независимый от лексера проход по строкам: свой
   watermark, чекпоинт состояния каждые 64 строки **в начале строки**
   (`scan_off == 0`; иначе resume переигрывает boundary-строку), convergence по
-  совпадению состояния после правки; спаны `(row,start,end,code,flags)`, cap
-  100 (`100+ err`), paint-path `brd_diag_line_view` не сканирует.
+  совпадению состояния после правки; спаны `(row,start,end,code,severity,flags)`,
+  `severity` — error/warn (`brd_diag_add_warn`/`brd_diag_add_ex_sev`,
+  `brd_diag_counts(errors, warnings)`), cap 100 (`100+ err`/`N warn`),
+  paint-path `brd_diag_line_view` не сканирует.
   Язык-агностичный registry `BrdDiagImpl`
   (`init/scan/row_end/eof/state_save/state_restore`) + `brd_diag_supports`;
   state приватен для impl'ов. EOF-зависимые спаны (unclosed/unterminated)
@@ -991,10 +993,16 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   восстановлением стека: чужая закрывающая ищет свой открыватель выше
   ближайшего блока, промежуточные открытые помечаются `unclosed`, затем
   закрывается блок; запятая перед закрывающей, пропущенная запятая в
-  списке параметров `#(...)`, пропущенная `;` после объявления/присваивания
+  списке параметров `#(...)` и в ANSI-порт-листе (`input/output/inout/ref`,
+  атрибуты `(* ... *)`; спан на последнем токене предыдущего элемента),
+  подозрительный одиночный `/` без левого операнда (`SV_POSSIBLE_COMMENT`,
+  WARN; `//`, `/*`, `/=` исключены), пропущенная `;` после
+  объявления/присваивания
   и неоднозначный `',' or ';'` в `localparam`-списке, директива без `` ` ``,
   комментарии и строки (preprocessor-строки и escaped identifiers
-  пропускаются); Tcl — braced words, command substitutions и quoted words;
+  пропускаются); WARN-уровень: `CSV_COLUMN_MISMATCH`,
+  `MARKUP_UNEXPECTED_TAG` (HTML content model), `MD_UNCLOSED_FENCE` (EOF),
+  `INI_INVALID_LINE`, `SV_MISSING_BACKTICK`, `SV_POSSIBLE_COMMENT`; Tcl — braced words, command substitutions и quoted words;
   Batch/CMD — блоки `if/else/for`, `for %i`/`do`, `if` без команды и
   `goto`/`call :label` по меткам (файловый EOF-проход); Registry —
   заголовок, секции, `name=value`, типы `dword:`/`hex:`/`hex(N):`;
@@ -1065,17 +1073,23 @@ Trim — сдвиг `head` и освобождение целых чанков, 
 - Спаны запрашиваются в `ensure_row_cache_at` **до** выдачи байтов строки (state-fill
   внутри `brd_lex_line` может переиспользовать `doc->scratch`); строка ≤32 КБ — целиком,
   длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.
-- Диагностика: `BrdTheme.error`/`brush_error`; `draw_row` после глифов рисует
-  масштабируемый от `dpi/96` зигзаг (толщина и амплитуда `1.5u`, полуволна
-  `3u`, round cap/join) по `brd_diag_line_view`, тестовый шов —
-  `record_diag_runs` (включая поля `amp`/`step`/`width`); в gutter строки с
-  диагностикой — полупрозрачный rounded-rect бейдж `theme.error` (alpha 0.22)
-  под номером (`brush_error_badge`, `gutter_width`/`record_gutter_marks`);
-  нативный tooltip над спаном или gutter (`win_edit_debug_hover_text`);
-  часть 4 статус-бара добавляет `N err`/`N+ err`; Search →
-  Next/Previous Error (F8/Shift+F8) идёт по спанам и выделяет диапазон.
-  В tty номер строки с диагностикой красится в `theme.error`, подчёркивание
-  спанов остаётся прежним.
+- Диагностика: `BrdTheme.error`/`warn`, `brush_error`/`brush_warn`;
+  `draw_row` после глифов рисует масштабируемый от `dpi/96` зигзаг
+  (толщина и амплитуда `1.5u`, полуволна `3u`, round cap/join) по
+  `brd_diag_line_view`, warning-сегменты жёлтые и вычитают error-интервалы
+  (на клетке красный приоритетнее), тестовый шов —
+  `record_diag_runs` (включая `amp`/`step`/`width`/`severity`); в gutter
+  строки с диагностикой — полупрозрачный rounded-rect бейдж
+  `theme.error`/`theme.warn` (alpha 0.22, error приоритетнее) под номером
+  (`brush_error_badge`/`brush_warn_badge`, `gutter_width`/
+  `record_gutter_marks`); нативный tooltip над спаном или gutter
+  (`win_edit_debug_hover_text`, при перекрытии error приоритетнее);
+  часть 4 статус-бара добавляет `N err`/`M warn` (`N+ err`/`M+ warn`);
+  Search → Next/Previous Error (F8/Shift+F8) идёт по спанам и выделяет
+  диапазон. В tty номер строки с диагностикой красится в
+  `theme.error`/`theme.warn` (error приоритетнее), warning-подчёркивания
+  жёлтые и перекрываются красными; PNG-путь Win32 держит отдельные
+  warn-кисти.
 
 ### 12.5 Язык, типы, настройки
 

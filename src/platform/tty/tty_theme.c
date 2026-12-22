@@ -7,6 +7,7 @@ void tty_theme_dark(BrdTtyTheme *t)
     t->dim     = 0x808080;   /* 0.502 */
     t->bracket = 0x386B9E;   /* (0.220, 0.420, 0.620) */
     t->error   = 0xF44747;   /* (0.957, 0.278, 0.278) */
+    t->warn    = 0xCCA700;   /* (0.800, 0.655, 0.000) */
     t->menu_hot_fg = 0xD7BA7D;
     /* slots are kind − 1 (kind 0 = plain: default fg, never colored) */
     t->syntax[BRD_LEX_K_COMMENT - 1]  = 0x6A9955;

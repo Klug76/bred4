@@ -125,6 +125,19 @@ static int count_row(BrdDoc *doc, int row, uint16_t code)
     return k;
 }
 
+static int count_sev(BrdDoc *doc, uint8_t severity)
+{
+    int n = 0;
+    for (int r = 0; r < doc->line_count; r++) {
+        const BrdDiagSpan *s = NULL;
+        uint32_t c = 0;
+        if (brd_diag_line_view(doc, r, &s, &c) <= 0) continue;
+        for (uint32_t i = 0; i < c; i++)
+            if (s[i].severity == severity) n++;
+    }
+    return n;
+}
+
 static char *build_numbered_object(int rows, const int *error_rows,
                                    int error_count, size_t *out_len)
 {
@@ -2434,7 +2447,7 @@ UTEST_F(DiagFixture, sv_parameter_missing_comma)
     ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
     ASSERT_EQ(1, count_code(utest_fixture->doc,
                             BRD_DIAG_SV_MISSING_COMMA));
-    ASSERT_EQ(1, count_row(utest_fixture->doc, 2,
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
                            BRD_DIAG_SV_MISSING_COMMA));
 }
 
@@ -2485,6 +2498,206 @@ UTEST_F(DiagFixture, sv_parameter_missing_comma_budget_matches)
     ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
     free(s1);
     free(s2);
+}
+
+UTEST_F(DiagFixture, sv_port_list_missing_comma)
+{
+    const char *text =
+        "module inmp441_mic_i2s_receiver_alt_alt\n"
+        "# (\n"
+        "    parameter clk_mhz = 50\n"
+        ")\n"
+        "(\n"
+        "    input               clk,\n"
+        "    input               rst,\n"
+        "    output logic        ws,\n"
+        "    output              sck\n"
+        "    input               sd,\n"
+        "    output logic [23:0] left,\n"
+        "    output logic [23:0] right\n"
+        ");\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_SV_MISSING_COMMA));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 8,
+                           BRD_DIAG_SV_MISSING_COMMA));
+    const BrdDiagSpan *s = first_span(utest_fixture->doc);
+    ASSERT_TRUE(s != NULL);
+    ASSERT_EQ(8u, s->row);
+    ASSERT_EQ(BRD_DIAG_SEV_ERROR, s->severity);
+    ASSERT_EQ(3u, s->end - s->start);
+}
+
+UTEST_F(DiagFixture, sv_port_list_valid)
+{
+    const char *text =
+        "module m import pkg::*; #(\n"
+        "  parameter int A = 1\n"
+        ") (\n"
+        "  (* keep *) input logic a,\n"
+        "  input logic [3:0] b = 4'd0,\n"
+        "  output logic c\n"
+        ");\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, sv_port_list_missing_comma_variants)
+{
+    const char *inline_bad =
+        "module m (input logic a output logic b);\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, inline_bad,
+                               BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 0,
+                           BRD_DIAG_SV_MISSING_COMMA));
+
+    const char *attr_bad =
+        "module m (\n"
+        "  (* keep *) input logic a\n"
+        "  output logic b\n"
+        ");\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, attr_bad,
+                               BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1,
+                           BRD_DIAG_SV_MISSING_COMMA));
+
+    const char *non_ansi =
+        "module m (a, b);\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, non_ansi,
+                               BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *non_ansi_bad =
+        "module m (a b);\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, non_ansi_bad,
+                               BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, sv_single_slash_comment)
+{
+    const char *text =
+        "/ comment\n"
+        "module m;\n"
+        "  assign x = a / b;\n"
+        "  assign y = a\n"
+        "    / b;\n"
+        "  assign z = a /= b;\n"
+        "  assign q = / b;\n"
+        "  initial begin\n"
+        "  / comment\n"
+        "  end\n"
+        "endmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(3u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(3, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_POSSIBLE_COMMENT));
+    ASSERT_EQ(3, count_sev(utest_fixture->doc, BRD_DIAG_SEV_WARN));
+    ASSERT_EQ(0, count_sev(utest_fixture->doc, BRD_DIAG_SEV_ERROR));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 0,
+                           BRD_DIAG_SV_POSSIBLE_COMMENT));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 6,
+                           BRD_DIAG_SV_POSSIBLE_COMMENT));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 8,
+                           BRD_DIAG_SV_POSSIBLE_COMMENT));
+    uint32_t errors = 99, warnings = 99;
+    brd_diag_counts(utest_fixture->doc, &errors, &warnings);
+    ASSERT_EQ(0u, errors);
+    ASSERT_EQ(3u, warnings);
+}
+
+UTEST_F(DiagFixture, sv_new_diags_budget_matches)
+{
+    const char *text =
+        "module m (\n"
+        "  input logic a\n"
+        "  output logic b\n"
+        ");\n"
+        "endmodule\n"
+        "/ note\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, diag_warn_severity)
+{
+    ASSERT_TRUE(open_text_lang(utest_fixture, "a,b,c\nx,y\n",
+                               BRD_DIAG_CSV, BRD_DIAG_CSV_COMMA));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CSV_COLUMN_MISMATCH));
+    ASSERT_EQ(1, count_sev(utest_fixture->doc, BRD_DIAG_SEV_WARN));
+    uint32_t errors = 99, warnings = 99;
+    brd_diag_counts(utest_fixture->doc, &errors, &warnings);
+    ASSERT_EQ(0u, errors);
+    ASSERT_EQ(1u, warnings);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture,
+                               "<table><td>x</td></table>\n",
+                               BRD_DIAG_HTML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MARKUP_UNEXPECTED_TAG));
+    ASSERT_EQ(1, count_sev(utest_fixture->doc, BRD_DIAG_SEV_WARN));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "```\ncode\n",
+                               BRD_DIAG_MD, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_MD_UNCLOSED_FENCE));
+    ASSERT_EQ(1, count_sev(utest_fixture->doc, BRD_DIAG_SEV_WARN));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "foo\n",
+                               BRD_DIAG_INI, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_INI_INVALID_LINE));
+    ASSERT_EQ(1, count_sev(utest_fixture->doc, BRD_DIAG_SEV_WARN));
+
+    const char *sv = "module m;\n  ifdef FOO\n  wire x;\nendmodule\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, sv,
+                               BRD_DIAG_SYSTEMVERILOG, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_SV_MISSING_BACKTICK));
+    ASSERT_EQ(1, count_sev(utest_fixture->doc, BRD_DIAG_SEV_WARN));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "<div><legend>x\n",
+                               BRD_DIAG_HTML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    errors = 0; warnings = 0;
+    brd_diag_counts(utest_fixture->doc, &errors, &warnings);
+    ASSERT_TRUE(errors > 0);
+    ASSERT_TRUE(warnings > 0);
+    ASSERT_EQ(brd_diag_count(utest_fixture->doc), errors + warnings);
 }
 
 UTEST_F(DiagFixture, sv_bracket_resync)

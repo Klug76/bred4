@@ -442,7 +442,9 @@ static void check_content(BrdDiag *d, MarkupState *s, bool emit, int row,
         if (tag_kind(f->name, (int)f->len) == 0) return;
         break;
     }
-    add_span(d, row, start, end, BRD_DIAG_MARKUP_UNEXPECTED_TAG, emit);
+    if (emit)
+        brd_diag_add_warn(d, (uint32_t)row, start, end,
+                          BRD_DIAG_MARKUP_UNEXPECTED_TAG);
 }
 
 static void start_tag(BrdDiag *d, MarkupState *s, bool html, bool emit)

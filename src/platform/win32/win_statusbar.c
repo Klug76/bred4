@@ -124,7 +124,7 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
     SendMessageW(bar, SB_SETTEXTW, 2, (LPARAM)enc);
     SendMessageW(bar, SB_SETTEXTW, 3, (LPARAM)doc_eol_summary(session->doc));
 
-    WCHAR diag[32] = L"";
+    WCHAR diag[64] = L"";
     if (session->doc && session->doc->escape_count)
         swprintf(diag, ARRAYSIZE(diag), L"\u00D7%u",
                  session->doc->escape_count);
@@ -133,11 +133,21 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
         wcsncat(diag, used ? L" bin" : L"bin",
                 ARRAYSIZE(diag) - used - 1);
     }
-    uint32_t errors = session->doc ? brd_diag_count(session->doc) : 0;
+    uint32_t errors = 0, warnings = 0;
+    if (session->doc)
+        brd_diag_counts(session->doc, &errors, &warnings);
+    bool cut = session->doc && brd_diag_truncated(session->doc);
     if (errors) {
         WCHAR e[24];
-        bool cut = brd_diag_truncated(session->doc);
         swprintf(e, ARRAYSIZE(e), cut ? L"%u+ err" : L"%u err", errors);
+        size_t used = wcslen(diag);
+        wcsncat(diag, used ? L" " : L"", ARRAYSIZE(diag) - used - 1);
+        used = wcslen(diag);
+        wcsncat(diag, e, ARRAYSIZE(diag) - used - 1);
+    }
+    if (warnings) {
+        WCHAR e[24];
+        swprintf(e, ARRAYSIZE(e), cut ? L"%u+ warn" : L"%u warn", warnings);
         size_t used = wcslen(diag);
         wcsncat(diag, used ? L" " : L"", ARRAYSIZE(diag) - used - 1);
         used = wcslen(diag);

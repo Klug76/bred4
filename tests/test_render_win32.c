@@ -2278,6 +2278,7 @@ UTEST(render, diag_underline_runs)
     BrdDiagRun runs[8];
     uint32_t n = g_vt->record_diag_runs(g_ren, &view, 0, runs, 8);
     ASSERT_EQ(1u, n);
+    ASSERT_EQ((UINT8)BRD_DIAG_SEV_ERROR, runs[0].severity);
     float cw, lh, pl, pt, pr;
     g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
     ASSERT_NEAR(runs[0].x0, pl + 7.0f * cw, 0.5f);
@@ -2321,6 +2322,7 @@ UTEST(render, diag_gutter_marks)
     uint32_t n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
     ASSERT_EQ(1u, n);
     ASSERT_EQ(0u, marks[0].row);
+    ASSERT_EQ((UINT8)BRD_DIAG_SEV_ERROR, marks[0].severity);
     float cw, lh, pl, pt, pr;
     g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
     float gw = g_vt->gutter_width(g_ren, doc);
@@ -2358,6 +2360,65 @@ UTEST(render, diag_gutter_marks)
     n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
     ASSERT_EQ(0u, n);
     g_vt->set_gutter(g_ren, true);
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, diag_warn_runs_and_gutter)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("a,b,c\nx,y\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_diag_attach(doc, BRD_DIAG_CSV, BRD_DIAG_CSV_COMMA));
+    for (int i = 0; i < 100 && brd_diag_pending(doc); i++)
+        brd_diag_scan_step(doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(doc));
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdDiagRun runs[8];
+    uint32_t n = g_vt->record_diag_runs(g_ren, &view, 1, runs, 8);
+    ASSERT_EQ(1u, n);
+    ASSERT_EQ((UINT8)BRD_DIAG_SEV_WARN, runs[0].severity);
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    ASSERT_NEAR(runs[0].x0, pl, 0.5f);
+    ASSERT_NEAR(runs[0].x1, pl + cw, 0.5f);
+
+    BrdGutterMark marks[8];
+    uint32_t mn = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
+    ASSERT_EQ(1u, mn);
+    ASSERT_EQ(1u, marks[0].row);
+    ASSERT_EQ((UINT8)BRD_DIAG_SEV_WARN, marks[0].severity);
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, diag_error_wins_over_warning)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("<div><legend>x\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_diag_attach(doc, BRD_DIAG_HTML, 0));
+    for (int i = 0; i < 100 && brd_diag_pending(doc); i++)
+        brd_diag_scan_step(doc, 4096);
+    uint32_t errors = 0, warnings = 0;
+    brd_diag_counts(doc, &errors, &warnings);
+    ASSERT_EQ(2u, errors);
+    ASSERT_EQ(1u, warnings);
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdDiagRun runs[8];
+    uint32_t n = g_vt->record_diag_runs(g_ren, &view, 0, runs, 8);
+    ASSERT_EQ(2u, n);
+    for (uint32_t i = 0; i < n; i++)
+        ASSERT_EQ((UINT8)BRD_DIAG_SEV_ERROR, runs[i].severity);
+
+    BrdGutterMark marks[8];
+    uint32_t mn = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
+    ASSERT_EQ(1u, mn);
+    ASSERT_EQ((UINT8)BRD_DIAG_SEV_ERROR, marks[0].severity);
     close_mem_doc(file, doc, pool);
 }
 

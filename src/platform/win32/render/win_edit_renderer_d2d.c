@@ -74,6 +74,12 @@ static BrdColor error_badge_color(BrdThemeColor c)
     return o;
 }
 
+static BrdColor warn_badge_color(BrdThemeColor c)
+{
+    BrdColor o = { c.r, c.g, c.b, 0.22f };
+    return o;
+}
+
 typedef struct {
     uint32_t u16_off;    /* segment text inside the row's UTF-16 buffer */
     uint32_t u16_len;
@@ -153,6 +159,8 @@ struct EditRenderer {
     BrdBrush        *brush_scan;
     BrdBrush        *brush_error;
     BrdBrush        *brush_error_badge;
+    BrdBrush        *brush_warn;
+    BrdBrush        *brush_warn_badge;
     BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
     uint8_t          syntax_count;
     BrdTheme         theme;
@@ -360,6 +368,9 @@ static void release_brushes(EditRenderer *r)
     brd_d2d_brush_release(r->brush_error);      r->brush_error      = NULL;
     brd_d2d_brush_release(r->brush_error_badge);
     r->brush_error_badge = NULL;
+    brd_d2d_brush_release(r->brush_warn);       r->brush_warn       = NULL;
+    brd_d2d_brush_release(r->brush_warn_badge);
+    r->brush_warn_badge = NULL;
 }
 
 static void release_device_resources(EditRenderer *r)
@@ -398,6 +409,11 @@ static bool create_standard_brushes(EditRenderer *r)
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt,
                                                  error_badge_color(t->error),
                                                  &r->brush_error_badge))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->warn),
+                                                 &r->brush_warn))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt,
+                                                 warn_badge_color(t->warn),
+                                                 &r->brush_warn_badge))
         && create_syntax_palette(r->rt, t, r->brush_syntax);
     if (ok)
         r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
@@ -1146,9 +1162,9 @@ static float row_col_x(EditRenderer *r, const BrdView *view, int row,
     return c->far_x;
 }
 
-static bool diag_span_x(EditRenderer *r, const BrdView *view, RowCache *c,
-                        uint32_t row, const BrdDiagSpan *s, float *x0,
-                        float *x1)
+static bool diag_bytes_x(EditRenderer *r, const BrdView *view, RowCache *c,
+                         uint32_t row, uint32_t a, uint32_t b, float *x0,
+                         float *x1)
 {
     uint32_t lo = 0, hi = c->line_len;
     if (c->span_count) {
@@ -1156,7 +1172,6 @@ static bool diag_span_x(EditRenderer *r, const BrdView *view, RowCache *c,
         lo = c->spans[0].byte_off;
         hi = last->byte_off + last->byte_len;
     }
-    uint32_t a = s->start, b = s->end;
     if (b <= a) b = a + 1;
     if (b <= lo || a >= hi) return false;
     if (a < lo) a = lo;
@@ -1173,6 +1188,85 @@ static bool diag_span_x(EditRenderer *r, const BrdView *view, RowCache *c,
     return true;
 }
 
+static void diag_span_bounds(const BrdDiagSpan *s, uint32_t *a, uint32_t *b)
+{
+    *a = s->start;
+    *b = s->end;
+    if (*b <= *a) *b = *a + 1;
+}
+
+typedef void (*DiagSegFn)(void *ctx, uint32_t row, uint32_t a, uint32_t b,
+                          uint8_t severity);
+
+static void diag_enumerate_segments(const BrdDiagSpan *spans, uint32_t n,
+                                    uint32_t row, DiagSegFn fn, void *ctx)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if (spans[i].severity != BRD_DIAG_SEV_WARN) continue;
+        uint32_t a, b;
+        diag_span_bounds(&spans[i], &a, &b);
+        uint32_t cur = a;
+        for (uint32_t j = 0; j < n && cur < b; j++) {
+            if (spans[j].severity == BRD_DIAG_SEV_WARN) continue;
+            uint32_t ea, eb;
+            diag_span_bounds(&spans[j], &ea, &eb);
+            if (eb <= cur || ea >= b) continue;
+            if (ea > cur) {
+                uint32_t seg_end = ea < b ? ea : b;
+                fn(ctx, row, cur, seg_end, BRD_DIAG_SEV_WARN);
+                cur = seg_end;
+            }
+            if (eb > cur) cur = eb;
+        }
+        if (cur < b) fn(ctx, row, cur, b, BRD_DIAG_SEV_WARN);
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (spans[i].severity == BRD_DIAG_SEV_WARN) continue;
+        uint32_t a, b;
+        diag_span_bounds(&spans[i], &a, &b);
+        fn(ctx, row, a, b, BRD_DIAG_SEV_ERROR);
+    }
+}
+
+static int diag_row_severity(const BrdDoc *doc, int row)
+{
+    const BrdDiagSpan *spans = NULL;
+    uint32_t n = 0;
+    if (!doc || brd_diag_line_view(doc, row, &spans, &n) <= 0) return -1;
+    for (uint32_t i = 0; i < n; i++)
+        if (spans[i].severity != BRD_DIAG_SEV_WARN) return BRD_DIAG_SEV_ERROR;
+    return BRD_DIAG_SEV_WARN;
+}
+
+typedef struct {
+    EditRenderer *r;
+    const BrdView *view;
+    RowCache *c;
+    float ox, u, top_y;
+    BrdDiagRun *out;
+    uint32_t max, got;
+} DiagRunCtx;
+
+static void diag_run_emit(void *vctx, uint32_t row, uint32_t a, uint32_t b,
+                          uint8_t severity)
+{
+    DiagRunCtx *ctx = (DiagRunCtx *)vctx;
+    if (ctx->got >= ctx->max) return;
+    float x0, x1;
+    if (!diag_bytes_x(ctx->r, ctx->view, ctx->c, row, a, b, &x0, &x1))
+        return;
+    BrdDiagRun *out = &ctx->out[ctx->got++];
+    out->x0 = x0 + ctx->ox;
+    out->x1 = x1 + ctx->ox;
+    out->y = ctx->top_y + ctx->r->line_h - ctx->u;
+    out->amp = 1.5f * ctx->u;
+    out->step = 3.0f * ctx->u;
+    out->width = 1.5f * ctx->u;
+    out->row = row;
+    out->severity = severity;
+    out->pad[0] = out->pad[1] = out->pad[2] = 0;
+}
+
 static uint32_t diag_runs_for_row(EditRenderer *r, const BrdView *view,
                                   RowCache *c, int row, float top_y,
                                   BrdDiagRun *out, uint32_t max)
@@ -1181,64 +1275,74 @@ static uint32_t diag_runs_for_row(EditRenderer *r, const BrdView *view,
     const BrdDiagSpan *spans = NULL;
     uint32_t n = 0;
     if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) return 0;
-    float ox = origin_x(r, view);
-    float u = diag_unit(r);
-    uint32_t got = 0;
-    for (uint32_t i = 0; i < n && got < max; i++) {
-        float x0, x1;
-        if (!diag_span_x(r, view, c, (uint32_t)row, &spans[i], &x0, &x1))
-            continue;
-        out[got].x0 = x0 + ox;
-        out[got].x1 = x1 + ox;
-        out[got].y = top_y + r->line_h - u;
-        out[got].amp = 1.5f * u;
-        out[got].step = 3.0f * u;
-        out[got].width = 1.5f * u;
-        out[got].row = (UINT32)row;
-        got++;
-    }
-    return got;
+    DiagRunCtx ctx = {
+        .r = r, .view = view, .c = c,
+        .ox = origin_x(r, view), .u = diag_unit(r), .top_y = top_y,
+        .out = out, .max = max, .got = 0,
+    };
+    diag_enumerate_segments(spans, n, (uint32_t)row, diag_run_emit, &ctx);
+    return ctx.got;
 }
 
-static void diag_round_line(EditRenderer *r, float x0, float y0,
-                            float x1, float y1, float width)
+static void diag_round_line(EditRenderer *r, BrdBrush *brush, float x0,
+                            float y0, float x1, float y1, float width)
 {
-    brd_d2d_target_draw_line(r->rt, x0, y0, x1, y1, r->brush_error, width);
+    brd_d2d_target_draw_line(r->rt, x0, y0, x1, y1, brush, width);
     float rad = width * 0.5f;
-    brd_d2d_target_fill_ellipse(r->rt, x0, y0, rad, rad, r->brush_error);
-    brd_d2d_target_fill_ellipse(r->rt, x1, y1, rad, rad, r->brush_error);
+    brd_d2d_target_fill_ellipse(r->rt, x0, y0, rad, rad, brush);
+    brd_d2d_target_fill_ellipse(r->rt, x1, y1, rad, rad, brush);
+}
+
+typedef struct {
+    EditRenderer *r;
+    const BrdView *view;
+    RowCache *c;
+    float ox, y, amp, step, width;
+    uint32_t drawn;
+} DiagDrawCtx;
+
+static void diag_draw_emit(void *vctx, uint32_t row, uint32_t a, uint32_t b,
+                           uint8_t severity)
+{
+    DiagDrawCtx *ctx = (DiagDrawCtx *)vctx;
+    EditRenderer *r = ctx->r;
+    BrdBrush *brush = severity == BRD_DIAG_SEV_WARN ? r->brush_warn
+                                                   : r->brush_error;
+    if (!brush) return;
+    float x0, x1;
+    if (!diag_bytes_x(r, ctx->view, ctx->c, row, a, b, &x0, &x1)) return;
+    x0 += ctx->ox;
+    x1 += ctx->ox;
+    for (float x = x0; x < x1; x += 2.0f * ctx->step) {
+        if (ctx->drawn >= 4096) return;
+        float mid = x + ctx->step < x1 ? x + ctx->step : x1;
+        float end = x + 2.0f * ctx->step < x1
+                  ? x + 2.0f * ctx->step : x1;
+        diag_round_line(r, brush, x, ctx->y, mid, ctx->y - ctx->amp,
+                        ctx->width);
+        if (end > mid)
+            diag_round_line(r, brush, mid, ctx->y - ctx->amp, end, ctx->y,
+                            ctx->width);
+        ctx->drawn++;
+    }
 }
 
 static void draw_diag_underlines(EditRenderer *r, const BrdView *view,
                                  RowCache *c, float top_y)
 {
-    if (!view->doc || !r->brush_error) return;
+    if (!view->doc || (!r->brush_error && !r->brush_warn)) return;
     const BrdDiagSpan *spans = NULL;
     uint32_t n = 0;
     if (brd_diag_line_view(view->doc, c->row, &spans, &n) <= 0) return;
-    float ox = origin_x(r, view);
     float u = diag_unit(r);
-    float width = 1.5f * u;
-    float amp = 1.5f * u;
-    float step = 3.0f * u;
-    float y = top_y + r->line_h - u;
-    uint32_t drawn = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        float x0, x1;
-        if (!diag_span_x(r, view, c, (uint32_t)c->row, &spans[i], &x0, &x1))
-            continue;
-        x0 += ox;
-        x1 += ox;
-        for (float x = x0; x < x1; x += 2.0f * step) {
-            if (drawn >= 4096) return;
-            float mid = x + step < x1 ? x + step : x1;
-            float end = x + 2.0f * step < x1 ? x + 2.0f * step : x1;
-            diag_round_line(r, x, y, mid, y - amp, width);
-            if (end > mid)
-                diag_round_line(r, mid, y - amp, end, y, width);
-            drawn++;
-        }
-    }
+    DiagDrawCtx ctx = {
+        .r = r, .view = view, .c = c,
+        .ox = origin_x(r, view),
+        .y = top_y + r->line_h - u,
+        .amp = 1.5f * u, .step = 3.0f * u, .width = 1.5f * u,
+        .drawn = 0,
+    };
+    diag_enumerate_segments(spans, n, (uint32_t)c->row, diag_draw_emit, &ctx);
 }
 
 static void draw_eol_markers(EditRenderer *r, const BrdView *view,
@@ -1355,15 +1459,16 @@ static bool gutter_badge_rect(const EditRenderer *r, const BrdDoc *doc,
 static void draw_gutter_diag_badge(EditRenderer *r, const BrdView *view,
                                    int line, float top_y)
 {
-    if (!view->doc || !r->brush_error_badge) return;
-    const BrdDiagSpan *spans = NULL;
-    uint32_t n = 0;
-    if (brd_diag_line_view(view->doc, line, &spans, &n) <= 0) return;
+    if (!view->doc) return;
+    int sev = diag_row_severity(view->doc, line);
+    if (sev < 0) return;
+    BrdBrush *brush = sev == BRD_DIAG_SEV_WARN ? r->brush_warn_badge
+                                               : r->brush_error_badge;
+    if (!brush) return;
     float x, y, w, h, rad;
     if (!gutter_badge_rect(r, view->doc, line, top_y, &x, &y, &w, &h, &rad))
         return;
-    brd_d2d_target_fill_round_rect(r->rt, x, y, w, h, rad, rad,
-                                   r->brush_error_badge);
+    brd_d2d_target_fill_round_rect(r->rt, x, y, w, h, rad, rad, brush);
 }
 
 static void draw_gutter_row(EditRenderer *r, const BrdView *view,
@@ -2032,7 +2137,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     BrdRenderTarget *target = brd_png_canvas_target(png);
     BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
     BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL, *bbr = NULL;
-    BrdBrush *be = NULL, *bbe = NULL;
+    BrdBrush *be = NULL, *bbe = NULL, *bw = NULL, *bwb = NULL;
     BrdBrush *syn[BRD_LEX_SYNTAX_COUNT] = { 0 };
     bool brushes_ok =
         SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.text), &bt))
@@ -2048,6 +2153,11 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         && SUCCEEDED(brd_d2d_target_create_brush(target,
                                                  error_badge_color(r->theme.error),
                                                  &bbe))
+        && SUCCEEDED(brd_d2d_target_create_brush(target,
+                                                 rgb(r->theme.warn), &bw))
+        && SUCCEEDED(brd_d2d_target_create_brush(target,
+                                                 warn_badge_color(r->theme.warn),
+                                                 &bwb))
         && create_syntax_palette(target, &r->theme, syn);
 
     bool saved = false;
@@ -2063,6 +2173,8 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         BrdBrush *bbrs = r->brush_bracket;
         BrdBrush *bes = r->brush_error;
         BrdBrush *bbes = r->brush_error_badge;
+        BrdBrush *bws = r->brush_warn;
+        BrdBrush *bwbs = r->brush_warn_badge;
         BrdBrush *syn_save[BRD_LEX_SYNTAX_COUNT];
         memcpy(syn_save, r->brush_syntax, sizeof syn_save);
         uint8_t syntax_save = r->syntax_count;
@@ -2079,6 +2191,8 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_bracket = bbr;
         r->brush_error = be;
         r->brush_error_badge = bbe;
+        r->brush_warn = bw;
+        r->brush_warn_badge = bwb;
         memcpy(r->brush_syntax, syn, sizeof syn);
         r->syntax_count  = (uint8_t)BRD_LEX_SYNTAX_COUNT;
         r->height        = height;
@@ -2095,6 +2209,8 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_bracket = bbrs;
         r->brush_error = bes;
         r->brush_error_badge = bbes;
+        r->brush_warn = bws;
+        r->brush_warn_badge = bwbs;
         memcpy(r->brush_syntax, syn_save, sizeof syn_save);
         r->syntax_count = syntax_save;
 
@@ -2116,6 +2232,8 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_d2d_brush_release(bbr);
     brd_d2d_brush_release(be);
     brd_d2d_brush_release(bbe);
+    brd_d2d_brush_release(bw);
+    brd_d2d_brush_release(bwb);
     release_syntax_palette(syn);
     brd_png_canvas_release(png);
     return saved;
@@ -2204,15 +2322,16 @@ static uint32_t d2d_record_gutter_marks(EditRenderer *r,
         } else {
             row = (int)v;
         }
-        const BrdDiagSpan *spans = NULL;
-        uint32_t n = 0;
-        if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) continue;
+        int sev = diag_row_severity(view->doc, row);
+        if (sev < 0) continue;
         float top_y = PAD_TOP_PX + (float)(v - first_v) * r->line_h;
         BrdGutterMark *m = &out[got];
         if (!gutter_badge_rect(r, view->doc, row, top_y, &m->x, &m->y,
                                &m->w, &m->h, NULL))
             continue;
         m->row = (UINT32)row;
+        m->severity = (UINT8)sev;
+        m->pad[0] = m->pad[1] = m->pad[2] = 0;
         got++;
     }
     return got;

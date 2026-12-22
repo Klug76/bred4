@@ -26,6 +26,7 @@ typedef struct {
     BrdThemeColor caret_block;
     BrdThemeColor scan_progress;
     BrdThemeColor error;      /* diagnostic squiggle */
+    BrdThemeColor warn;       /* diagnostic warning squiggle */
     BrdThemeColor syntax[BRD_THEME_SYNTAX_MAX];
 } BrdTheme;
 

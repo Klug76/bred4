@@ -385,10 +385,16 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
     const BrdDiagSpan *dspans = NULL;
     uint32_t n_dspans = 0;
     if (brd_diag_line_view(doc, line, &dspans, &n_dspans) > 0) {
-        for (uint32_t i = 0; i < n_dspans; i++)
-            highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
-                            dspans[i].start, dspans[i].end,
-                            a->theme.error, BRD_TTY_CF_UNDERLINE, x0);
+        for (int pass = 0; pass < 2; pass++) {
+            uint32_t color = pass == 0 ? a->theme.warn : a->theme.error;
+            for (uint32_t i = 0; i < n_dspans; i++) {
+                bool is_warn = dspans[i].severity == BRD_DIAG_SEV_WARN;
+                if ((pass == 0) != is_warn) continue;
+                highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
+                                dspans[i].start, dspans[i].end,
+                                color, BRD_TTY_CF_UNDERLINE, x0);
+            }
+        }
     }
 
     const BrdView *v = &a->edit[pane].view;
@@ -533,10 +539,15 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
                  doc->escape_count);
     if (a->sess.file && a->sess.file->is_binary)
         strncat(tail, "bin ", sizeof tail - strlen(tail) - 1);
-    uint32_t errors = doc ? brd_diag_count(doc) : 0;
+    uint32_t errors = 0, warnings = 0;
+    if (doc) brd_diag_counts(doc, &errors, &warnings);
+    bool cut = doc && brd_diag_truncated(doc);
     if (errors)
         snprintf(tail + strlen(tail), sizeof tail - strlen(tail),
-                 brd_diag_truncated(doc) ? "%u+ err " : "%u err ", errors);
+                 cut ? "%u+ err " : "%u err ", errors);
+    if (warnings)
+        snprintf(tail + strlen(tail), sizeof tail - strlen(tail),
+                 cut ? "%u+ warn " : "%u warn ", warnings);
     float prog = tty_scan_progress(a);
     if (prog >= 0.0f)
         snprintf(tail + strlen(tail), sizeof tail - strlen(tail),
@@ -631,14 +642,27 @@ static void render_gutter(BrdTtyApp *a)
             num[w] = 0;
             if (line >= 0)
                 snprintf(num, sizeof num, "%*d ", (int)w - 1, line + 1);
-            bool has_diag = line >= 0 && doc
-                            && brd_diag_count(doc) > 0
-                            && brd_diag_line_view(doc, line, NULL, NULL) > 0;
-            uint32_t fg = has_diag
+            int sev = -1;
+            if (line >= 0 && doc) {
+                const BrdDiagSpan *ds = NULL;
+                uint32_t dn = 0;
+                if (brd_diag_line_view(doc, line, &ds, &dn) > 0) {
+                    sev = BRD_DIAG_SEV_WARN;
+                    for (uint32_t k = 0; k < dn; k++) {
+                        if (ds[k].severity != BRD_DIAG_SEV_WARN) {
+                            sev = BRD_DIAG_SEV_ERROR;
+                            break;
+                        }
+                    }
+                }
+            }
+            uint32_t fg = sev == BRD_DIAG_SEV_ERROR
                               ? a->theme.error
-                              : line >= 0 && line == v->caret_row
-                                    ? BRD_TTY_COLOR_DEFAULT
-                                    : a->theme.dim;
+                              : sev == BRD_DIAG_SEV_WARN
+                                    ? a->theme.warn
+                                    : line >= 0 && line == v->caret_row
+                                          ? BRD_TTY_COLOR_DEFAULT
+                                          : a->theme.dim;
             for (int32_t c = 0; c < w; c++) {
                 uint8_t ch = (uint8_t)(num[c] ? num[c] : ' ');
                 cell_put(a, sr, c, ch < 0x80u ? ch : '?', fg, 0, 1, NULL,

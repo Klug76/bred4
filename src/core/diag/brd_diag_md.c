@@ -87,9 +87,9 @@ static void md_eof(BrdDiag *d, int row, uint32_t col, bool emit)
     (void)col;
     MdState *s = md_state(d);
     if (!emit || !s->fence) return;
-    brd_diag_add_ex(d, s->fence_row, s->fence_off, s->fence_off + 1,
-                    BRD_DIAG_MD_UNCLOSED_FENCE,
-                    BRD_DIAG_SPAN_EOF);
+    brd_diag_add_ex_warn(d, s->fence_row, s->fence_off, s->fence_off + 1,
+                         BRD_DIAG_MD_UNCLOSED_FENCE,
+                         BRD_DIAG_SPAN_EOF);
 }
 
 static uint16_t md_state_save(const BrdDiag *d, uint8_t *out)

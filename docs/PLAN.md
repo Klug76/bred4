@@ -1115,7 +1115,13 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   исправлены повторная запись чекпоинта в конце boundary-строки и
   инвалидация EOF-зависимых спанов (`BRD_DIAG_SPAN_EOF`). Content model
   HTML, intra-row чекпоинты, CSS/CSV-валидаторы и JSON Schema сделаны
-  14.11 (см. ниже). Диагностические остатки backlog закрыты.
+  14.11 (см. ниже). Диагностические остатки backlog закрыты. **22.12:**
+  severity WARN (`SV_POSSIBLE_COMMENT`, `CSV_COLUMN_MISMATCH`,
+  `MARKUP_UNEXPECTED_TAG`, `MD_UNCLOSED_FENCE`, `INI_INVALID_LINE`,
+  `SV_MISSING_BACKTICK`), жёлтая волна/бейдж и `N err`/`M warn` на
+  Win32/TTY (mac — handoff), SV-запятая в порт-листе; backlog: локализация
+  потерянной скобки/возможный интервал, fix-by-AI, отложенные warn-проверки
+  (табы Makefile, дубликаты меток BAT, `setlocal`/`pushd`).
 
 - **СДЕЛАНО 2026-11-14: JSON Schema (встроенные схемы).** Привязка без
   проекта: builtin по basename (`package.json`, `tsconfig.json`,

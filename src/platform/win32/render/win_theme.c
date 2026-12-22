@@ -17,6 +17,7 @@ static const BrdTheme k_light = {
     .caret_block = C(0.00f, 0.00f, 0.00f, 0.45f),
     .scan_progress = C(0.10f, 0.45f, 0.90f, 0.50f),
     .error = C(0.804f, 0.192f, 0.192f, 1.0f),
+    .warn  = C(0.749f, 0.533f, 0.012f, 1.0f),
     .syntax = {
         C(0.00f, 0.50f, 0.00f, 1.0f),   /* comment  */
         C(0.64f, 0.08f, 0.08f, 1.0f),   /* string   */
@@ -48,6 +49,7 @@ static const BrdTheme k_dark = {
     .caret_block = C(1.000f, 1.000f, 1.000f, 0.45f),
     .scan_progress = C(0.35f, 1.00f, 0.40f, 0.50f),
     .error = C(0.957f, 0.278f, 0.278f, 1.0f),
+    .warn  = C(0.800f, 0.655f, 0.000f, 1.0f),
     .syntax = {
         C(0.416f, 0.600f, 0.333f, 1.0f),   /* comment  */
         C(0.808f, 0.569f, 0.471f, 1.0f),   /* string   */
@@ -113,6 +115,7 @@ static void init_system_colors(BrdTheme *theme)
     theme->caret_block = from_ref(fg, 0.45f);
     theme->scan_progress = from_sys(COLOR_HIGHLIGHT, 0.5f);
     theme->error         = from_sys(COLOR_WINDOWTEXT, 1.0f);
+    theme->warn          = from_sys(COLOR_WINDOWTEXT, 1.0f);
     for (int i = 0; i < BRD_THEME_SYNTAX_MAX; i++)
         theme->syntax[i] = from_ref(fg, 1.0f);
 }

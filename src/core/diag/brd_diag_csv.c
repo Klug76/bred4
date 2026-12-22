@@ -49,8 +49,8 @@ static void record_end(BrdDiag *d, CsvState *s, bool emit)
         s->have_base = 1;
     } else if (s->fields != s->base_cols) {
         if (emit)
-            brd_diag_add(d, s->rec_row, s->rec_off, s->rec_off + 1,
-                         BRD_DIAG_CSV_COLUMN_MISMATCH);
+            brd_diag_add_warn(d, s->rec_row, s->rec_off, s->rec_off + 1,
+                              BRD_DIAG_CSV_COLUMN_MISMATCH);
     }
     s->fields = 0;
     s->field_started = 0;

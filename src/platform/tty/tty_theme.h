@@ -13,6 +13,7 @@ typedef struct {
     uint32_t dim;      /* escapes, invisibles: 0xRRGGBB */
     uint32_t bracket;
     uint32_t error;    /* diagnostics */
+    uint32_t warn;     /* diagnostic warnings */
     uint32_t menu_hot_fg;  /* menu hotkey letters */
     uint32_t syntax[BRD_LEX_SYNTAX_COUNT];  /* slot = BrdLexKind − 1 */
 } BrdTtyTheme;

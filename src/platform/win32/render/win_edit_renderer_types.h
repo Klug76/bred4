@@ -23,10 +23,14 @@ typedef struct {
     float   y;          /* squiggle base line */
     float   amp, step, width;
     UINT32  row;
+    UINT8   severity;
+    UINT8   pad[3];
 } BrdDiagRun;
 
 /* One gutter diagnostic badge: window-relative px. */
 typedef struct {
     float   x, y, w, h;
     UINT32  row;
+    UINT8   severity;
+    UINT8   pad[3];
 } BrdGutterMark;
