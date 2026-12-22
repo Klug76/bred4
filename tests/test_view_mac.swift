@@ -24,6 +24,7 @@ struct TestViewMac {
         testClipboardCut()
         testPersistSource()
         testEditNotice()
+        testDiagWarnStatusAndTooltip()
         testDropSheetTable()
         testFileDropView()
         MacTest.finish()
@@ -632,6 +633,80 @@ struct TestViewMac {
             view.showNotice("folder skipped")
             MacTest.expectEq(status.pending, "folder skipped",
                              "a newer notice replaces the old text")
+        }
+    }
+
+    private static func testDiagWarnStatusAndTooltip() {
+        withView("a,b,c\nx,y\n", file: "fixture.csv") { view, session in
+            var status = StatusInfo()
+            view.onStatusChanged = { status = $0 }
+            view.debugAdvanceMs(500)
+            view.refreshStatus()
+            guard let doc = session.doc else {
+                MacTest.expect(false, "csv warning doc")
+                return
+            }
+            var errors: UInt32 = 0
+            var warnings: UInt32 = 0
+            brd_diag_counts(doc, &errors, &warnings)
+            MacTest.expectEq(errors, 0, "csv mismatch counted as warning")
+            MacTest.expectEq(warnings, 1, "csv warning count")
+            MacTest.expectEq(status.diagnostics, "1 warn",
+                             "status shows warning count")
+
+            let scale = view.backingScale
+            let vp = view.debugViewport()
+            let m = view.metrics
+            let yRow1 = (EditGeometry.padTop + 1.5 * m.lineH) / scale
+            let xSpan = (vp.gutter + EditGeometry.padLeft + 0.5 * m.cellW)
+                / scale
+            let tip = view.view(view, stringForToolTip: 0,
+                                point: NSPoint(x: xSpan, y: yRow1),
+                                userData: nil)
+            MacTest.expectEq(tip,
+                             "Field count differs from the previous records",
+                             "tooltip over the warning span")
+            let gTip = view.view(view, stringForToolTip: 0,
+                                 point: NSPoint(x: 1 / scale, y: yRow1),
+                                 userData: nil)
+            MacTest.expectEq(gTip,
+                             "Field count differs from the previous records",
+                             "gutter tooltip for the warning row")
+        }
+
+        withView("<div><legend>x\n", file: "fixture.html") { view, session in
+            var status = StatusInfo()
+            view.onStatusChanged = { status = $0 }
+            view.debugAdvanceMs(500)
+            view.refreshStatus()
+            guard let doc = session.doc else {
+                MacTest.expect(false, "html warning doc")
+                return
+            }
+            var errors: UInt32 = 0
+            var warnings: UInt32 = 0
+            brd_diag_counts(doc, &errors, &warnings)
+            MacTest.expectEq(errors, 2, "html error count")
+            MacTest.expectEq(warnings, 1, "html warning count")
+            MacTest.expectEq(status.diagnostics, "2 err 1 warn",
+                             "status shows error and warning counts")
+
+            let scale = view.backingScale
+            let vp = view.debugViewport()
+            let m = view.metrics
+            let yRow0 = (EditGeometry.padTop + 0.5 * m.lineH) / scale
+            let xOverlap = (vp.gutter + EditGeometry.padLeft + 5.5 * m.cellW)
+                / scale
+            let tip = view.view(view, stringForToolTip: 0,
+                                point: NSPoint(x: xOverlap, y: yRow0),
+                                userData: nil)
+            MacTest.expectEq(tip, "Unclosed tag",
+                             "tooltip prefers error over warning")
+            let gTip = view.view(view, stringForToolTip: 0,
+                                 point: NSPoint(x: 1 / scale, y: yRow0),
+                                 userData: nil)
+            MacTest.expectEq(gTip, "Unclosed tag",
+                             "gutter tooltip prefers error")
         }
     }
 

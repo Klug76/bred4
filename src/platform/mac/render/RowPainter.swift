@@ -29,6 +29,7 @@ enum RowPainter {
         var findCurrent = CGColor(red: 1.0, green: 0.70, blue: 0.25, alpha: 1)
         var bracket = CGColor(red: 0.80, green: 0.88, blue: 0.98, alpha: 1)
         var error = CGColor(red: 0.804, green: 0.192, blue: 0.192, alpha: 1)
+        var warn = CGColor(red: 0.749, green: 0.533, blue: 0.012, alpha: 1)
         /* Indexed by BrdLexKind: comment, string, keyword, number, const,
          * type, function, variable, punct, operator, preproc, tag, attr,
          * markup, invalid. */
@@ -64,6 +65,7 @@ enum RowPainter {
                   findCurrent: CGColor(red: 0.68, green: 0.44, blue: 0.12, alpha: 1),
                   bracket: CGColor(red: 0.220, green: 0.420, blue: 0.620, alpha: 1),
                   error: CGColor(red: 0.957, green: 0.278, blue: 0.278, alpha: 1),
+                  warn: CGColor(red: 0.800, green: 0.655, blue: 0.000, alpha: 1),
                   syntax: [
                       CGColor(red: 0.416, green: 0.600, blue: 0.333, alpha: 1),
                       CGColor(red: 0.808, green: 0.569, blue: 0.471, alpha: 1),
@@ -181,7 +183,7 @@ enum RowPainter {
             if !row.diags.isEmpty {
                 drawDiags(ctx: ctx, metrics: metrics, hScroll: hScroll,
                           textOrigin: textOrigin, row: row, rowBottom: rowBottom,
-                          color: theme.error, viewPxW: viewPxW)
+                          theme: theme, viewPxW: viewPxW)
             }
         }
 
@@ -222,10 +224,12 @@ enum RowPainter {
             let rowBottom = viewPxH - GridMetrics.padTopPx
                 - CGFloat(row.screenRow + 1) * metrics.lineH
             if row.isLineStart {
-                if row.hasDiag {
+                if let severity = row.diagSeverity {
+                    let color = severity == warnSeverity ? theme.warn
+                                                         : theme.error
                     drawDiagBadge(ctx: ctx, metrics: metrics,
                                   value: row.line + 1, rightEdge: rightEdge,
-                                  rowBottom: rowBottom, color: theme.error)
+                                  rowBottom: rowBottom, color: color)
                 }
                 drawNumber(ctx: ctx, metrics: metrics, value: row.line + 1,
                            rightEdge: rightEdge,
@@ -300,24 +304,73 @@ enum RowPainter {
         }
     }
 
+    private static let errorSeverity = UInt8(BRD_DIAG_SEV_ERROR.rawValue)
+    private static let warnSeverity = UInt8(BRD_DIAG_SEV_WARN.rawValue)
+
+    private struct DiagSegment {
+        var cell0: Int
+        var cell1: Int
+        var severity: UInt8
+    }
+
+    /* Warning cells are split around error cells of the same row so an
+     * error always wins when both cover a cell. */
+    private static func diagSegments(row: PaintRow) -> [DiagSegment] {
+        var errors: [(Int, Int)] = []
+        var warnings: [(Int, Int)] = []
+        for mark in row.diags {
+            let a = max(0, mark.cell0)
+            let b = mark.cell1
+            if b <= a { continue }
+            if mark.severity == warnSeverity {
+                warnings.append((a, b))
+            } else {
+                errors.append((a, b))
+            }
+        }
+        var segments: [DiagSegment] = []
+        for (a, b) in errors {
+            segments.append(DiagSegment(cell0: a, cell1: b,
+                                        severity: errorSeverity))
+        }
+        for (a, b) in warnings {
+            var cur = a
+            for (ea, eb) in errors {
+                if eb <= cur || ea >= b { continue }
+                if ea > cur {
+                    let segEnd = min(ea, b)
+                    segments.append(DiagSegment(cell0: cur, cell1: segEnd,
+                                                severity: warnSeverity))
+                    cur = segEnd
+                }
+                if eb > cur { cur = eb }
+                if cur >= b { break }
+            }
+            if cur < b {
+                segments.append(DiagSegment(cell0: cur, cell1: b,
+                                            severity: warnSeverity))
+            }
+        }
+        return segments
+    }
+
     /* Diagnostics zigzag: a sawtooth under the span, clipped to the
      * row window (wrap) and to the visible text area. Stroke, amplitude
      * and step follow the backing scale. */
     private static func drawDiags(ctx: CGContext, metrics: GridMetrics,
                                   hScroll: UInt32, textOrigin: CGFloat,
                                   row: PaintRow, rowBottom: CGFloat,
-                                  color: CGColor, viewPxW: CGFloat) {
+                                  theme: Theme, viewPxW: CGFloat) {
         let unit = max(1, metrics.scale)
-        ctx.setStrokeColor(color)
         ctx.setLineWidth(1.5 * unit)
         ctx.setLineJoin(.round)
         ctx.setLineCap(.round)
         let y = rowBottom + unit
         let amp = 1.5 * unit
         let step = 3 * unit
-        for mark in row.diags {
-            let endCell = min(row.clipEndCell, UInt32(max(0, mark.cell1)))
-            let startCell = min(UInt32(max(0, mark.cell0)), endCell)
+        for segment in diagSegments(row: row) {
+            let endCell = min(row.clipEndCell, UInt32(max(0, segment.cell1)))
+            let startCell = min(UInt32(max(0, segment.cell0)), endCell)
             if endCell <= startCell { continue }
             var x = textOrigin
                 + (CGFloat(startCell) - CGFloat(row.cellBase)
@@ -328,6 +381,9 @@ enum RowPainter {
             if xEnd <= textOrigin || x >= viewPxW { continue }
             x = max(x, textOrigin)
             xEnd = min(xEnd, viewPxW)
+            let color = segment.severity == warnSeverity ? theme.warn
+                                                         : theme.error
+            ctx.setStrokeColor(color)
             while x < xEnd {
                 let mid = min(x + step, xEnd)
                 let end = min(x + 2 * step, xEnd)
@@ -338,8 +394,8 @@ enum RowPainter {
                 }
                 x = end
             }
+            ctx.strokePath()
         }
-        ctx.strokePath()
     }
 
     /* IME marked text: a solid underline under the composed cells, the

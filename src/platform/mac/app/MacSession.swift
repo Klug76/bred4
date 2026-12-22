@@ -143,6 +143,13 @@ final class MacSession {
     var isBinary: Bool { file?.pointee.is_binary ?? false }
     var escapeCount: UInt32 { doc?.pointee.escape_count ?? 0 }
     var diagCount: UInt32 { doc.map { brd_diag_count($0) } ?? 0 }
+    var diagCounts: (errors: UInt32, warnings: UInt32) {
+        guard let doc = doc else { return (0, 0) }
+        var errors: UInt32 = 0
+        var warnings: UInt32 = 0
+        brd_diag_counts(doc, &errors, &warnings)
+        return (errors, warnings)
+    }
     var diagTruncated: Bool { doc.map { brd_diag_truncated($0) } ?? false }
 
     /* The session owns the language policy: auto detection by name/first

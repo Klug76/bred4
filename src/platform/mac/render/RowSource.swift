@@ -31,6 +31,7 @@ struct RowDisplayData {
 struct DiagMark {
     var cell0: Int
     var cell1: Int
+    var severity: UInt8 = UInt8(BRD_DIAG_SEV_ERROR.rawValue)
 }
 
 struct PaintRow {
@@ -46,7 +47,7 @@ struct PaintRow {
     var data: RowDisplayData
     var styles: [UInt8] = []
     var diags: [DiagMark] = []
-    var hasDiag = false
+    var diagSeverity: UInt8? = nil
     var markedCell0: Int = -1
     var markedCell1: Int = -1
 }

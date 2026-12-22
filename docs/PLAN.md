@@ -1119,7 +1119,7 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   severity WARN (`SV_POSSIBLE_COMMENT`, `CSV_COLUMN_MISMATCH`,
   `MARKUP_UNEXPECTED_TAG`, `MD_UNCLOSED_FENCE`, `INI_INVALID_LINE`,
   `SV_MISSING_BACKTICK`), жёлтая волна/бейдж и `N err`/`M warn` на
-  Win32/TTY (mac — handoff), SV-запятая в порт-листе; backlog: локализация
+  Win32/TTY/mac, SV-запятая в порт-листе; backlog: локализация
   потерянной скобки/возможный интервал, fix-by-AI, отложенные warn-проверки
   (табы Makefile, дубликаты меток BAT, `setlocal`/`pushd`).
 

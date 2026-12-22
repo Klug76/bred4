@@ -21,6 +21,8 @@ struct TestRenderMac {
         testSyntaxStyles()
         testSyntaxStylesWrap()
         testDiagPainting()
+        testDiagWarningPainting()
+        testDiagErrorWinsOverWarning()
         testMarkedUnderline()
         testGridAlignment()
         testEscapeCell()
@@ -819,7 +821,7 @@ struct TestRenderMac {
             var row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
                                endCell: 0, data: data)
             row.diags = [DiagMark(cell0: c0, cell1: c1)]
-            row.hasDiag = true
+            row.diagSeverity = UInt8(BRD_DIAG_SEV_ERROR.rawValue)
 
             let metrics = GridMetrics.make(size: 13, scale: 2)
             let w = 500, h = 120
@@ -899,6 +901,208 @@ struct TestRenderMac {
                 }
             }
             MacTest.expect(darkDigit, "line number painted over the badge")
+        }
+    }
+
+    private static func testDiagWarningPainting() {
+        withDoc("/ x") { doc in
+            _ = brd_diag_attach(doc, BRD_DIAG_SYSTEMVERILOG, 0)
+            var steps = 0
+            while brd_diag_pending(doc) && steps < 1000 {
+                _ = brd_diag_scan_step(doc, 65536)
+                steps += 1
+            }
+            var errors: UInt32 = 0
+            var warnings: UInt32 = 0
+            brd_diag_counts(doc, &errors, &warnings)
+            MacTest.expectEq(errors, 0, "single slash has no errors")
+            MacTest.expectEq(warnings, 1, "single slash is a warning")
+            var spans: UnsafePointer<BrdDiagSpan>?
+            var count: UInt32 = 0
+            guard brd_diag_line_view(doc, 0, &spans, &count) > 0,
+                  let spans = spans else {
+                MacTest.expect(false, "warning diagnostics published")
+                return
+            }
+            let span = spans[0]
+            let warnSev = UInt8(BRD_DIAG_SEV_WARN.rawValue)
+            MacTest.expectEq(span.severity, warnSev, "span carries warning")
+            let c0 = Int(brd_grid_cell_of_col(doc, 0, span.start))
+            var c1 = Int(brd_grid_cell_of_col(doc, 0,
+                                              span.end > span.start
+                                                  ? span.end
+                                                  : span.start + 1))
+            if c1 <= c0 { c1 = c0 + 1 }
+            guard let data = RowSource.fetch(doc: doc, row: 0, firstCell: 0,
+                                             spanCells: 32) else {
+                MacTest.expect(false, "warning row")
+                return
+            }
+            var row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                               endCell: 0, data: data)
+            row.diags = [DiagMark(cell0: c0, cell1: c1, severity: warnSev)]
+            row.diagSeverity = warnSev
+
+            let metrics = GridMetrics.make(size: 13, scale: 2)
+            let w = 500, h = 120
+            let pxH = CGFloat(h)
+            let gutter = EditGeometry.gutterWidth(lineCount: 1,
+                                                  metrics: metrics,
+                                                  showLineNumbers: true)
+            guard let ctx = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return }
+            RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0,
+                            rows: [row], theme: RowPainter.Theme(),
+                            viewPxW: CGFloat(w), viewPxH: pxH,
+                            gutter: gutter, visibleRows: 4, caretLine: 0)
+            guard let image = ctx.makeImage() else { return }
+            let rep = NSBitmapImageRep(cgImage: image)
+            func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat)? {
+                guard x >= 0, x < w, y >= 0, y < h,
+                      let c = rep.colorAt(x: x, y: y)?
+                          .usingColorSpace(.sRGB) else { return nil }
+                return (c.redComponent, c.greenComponent, c.blueComponent)
+            }
+            func isYellow(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > g + 0.03 && g > b + 0.15 && b < 0.92
+            }
+            func isYellowTint(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > 0.85 && g > b + 0.05 && r > g
+            }
+            func isRedTint(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > g + 0.08 && r > b + 0.08 && r > 0.85
+            }
+            var zigzag = false
+            let x0 = Int(EditGeometry.textOrigin(gutter: gutter)
+                         + CGFloat(c0) * metrics.cellW) + 2
+            let yBase = Int(EditGeometry.padTop + metrics.lineH)
+            for dx in -2...4 {
+                for dy in -9...2 where isYellow(x0 + dx, yBase + dy) {
+                    zigzag = true
+                }
+            }
+            MacTest.expect(zigzag, "warning zigzag painted yellow")
+
+            let rightEdge = gutter - EditGeometry.gutterPad
+            let midY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+            let xRight = Int(rightEdge) + 1
+            MacTest.expect(isYellowTint(xRight, midY),
+                           "warning badge behind the line number")
+            MacTest.expect(!isRedTint(xRight, midY),
+                           "warning badge is not red")
+        }
+    }
+
+    private static func testDiagErrorWinsOverWarning() {
+        withDoc("<div><legend>x\n") { doc in
+            _ = brd_diag_attach(doc, BRD_DIAG_HTML, 0)
+            var steps = 0
+            while brd_diag_pending(doc) && steps < 1000 {
+                _ = brd_diag_scan_step(doc, 65536)
+                steps += 1
+            }
+            var errors: UInt32 = 0
+            var warnings: UInt32 = 0
+            brd_diag_counts(doc, &errors, &warnings)
+            MacTest.expectEq(errors, 2, "html fixture has two errors")
+            MacTest.expectEq(warnings, 1, "html fixture has one warning")
+            var spans: UnsafePointer<BrdDiagSpan>?
+            var count: UInt32 = 0
+            guard brd_diag_line_view(doc, 0, &spans, &count) > 0,
+                  let spans = spans else {
+                MacTest.expect(false, "html diagnostics published")
+                return
+            }
+            var marks: [DiagMark] = []
+            for i in 0..<Int(count) {
+                let span = spans[i]
+                let c0 = Int(brd_grid_cell_of_col(doc, 0, span.start))
+                var c1 = Int(brd_grid_cell_of_col(doc, 0,
+                                                  span.end > span.start
+                                                      ? span.end
+                                                      : span.start + 1))
+                if c1 <= c0 { c1 = c0 + 1 }
+                marks.append(DiagMark(cell0: c0, cell1: c1,
+                                      severity: span.severity))
+            }
+            guard let data = RowSource.fetch(doc: doc, row: 0, firstCell: 0,
+                                             spanCells: 32) else {
+                MacTest.expect(false, "html warning row")
+                return
+            }
+            let errSev = UInt8(BRD_DIAG_SEV_ERROR.rawValue)
+            var row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                               endCell: 0, data: data)
+            row.diags = marks
+            row.diagSeverity = errSev
+
+            let metrics = GridMetrics.make(size: 13, scale: 2)
+            let w = 500, h = 120
+            let pxH = CGFloat(h)
+            let gutter = EditGeometry.gutterWidth(lineCount: 1,
+                                                  metrics: metrics,
+                                                  showLineNumbers: true)
+            guard let ctx = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return }
+            RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0,
+                            rows: [row], theme: RowPainter.Theme(),
+                            viewPxW: CGFloat(w), viewPxH: pxH,
+                            gutter: gutter, visibleRows: 4, caretLine: 0)
+            guard let image = ctx.makeImage() else { return }
+            let rep = NSBitmapImageRep(cgImage: image)
+            func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat)? {
+                guard x >= 0, x < w, y >= 0, y < h,
+                      let c = rep.colorAt(x: x, y: y)?
+                          .usingColorSpace(.sRGB) else { return nil }
+                return (c.redComponent, c.greenComponent, c.blueComponent)
+            }
+            func isRed(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > 0.5 && g < 0.5 && b < 0.5
+            }
+            func isYellow(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > g + 0.03 && g > b + 0.15 && b < 0.92
+            }
+            func isRedTint(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > g + 0.08 && r > b + 0.08 && r > 0.85
+            }
+            func isYellowTint(_ x: Int, _ y: Int) -> Bool {
+                guard let (r, g, b) = rgb(x, y) else { return false }
+                return r > 0.85 && g > b + 0.05 && r > g
+            }
+            let yBase = Int(EditGeometry.padTop + metrics.lineH)
+            var red = false
+            var yellow = false
+            let xStart = Int(EditGeometry.textOrigin(gutter: gutter))
+            for x in xStart..<min(w, xStart + Int(12 * metrics.cellW)) {
+                for dy in -9...2 {
+                    if isRed(x, yBase + dy) { red = true }
+                    if isYellow(x, yBase + dy) { yellow = true }
+                }
+            }
+            MacTest.expect(red, "error zigzag painted over the overlap")
+            MacTest.expect(!yellow, "warning zigzag suppressed by error")
+
+            let rightEdge = gutter - EditGeometry.gutterPad
+            let midY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+            let xRight = Int(rightEdge) + 1
+            MacTest.expect(isRedTint(xRight, midY),
+                           "error badge wins over warning")
+            MacTest.expect(!isYellowTint(xRight, midY),
+                           "warning badge not painted when error present")
         }
     }
 

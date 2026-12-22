@@ -272,7 +272,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                         clipEndCell: wr.end_cell, cellBase: wr.start_cell,
                         data: data,
                         styles: visual?.styles ?? [], diags: diag.marks,
-                        hasDiag: diag.any))
+                        diagSeverity: diag.severity))
                 }
             } else {
                 for row in first..<last {
@@ -293,7 +293,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                                          isLineStart: true, endCell: endCell,
                                          eolMarks: marks, data: data,
                                          styles: visual?.styles ?? [],
-                                         diags: diag.marks, hasDiag: diag.any))
+                                         diags: diag.marks,
+                                         diagSeverity: diag.severity))
                 }
             }
         }
@@ -1113,19 +1114,25 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     }
 
     /* Published diagnostics of one logical line, clipped to a wrapped
-     * visual row. `any` keeps the gutter marker for errors that fall
-     * outside the row's byte window. */
+     * visual row. `severity` covers the whole logical line so a wrapped
+     * continuation keeps the gutter marker for diagnostics outside the
+     * row's byte window. */
     private func diagnostics(doc: UnsafeMutablePointer<BrdDoc>,
                              state: EditState, line: Int,
                              byteFrom: UInt32, byteTo: UInt32?)
-        -> (marks: [DiagMark], any: Bool) {
+        -> (marks: [DiagMark], severity: UInt8?) {
         var spans: UnsafePointer<BrdDiagSpan>?
         var count: UInt32 = 0
         guard brd_diag_line_view(doc, Int32(line), &spans, &count) > 0,
-              let spans = spans else { return ([], false) }
+              let spans = spans else { return ([], nil) }
+        let warn = UInt8(BRD_DIAG_SEV_WARN.rawValue)
+        var lineSeverity: UInt8?
         var marks: [DiagMark] = []
         for i in 0..<Int(count) {
             let span = spans[i]
+            if lineSeverity == nil || span.severity != warn {
+                lineSeverity = span.severity
+            }
             var a = Int(span.start)
             var b = Int(span.end)
             if b <= a { b = a + 1 }
@@ -1139,9 +1146,10 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             let c0 = Int(state.cellOf(row: Int32(line), col: Int32(a)))
             var c1 = Int(state.cellOf(row: Int32(line), col: Int32(b)))
             if c1 <= c0 { c1 = c0 + 1 }
-            marks.append(DiagMark(cell0: c0, cell1: c1))
+            marks.append(DiagMark(cell0: c0, cell1: c1,
+                                  severity: span.severity))
         }
-        return (marks, true)
+        return (marks, lineSeverity)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -1171,11 +1179,17 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if session.isBinary {
             diagnostics += diagnostics.isEmpty ? "bin" : " bin"
         }
-        let errors = session.diagCount
-        if errors > 0 {
-            let count = session.diagTruncated ? "\(errors)+" : "\(errors)"
+        let counts = session.diagCounts
+        let cut = session.diagTruncated
+        if counts.errors > 0 {
+            let count = cut ? "\(counts.errors)+" : "\(counts.errors)"
             diagnostics += diagnostics.isEmpty ? "\(count) err"
                                                 : " \(count) err"
+        }
+        if counts.warnings > 0 {
+            let count = cut ? "\(counts.warnings)+" : "\(counts.warnings)"
+            diagnostics += diagnostics.isEmpty ? "\(count) warn"
+                                                : " \(count) warn"
         }
         info.diagnostics = diagnostics
         if let notice = noticeText {
@@ -1324,21 +1338,34 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         var count: UInt32 = 0
         guard brd_diag_line_view(doc, line, &spans, &count) > 0,
               let spans = spans else { return "" }
+        let warn = UInt8(BRD_DIAG_SEV_WARN.rawValue)
         if pxX < gutter {
-            return String(cString: brd_diag_message(spans[0].code))
+            var best = spans[0]
+            for i in 0..<Int(count) where spans[i].severity != warn {
+                best = spans[i]
+                break
+            }
+            return String(cString: brd_diag_message(best.code))
         }
         guard let col = state.colOfCell(row: line, cell: max(0, cell)) else {
             return ""
         }
+        var hit: BrdDiagSpan?
         for i in 0..<Int(count) {
             let span = spans[i]
+            let covers: Bool
             if span.end <= span.start {
-                if col == span.start {
-                    return String(cString: brd_diag_message(span.code))
-                }
-            } else if col >= span.start && col < span.end {
-                return String(cString: brd_diag_message(span.code))
+                covers = col == span.start
+            } else {
+                covers = col >= span.start && col < span.end
             }
+            if !covers { continue }
+            if hit == nil || (hit!.severity == warn && span.severity != warn) {
+                hit = span
+            }
+        }
+        if let hit = hit {
+            return String(cString: brd_diag_message(hit.code))
         }
         return ""
     }

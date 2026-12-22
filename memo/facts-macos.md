@@ -502,6 +502,12 @@ ctest --test-dir build -LE perf --output-on-failure
   (`seq`; >4 живых owner'ов теряет самый старый, 14.12); `a_oom` от отказа
   `a_buf_ensure` ретраится на следующей правке (`a_oom_retry`), cap/stack —
   latch; шов `brd_lex_debug_fail_a_buf` (debug-only, no-op в Release).
+  **WARN-диагностики (22.12):** `RowPainter.Theme.warn` (light #BF8803,
+  dark #CCA700), `DiagMark.severity`/`PaintRow.diagSeverity` (error
+  приоритетнее), warning-зигзаг вычитает error-интервалы клеток,
+  бейдж gutter красный/жёлтый по severity всей логической строки,
+  статус `N err`/`M warn` через `MacSession.diagCounts` (`brd_diag_counts`,
+  `diagCount` остаётся общим для меню/F8), tooltip предпочитает error.
 
 - **Хром/статус:** гуттер с номерами (ширина = разряды `line_count` ×
   `digitW` + отступы + правило; по умолчанию ВКЛ), невидимые
