@@ -82,3 +82,11 @@
 **TTY.** `tty_theme` warn `0xCCA700`; `tty_render` warning-подчёркивания жёлтые, error-проход поверх (красный приоритет), номер строки `theme.error`/`theme.warn`, статус `N err`/`M warn`; тест `TtyScan.DiagnosticsWarningColorAndGutter`. WSL Ubuntu 24.04: `test_tty_scan` 7/7, сборка tty_clean.
 
 **Гейт.** Windows `build.bat Debug` чисто, `test.bat fast` 80/80, `gate.bat` Debug — 83/83 + perf 6/6, skip нет. Обновлены `docs/ARCHITECTURE.md`, `docs/PLAN.md`, `memo/facts-common.md`. macOS-часть (`RowPainter.swift`, `RowSource.swift`, `EditView.swift`, `MacSession.swift`, `test_render_mac.swift`) не тронута — handoff.
+
+## 2026-12-22 — Win32: сохранённый `Show line numbers = 0` снова показывал gutter
+
+**Причина.** При старте `win_ui_apply_all()` применял `show_line_numbers=0`, пока у панелей ещё не было документа: `win_edit_set_line_numbers()` записывал `st->show_line_numbers=false` и выходил по `!st->core.view.doc`, не обновляя `renderer->show_gutter` (оставался `true`). После загрузки документа повторный `win_ui_apply_all()` ранне выходил (`st->show_line_numbers == on`), поэтому gutter оставался видимым при `show_line_numbers=0` в `settings.ini`; в логе при старте отсутствовал `line numbers: 0`.
+
+**Фикс.** `src/platform/win32/win_edit_ctl.c`: `win_edit_set_line_numbers()` синхронизирует `set_gutter(renderer, on && !preview)` сразу при смене флага, до проверок preview/документа; layout/scroll/reveal/invalidate по-прежнему только при наличии документа. Инвариант `renderer.show_gutter == show_line_numbers && !preview` сохраняется при любом порядке вызовов.
+
+**Тест/гейт.** Регресс `tests/test_edit_win32.c` `PersistedLineNumbersOffAppliesBeforeDocInstall`: панель без документа получает `line_numbers=false`, затем устанавливается документ; `win_edit_debug_geometry` даёт левый inset `1.0f`. `test.bat fast` — 80/80; `gate.bat` Debug — 83/83 + perf 6/6, skip нет.

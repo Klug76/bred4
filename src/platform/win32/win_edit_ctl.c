@@ -245,11 +245,11 @@ void win_edit_set_line_numbers(HWND edit, bool on)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || st->show_line_numbers == on) return;
+    bool reveal = st->core.view.doc ? caret_in_viewport(st) : false;
     st->show_line_numbers = on;
-    if (st->preview) return;
-    if (!st->core.view.doc) return;
-    bool reveal = caret_in_viewport(st);
-    if (st->renderer) st->vt->set_gutter(st->renderer, on);
+    if (st->renderer)
+        st->vt->set_gutter(st->renderer, on && !st->preview);
+    if (st->preview || !st->core.view.doc) return;
 
     wrap_sync_layout(st);
     clamp_scroll(st);

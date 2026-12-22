@@ -8163,6 +8163,48 @@ UTEST(Edit, LineNumbersToggleKeepsOffscreenCaretParked)
     SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
 }
 
+UTEST(Edit, PersistedLineNumbersOffAppliesBeforeDocInstall)
+{
+    ASSERT_TRUE(env_ensure());
+    HWND parent = GetParent(g_edit);
+    HWND pane = win_edit_create(parent, GetModuleHandleW(NULL));
+    ASSERT_TRUE(pane != NULL);
+    win_edit_set_headless(pane, true);
+    MoveWindow(pane, 0, 0, 1184, 361, TRUE);
+    SendMessageW(pane, WM_SIZE, 0, MAKELPARAM(1184, 361));
+
+    HWND panes[2] = { pane, NULL };
+    WinUiState ui = { .line_numbers = false };
+    win_ui_apply_all(&ui, panes, false);
+    ASSERT_FALSE(win_edit_get_line_numbers(pane));
+
+    const char *text = "alpha\r\nbravo";
+    size_t n = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(buf != NULL);
+    memcpy(buf, text, n);
+    buf[n] = 0;
+    buf[n + 1] = 0;
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = brd_file_from_mem(buf, (uint32_t)n);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    brd_cells_recompute_max(doc);
+
+    win_edit_set_doc(pane, doc);
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(pane, doc, &cw, &lh, &pl, &pt, &pr);
+    ASSERT_EQ(1.0f, pl);
+    ASSERT_FALSE(win_edit_get_line_numbers(pane));
+
+    DestroyWindow(pane);
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 UTEST(edit, LineNumbersToggleChangesGeometry)
 {
     ASSERT_TRUE(env_ensure());
