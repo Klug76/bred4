@@ -97,7 +97,7 @@ UTEST(Elevate, Sha256Vector)
 
 UTEST(Elevate, RequestRoundtrip)
 {
-    ASSERT_EQ(132u, WIN_ELEVATE_REQ_FIXED);
+    ASSERT_EQ(140u, WIN_ELEVATE_REQ_FIXED);
     ASSERT_EQ(144u, WIN_ELEVATE_RES_FIXED);
     WinElevateRequestHeader req;
     memset(&req, 0, sizeof req);
@@ -115,6 +115,7 @@ UTEST(Elevate, RequestRoundtrip)
     req.parent_top = 40;
     req.parent_right = -200;
     req.parent_bottom = 720;
+    req.wait_hwnd = 0x123456789ABCull;
     req.payload_size = 0x10203040ull;
     for (int i = 0; i < 32; i++) req.payload_sha256[i] = (uint8_t)(255 - i);
 
@@ -134,6 +135,7 @@ UTEST(Elevate, RequestRoundtrip)
     ASSERT_EQ(req.parent_top, got.parent_top);
     ASSERT_EQ(req.parent_right, got.parent_right);
     ASSERT_EQ(req.parent_bottom, got.parent_bottom);
+    ASSERT_EQ(req.wait_hwnd, got.wait_hwnd);
     ASSERT_EQ(req.payload_size, got.payload_size);
     ASSERT_TRUE(memcmp(req.nonce, got.nonce, 16) == 0);
     ASSERT_TRUE(memcmp(req.payload_sha256, got.payload_sha256, 32) == 0);

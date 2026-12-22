@@ -26,7 +26,7 @@ void win_elevate_set_theme_hook(WinElevateThemeHook hook)
     s_theme_hook = hook;
 }
 
-_Static_assert(WIN_ELEVATE_REQ_FIXED == 132u, "request header size");
+_Static_assert(WIN_ELEVATE_REQ_FIXED == 140u, "request header size");
 _Static_assert(WIN_ELEVATE_RES_FIXED == 144u, "response header size");
 
 static uint64_t ft_u64(FILETIME ft)
@@ -108,6 +108,7 @@ bool win_elevate_encode_request_header(const WinElevateRequestHeader *req,
     put32(p, (uint32_t)req->parent_top); p += 4;
     put32(p, (uint32_t)req->parent_right); p += 4;
     put32(p, (uint32_t)req->parent_bottom); p += 4;
+    put64(p, req->wait_hwnd); p += 8;
     put64(p, req->payload_size); p += 8;
     memcpy(p, req->payload_sha256, 32);
     return true;
@@ -138,6 +139,7 @@ bool win_elevate_decode_request_header(
     out->parent_top = (int32_t)get32(p); p += 4;
     out->parent_right = (int32_t)get32(p); p += 4;
     out->parent_bottom = (int32_t)get32(p); p += 4;
+    out->wait_hwnd = get64(p); p += 8;
     out->payload_size = get64(p); p += 8;
     memcpy(out->payload_sha256, p, 32);
     return true;
@@ -1009,6 +1011,7 @@ static void execute_elevation(ElevJob *job)
     uint64_t pct = 0;
     (void)process_creation_time(GetCurrentProcess(), &pct);
     req.parent_creation_time = pct;
+    req.wait_hwnd = (uint64_t)(uintptr_t)job->wait_hwnd;
     if (job->has_parent_rect) {
         req.flags |= WIN_ELEVATE_REQ_FLAG_PARENT_RECT;
         req.parent_left = job->parent_rect.left;
@@ -1292,6 +1295,14 @@ static INT_PTR CALLBACK wait_dlg_proc(HWND dlg, UINT msg, WPARAM wp,
         ctx->started = true;
         wait_dlg_layout(dlg, ctx);
         if (GetForegroundWindow() != dlg) SetForegroundWindow(dlg);
+        {
+            HWND fg = GetForegroundWindow();
+            DWORD fpid = 0;
+            if (fg) GetWindowThreadProcessId(fg, &fpid);
+            win_log(WIN_LOG_INFO,
+                    "elevate: wait shown fg=%p pid=%lu self=%p", (void *)fg,
+                    (unsigned long)fpid, (void *)dlg);
+        }
         ctx->job->wait_hwnd = dlg;
         ctx->thread = _beginthreadex(NULL, 0, elevate_worker, ctx->job, 0,
                                      NULL);
@@ -1304,7 +1315,14 @@ static INT_PTR CALLBACK wait_dlg_proc(HWND dlg, UINT msg, WPARAM wp,
     case WM_TIMER:
         if (wp == WAIT_DLG_TIMER && ctx && ctx->job) {
             if (WaitForSingleObject(ctx->job->done, 0) == WAIT_OBJECT_0) {
-                ctx->was_foreground = GetForegroundWindow() == dlg;
+                HWND fg = GetForegroundWindow();
+                DWORD fpid = 0;
+                if (fg) GetWindowThreadProcessId(fg, &fpid);
+                ctx->was_foreground = fg == dlg;
+                win_log(WIN_LOG_INFO,
+                        "elevate: wait done fg=%p pid=%lu self=%p was=%d",
+                        (void *)fg, (unsigned long)fpid, (void *)dlg,
+                        (int)ctx->was_foreground);
                 KillTimer(dlg, WAIT_DLG_TIMER);
                 EndDialog(dlg, 1);
             }
@@ -1336,6 +1354,22 @@ static void flash_tray(HWND hwnd)
     fi.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
     fi.uCount = 3;
     FlashWindowEx(&fi);
+}
+
+static bool force_owner_foreground(HWND owner)
+{
+    if (!owner) return false;
+    if (GetForegroundWindow() == owner) return true;
+    SetForegroundWindow(owner);
+    if (GetForegroundWindow() == owner) return true;
+    HWND fg = GetForegroundWindow();
+    DWORD fg_tid = fg ? GetWindowThreadProcessId(fg, NULL) : 0;
+    DWORD tid = GetCurrentThreadId();
+    if (fg_tid && fg_tid != tid && AttachThreadInput(tid, fg_tid, TRUE)) {
+        SetForegroundWindow(owner);
+        AttachThreadInput(tid, fg_tid, FALSE);
+    }
+    return GetForegroundWindow() == owner;
 }
 
 bool win_elevate_run_modal(HWND owner, const WCHAR *path,
@@ -1393,16 +1427,35 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
         HWND fg = GetForegroundWindow();
         bool minimized_during = !owner_was_iconic && IsIconic(owner);
         bool fg_is_child = false;
-        if (fg && job.child_pid) {
-            DWORD pid = 0;
-            GetWindowThreadProcessId(fg, &pid);
-            fg_is_child = pid == job.child_pid;
+        DWORD fpid = 0;
+        if (fg) {
+            GetWindowThreadProcessId(fg, &fpid);
+            if (job.child_pid) fg_is_child = fpid == job.child_pid;
         }
-        if (!minimized_during && fg != owner
-            && (ctx.was_foreground || fg == NULL || fg_is_child)) {
-            if (!SetForegroundWindow(owner)) flash_tray(owner);
+        win_log(WIN_LOG_INFO,
+                "elevate: modal closed fg=%p pid=%lu owner=%p enabled=%d "
+                "owner_was_fg=%d was_fg=%d child=%lu min=%d child_fg=%d",
+                (void *)fg, (unsigned long)fpid, (void *)owner,
+                (int)(owner && IsWindowEnabled(owner)), (int)owner_was_fg,
+                (int)ctx.was_foreground, (unsigned long)job.child_pid,
+                (int)minimized_during, (int)fg_is_child);
+        bool cancelled_uac = job.result.status == WIN_ELEVATE_CANCELLED_UAC;
+        bool may_restore = ctx.was_foreground || fg == NULL || fg_is_child
+                        || (owner_was_fg && cancelled_uac);
+        if (!minimized_during && fg != owner && may_restore) {
+            bool ok = force_owner_foreground(owner);
+            HWND fg2 = GetForegroundWindow();
+            win_log(WIN_LOG_INFO,
+                    "elevate: restore setfg=%d fg=%p cancelled_uac=%d",
+                    (int)ok, (void *)fg2, (int)cancelled_uac);
+            if (!ok) flash_tray(owner);
         } else if (owner_was_fg && fg != owner && !minimized_during) {
+            win_log(WIN_LOG_INFO, "elevate: restore flash fg=%p",
+                    (void *)fg);
             flash_tray(owner);
+        } else {
+            win_log(WIN_LOG_INFO, "elevate: restore skip fg=%p",
+                    (void *)fg);
         }
     }
     CloseHandle(job.done);
@@ -1414,6 +1467,7 @@ typedef struct {
     HANDLE   pipe;
     HANDLE   parent_proc;
     DWORD    parent_pid;
+    HWND     wait_hwnd;
     RECT     parent_rect;
     bool     has_parent_rect;
     ULONGLONG start_ms;
@@ -1497,8 +1551,12 @@ static HRESULT CALLBACK confirm_cb(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
         return S_OK;
     case TDN_BUTTON_CLICKED:
         (void)wp;
-        if (ctx && ctx->parent_pid)
-            AllowSetForegroundWindow(ctx->parent_pid);
+        if (ctx) {
+            if (ctx->wait_hwnd && GetForegroundWindow() == hwnd)
+                SetForegroundWindow(ctx->wait_hwnd);
+            if (ctx->parent_pid)
+                AllowSetForegroundWindow(ctx->parent_pid);
+        }
         return S_OK;
     default:
         return S_OK;
@@ -1794,6 +1852,14 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     ctx.pipe = pipe;
     ctx.parent_proc = parent_proc;
     ctx.parent_pid = req.parent_pid;
+    if (req.wait_hwnd && req.parent_pid) {
+        HWND h = (HWND)(uintptr_t)req.wait_hwnd;
+        DWORD wpid = 0;
+        if (IsWindow(h)) {
+            GetWindowThreadProcessId(h, &wpid);
+            if (wpid == req.parent_pid) ctx.wait_hwnd = h;
+        }
+    }
     if ((req.flags & WIN_ELEVATE_REQ_FLAG_PARENT_RECT)
         && req.parent_right > req.parent_left
         && req.parent_bottom > req.parent_top) {

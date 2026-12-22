@@ -98,14 +98,22 @@
   центру work area монитора родителя (rect передан в протоколе v3);
   foreground проверяется/флашится (`FlashWindowEx`), child делает
   `AllowSetForegroundWindow(parent_pid)`.
-- Протокол v3: `WIN_ELEVATE_PROTOCOL_VERSION=3`, `REQ_FIXED=132`
-  (+`int32 parent_left/top/right/bottom`, флаг `PARENT_RECT`), response
-  version=3, codec отвергает v2/неизвестные флаги.
+- Протокол v3: `WIN_ELEVATE_PROTOCOL_VERSION=3`, `REQ_FIXED=140`
+  (+`int32 parent_left/top/right/bottom`, флаг `PARENT_RECT`,
+  `uint64 wait_hwnd`), response version=3, codec отвергает
+  v2/неизвестные флаги. Child валидирует `wait_hwnd` (`IsWindow` +
+  PID родителя) и в `TDN_BUTTON_CLICKED`, пока child-диалог foreground,
+  вызывает `SetForegroundWindow(wait_hwnd)`, чтобы wait-диалог получил
+  foreground до закрытия child.
 - Focus: `GetFocus()` до modal, `g_dlg_depth` держится через обработку
   результата/commit/`doc_ui_refresh`, focus восстанавливается на всех
   исходах (OK/cancelled/changed/failed); CHANGED-уведомление ставится до
   focus. Gated restore foreground: не форсировать после minimize/ухода в
-  другое окно; `AttachThreadInput` удалён.
+  другое окно; для `WIN_ELEVATE_CANCELLED_UAC` при `owner_was_fg` —
+  `force_owner_foreground` (`SetForegroundWindow` + gated
+  `AttachThreadInput` fallback; UAC cancel — путь без child). Добавлены
+  диагностические INFO-строки `elevate: wait shown/wait done/modal closed/
+  restore …`.
 - Child раньше открывает `OpenProcess(parent_pid)` (до чтения payload),
   сверяет creation time, закрывает handle на всех ранних выходах;
   `SEE_MASK_NOASYNC`.
@@ -114,13 +122,22 @@ VM S9 (фоновое окно `Bred4BgWindow` + проверки wait-диал�
 блокировки закрытия, `HWND_TOPMOST` child, клика по main во время child-
 диалога, foreground/focus после Continue/Cancel/CHANGED) — **38/38 PASS**,
 artifact
-`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261222-010643\`.
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261222-172021\`.
 Найден и исправлен в ходе VM-прогона дефект раскладки wait-диалога:
 `SetWindowPos` в `WM_INITDIALOG` перекрывался менеджером диалога (окно
 оказывалось вверху слева); раскладка/центрирование перенесены в
-`WM_APP+1` после показа. Unit `test_elevate_win32` 8/8; `gate.bat` Debug —
-83/83 + perf 6/6. Ручная host-проверка реального secure-desktop UAC
-(Cancel/OTS/topmost/Alt-Tab/Win+D/DPI) для v3 — pending.
+`WM_APP+1` после показа. Host-прогон v3 выявил ещё два момента:
+(1) после обычного Continue Windows активировал другое приложение (Total
+Commander) вместо wait-диалога, и gated restore делал flash; исправлено
+передачей `wait_hwnd` и `SetForegroundWindow(wait_hwnd)` из child в
+`TDN_BUTTON_CLICKED`; (2) UAC Cancel (child=0) тоже давал flash — для
+`WIN_ELEVATE_CANCELLED_UAC` добавлен `force_owner_foreground`
+(`restore setfg=1`, без flash). Host-лог подтверждает: Continue —
+`wait done was=1` → `modal closed fg=owner` → `restore skip`; Cancel —
+`restore setfg=1 fg=owner cancelled_uac=1`; ввод идёт в Bred4 в обоих
+случаях. Unit `test_elevate_win32` 8/8; `gate.bat` Debug — 83/83 + perf
+6/6. Остаётся pending: OTS, minimize/timeout, DPI 150%/multi-monitor,
+тёмная тема/HC.
 
 ## Гейт
 

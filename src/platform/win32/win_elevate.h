@@ -6,7 +6,7 @@
 
 #define WIN_ELEVATE_PROTOCOL_VERSION 3u
 #define WIN_ELEVATE_MAX_PAYLOAD (600ull * 1024ull * 1024ull)
-#define WIN_ELEVATE_REQ_FIXED 132u
+#define WIN_ELEVATE_REQ_FIXED 140u
 #define WIN_ELEVATE_RES_FIXED 144u
 #define WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED 1u
 #define WIN_ELEVATE_REQ_FLAG_PARENT_RECT 2u
@@ -62,6 +62,7 @@ typedef struct {
     int32_t  parent_top;
     int32_t  parent_right;
     int32_t  parent_bottom;
+    uint64_t wait_hwnd;
     uint64_t payload_size;
     uint8_t  payload_sha256[32];
 } WinElevateRequestHeader;

@@ -40,6 +40,12 @@ elevated-child TaskDialog — `HWND_TOPMOST`; протокол v3 с parent rect
 - Worker: `ShellExecuteExW(runas, SEE_MASK_NOCLOSEPROCESS |
   SEE_MASK_NOASYNC)` с `si.hwnd = job->wait_hwnd`, `SW_SHOWNORMAL`,
   absolute exe, `lpDirectory=C:\Windows\System32`.
+- `job.wait_hwnd` передаётся в child в request (`wait_hwnd`); child проверяет
+  `IsWindow` и `GetWindowThreadProcessId == parent_pid`. В
+  `TDN_BUTTON_CLICKED`, пока child-диалог foreground, child вызывает
+  `SetForegroundWindow(wait_hwnd)` (плюс `AllowSetForegroundWindow(parent_pid)`),
+  чтобы wait-диалог получил foreground до закрытия child и `EndDialog`
+  штатно активировал main.
 - `WM_TIMER`: по `job.done` зафиксировать foreground, `EndDialog`.
 - Пользовательское закрытие заблокировано: `WM_CLOSE`/`SC_CLOSE`/`IDOK`/
   `IDCANCEL` игнорируются; кнопок нет.
@@ -55,13 +61,18 @@ elevated-child TaskDialog — `HWND_TOPMOST`; протокол v3 с parent rect
     foreground/focus не форсировать;
   - если `fg == owner` — ничего;
   - если wait-диалог был foreground (`ctx.was_foreground`), либо `fg == NULL`,
-    либо `fg` принадлежит `child_pid` — `SetForegroundWindow(owner)`, при
-    неудаче `FlashWindowEx(owner, FLASHW_TRAY | FLASHW_TIMERNOFG)`;
-  - если foreground — другое приложение: не перехватывать, flash при
-    `owner_was_fg`.
-- `AttachThreadInput` не используется; `SwitchToThisWindow` не
-  используется; child в `TDN_BUTTON_CLICKED` по-прежнему делает
-  `AllowSetForegroundWindow(parent_pid)` как страховку.
+    либо `fg` принадлежит `child_pid` — `force_owner_foreground(owner)`
+    (`SetForegroundWindow`, при отказе gated `AttachThreadInput` fallback;
+    при неудаче `FlashWindowEx(owner, FLASHW_TRAY | FLASHW_TIMERNOFG)`);
+  - отдельно для `WIN_ELEVATE_CANCELLED_UAC` при `owner_was_fg` и не
+    minimized — тот же `force_owner_foreground` (UAC cancel — единственный
+    путь без child, где пользователь ждёт возврата в Bred4);
+  - если foreground — другое приложение (timeout/уход пользователя): не
+    перехватывать, flash при `owner_was_fg`.
+- `SwitchToThisWindow` не используется; `AttachThreadInput` — только
+  gated fallback внутри `force_owner_foreground` для разрешённых путей,
+  не как primary. Диагностика: INFO-строки `elevate: wait shown/wait done/
+  modal closed/restore …`.
 - `win_main_save.c`: `prev_focus = GetFocus()` перед elevated modal;
   `win_modal_enter()` остаётся поднятым через `win_elevate_run_modal`,
   обработку результата, `win_session_save_committed`/`doc_ui_refresh` и
@@ -93,13 +104,15 @@ elevated-child TaskDialog — `HWND_TOPMOST`; протокол v3 с parent rect
 
 ### 2.4 Протокол v3
 
-- `WIN_ELEVATE_PROTOCOL_VERSION 3u`, `WIN_ELEVATE_REQ_FIXED 132u`
-  (v2 116 + 4×int32), `WIN_ELEVATE_RES_FIXED 144u` без изменений.
+- `WIN_ELEVATE_PROTOCOL_VERSION 3u`, `WIN_ELEVATE_REQ_FIXED 140u`
+  (v2 116 + 4×int32 + uint64 wait_hwnd), `WIN_ELEVATE_RES_FIXED 144u` без
+  изменений.
 - Флаги: `WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED 1u`,
   `WIN_ELEVATE_REQ_FLAG_PARENT_RECT 2u`.
 - `WinElevateRequestHeader`: `int32_t parent_left, parent_top,
-  parent_right, parent_bottom` (little-endian codec; decode отвергает
-  чужую версию/размер/неизвестные флаги; response тоже version=3).
+  parent_right, parent_bottom`, `uint64_t wait_hwnd` (little-endian codec;
+  decode отвергает чужую версию/размер/неизвестные флаги; response тоже
+  version=3).
 - Parent заполняет rect из `GetWindowRect(owner)` только если owner не
   iconic и rect валиден; иначе флаг не ставится (child fallback primary).
 - `test_elevate_win32`: v3 sizes, roundtrip полей/rect, tamper
@@ -120,18 +133,20 @@ elevated-child TaskDialog — `HWND_TOPMOST`; протокол v3 с parent rect
 
 ## 3. Тестирование
 
-- Unit `test_elevate_win32` — 8/8 (v3 codec/roundtrip/tamper).
+- Unit `test_elevate_win32` — 8/8 (v3 codec/roundtrip/tamper, REQ_FIXED 140).
 - `gate.bat` Debug — 83/83 + perf 6/6, skip нет, `/WX` чисто.
 - VM S9 (`DebugStatic`, auto-approve, фоновое окно `Bred4BgWindow`) — **38/38
   PASS**: wait-диалог найден/owner=main/текст/не закрывается
   WM_CLOSE/IDOK/IDCANCEL/SC_CLOSE; child `WS_EX_TOPMOST`; клик по main не
   снимает child с топа; foreground/focus после Continue, Cancel и CHANGED;
   Cancel/CHANGED/read-only/parent-kill прежние; artifact
-  `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261222-010643\`.
-- Host manual (pending/выполняется): реальный UAC Cancel/deny + ввод в
-  Bred4 после Cancel; UAC Yes + child Cancel/Continue; taskbar Bred4,
-  Alt-Tab, Win+D при открытом child-диалоге; OTS; minimize/Alt-Tab;
-  DPI 150%/multi-monitor; тёмная тема.
+  `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261222-172021\`.
+- Host manual (22.12): UAC Yes + Continue — окно возвращается без мигания,
+  ввод в Bred4 (`restore skip`, wait foreground); UAC Cancel — `restore
+  setfg=1 fg=owner cancelled_uac=1`, без мигания, ввод в Bred4; taskbar/
+  Alt-Tab/Win+D при открытом child — подтверждение остаётся видимым
+  (topmost); юзер подтвердил «вроде норм». Остаётся pending: OTS,
+  minimize/timeout, DPI 150%/multi-monitor, тёмная тема/HC.
 
 ## 4. Вне рамок
 
