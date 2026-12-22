@@ -1677,6 +1677,35 @@ UTEST(TtyApp, WrapToggleAndInvisibles)
     tty_app_close(&a);
 }
 
+/* Rows below the document stay blank under wrap: the clamped wrap
+ * lookup must not repeat the last line's text or gutter number. */
+UTEST(TtyApp, WrapRowsBelowDocumentStayBlank)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "short.txt", "alpha\nbeta");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = true;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "short.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "\x1b\x7a");   /* Alt+Z → wrap on */
+    app_step(&a);
+
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    ASSERT_TRUE(row_has(&a, 1, "alpha"));
+    ASSERT_TRUE(row_has(&a, 2, "beta"));
+    ASSERT_FALSE(row_has(&a, 3, "beta"));
+    ASSERT_FALSE(cell_is(&a, 3, 1, '2'));
+    ASSERT_TRUE(cell_is(&a, 3, 3, 0));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, InvisiblesEolMarks)
 {
     FakeOps f;

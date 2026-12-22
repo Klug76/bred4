@@ -301,8 +301,11 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
 
     if (a->edit[pane].view.wrap) {
         BrdWrapRow wr;
-        if (!brd_wrap_visual_to_row(a->edit[pane].view.wrap_state, doc,
-                                    vrow, &wr)
+        if ((int64_t)vrow
+                >= (int64_t)brd_wrap_total_rows(
+                       a->edit[pane].view.wrap_state)
+            || !brd_wrap_visual_to_row(a->edit[pane].view.wrap_state, doc,
+                                       vrow, &wr)
             || (int64_t)wr.line >= doc->line_count)
             return;
         line      = wr.line;
@@ -631,7 +634,9 @@ static void render_gutter(BrdTtyApp *a)
             int line = -1;
             if (v->wrap) {
                 BrdWrapRow wr;
-                if (brd_wrap_visual_to_row(v->wrap_state, doc, vrow, &wr)
+                if ((int64_t)vrow
+                        < (int64_t)brd_wrap_total_rows(v->wrap_state)
+                    && brd_wrap_visual_to_row(v->wrap_state, doc, vrow, &wr)
                     && wr.start_byte == 0
                     && (int64_t)wr.line < doc->line_count)
                     line = wr.line;
