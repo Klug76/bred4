@@ -41,3 +41,9 @@
 **Display-чекбоксы.** Crosshair off → `crosshair=0`; пиксельный дифф скриншотов (полоса строки каретки + столбец) 26 629 px. Highlight Brackets: для `.txt` подсветка не рисуется — у Plain Text (`BRD_LANG_NONE`) в ядре нет bracket-pairs; на `brackets.c` с кареткой на `{` (`Ln 2, Col 1 U+007B`) видна голубая пара `{`…`}` (дифф ON/OFF 595 px, после off плашки `{`/`}` исчезли, `highlight_brackets=0`); состояния ON→OFF и `crosshair=0`/`wrap=0` пережили перезапуск. Word Wrap off сразу убрал перенос длинной строки. Нюанс фокуса: после закрытия Settings редактор теряет key-focus (`es_bracket_refresh` чистит пару до клика в редактор).
 
 **Чистый выход.** Три инстанса завершены Bred4 → Quit Bred4; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` (17:58:06 pid 41379, 17:59:35 pid 41610, 18:01:07 pid 41650). App Support восстановлен из бэкапа — `settings.ini` снова исходный (`crosshair=1`, `highlight_brackets=1`, `wrap=1`, без `[indent]` и `[settings]`).
+
+## 2026-12-23 — Тест BLOCK-каретки при смене tab size (mac)
+
+**Тест.** В `tests/test_view_mac.swift` (`testIndentSettingsApply`) добавлен BLOCK-сценарий: фикстура `"\tabc\n\tabc"` (`fixture.c`), `beginBlock(0, 1)`/`extendBlock(1, 5)` — активный угол в клетке 5 (byte-col 2 при tab 4); смена tab size 4→2 через `MacSession.applyIndent` + `EditView.applyIndent` пересчитывает `caret_col` по клетке (past EOL → 4), сохраняя `sel_mode == BRD_SEL_BLOCK`, выделение и `caret_cell`; возврат 2→4 мапит обратно в 2. Закрыт пробел покрытия ветки `EditState.repairAfterTabChange` для BLOCK (обычная/vspace-каретка, wrap и split уже были покрыты).
+
+**Проверка.** `./build.sh Debug` — чисто; `ctest --test-dir build -R '^test_view_mac$'` — passed; полный `ctest --test-dir build -LE perf --output-on-failure` — **79/79 passed** (80.95 с).

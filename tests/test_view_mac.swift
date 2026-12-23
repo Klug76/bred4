@@ -209,6 +209,45 @@ struct TestViewMac {
                              "virtual offset is repaired after tab change")
         }
 
+        withView("\tabc\n\tabc", file: "fixture.c") { view, session in
+            guard let state = view.state, let doc = session.doc else { return }
+            MacTest.expect(state.beginBlock(row: 0, cell: 1),
+                           "block start")
+            MacTest.expect(state.extendBlock(row: 1, cell: 5),
+                           "block extend")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "block mode before tab change")
+            MacTest.expectEq(state.view.caret_cell, 5,
+                             "block corner cell before tab change")
+            MacTest.expectEq(state.view.caret_col, 2,
+                             "block corner byte column at tab 4")
+            var prefs = brd_indent_defaults(BRD_LANG_CPP)
+            prefs.tab_size = 2
+            prefs.mode = BRD_INDENT_AUTO
+            prefs.vspace = false
+            let tabChanged = session.applyIndent(prefs)
+            view.applyIndent(vspace: false, tabChanged: tabChanged,
+                             caretWasVisible: false)
+            MacTest.expectEq(doc.pointee.tab_size, Int32(2),
+                             "block case narrow tab size")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "block mode survives tab change")
+            MacTest.expect(state.view.has_selection,
+                           "block rectangle survives tab change")
+            MacTest.expectEq(state.view.caret_cell, 5,
+                             "block corner keeps its cell")
+            MacTest.expectEq(state.view.caret_col, 4,
+                             "block corner byte column remapped past EOL")
+            prefs.tab_size = 4
+            let widened = session.applyIndent(prefs)
+            view.applyIndent(vspace: false, tabChanged: widened,
+                             caretWasVisible: false)
+            MacTest.expectEq(state.view.caret_col, 2,
+                             "block corner byte column maps back at tab 4")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "block mode survives widening tab")
+        }
+
         let longLine = String(repeating: "a", count: 85) + "\t123456789"
         withView(longLine, wrap: true) { view, session in
             guard let state = view.state, let doc = session.doc else { return }
