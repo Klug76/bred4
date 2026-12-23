@@ -9,3 +9,9 @@
 **Тесты.** `tests/test_render_mac.swift` — `testUnitSlotFit`: арифметика `slotFit` (центр/равно/`+0.25` допуск/`+0.5` масштаб/нули), ASCII `scale == 1` для Menlo 13@1x/2x/3x, 12/15@2x, 10/12/13@4x, узкий бокс `M` (`cellW/2`) — ink внутри слота, батч пуст (`drawCalls == 0`), центрирование `M` и `∀` в 2-клеточном слоте, `😂` в 2 клетках и scaled в 1 клетке, `U+0604` scaled, 1x ASCII остаётся в батче, batch/non-batch parity на `A + узкий M + B`, GB11-семейство `👨‍👩‍👧‍👦` — ink внутри своих 8 клеток. `tests/test_print_mac.swift` — `testGlyphBatchParity` + кейс `"A \u{0604} B\n"` (wide fallback в печати).
 
 **Проверка.** `./build.sh Debug` — exit 0, Swift-предупреждений нет; `ctest --test-dir build -R "^(test_render_mac|test_print_mac|test_view_mac)$"` — 3/3 passed; полный `ctest --test-dir build -LE perf --output-on-failure` — **79/79 passed** (79.5 с). Обновлены `docs/PLAN.md` (backlog, P3.2, таблица рисков), `docs/ARCHITECTURE.md`, `memo/facts-macos.md`; этот лог начат после переноса старого (>40 КБ) в `archive/memo-log-macos-2026-12-23.md`.
+
+## 2026-12-23 — GUI-приёмка mac: slot-fit широких/эмодзи-глифов
+
+**Запуск.** По просьбе автора `open -n build/bred4.app --args /tmp/bred4_gui_accept_2026-12-23/slot_fit.txt` (CUA; App Support предварительно сохранён в `/tmp/bred4_appsupport_backup_gui2_2026-12-23` и восстановлен после).
+
+**Проверка.** Фикстура: строка `|😂|🚀|❤️|👍🏽|你|中|`, `|A|U+0604: ؄|B|`, `|👨‍👩‍👧‍👦|🇺🇦|1️⃣|©️|`, ASCII. Все широкие глифы/эмодзи центрированы в своих 2-клеточных слотах, не перекрывают соседние клетки и `|`; `U+0604` (широкий fallback) масштабирован и остался внутри своего слота; GB11-семейство разложено по 4 компонентам в 8 клетках; статус `Ln 1, Col 1   U+007C   UTF-8   LF` без диагностик; файл не изменялся. Дополнительно `BRED4_MAC_PNG`-рендер той же фикстуры (`build/test_render_mac`, exit 0) подтвердил пиксельно. `Cmd+Q` → unified log `flo exit: 0 live blocks, 0 bytes` (16:03:02); App Support восстановлен.
