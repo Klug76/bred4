@@ -3,12 +3,14 @@
 #include <stdbool.h>
 
 /*
- * brd_word.h — word boundaries for double-click and Ctrl+Left/Right.
+ * brd_word.h — word boundaries for double-click, Ctrl+Left/Right and
+ * word delete.
  *
- * Two classes: WORD = Alphabetic | Nd | '_' with its attached grapheme
- * extends (é is one word), everything else (spaces, punctuation, TABs,
- * byte escapes, emoji) is non-word. Movement covers ONE class run per
- * press — the same run double-click selects.
+ * Three classes: WORD = Alphabetic | Nd | '_' with its attached grapheme
+ * extends (é is one word); WS = ASCII space and TAB; OTHER = everything
+ * else (punctuation, byte escapes, emoji, Unicode spaces). Movement,
+ * double-click and word delete cover ONE class run per press — a
+ * whitespace run never merges with adjacent punctuation.
  *
  * All offsets are byte offsets; callers hand cluster-boundary offsets.
  */
@@ -20,7 +22,8 @@ uint32_t brd_word_next(const uint8_t *text, uint32_t len, uint32_t off);
 uint32_t brd_word_prev(const uint8_t *text, uint32_t len, uint32_t off);
 
 /* Boundaries of the class run containing off (snapped into the
- * enclosing cluster first); past the end yields {len, len}. */
+ * enclosing cluster first); past the end yields {len, len}. A mark
+ * cluster right after a TAB snaps to the TAB and yields its run. */
 void brd_word_expand(const uint8_t *t, uint32_t len, uint32_t off,
                      uint32_t *out_start, uint32_t *out_end);
 

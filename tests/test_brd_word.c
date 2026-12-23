@@ -1,7 +1,7 @@
 /*
- * tests/test_brd_word.c — word class runs: Alphabetic|Nd|'_' with
- * attached extends; everything else (spaces, punctuation, TABs, byte
- * escapes, emoji) is one non-word class. One run per move/press.
+ * tests/test_brd_word.c — three class runs: WORD (Alphabetic|Nd|'_' with
+ * attached extends), WS (ASCII space and TAB), OTHER (punctuation, byte
+ * escapes, emoji, Unicode spaces). One run per move/press.
  */
 
 #include "utest.h"
@@ -120,10 +120,40 @@ UTEST(BrdWord, EmojiRunsAsNonWord)
     static const uint8_t t[] = { 'o','k',' ', 0xF0,0x9F,0x98,0x80, '!' };
     const uint32_t len = 8;
 
-    ASSERT_TRUE(check_expand(t, len, 3, 2, 8));
-    ASSERT_EQ(8u, brd_word_next(t, len, 2));
-    ASSERT_EQ(2u, brd_word_prev(t, len, 8));
+    ASSERT_TRUE(check_expand(t, len, 3, 3, 8));   /* emoji + "!" */
+    ASSERT_TRUE(check_expand(t, len, 2, 2, 3));   /* the space alone */
+    ASSERT_EQ(3u, brd_word_next(t, len, 2));
+    ASSERT_EQ(3u, brd_word_prev(t, len, 8));
     ASSERT_EQ(2u, brd_word_next(t, len, 0));   /* cross "ok", land on SP run */
+}
+
+UTEST(BrdWord, WhitespaceRunsSplit)
+{
+    static const uint8_t t[] = { 'a', ' ', 0x09, '$', 'b' };
+    const uint32_t len = 5;
+
+    ASSERT_TRUE(check_expand(t, len, 1, 1, 3));
+    ASSERT_TRUE(check_expand(t, len, 2, 1, 3));
+    ASSERT_TRUE(check_expand(t, len, 3, 3, 4));
+
+    ASSERT_EQ(1u, brd_word_next(t, len, 0));
+    ASSERT_EQ(3u, brd_word_next(t, len, 1));
+    ASSERT_EQ(4u, brd_word_next(t, len, 3));
+    ASSERT_EQ(3u, brd_word_prev(t, len, 4));
+    ASSERT_EQ(1u, brd_word_prev(t, len, 3));
+    ASSERT_EQ(0u, brd_word_prev(t, len, 1));
+}
+
+UTEST(BrdWord, SpaceWithCombiningMarkIsWhitespace)
+{
+    /* SP + U+0301 (CC 81) + "$" */
+    static const uint8_t t[] = { ' ', 0xCC, 0x81, '$' };
+    const uint32_t len = 4;
+
+    ASSERT_TRUE(check_expand(t, len, 0, 0, 3));
+    ASSERT_TRUE(check_expand(t, len, 1, 0, 3));
+    ASSERT_EQ(3u, brd_word_next(t, len, 0));
+    ASSERT_EQ(0u, brd_word_prev(t, len, 3));
 }
 
 UTEST(BrdWord, EmptyTextEdges)

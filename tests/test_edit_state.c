@@ -1430,6 +1430,59 @@ UTEST(EditState, DeleteWordFwd)
     es_close(&e);
 }
 
+UTEST(EditState, DeleteWordFwdSkipsIndentPunctuation)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\t\t\t\t\t$r=2"));
+    es_install(&e, 0, 0, 0, 0);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_WORD_FWD);
+    es_expect_doc(&e, "$r=2");
+    es_expect_caret(&e, 0, 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, DeleteWordFwdPunctuationRun)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "// comment"));
+    es_install(&e, 0, 0, 0, 0);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_WORD_FWD);
+    es_expect_doc(&e, " comment");
+    es_expect_caret(&e, 0, 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, DeleteWordBackWhitespaceRun)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "foo;  "));
+    es_install(&e, 0, 0, 0, 6);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_WORD_BACK);
+    es_expect_doc(&e, "foo;");
+    es_expect_caret(&e, 0, 4);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "foo;  ");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WordRightStopsAtWhitespaceBoundary)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\t$r"));
+    es_install(&e, 0, 0, 0, 0);
+    es_move(&e, BRD_EDIT_MOVE_WORD_RIGHT, false);
+    es_expect_caret(&e, 0, 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, DeleteLineSingle)
 {
     es_fail = 0;
