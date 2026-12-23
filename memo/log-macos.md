@@ -251,3 +251,11 @@ Release не собирался (только по указанию).
 **Найден и исправлен баг wrap-полей.** Под wrap строки экрана ниже документа повторяли последнюю строку: `brd_wrap_visual_to_row` клампит `vrow >= brd_wrap_total_rows` к последней строке, а `tty_render.c` (`fill_row`, `render_gutter`) не проверял диапазон — на пустой последней строке повторялся номер гуттера, на текстовой — текст. Фикс: guard `(int64_t)vrow < (int64_t)brd_wrap_total_rows(wrap_state)` в обеих ветках; регресс `TtyApp.WrapRowsBelowDocumentStayBlank` (alpha/beta + Alt+Z, строки 3+ пусты, нет текста/номера). После фикса pty-прогон 28/28; `./build.sh Debug` ок, полный `ctest --test-dir build -LE perf` — **78/78 passed** (79.7 с).
 
 **Terminal.app smoke.** `run.command` с временным `XDG_CONFIG_HOME`: br4 рисуется в Terminal.app (гуттер 1..5, invisibles ·/↓/→, статус), Ctrl+Q — штатный выход, в окне `flo exit: 0 live blocks, 0 bytes`; Term.app закрыт, фоновых процессов не осталось.
+
+## 2026-12-23 — pull v0.3.2 / TTY elevated-save: mac-сборка и тесты
+
+**Что притянуто.** `git pull --rebase` `9c2056e2..59e96561` (30 файлов, +4616/−45; тег `v0.3.2`): TTY elevated-save Linux-first (`tty_elevate.[ch]`, `tty_sha256.[ch]`, расширение `tty_file_io.[ch]`, `TTY_CONFIRM_ELEVATE` в `tty_prompt`/`tty_keys`/`tty_session`/`tty_main`, `tests/test_tty_elevate.c`, 4 новых `Elevate*` сценария в `test_tty_app`), план ред. 3, архитектура/факты/лог, handoff `handoff-2026-12-23-145614.md`.
+
+**Что починил для mac.** 1) `tests/test_tty_elevate.c`: `Sha256Fd` был под `#if defined(__linux__)` внутри тела — на mac `utest_result` неиспользуем и `-Werror` валит сборку; тело разгваржено (tty_sha256_fd — общий POSIX pread). 2) `tests/test_tty_app.c` `ElevateSaveAsRollsBackPathOnCancel`: после `tty_app_load` `sess.path` канонизирован `realpath` (`/var/folders` → `/private/var/folders`), сравнение с исходной строкой `orig` падало; сравнение переведено на `realpath(orig)` (как в тесте симлинк-канонизации).
+
+**Проверка.** `./build.sh Debug` — exit 0; `ctest --test-dir build -LE perf --output-on-failure` — **79/79 passed** (82.3 с), включая `test_tty_elevate` (на mac 5 обще-POSIX кейсов), `test_tty_app` (232/233 + фикс = 233/233), `fs_policy_tty`, `test_hermetic`, `policy_selftest`. Ручной sudo-чек-лист плана (Linux-only) на mac неприменим — остаётся WSL/Linux.

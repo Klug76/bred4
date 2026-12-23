@@ -9332,7 +9332,10 @@ UTEST(TtyApp, ElevateSaveAsRollsBackPathOnCancel)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_EQ(0, fe.run_calls);
-    ASSERT_TRUE(strcmp(a.sess.path, orig) == 0);
+    char *orig_want = realpath(orig, NULL); /* macOS: /var -> /private/var */
+    ASSERT_TRUE(orig_want != NULL);
+    ASSERT_TRUE(strcmp(a.sess.path, orig_want) == 0);
+    free(orig_want);
     ASSERT_TRUE(tty_session_dirty(&a));
     ASSERT_TRUE(strstr(a.msg, "Save cancelled") != NULL);
     tty_app_close(&a);

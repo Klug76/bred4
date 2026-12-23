@@ -52,7 +52,6 @@ UTEST(TtyElevate, Sha256Vectors)
 
 UTEST(TtyElevate, Sha256Fd)
 {
-#if defined(__linux__)
     char dir[] = "/tmp/bred4-elev-sha-XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL);
     char path[256];
@@ -69,7 +68,6 @@ UTEST(TtyElevate, Sha256Fd)
     close(fd);
     unlink(path);
     rmdir(dir);
-#endif
 }
 
 UTEST(TtyElevate, ReqHeaderRoundTrip)

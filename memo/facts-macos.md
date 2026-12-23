@@ -841,3 +841,13 @@ skip'ам). `test_hermetic` сканирует `tests/*.h` и clipboard/exec-т�
 `generated_tables` (lex B/lang/font/UCD/fold/file-type `--check`),
 `generated_lex_vm` (slow, ~44 с) и `grammars_manifest` (65 файлов,
 bytes/sha256); все три требуют Python3.
+
+**TTY elevated-save на mac (23.12).** Реализация Linux-only
+(`tty_elevate.c`/`tty_file_io.c` под `#if defined(__linux__)`, на mac
+stub'ы); `test_tty_elevate` на mac гоняет общие POSIX-тесты SHA-256
+(`Sha256Fd` без Linux-guard) и codec, Linux-часть
+(`Write*`/`Preflight*`/`Readback*`) исключена; `TtyApp.Elevate*`
+проходят. TMPDIR на mac — `/var/folders/...`, `sess.path` после
+открытия канонизирован в `/private/var/...`, поэтому в тестах
+сравнивать с `realpath(orig)`, а не с исходной строкой пути
+(`ElevateSaveAsRollsBackPathOnCancel`).
