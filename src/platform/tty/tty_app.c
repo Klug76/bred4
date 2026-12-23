@@ -406,6 +406,9 @@ bool tty_app_resume(BrdTtyApp *a)
         a->quit = true;
         return false;
     }
+    /* the app was blocked (sudo, job control): now_us is stale, and a
+     * notice posted right after resume must get a fresh hold window */
+    if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
     tty_recovery_after_resume(a);
     a->needs_paint = true;
     return true;

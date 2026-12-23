@@ -9078,6 +9078,8 @@ typedef struct {
     size_t last_len;
     uint32_t err_no;
     TtyFileIdent final_ident;
+    uint64_t *clock;
+    uint64_t advance_us;
 } FakeElev;
 
 static TtyElevPre fe_preflight(void *ud, const char *path, char *canon,
@@ -9097,6 +9099,7 @@ static void fe_run(void *ud, const char *canonical, const char *requested,
     FakeElev *fe = (FakeElev *)ud;
     (void)bytes;
     fe->run_calls++;
+    if (fe->clock) *fe->clock += fe->advance_us;
     snprintf(fe->canon, sizeof fe->canon, "%s", canonical);
     snprintf(fe->requested, sizeof fe->requested, "%s",
              requested ? requested : "");
@@ -9286,6 +9289,42 @@ UTEST(TtyApp, ElevateChangedAndUnverifiedMessages)
     app_step(&a);
     ASSERT_FALSE(tty_session_dirty(&a));
     ASSERT_TRUE(strstr(a.msg, "Saved (elevated; verified by child)") != NULL);
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td.dir, 0755));
+    fe_uninstall();
+}
+
+UTEST(TtyApp, ElevateNoticeSurvivesLongSudo)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_CHANGED);
+    FakeOps f;
+    fake_init(&f);
+    fe.clock = &f.now;
+    fe.advance_us = 60ull * 1000000ull;
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    ASSERT_EQ(0, chmod(td.dir, 0555));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "C");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "changed on disk") != NULL);
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "changed on disk") != NULL);
+    f.now += TTY_MSG_HOLD_US + 1000u;
+    app_step(&a);
+    ASSERT_EQ(0, a.msg[0]);
     tty_app_close(&a);
     ASSERT_EQ(0, chmod(td.dir, 0755));
     fe_uninstall();
