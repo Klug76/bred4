@@ -772,6 +772,7 @@ struct TestPrintMac {
         }
         parity("A а 中 e\u{301} 👍🏽 \u{7} A\n", nil, false, false, "unicode")
         parity("A а 中 e\u{301} 👨‍👩‍👧 \u{7} A\n", nil, false, false, "gb11")
+        parity("A \u{0604} B\n", nil, false, false, "wide fallback")
         parity("int a = 42; // k\n", BRD_LANG_CS, true, false, "styled")
         parity("int a = 42;\n\n// trailing comment\n",
                BRD_LANG_CS, true, true, "rows-footer")

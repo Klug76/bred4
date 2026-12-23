@@ -1057,13 +1057,15 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
 
 ## Backlog (после v1)
 
-- **macOS: эмодзи не вписываются в слот (19.12).** `CoreTextGrid` рисует
-  одно-глифовый кластер натурального размера (`boxW` в `GlyphBatch.append` не
-  используется), клипа по кластеру нет — глиф шире слота перекрывает соседа.
-  Решение 19.12: mac в этом этапе не трогаем. Кандидат: масштаб в
-  `GlyphBatch`/`drawShape` по тому же правилу + тест «ink внутри 2 клеток» в
-  `test_render_mac.swift` (сейчас `testGridAlignment` проверяет только наличие
-  ink).
+- ~~**macOS: эмодзи не вписываются в слот (19.12).**~~ — **СДЕЛАНО 23.12:**
+  `CoreTextGrid.slotFit` — одно-глифовый юнит центрируется в своём слоте, а
+  при `advance > boxW + 0.5` (допуск на снап `cellW` 1/3 px) масштабируется к
+  слоту и клипается по нему (flush батча до клипа); стандартные эмодзи на
+  Menlo/AppleColorEmoji и так влезали, фикс закрывает широкие fallback-глифы.
+  Тесты `testUnitSlotFit` (арифметика, 1x/3x/печать, scaled color emoji,
+  `U+0604`, batch parity, GB11), `testGlyphBatchParity` + `U+0604`. План/аудит:
+  `docs/notes/{plan,audit_plan}_emoji_slot_mac_2026-12-23.md`; ink-only
+  перелив 152 кодпойнтов (комбинирующие/прекомпозитные) — отдельный остаток.
 
 - **Радужные скобки по глубине (B2) — не делаем сейчас, возможность
   зафиксирована.** Сейчас есть пара под кареткой + enclosing-пара +
@@ -1587,8 +1589,10 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   clip/scale; полный GB9a/GB9c — только при решении поддерживать Indic/Arabic.
   **Цветной путь (D3D+DC4) закрыт 19.12:** прогон шире своего бокса вписывается
   равномерным масштабом, клип остаётся по слоту (`plan_emoji_slot_2026-12-19.md`,
-  `audit_plan_emoji_slot_2026-12-19.md`); монохромный путь и mac — отдельные
-  записи в Backlog.
+  `audit_plan_emoji_slot_2026-12-19.md`); **mac (23.12):** `CoreTextGrid`
+  `slotFit` центрирует/масштабирует+клипает одно-глифовые юниты сверх слота
+  (`plan/audit_plan_emoji_slot_mac_2026-12-23.md`); монохромный путь Win —
+  отдельная запись в Backlog.
 - Per-font/Win7: `brd_width_table.c` сгенерирован из Consolas 7.00; таблицы для
   Cascadia/Courier и проверка покрытия Consolas на Win7 — регенерация/проверка в M8.
 - Stage 2 — configurable glyph policy и backend hooks: таблица маркеров (escape/TAB/
@@ -1716,7 +1720,7 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
 | Тосты не покрыты тестами (load/save/recovery в `win_main.c`) | Шов `WIN_TOAST_TEST` пишет pushes в тестовых целях с `win_toast.c`; тосты `win_main.c` остаются manual (нет тестовой цели с `win_main.c`) |
 | Визуальные регрессии рендера | Numeric-кейсы в ctest (`test_render_win32`, `test_render_glyphs`, edit/matrix/monkey); PNG-эталоны — env-gated/manual |
 | Нет fuzz/soak decode→edit→save→reload | Random-корпус кодека и отдельные save/snapshot/edit-тесты; комбинированный soak — backlog P3.6c |
-| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip. Цветной путь закрыт 19.12 (fit-to-box масштабом, клип по слоту); монохром и mac — Backlog |
+| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip. Цветной путь Win закрыт 19.12 (fit-to-box масштабом, клип по слоту); mac закрыт 23.12 (`CoreTextGrid.slotFit`); монохром Win — Backlog |
 | Regex-подмножество TextMate против реальных грамматик | r1: без lookaround проходит 4/16, с lookahead+lookbehind — 15/16; backrefs/subroutines — локальная деградация (Markdown 23%, PHP/C# 6%); спайк `lex_probe1` |
 | Крупные литеральные альтернативы (CSS property-names и т.п.) | r5: 4.7 µs/попытка без trie; trie/AC + first-byte dispatch обязательны в M7.6 |
 | Лицензии грамматик/тем | `docs/third_party.md`; MIT VS Code + поштучная проверка upstream (PHP/PS/Markdown/XML/INI/bat/CSV) |

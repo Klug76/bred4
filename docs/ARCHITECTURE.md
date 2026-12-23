@@ -1522,7 +1522,9 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `NSPrintPanel`/`NSPageLayout`, `PrintJob` (base-клон + LRU(2)),
   `PrintView` (imageable-страйпы), `PrintController` (operation-first,
   async sheet), accessory syntax colors/Page numbers, `CoreTextGrid` поверх
-  RowSource/GridMetrics, `brd_print`/`brd_print_spans` через Bred4Core;
+  RowSource/GridMetrics (одно-глифовые юниты центрируются в слоте, а шире
+  `boxW + 0.5 px` — масштабируются к слоту и клипаются по нему, `slotFit`),
+  `brd_print`/`brd_print_spans` через Bred4Core;
   пользовательские поля — `PrintPageGeometry` insets, поля в
   `PrintAccessoryController` и Settings (15.12); план —
   `docs/notes/plan_print_mac_2026-12-03.md`. Остаток — реальный

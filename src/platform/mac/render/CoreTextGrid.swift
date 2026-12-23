@@ -5,9 +5,14 @@ import Foundation
 
 /* Shared CoreText cluster drawing for the screen and print painters.
  * Cluster origins come from the core cluster map (grid truth); a GB11
- * chain draws per component inside the cluster box. The context is y-up;
- * the caller supplies the row base (`cellBase`) and horizontal offset. */
+ * chain draws per component inside the cluster box. Single-glyph units
+ * center in their cell box and scale/clip to it when wider than the box
+ * (plus the 1/3-px cell snap tolerance). The context is y-up; the caller
+ * supplies the row base (`cellBase`) and horizontal offset. */
 enum CoreTextGrid {
+    /* cellW snaps to 1/3 px, so an ordinary advance can exceed the
+     * snapped box by up to 1/6 px per cell; that residue is not rescaled. */
+    private static let fitTol: CGFloat = 0.5
     /* Shaped cluster: glyphs, advances and fallback runs depend only on
      * the font and the UTF-16 text; positions are computed per draw. */
     struct UnitShape {
@@ -182,6 +187,14 @@ enum CoreTextGrid {
     /* One cluster (or GB11 component): shape its UTF-16 as its own line
      * so font fallback picks one glyph set for the unit; the first glyph
      * lands at x, trailing glyphs fill the box with suffix sums. */
+    static func slotFit(advance: CGFloat,
+                        boxW: CGFloat) -> (xOffset: CGFloat, scale: CGFloat) {
+        guard advance > 0, boxW > 0 else { return (0, 1) }
+        if advance <= boxW { return ((boxW - advance) / 2, 1) }
+        if advance <= boxW + fitTol { return (0, 1) }
+        return (0, boxW / advance)
+    }
+
     static func drawUnit(ctx: CGContext, metrics: GridMetrics,
                          u16: [UniChar], x: CGFloat, boxW: CGFloat,
                          baselineY: CGFloat,
@@ -197,6 +210,31 @@ enum CoreTextGrid {
             shape = makeShape(u16, font: metrics.font)
         }
         guard let shape = shape else { return }
+        if shape.glyphs.count == 1 {
+            let fit = slotFit(advance: shape.advances[0].width, boxW: boxW)
+            if fit.scale < 1 {
+                batch?.flush(ctx: ctx)
+                ctx.saveGState()
+                ctx.clip(to: CGRect(x: x, y: baselineY - metrics.descent,
+                                    width: boxW, height: metrics.lineH))
+                ctx.translateBy(x: x, y: baselineY)
+                ctx.scaleBy(x: fit.scale, y: fit.scale)
+                ctx.translateBy(x: -x, y: -baselineY)
+                drawShape(ctx: ctx, shape: shape, x: x, boxW: boxW,
+                          baselineY: baselineY)
+                ctx.restoreGState()
+                return
+            }
+            let drawX = x + fit.xOffset
+            if let batch = batch {
+                batch.append(shape: shape, x: drawX, boxW: boxW,
+                             baselineY: baselineY, ctx: ctx)
+            } else {
+                drawShape(ctx: ctx, shape: shape, x: drawX, boxW: boxW,
+                          baselineY: baselineY)
+            }
+            return
+        }
         if let batch = batch {
             batch.append(shape: shape, x: x, boxW: boxW,
                          baselineY: baselineY, ctx: ctx)

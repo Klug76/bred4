@@ -25,6 +25,7 @@ struct TestRenderMac {
         testDiagErrorWinsOverWarning()
         testMarkedUnderline()
         testGridAlignment()
+        testUnitSlotFit()
         testEscapeCell()
         testEolMarks()
         dumpPNGIfRequested()
@@ -481,6 +482,275 @@ struct TestRenderMac {
             MacTest.expect(scrollFirst >= origin - 1
                            && scrollFirst < origin + Int(cell),
                            "h-scroll slice starts at the text origin")
+        }
+    }
+
+    /* Single-glyph units fit their cell slot: narrow units center, wide
+     * units scale and clip to the slot (the cell snap residue does not
+     * trigger scaling). */
+    private static func testUnitSlotFit() {
+        func eq(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 0.0001 }
+        let center = CoreTextGrid.slotFit(advance: 10, boxW: 20)
+        MacTest.expect(eq(center.xOffset, 5) && eq(center.scale, 1),
+                       "slot fit centers a narrower unit")
+        let equal = CoreTextGrid.slotFit(advance: 20, boxW: 20)
+        MacTest.expect(eq(equal.xOffset, 0) && eq(equal.scale, 1),
+                       "slot fit equal advance has no offset")
+        let snapped = CoreTextGrid.slotFit(advance: 20.25, boxW: 20)
+        MacTest.expect(eq(snapped.xOffset, 0) && eq(snapped.scale, 1),
+                       "slot fit absorbs the cell snap residue")
+        let wide = CoreTextGrid.slotFit(advance: 40, boxW: 20)
+        MacTest.expect(eq(wide.xOffset, 0) && eq(wide.scale, 0.5),
+                       "slot fit scales a wider unit")
+        let zeroBox = CoreTextGrid.slotFit(advance: 10, boxW: 0)
+        MacTest.expect(eq(zeroBox.xOffset, 0) && eq(zeroBox.scale, 1),
+                       "slot fit ignores an empty box")
+        let zeroAdv = CoreTextGrid.slotFit(advance: 0, boxW: 10)
+        MacTest.expect(eq(zeroAdv.xOffset, 0) && eq(zeroAdv.scale, 1),
+                       "slot fit ignores a zero advance")
+
+        let sizes: [(CGFloat, CGFloat)] = [
+            (13, 1), (13, 2), (13, 3), (12, 2), (15, 2),
+            (10, 4), (12, 4), (13, 4),
+        ]
+        for (size, scale) in sizes {
+            let m = GridMetrics.make(size: size, scale: scale)
+            guard let shape = CoreTextGrid.makeShape([0x4D], font: m.font),
+                  let adv = shape.advances.first?.width else {
+                MacTest.expect(false, "ASCII shape \(Int(size))@\(Int(scale))")
+                continue
+            }
+            let fit = CoreTextGrid.slotFit(advance: adv, boxW: m.cellW)
+            MacTest.expect(eq(fit.scale, 1),
+                           "ASCII scale stays 1 at \(Int(size))@\(Int(scale))")
+        }
+
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 160, h = 80
+        func renderUnit(_ u16: [UniChar], metrics: GridMetrics,
+                        x: CGFloat, boxW: CGFloat, baseline: CGFloat,
+                        batch: CoreTextGrid.GlyphBatch?) -> [UInt8]? {
+            var data = [UInt8](repeating: 0, count: w * h * 4)
+            let ok = data.withUnsafeMutableBytes { raw -> Bool in
+                guard let ctx = CGContext(
+                    data: raw.baseAddress, width: w, height: h,
+                    bitsPerComponent: 8, bytesPerRow: w * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                CoreTextGrid.drawUnit(ctx: ctx, metrics: metrics, u16: u16,
+                                      x: x, boxW: boxW, baselineY: baseline,
+                                      batch: batch)
+                batch?.flush(ctx: ctx)
+                return true
+            }
+            return ok ? data : nil
+        }
+        func inkRange(_ data: [UInt8]) -> (minX: Int, maxX: Int, count: Int) {
+            var minX = w, maxX = -1, count = 0
+            for y in 0..<h {
+                for x in 0..<w where data[(y * w + x) * 4 + 3] != 0 {
+                    minX = min(minX, x)
+                    maxX = max(maxX, x)
+                    count += 1
+                }
+            }
+            return (minX, maxX, count)
+        }
+        func inside(_ r: (minX: Int, maxX: Int, count: Int),
+                    x: CGFloat, boxW: CGFloat) -> Bool {
+            r.count > 0 && CGFloat(r.minX) >= x - 0.001
+                && CGFloat(r.maxX) < x + boxW
+        }
+
+        let x: CGFloat = 20, baseline: CGFloat = 40
+        let cell = metrics.cellW
+        let mU16: [UniChar] = [0x4D]
+        guard let mShape = CoreTextGrid.makeShape(mU16, font: metrics.font),
+              let mAdv = mShape.advances.first?.width else {
+            MacTest.expect(false, "M shape")
+            return
+        }
+
+        let halfBox = cell / 2
+        let narrowFit = CoreTextGrid.slotFit(advance: mAdv, boxW: halfBox)
+        MacTest.expect(narrowFit.scale < 1, "half-cell box scales M")
+        let narrowBatch = CoreTextGrid.GlyphBatch()
+        if let narrow = renderUnit(mU16, metrics: metrics, x: x,
+                                   boxW: halfBox, baseline: baseline,
+                                   batch: narrowBatch) {
+            let r = inkRange(narrow)
+            MacTest.expect(inside(r, x: x, boxW: halfBox),
+                           "scaled glyph ink stays in its slot")
+            MacTest.expect(narrowBatch.drawCalls == 0
+                           && narrowBatch.glyphCount == 0,
+                           "scaled unit bypasses the batch")
+        } else {
+            MacTest.expect(false, "scaled M render")
+        }
+
+        let wideBox = cell * 2
+        if let centered = renderUnit(mU16, metrics: metrics, x: x,
+                                     boxW: wideBox, baseline: baseline,
+                                     batch: nil) {
+            let r = inkRange(centered)
+            let gotCenter = (CGFloat(r.minX) + CGFloat(r.maxX) + 1) / 2
+            MacTest.expect(inside(r, x: x, boxW: wideBox)
+                           && abs(gotCenter - (x + wideBox / 2)) <= 1.5,
+                           "narrower glyph centers in its slot")
+        }
+        let centerBatch = CoreTextGrid.GlyphBatch()
+        _ = renderUnit(mU16, metrics: metrics, x: x, boxW: wideBox,
+                       baseline: baseline, batch: centerBatch)
+        MacTest.expect(centerBatch.drawCalls == 1
+                       && centerBatch.glyphCount == 1,
+                       "centered glyph stays batched")
+
+        if let shape = CoreTextGrid.makeShape([0x2200], font: metrics.font),
+           let adv = shape.advances.first?.width {
+            let fit = CoreTextGrid.slotFit(advance: adv, boxW: wideBox)
+            MacTest.expect(eq(fit.scale, 1) && fit.xOffset > 1,
+                           "narrow glyph in a 2-cell slot is centered")
+            if let data = renderUnit([0x2200], metrics: metrics, x: x,
+                                     boxW: wideBox, baseline: baseline,
+                                     batch: nil) {
+                let r = inkRange(data)
+                let gotCenter = (CGFloat(r.minX) + CGFloat(r.maxX) + 1) / 2
+                MacTest.expect(inside(r, x: x, boxW: wideBox)
+                               && abs(gotCenter - (x + wideBox / 2)) <= 2,
+                               "U+2200 ink centers in its 2-cell slot")
+            }
+        }
+
+        let emoji: [UniChar] = [0xD83D, 0xDE02]
+        if let eshape = CoreTextGrid.makeShape(emoji, font: metrics.font),
+           let eadv = eshape.advances.first?.width {
+            if let data = renderUnit(emoji, metrics: metrics, x: x,
+                                     boxW: wideBox, baseline: baseline,
+                                     batch: nil) {
+                let r = inkRange(data)
+                MacTest.expect(inside(r, x: x, boxW: wideBox),
+                               "emoji ink stays inside its 2-cell slot")
+            }
+            let oneFit = CoreTextGrid.slotFit(advance: eadv, boxW: cell)
+            MacTest.expect(oneFit.scale < 1,
+                           "color emoji wider than a 1-cell box scales")
+            let eBatch = CoreTextGrid.GlyphBatch()
+            if let data = renderUnit(emoji, metrics: metrics, x: x,
+                                     boxW: cell, baseline: baseline,
+                                     batch: eBatch) {
+                let r = inkRange(data)
+                MacTest.expect(inside(r, x: x, boxW: cell)
+                               && eBatch.drawCalls == 0,
+                               "scaled color emoji ink stays in its slot")
+            }
+        }
+
+        if let shape = CoreTextGrid.makeShape([0x0604], font: metrics.font),
+           let adv = shape.advances.first?.width {
+            let fit = CoreTextGrid.slotFit(advance: adv, boxW: wideBox)
+            MacTest.expect(fit.scale < 1,
+                           "wide fallback glyph U+0604 scales")
+            let fBatch = CoreTextGrid.GlyphBatch()
+            if let data = renderUnit([0x0604], metrics: metrics, x: x,
+                                     boxW: wideBox, baseline: baseline,
+                                     batch: fBatch) {
+                let r = inkRange(data)
+                MacTest.expect(inside(r, x: x, boxW: wideBox)
+                               && fBatch.drawCalls == 0,
+                               "scaled fallback glyph ink stays in its slot")
+            }
+        }
+
+        let m1 = GridMetrics.make(size: 13, scale: 1)
+        let ascii1 = CoreTextGrid.GlyphBatch()
+        if let data = renderUnit([0x4D], metrics: m1, x: x, boxW: m1.cellW,
+                                 baseline: baseline, batch: ascii1) {
+            let r = inkRange(data)
+            MacTest.expect(ascii1.drawCalls == 1 && ascii1.glyphCount == 1,
+                           "1x ASCII stays batched, not scaled")
+            MacTest.expect(r.count > 0
+                           && CGFloat(r.maxX - r.minX + 1) > 0.75 * m1.cellW,
+                           "1x ASCII ink is not clipped away")
+        }
+
+        func renderSeq(_ batch: CoreTextGrid.GlyphBatch?) -> [UInt8]? {
+            var data = [UInt8](repeating: 0, count: w * h * 4)
+            let ok = data.withUnsafeMutableBytes { raw -> Bool in
+                guard let ctx = CGContext(
+                    data: raw.baseAddress, width: w, height: h,
+                    bitsPerComponent: 8, bytesPerRow: w * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                CoreTextGrid.drawUnit(ctx: ctx, metrics: metrics,
+                                      u16: [0x41], x: x, boxW: cell,
+                                      baselineY: baseline, batch: batch)
+                CoreTextGrid.drawUnit(ctx: ctx, metrics: metrics,
+                                      u16: [0x4D], x: x + cell,
+                                      boxW: halfBox, baselineY: baseline,
+                                      batch: batch)
+                CoreTextGrid.drawUnit(ctx: ctx, metrics: metrics,
+                                      u16: [0x42], x: x + cell * 2,
+                                      boxW: cell, baselineY: baseline,
+                                      batch: batch)
+                batch?.flush(ctx: ctx)
+                return true
+            }
+            return ok ? data : nil
+        }
+        if let plain = renderSeq(nil), let batched = renderSeq(
+            CoreTextGrid.GlyphBatch()) {
+            MacTest.expect(plain == batched,
+                           "batch and direct paths match around a scaled unit")
+        } else {
+            MacTest.expect(false, "batch parity render")
+        }
+
+        withDoc("👨‍👩‍👧‍👦") { doc in
+            guard let data = RowSource.fetch(doc: doc, row: 0, firstCell: 0,
+                                             spanCells: 12) else {
+                MacTest.expect(false, "GB11 fixture")
+                return
+            }
+            let row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                               endCell: 8, data: data)
+            let fw = 220, fh = 80
+            var pixels = [UInt8](repeating: 0, count: fw * fh * 4)
+            let ok = pixels.withUnsafeMutableBytes { raw -> Bool in
+                guard let ctx = CGContext(
+                    data: raw.baseAddress, width: fw, height: fh,
+                    bitsPerComponent: 8, bytesPerRow: fw * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0,
+                                rows: [row], theme: RowPainter.Theme(),
+                                viewPxW: CGFloat(fw), viewPxH: CGFloat(fh))
+                return true
+            }
+            guard ok else {
+                MacTest.expect(false, "GB11 render")
+                return
+            }
+            var minX = fw, maxX = -1
+            for y in 0..<fh {
+                for x in 0..<fw {
+                    let i = (y * fw + x) * 4
+                    if pixels[i] < 245 || pixels[i + 1] < 245
+                        || pixels[i + 2] < 245 {
+                        minX = min(minX, x)
+                        maxX = max(maxX, x)
+                    }
+                }
+            }
+            let origin = Int(EditGeometry.padLeft)
+            MacTest.expect(maxX >= 0 && minX >= origin - 1,
+                           "GB11 family ink starts at the text origin")
+            MacTest.expect(CGFloat(maxX) < CGFloat(origin) + 8 * cell,
+                           "GB11 family ink stays inside its 8 cells")
         }
     }
 
