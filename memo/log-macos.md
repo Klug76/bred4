@@ -99,3 +99,9 @@
 **CUA.** Аккорды с модификаторами доходят (`cmd+s`/`cmd+q`, `alt+forwarddelete`, `alt+backspace`, `alt+Right`); координатный `click` работает только со `strategy: "event"` (auto/a11y и клик по индексу custom view — no-op). Наблюдение записано в `memo/facts-macos.md`.
 
 **Выход.** Все 5 инстансов завершены Cmd+Q через CUA; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` (pids 47117, 47173, 47184, 47202, 47213). Отклонений от handoff нет, новый handoff не требуется.
+
+## 2026-12-24 — mac: Release-сборка и тесты
+
+**Сборка.** По запросу автора `./build.sh Release` — чисто (`build/Release`, 178 шагов, предупреждений компиляции нет).
+
+**Тесты.** `ctest --test-dir build/Release -LE perf --output-on-failure` — **79/79 passed** (79.05 с); strict perf `ctest --test-dir build/Release -L perf --repeat until-pass:3 --output-on-failure` — **2/2 passed** (`test_perf_mac_strict` 2.25 с, `test_brd_doc_perf` 0.01 с).
