@@ -876,17 +876,18 @@ struct TestPrintMac {
             MacTest.expect(false, "multi-run shapes")
             return
         }
-        let shape = CoreTextGrid.UnitShape(
-            glyphs: [gA, gB], advances: [aA, aB],
-            runs: [(fontSmall, 0, 1), (fontBig, 1, 1)])
         let w = 120, h = 60
         let x: CGFloat = 10, boxW: CGFloat = 60, baseline: CGFloat = 30
+        let shape = CoreTextGrid.UnitShape(
+            glyphs: [gA, gB], advances: [aA, aB],
+            runs: [(fontSmall, 0, 1), (fontBig, 1, 1)],
+            offsets: [CGPoint(x: 0, y: 0),
+                      CGPoint(x: boxW - aB.width, y: 0)])
         let color = CGColor(gray: 0, alpha: 1)
         guard let batched = bitmapBytes(width: w, height: h, { ctx in
             ctx.setFillColor(color)
             let batch = CoreTextGrid.GlyphBatch()
-            batch.append(shape: shape, x: x, boxW: boxW,
-                         baselineY: baseline, ctx: ctx)
+            batch.append(shape: shape, x: x, baselineY: baseline, ctx: ctx)
             batch.flush(ctx: ctx)
         }), let legacy = bitmapBytes(width: w, height: h, { ctx in
             ctx.setFillColor(color)

@@ -508,6 +508,29 @@ struct TestRenderMac {
         let zeroAdv = CoreTextGrid.slotFit(advance: 0, boxW: 10)
         MacTest.expect(eq(zeroAdv.xOffset, 0) && eq(zeroAdv.scale, 1),
                        "slot fit ignores a zero advance")
+        let inkShift = CoreTextGrid.slotFit(advance: 10, inkMin: 0,
+                                            inkMax: 16, boxW: 20)
+        MacTest.expect(eq(inkShift.xOffset, 4) && eq(inkShift.scale, 1),
+                       "ink overhang shifts inside the slot")
+        let inkScale = CoreTextGrid.slotFit(advance: 10, inkMin: 2,
+                                            inkMax: 25, boxW: 20)
+        MacTest.expect(eq(inkScale.xOffset, -2 * 20 / 23)
+                       && eq(inkScale.scale, 20 / 23),
+                       "ink wider than the slot scales and stays inside")
+        let zeroInk = CoreTextGrid.slotFit(advance: 0, inkMin: 1,
+                                           inkMax: 16, boxW: 10)
+        MacTest.expect(eq(zeroInk.xOffset, -10 / 15)
+                       && eq(zeroInk.scale, 10 / 15),
+                       "zero-advance wide ink scales and stays inside")
+        let zeroNarrow = CoreTextGrid.slotFit(advance: 0, inkMin: 1,
+                                              inkMax: 5, boxW: 10)
+        MacTest.expect(eq(zeroNarrow.xOffset, 2)
+                       && eq(zeroNarrow.scale, 1),
+                       "zero-advance narrow ink centers by ink")
+        let wideInk = CoreTextGrid.slotFit(advance: 40, inkMin: 0,
+                                           inkMax: 50, boxW: 20)
+        MacTest.expect(eq(wideInk.xOffset, 0) && eq(wideInk.scale, 0.4),
+                       "wide ink beyond wide advance sets the scale")
 
         let sizes: [(CGFloat, CGFloat)] = [
             (13, 1), (13, 2), (13, 3), (12, 2), (15, 2),
@@ -644,6 +667,65 @@ struct TestRenderMac {
                 MacTest.expect(inside(r, x: x, boxW: cell)
                                && eBatch.drawCalls == 0,
                                "scaled color emoji ink stays in its slot")
+            }
+        }
+
+        if let shape = CoreTextGrid.makeShape([0x0104], font: metrics.font) {
+            let fit = CoreTextGrid.slotFit(advance: shape.advance,
+                                           inkMin: shape.inkMinX,
+                                           inkMax: shape.inkMaxX, boxW: cell)
+            MacTest.expect(eq(fit.scale, 1)
+                           && shape.inkMinX + fit.xOffset >= -0.001
+                           && shape.inkMaxX + fit.xOffset <= cell + 0.001,
+                           "ink-only glyph U+0104 stays inside its cell")
+        }
+        if let shape = CoreTextGrid.makeShape([0x20DE], font: metrics.font) {
+            let fit = CoreTextGrid.slotFit(advance: shape.advance,
+                                           inkMin: shape.inkMinX,
+                                           inkMax: shape.inkMaxX, boxW: cell)
+            MacTest.expect(fit.scale < 1,
+                           "wide-ink combining mark scales")
+            if let data = renderUnit([0x20DE], metrics: metrics, x: x,
+                                     boxW: cell, baseline: baseline,
+                                     batch: nil) {
+                MacTest.expect(inside(inkRange(data), x: x, boxW: cell),
+                               "wide-ink combining mark stays inside its cell")
+            }
+        }
+        let combining: [UniChar] = [0x78, 0x0301]
+        if let shape = CoreTextGrid.makeShape(combining, font: metrics.font) {
+            MacTest.expect(shape.glyphs.count > 1,
+                           "combining cluster shapes to multiple glyphs")
+            let fit = CoreTextGrid.slotFit(advance: shape.advance,
+                                           inkMin: shape.inkMinX,
+                                           inkMax: shape.inkMaxX, boxW: cell)
+            MacTest.expect(eq(fit.scale, 1),
+                           "combining cluster does not scale")
+            if let data = renderUnit(combining, metrics: metrics, x: x,
+                                     boxW: cell, baseline: baseline,
+                                     batch: nil) {
+                MacTest.expect(inside(inkRange(data), x: x, boxW: cell),
+                               "combining cluster ink stays inside its cell")
+            }
+        }
+        let woman: [UniChar] = [0xD83D, 0xDC69]
+        let zwjWoman: [UniChar] = [0x200D, 0xD83D, 0xDC69]
+        if let single = renderUnit(woman, metrics: metrics, x: x,
+                                   boxW: wideBox, baseline: baseline,
+                                   batch: nil),
+           let joined = renderUnit(zwjWoman, metrics: metrics, x: x,
+                                   boxW: wideBox, baseline: baseline,
+                                   batch: nil) {
+            MacTest.expect(single == joined,
+                           "GB11 ZWJ component matches the centered emoji")
+            let joinedBatch = CoreTextGrid.GlyphBatch()
+            if let batched = renderUnit(zwjWoman, metrics: metrics, x: x,
+                                        boxW: wideBox, baseline: baseline,
+                                        batch: joinedBatch) {
+                MacTest.expect(batched == joined
+                               && joinedBatch.drawCalls == 1
+                               && joinedBatch.glyphCount == 2,
+                               "GB11 ZWJ component batch parity")
             }
         }
 

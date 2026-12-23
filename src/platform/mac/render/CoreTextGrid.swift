@@ -5,20 +5,50 @@ import Foundation
 
 /* Shared CoreText cluster drawing for the screen and print painters.
  * Cluster origins come from the core cluster map (grid truth); a GB11
- * chain draws per component inside the cluster box. Single-glyph units
- * center in their cell box and scale/clip to it when wider than the box
- * (plus the 1/3-px cell snap tolerance). The context is y-up; the caller
- * supplies the row base (`cellBase`) and horizontal offset. */
+ * chain draws per component inside the cluster box. Every unit uses its
+ * natural CoreText glyph positions and ink bounds: ink centers/clamps in
+ * its cell box and scales/clips to it when wider (plus the 1/3-px cell
+ * snap tolerance). The context is y-up; the caller supplies the row base
+ * (`cellBase`) and horizontal offset. */
 enum CoreTextGrid {
     /* cellW snaps to 1/3 px, so an ordinary advance can exceed the
      * snapped box by up to 1/6 px per cell; that residue is not rescaled. */
     private static let fitTol: CGFloat = 0.5
-    /* Shaped cluster: glyphs, advances and fallback runs depend only on
-     * the font and the UTF-16 text; positions are computed per draw. */
+    /* Shaped cluster: glyphs, advances, natural positions, ink bounds and
+     * fallback runs depend only on the font and the UTF-16 text. */
     struct UnitShape {
         let glyphs: [CGGlyph]
         let advances: [CGSize]
         let runs: [(font: CTFont, start: Int, count: Int)]
+        let offsets: [CGPoint]
+        let advance: CGFloat
+        let inkMinX: CGFloat
+        let inkMaxX: CGFloat
+
+        init(glyphs: [CGGlyph], advances: [CGSize],
+             runs: [(font: CTFont, start: Int, count: Int)],
+             offsets: [CGPoint]? = nil, advance: CGFloat? = nil,
+             inkMinX: CGFloat? = nil, inkMaxX: CGFloat? = nil) {
+            self.glyphs = glyphs
+            self.advances = advances
+            self.runs = runs
+            let total = advance ?? advances.reduce(0) { $0 + $1.width }
+            if let offsets = offsets, offsets.count == glyphs.count {
+                self.offsets = offsets
+            } else {
+                var x: CGFloat = 0
+                var natural: [CGPoint] = []
+                natural.reserveCapacity(advances.count)
+                for a in advances {
+                    natural.append(CGPoint(x: x, y: 0))
+                    x += a.width
+                }
+                self.offsets = natural
+            }
+            self.advance = total
+            self.inkMinX = inkMinX ?? 0
+            self.inkMaxX = inkMaxX ?? max(0, total)
+        }
     }
 
     struct ShapeKey: Hashable {
@@ -66,27 +96,24 @@ enum CoreTextGrid {
         private(set) var drawCalls = 0
         private(set) var glyphCount = 0
 
-        func append(shape: UnitShape, x: CGFloat, boxW: CGFloat,
-                    baselineY: CGFloat, ctx: CGContext) {
+        func append(shape: UnitShape, x: CGFloat, baselineY: CGFloat,
+                    ctx: CGContext) {
             let total = shape.glyphs.count
             guard total > 0, !shape.runs.isEmpty else { return }
             if total == 1 {
                 use(font: shape.runs[0].font, ctx: ctx)
                 glyphs.append(shape.glyphs[0])
-                positions.append(CGPoint(x: x, y: baselineY))
+                let off = shape.offsets[0]
+                positions.append(CGPoint(x: x + off.x, y: baselineY + off.y))
                 return
             }
             if scratch.count < total {
                 scratch = [CGPoint](repeating: .zero, count: total)
             }
             scratch.withUnsafeMutableBufferPointer { buf in
-                buf[0] = CGPoint(x: x, y: baselineY)
-                var suffix: CGFloat = 0
-                var index = total - 1
-                while index >= 1 {
-                    suffix += shape.advances[index].width
-                    buf[index] = CGPoint(x: x + boxW - suffix, y: baselineY)
-                    index -= 1
+                for i in 0..<total {
+                    let off = shape.offsets[i]
+                    buf[i] = CGPoint(x: x + off.x, y: baselineY + off.y)
                 }
             }
             for run in shape.runs {
@@ -184,15 +211,58 @@ enum CoreTextGrid {
         }
     }
 
-    /* One cluster (or GB11 component): shape its UTF-16 as its own line
-     * so font fallback picks one glyph set for the unit; the first glyph
-     * lands at x, trailing glyphs fill the box with suffix sums. */
     static func slotFit(advance: CGFloat,
                         boxW: CGFloat) -> (xOffset: CGFloat, scale: CGFloat) {
-        guard advance > 0, boxW > 0 else { return (0, 1) }
-        if advance <= boxW { return ((boxW - advance) / 2, 1) }
-        if advance <= boxW + fitTol { return (0, 1) }
-        return (0, boxW / advance)
+        slotFit(advance: advance, inkMin: 0, inkMax: advance, boxW: boxW)
+    }
+
+    /* One cluster (or GB11 component) fits its cell box by advance and
+     * ink: advance centering first, then a minimal shift or ink-based
+     * scale/clip when the glyph contours leave the slot. */
+    static func slotFit(advance: CGFloat, inkMin: CGFloat, inkMax: CGFloat,
+                        boxW: CGFloat) -> (xOffset: CGFloat, scale: CGFloat) {
+        guard boxW > 0 else { return (0, 1) }
+        let hasInk = inkMax > inkMin
+        let minX = hasInk ? inkMin : 0
+        let maxX = hasInk ? inkMax : max(0, advance)
+        let inkW = maxX - minX
+        if advance > 0 && advance <= boxW {
+            let dx = (boxW - advance) / 2
+            if inkW <= 0 || (minX + dx >= 0 && maxX + dx <= boxW) {
+                return (dx, 1)
+            }
+            if inkW <= boxW {
+                return (clampShift(dx, minX: minX, maxX: maxX, boxW: boxW), 1)
+            }
+            let scale = boxW / inkW
+            return (-minX * scale, scale)
+        }
+        if advance > 0 && advance <= boxW + fitTol {
+            if inkW <= 0 || (minX >= -fitTol && maxX <= boxW + fitTol) {
+                return (0, 1)
+            }
+            if inkW <= boxW {
+                return (clampShift(0, minX: minX, maxX: maxX, boxW: boxW), 1)
+            }
+            let scale = boxW / inkW
+            return (-minX * scale, scale)
+        }
+        if advance <= 0 {
+            if inkW <= 0 { return (0, 1) }
+            if inkW <= boxW {
+                return ((boxW - inkW) / 2 - minX, 1)
+            }
+            let scale = boxW / inkW
+            return (-minX * scale, scale)
+        }
+        let span = max(advance, inkW)
+        let scale = boxW / span
+        return (inkW > advance ? -minX * scale : 0, scale)
+    }
+
+    private static func clampShift(_ dx: CGFloat, minX: CGFloat,
+                                   maxX: CGFloat, boxW: CGFloat) -> CGFloat {
+        max(-minX, min(dx, boxW - maxX))
     }
 
     static func drawUnit(ctx: CGContext, metrics: GridMetrics,
@@ -210,37 +280,27 @@ enum CoreTextGrid {
             shape = makeShape(u16, font: metrics.font)
         }
         guard let shape = shape else { return }
-        if shape.glyphs.count == 1 {
-            let fit = slotFit(advance: shape.advances[0].width, boxW: boxW)
-            if fit.scale < 1 {
-                batch?.flush(ctx: ctx)
-                ctx.saveGState()
-                ctx.clip(to: CGRect(x: x, y: baselineY - metrics.descent,
-                                    width: boxW, height: metrics.lineH))
-                ctx.translateBy(x: x, y: baselineY)
-                ctx.scaleBy(x: fit.scale, y: fit.scale)
-                ctx.translateBy(x: -x, y: -baselineY)
-                drawShape(ctx: ctx, shape: shape, x: x, boxW: boxW,
-                          baselineY: baselineY)
-                ctx.restoreGState()
-                return
-            }
-            let drawX = x + fit.xOffset
-            if let batch = batch {
-                batch.append(shape: shape, x: drawX, boxW: boxW,
-                             baselineY: baselineY, ctx: ctx)
-            } else {
-                drawShape(ctx: ctx, shape: shape, x: drawX, boxW: boxW,
-                          baselineY: baselineY)
-            }
+        let fit = slotFit(advance: shape.advance,
+                          inkMin: shape.inkMinX, inkMax: shape.inkMaxX,
+                          boxW: boxW)
+        if fit.scale < 1 {
+            batch?.flush(ctx: ctx)
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: x, y: baselineY - metrics.descent,
+                                width: boxW, height: metrics.lineH))
+            ctx.translateBy(x: x + fit.xOffset, y: baselineY)
+            ctx.scaleBy(x: fit.scale, y: fit.scale)
+            ctx.translateBy(x: -x, y: -baselineY)
+            drawShape(ctx: ctx, shape: shape, x: x, baselineY: baselineY)
+            ctx.restoreGState()
             return
         }
+        let drawX = x + fit.xOffset
         if let batch = batch {
-            batch.append(shape: shape, x: x, boxW: boxW,
-                         baselineY: baselineY, ctx: ctx)
+            batch.append(shape: shape, x: drawX, baselineY: baselineY,
+                         ctx: ctx)
         } else {
-            drawShape(ctx: ctx, shape: shape, x: x, boxW: boxW,
-                      baselineY: baselineY)
+            drawShape(ctx: ctx, shape: shape, x: drawX, baselineY: baselineY)
         }
     }
 
@@ -257,6 +317,7 @@ enum CoreTextGrid {
 
         var glyphs: [CGGlyph] = []
         var advances: [CGSize] = []
+        var offsets: [CGPoint] = []
         var runs: [(font: CTFont, start: Int, count: Int)] = []
         for run in CTLineGetGlyphRuns(line) as! [CTRun] {
             let n = CTRunGetGlyphCount(run)
@@ -264,30 +325,35 @@ enum CoreTextGrid {
             let range = CFRange(location: 0, length: n)
             var g = [CGGlyph](repeating: 0, count: n)
             var a = [CGSize](repeating: .zero, count: n)
+            var p = [CGPoint](repeating: .zero, count: n)
             CTRunGetGlyphs(run, range, &g)
             CTRunGetAdvances(run, range, &a)
+            CTRunGetPositions(run, range, &p)
             let attrs = CTRunGetAttributes(run) as NSDictionary
             let font = attrs[kCTFontAttributeName] as! CTFont
             runs.append((font, glyphs.count, n))
             glyphs.append(contentsOf: g)
             advances.append(contentsOf: a)
+            offsets.append(contentsOf: p)
         }
         guard !glyphs.isEmpty else { return nil }
-        return UnitShape(glyphs: glyphs, advances: advances, runs: runs)
+        let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        var inkMin: CGFloat = 0
+        var inkMax: CGFloat = advance
+        if !ink.isNull && ink.width > 0 {
+            inkMin = ink.minX
+            inkMax = ink.maxX
+        }
+        return UnitShape(glyphs: glyphs, advances: advances, runs: runs,
+                         offsets: offsets, advance: advance,
+                         inkMinX: inkMin, inkMaxX: inkMax)
     }
 
     private static func drawShape(ctx: CGContext, shape: UnitShape,
-                                  x: CGFloat, boxW: CGFloat,
-                                  baselineY: CGFloat) {
-        let total = shape.glyphs.count
-        var positions = [CGPoint](repeating: .zero, count: total)
-        positions[0] = CGPoint(x: x, y: baselineY)
-        if total > 1 {
-            var suffix: CGFloat = 0
-            for i in (1..<total).reversed() {
-                suffix += shape.advances[i].width
-                positions[i] = CGPoint(x: x + boxW - suffix, y: baselineY)
-            }
+                                  x: CGFloat, baselineY: CGFloat) {
+        let positions = shape.offsets.map {
+            CGPoint(x: x + $0.x, y: baselineY + $0.y)
         }
         for run in shape.runs {
             let slice = run.start..<(run.start + run.count)

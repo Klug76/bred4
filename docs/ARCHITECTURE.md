@@ -1537,8 +1537,10 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `NSPrintPanel`/`NSPageLayout`, `PrintJob` (base-клон + LRU(2)),
   `PrintView` (imageable-страйпы), `PrintController` (operation-first,
   async sheet), accessory syntax colors/Page numbers, `CoreTextGrid` поверх
-  RowSource/GridMetrics (одно-глифовые юниты центрируются в слоте, а шире
-  `boxW + 0.5 px` — масштабируются к слоту и клипаются по нему, `slotFit`),
+  RowSource/GridMetrics (все юниты — одно- и много-глифовые — хранят natural
+  позиции `CTRunGetPositions` и ink/advance bounds; `slotFit` центрирует по
+  advance/ink, при переливе сдвигает/масштабирует и клипает по слоту с
+  допуском 0.5 px на снап `cellW`),
   `brd_print`/`brd_print_spans` через Bred4Core;
   пользовательские поля — `PrintPageGeometry` insets, поля в
   `PrintAccessoryController` и Settings (15.12); план —

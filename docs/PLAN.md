@@ -1064,8 +1064,14 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   Menlo/AppleColorEmoji и так влезали, фикс закрывает широкие fallback-глифы.
   Тесты `testUnitSlotFit` (арифметика, 1x/3x/печать, scaled color emoji,
   `U+0604`, batch parity, GB11), `testGlyphBatchParity` + `U+0604`. План/аудит:
-  `docs/notes/{plan,audit_plan}_emoji_slot_mac_2026-12-23.md`; ink-only
-  перелив 152 кодпойнтов (комбинирующие/прекомпозитные) — отдельный остаток.
+  `docs/notes/{plan,audit_plan}_emoji_slot_mac_2026-12-23.md`. **Ink-only и
+  много-глифовые (23.12):** `UnitShape` несёт natural-позиции глифов
+  (`CTRunGetPositions`), advance и ink-bounds (`CTLineGetBoundsWithOptions`);
+  общий `slotFit(advance:inkMin:inkMax:boxW:)` применяется к одно- и
+  много-глифовым юнитам (центрирование, сдвиг/масштаб по ink, клип), закрыты
+  152 ink-only кодпойнта и перелив компонентов GB11/combining-кластеров.
+  Тесты `testUnitSlotFit` (ink-арифметика, `U+0104`, `U+20DE`, `x◌́`,
+  GB11 `ZWJ+👩` vs `👩` и batch parity), `testGlyphBatchParity` (GB11/combining).
 
 - **Радужные скобки по глубине (B2) — не делаем сейчас, возможность
   зафиксирована.** Сейчас есть пара под кареткой + enclosing-пара +
@@ -1590,9 +1596,11 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   **Цветной путь (D3D+DC4) закрыт 19.12:** прогон шире своего бокса вписывается
   равномерным масштабом, клип остаётся по слоту (`plan_emoji_slot_2026-12-19.md`,
   `audit_plan_emoji_slot_2026-12-19.md`); **mac (23.12):** `CoreTextGrid`
-  `slotFit` центрирует/масштабирует+клипает одно-глифовые юниты сверх слота
-  (`plan/audit_plan_emoji_slot_mac_2026-12-23.md`); монохромный путь Win —
-  отдельная запись в Backlog.
+  общий ink-aware `slotFit` для одно- и много-глифовых юнитов (natural
+  позиции/ink-bounds, сдвиг/масштаб+клип; закрыты ink-only 152 и GB11/combining)
+  (`plan/audit_plan_emoji_slot_mac_2026-12-23.md`,
+  `plan_glyph_unit_fit_mac_2026-12-23.md`); монохромный путь Win — отдельная
+  запись в Backlog.
 - Per-font/Win7: `brd_width_table.c` сгенерирован из Consolas 7.00; таблицы для
   Cascadia/Courier и проверка покрытия Consolas на Win7 — регенерация/проверка в M8.
 - Stage 2 — configurable glyph policy и backend hooks: таблица маркеров (escape/TAB/
@@ -1720,7 +1728,7 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
 | Тосты не покрыты тестами (load/save/recovery в `win_main.c`) | Шов `WIN_TOAST_TEST` пишет pushes в тестовых целях с `win_toast.c`; тосты `win_main.c` остаются manual (нет тестовой цели с `win_main.c`) |
 | Визуальные регрессии рендера | Numeric-кейсы в ctest (`test_render_win32`, `test_render_glyphs`, edit/matrix/monkey); PNG-эталоны — env-gated/manual |
 | Нет fuzz/soak decode→edit→save→reload | Random-корпус кодека и отдельные save/snapshot/edit-тесты; комбинированный soak — backlog P3.6c |
-| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip. Цветной путь Win закрыт 19.12 (fit-to-box масштабом, клип по слоту); mac закрыт 23.12 (`CoreTextGrid.slotFit`); монохром Win — Backlog |
+| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip. Цветной путь Win закрыт 19.12 (fit-to-box масштабом, клип по слоту); mac закрыт 23.12 (общий ink-aware `CoreTextGrid.slotFit` для одно-/много-глифовых); монохром Win — Backlog |
 | Regex-подмножество TextMate против реальных грамматик | r1: без lookaround проходит 4/16, с lookahead+lookbehind — 15/16; backrefs/subroutines — локальная деградация (Markdown 23%, PHP/C# 6%); спайк `lex_probe1` |
 | Крупные литеральные альтернативы (CSS property-names и т.п.) | r5: 4.7 µs/попытка без trie; trie/AC + first-byte dispatch обязательны в M7.6 |
 | Лицензии грамматик/тем | `docs/third_party.md`; MIT VS Code + поштучная проверка upstream (PHP/PS/Markdown/XML/INI/bat/CSV) |

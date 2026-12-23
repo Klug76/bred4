@@ -852,19 +852,26 @@ stub'ы); `test_tty_elevate` на mac гоняет общие POSIX-тесты S
 сравнивать с `realpath(orig)`, а не с исходной строкой пути
 (`ElevateSaveAsRollsBackPathOnCancel`).
 
-**Slot-fit mac (23.12).** `CoreTextGrid.slotFit(advance:boxW:)`:
-одно-глифовый юнит при `advance <= boxW` центрируется в слоте
-(`(boxW-advance)/2`), при `boxW < advance <= boxW + 0.5` не меняется
-(`fitTol` — компенсация снапа `cellW` до 1/3 px, иначе ASCII на 1x/3x/зуме
-масштабировался бы ~0.98), при `advance > boxW + 0.5` — масштаб `boxW/advance`
-вокруг `(x, baseline)` с клипом по слоту (`x .. x+boxW`, полоса
-`baseline-descent .. +lineH`); `flush` `GlyphBatch` — до `saveGState`/клипа,
-scaled-юнит рисуется напрямую. Много-глифовые юниты и компоненты GB11 после
-первого не масштабируются; ink-only перелив (152 кодпойнта, комбинирующие/
-прекомпозитные) — остаток. Стандартные эмодзи Menlo/AppleColorEmoji влезали и
-до фикса (advance 26 при слоте 31.33). Тесты: `testUnitSlotFit`
-(арифметика/метрики 1x..4x, scaled `M`/`😂`/`U+0604`, центрирование `∀`,
-batch parity, GB11 8 клеток), `testGlyphBatchParity` + `U+0604`.
+**Slot-fit mac (23.12).** `CoreTextGrid.UnitShape` хранит natural-позиции
+глифов (`CTRunGetPositions`), `advance` (`CTLineGetTypographicBounds`) и
+ink-bounds (`CTLineGetBoundsWithOptions(.useGlyphPathBounds)`; пустой ink →
+fallback `[0, advance]`). `slotFit(advance:inkMin:inkMax:boxW:)` (старый
+`slotFit(advance:boxW:)` делегирует с ink `[0, advance]`): при
+`advance <= boxW` центрирование по advance, при переливе ink ≤ boxW —
+минимальный сдвиг, ink > boxW — масштаб `boxW/inkW` + сдвиг по inkMin;
+`boxW < advance <= boxW + 0.5` — снап-допуск (ASCII 1x/3x/зум/печать не
+масштабируются), `advance > boxW + 0.5` — масштаб `boxW/max(advance, inkW)` +
+клип; `advance == 0` — fit по ink (центр/масштаб). Общий путь для одно- и
+много-глифовых юнитов (GB11-компоненты `ZWJ+эмодзи`, combining-кластеры):
+`drawShape`/`GlyphBatch.append` ставят глифы по natural offsets, scaled-ветка
+делает `flush` до `saveGState`/клипа и прячет трансформ вокруг `(x+offset,
+baseline)`. Закрыты ink-only 152 кодпойнта (`U+0104`, `#`, `U+20DE` и др.) и
+~0.16 px перелив GB11 (AppleColorEmoji ink 26.156 при advance 26): компонент
+`ZWJ+👩` теперь совпадает с центрированным `👩`. Тесты: `testUnitSlotFit`
+(арифметика, ink-shift/scale/zero-advance/wide-ink, `U+0104`/`U+20DE`/
+`x◌́`/GB11 parity, scaled `M`/`😂`/`U+0604`, `∀`), `testGlyphBatchParity`
+(GB11/combining/wide fallback), `testGlyphBatchMultiRun`. Вертикальный клип
+scaled-юнита по-прежнему может срезать ~0.21 px у `U+1F747`.
 
 **Settings parity mac (23.12).** Per-type Indentation:
 `[indent] tab.<ext>=1..16`, `indent.<ext>=spaces|tabs` (`auto` при чтении
