@@ -172,26 +172,32 @@ jobs:
               `br4`, the terminal front-end.
 
             **In this build**
-            - Windows: Saving an existing protected file (such as one in
-              `Program Files`) now offers a `Save with administrator rights`
-              option. After a UAC prompt and a confirmation dialog showing the
-              target path and file size, the file is safely updated via an
-              isolated elevated helper.
-            - Diagnostics: Warnings are now visually separated from errors with
-              yellow squiggles, a dedicated gutter badge, and separate
-              `N err` / `M warn` counters in the status bar (errors take
-              precedence when overlapping). Advisory checks for CSV, HTML,
-              Markdown, and INI are now classified as warnings, while
-              SystemVerilog gains missing-comma detection in ANSI port lists
-              and warnings for stray `/` characters.
-            - macOS: Added `Line Numbers`, `Word Wrap`, and `Show Invisibles`
-              checkboxes to Settings, synced with the View menu and split panes.
-            - `br4`: View toggles (line numbers, word wrap, invisibles) are now
-              saved on exit, and wrapped rows below the end of the document
-              stay clean and blank.
-            - Windows: Fixed a startup bug where turning off
-              `Show line numbers` wasn't remembered properly, leaving the line
-              number gutter visible on launch.
+            - Auto-Recovery on Windows: Periodic backup snapshots are now saved
+              while you work, not just on exit. Recovered documents are marked
+              `(recovered)` with the snapshot timestamp.
+            - Saving Protected Files (Linux `br4`): Saving an existing protected
+              file now offers `Save with administrator rights` (using sudo,
+              with a confirmation showing the file path, size and action). File
+              ownership and permissions remain intact.
+            - Smarter Word Navigation: Whitespace and punctuation are now
+              treated separately. Navigating or deleting by word (Ctrl +
+              arrows/Delete/Backspace, or Option on macOS) stops cleanly at
+              whitespace and punctuation boundaries instead of merging them
+              into one run.
+            - Settings Parity on macOS: The Settings window now matches
+              Windows. You can configure external-file reload behavior,
+              per-type tab size, indent and virtual space (with Apply/Remove),
+              and toggle `Crosshair` and `Highlight Brackets`.
+            - Cleaner Emoji & Wide Character Rendering (macOS): Emoji, wide
+              glyphs, combining marks and multi-glyph clusters are now centered
+              and fitted within the text grid; glyphs wider than a cell are
+              scaled down.
+            - Adaptive Line-Number Gutter (Windows & macOS): The line-number
+              margin now automatically sizes itself to fit the document's line
+              count plus one extra digit.
+            - Clearer System Error Alerts (`br4`): Error messages on the status
+              line (for example, file save errors) now stand out with a red
+              `ERROR` badge (or `!` on narrow terminals).
 
             **Known issues**
             - Printing to paper has been verified with virtual printers
