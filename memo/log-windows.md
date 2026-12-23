@@ -76,3 +76,11 @@
 **WSL (TTY).** Ubuntu-24.04, out-of-tree `$HOME/bred4-build`, `--clean-first` + точечные цели (14, включая `test_tty_file_io` — известный `-Werror=format-truncation` больше не блокирует): ctest `test_brd_word|test_edit_state|test_tty_|test_print_tty` — 15/15 (13 tty + core), 2.7 с. Полный `-LE perf` в WSL не гонялся.
 
 **macOS.** Не собирался и не проверялся; handoff — следующим шагом. Ожидаемые GUI-эффекты: `⌥Delete`/`⌥Fn+Delete`, `⌥←/→`, double-click получают границу WS↔OTHER; Swift-код не менялся.
+
+## 2026-12-24 — Проверка готовности 0.3.3: mac Release и свежий br4 в WSL
+
+**Pull.** `9bd92e90` — mac Release-прогон: `./build.sh Release` чисто, `ctest --test-dir build/Release -LE perf --output-on-failure` — **79/79 passed** (79.05 с), strict perf 2/2 (2.25 + 0.01 с). Единственный локально не закрытый пункт матрицы снят.
+
+**WSL Ubuntu 24.04.** Дерево `~/bred4-release-033` (Release, Makefiles) актуально; `cmake --build` — no-op, `cmake --install ... --prefix $HOME/.local` → `/home/admin/.local/bin/br4` (6 750 688 Б, sha256 `271853c9e9a3e2e232770cf0794e879d31348c5b8416aa8b6d710e9aefe7339d`, совпал с `~/bred4-release-033/br4`). pty-smoke установленного бинаря: правка `x` → Ctrl+S → Ctrl+Q — exit 0, файл `xhello\n`, в выводе нет `flo exit`/`LEAK`, созданы `find.ini`, `mru.ini`, `paths.ini`, `state.lock`.
+
+**Error-бейдж `br4`.** Смоук: save в каталоге снятой записи (EACCES) → 90 колонок: ` ERROR ` на фоне truecolor-бейджа; 20 колонок: `!` с тем же фоном; Ctrl+F по отсутствующему слову (`not found: …`) — нейтрально, без `ERROR`/фона. `br4 /etc` до TUI пишет `br4: Cannot open file (the path is a directory)` и exit 1 (как и раньше), поэтому бейдж проверен через save-error.
