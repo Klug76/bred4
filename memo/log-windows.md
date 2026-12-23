@@ -84,3 +84,15 @@
 **WSL Ubuntu 24.04.** Дерево `~/bred4-release-033` (Release, Makefiles) актуально; `cmake --build` — no-op, `cmake --install ... --prefix $HOME/.local` → `/home/admin/.local/bin/br4` (6 750 688 Б, sha256 `271853c9e9a3e2e232770cf0794e879d31348c5b8416aa8b6d710e9aefe7339d`, совпал с `~/bred4-release-033/br4`). pty-smoke установленного бинаря: правка `x` → Ctrl+S → Ctrl+Q — exit 0, файл `xhello\n`, в выводе нет `flo exit`/`LEAK`, созданы `find.ini`, `mru.ini`, `paths.ini`, `state.lock`.
 
 **Error-бейдж `br4`.** Смоук: save в каталоге снятой записи (EACCES) → 90 колонок: ` ERROR ` на фоне truecolor-бейджа; 20 колонок: `!` с тем же фоном; Ctrl+F по отсутствующему слову (`not found: …`) — нейтрально, без `ERROR`/фона. `br4 /etc` до TUI пишет `br4: Cannot open file (the path is a directory)` и exit 1 (как и раньше), поэтому бейдж проверен через save-error.
+
+## 2026-12-24 — Релиз 0.3.3: авто-recovery, TTY elevated save, word classes
+
+**Что вошло**: периодический Windows recovery (debounce 3/15 с, 16 МиБ, `(recovered)` + время снимка, статус paused/failed, live-container mutex); Linux `br4` elevated save через sudo/UDS (TUI-вопрос, child-подтверждение, проверенная запись с сохранением owner/mode, статус `Saved (elevated; verified by child)`); три класса слово-ранов (`WORD`/`WS`/`OTHER`) для навигации/deletion во всех фронтендах; macOS Settings parity (reload-режим, per-type tab size/indent/vspace, Crosshair/Highlight Brackets); macOS fit широких/эмодзи/combining/multi-glyph кластеров в слоты; gutter по разрядам line_count + 1 запасная цифра на Windows/macOS; `br4` error-бейдж ` ERROR `/`! ` в статус-строке.
+
+**Release notes**: новый текст из 7 пунктов в стиле «Auto-Recovery… / Saving Protected Files…» (включая пояснение `(for example, file save errors)`).
+
+**Проверки**: `gate.bat release` — Debug **83/83** + perf **6/6**, ReleaseStatic **83/83** + perf **6/6**, skip'ов нет; WSL Ubuntu 24.04 свежее Release-дерево `~/bred4-release-033` — `ctest -LE perf` **66/66** (162.2 с); локальный mac Release — **79/79** + perf **2/2** (лог macos); `VersionInfo` `build/ReleaseStatic/bred4.exe` — **0.3.3/0.3.3**, `Bred4 text editor`; ручной pty-smoke `br4` в WSL — запись/тихий выход ok, error-бейдж 90/20 колонок и нейтральный `not found` проверены.
+
+**CI и публикация**: tag `v0.3.3` → `3d75f042`. Release run **51432611898** — **success**; release https://github.com/Klug76/bred4/releases/tag/v0.3.3 — `Bred4 0.3.3`, prerelease, assets `bred4-0.3.3-windows-x64.exe` (6 766 080 Б, sha256 `4d4a4faa…`) и `bred4-0.3.3-linux-x86_64.tar.gz` (5 381 149 Б, sha256 `f4b764c7…`). Скачанный exe — VersionInfo 0.3.3/0.3.3, `Bred4 text editor`; архив содержит исполняемый `br4` (6 658 352 Б, `-rwxr-xr-x`), максимальный символ `GLIBC_2.34` (пол ≤ 2.35).
+
+**Осталось**: macOS `macos-release` run **51432611606** — **failure**: оба attempt (1 и 2) job `bundle` отменены GitHub ровно через ~15 мин в очереди без шагов (`steps: []`), артефакт `bred4-0.3.3-macos` не создан; код не запускался, локальный mac Release зелёный. Повторить rerun позже при освобождении macos-latest arm64 runner (либо отдельно решить вопрос label). Открытых блокеров по Windows/Linux нет.
