@@ -57,3 +57,11 @@
 **Тесты.** `testUnitSlotFit`: ink-арифметика (shift/scale/zero-advance/wide-ink), `U+0104` в клетке, `U+20DE` scale + ink внутри, combining `x◌́` (2 глифа) внутри клетки, GB11 `ZWJ+👩` bitmap == одиночный `👩` + batch parity (1 draw call, 2 глифа). `test_print_mac` `testGlyphBatchMultiRun` обновлён под `offsets`; `testGlyphBatchParity` покрывает GB11/combining/wide fallback. Обновлены `docs/ARCHITECTURE.md`, `docs/PLAN.md`, `memo/facts-macos.md`.
 
 **Проверка.** `./build.sh Debug` — чисто; `ctest -R "^(test_render_mac|test_print_mac|test_print_accessory_mac|test_perf_mac)$"` — 4/4; `ctest -L perf` — 2/2 (strict-perf ок); полный `ctest -LE perf --output-on-failure` — **79/79 passed** (81.87 с).
+
+## 2026-12-23 — GUI-приёмка mac: общий ink-aware fit глифов
+
+**Запуск.** По просьбе автора: `open -n build/bred4.app --args /tmp/bred4_gui_accept_2026-12-23/unit_fit.txt`; App Support сохранён в `/tmp/bred4_appsupport_backup_gui4_2026-12-23` и восстановлен после (`diff -rq` пуст). Фикстура (`gen_unit_fit.py`): `|😂|🚀|❤️|👍🏽|你|中|`, `|A|U+0604: ؄|B|`, `|👨‍👩‍👧‍👦|🇺🇦|1️⃣|©️|`, `combining: x́ ÿ b̈`, `|Ą|#|∀|U+0104: Ą|`, одиночный `U+20DE`, ASCII-строка.
+
+**Проверка.** Эмодзи/CJK/флаг/keycap/© центрированы в 2-клеточных слотах, `|`-разделители не перекрыты; wide fallback `U+0604` масштабирован и остался в своём 2-клеточном слоте; GB11-семейство разложено на 4 компонента по 2 клетки, все внутри слотов без наездов; combining-кластеры `x́`/`ÿ`/`b̈` рисуют диакритику над базовыми буквами (не в правом краю слота); `Ą`/`#`/`∀` в клетках; одиночный `U+20DE` масштабирован и умещается в 1-клетке; ASCII-строка обычной ширины. Статус `Ln 1, Col 1 U+007C UTF-8 LF`, Save disabled.
+
+**Выход.** Bred4 → Quit Bred4; unified log: `flo exit: 0 live blocks, 0 bytes` (18:47:14 pid 43315). App Support восстановлен 1:1 из бэкапа.
