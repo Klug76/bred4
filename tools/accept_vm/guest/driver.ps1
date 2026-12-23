@@ -3,7 +3,8 @@
 # S6 live system theme switch + toolbar survival, S7 end-session block,
 # S8 color emoji fitted into the 2-cell slot, S9 elevated save,
 # S10 periodic recovery (crash restore, undo-to-clean, Don't Save,
-# second instance). S9/S10 run alone (-Scenarios S9|S10).
+# second instance), S11 word delete (Ctrl+Del after indentation,
+# Ctrl+Backspace after punctuation). S9/S10 run alone (-Scenarios S9|S10).
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -78,6 +79,8 @@ public static class Bred4Win {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll")] public static extern uint GetGuiResources(IntPtr p, uint flags);
     [DllImport("kernel32.dll")]
     public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -231,6 +234,24 @@ function Click-Window([IntPtr]$hwnd) {
 }
 function Post-Cmd([IntPtr]$hwnd, [int]$id) {
     return [Bred4Win]::PostMessageW($hwnd, 0x0111, [IntPtr]$id, [IntPtr]::Zero)
+}
+# Real key events: modifiers are read via GetKeyState, so posted
+# WM_KEYDOWN would look like a bare key.
+function Send-Key([int]$vk) {
+    [Bred4Win]::keybd_event([byte]$vk, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+    [Bred4Win]::keybd_event([byte]$vk, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 120
+}
+function Send-CtrlKey([int]$vk) {
+    [Bred4Win]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [Bred4Win]::keybd_event([byte]$vk, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+    [Bred4Win]::keybd_event([byte]$vk, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 60
+    [Bred4Win]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 150
 }
 function Post-CtlCmd([IntPtr]$hwnd, [int]$id, [int]$code) {
     $wp = [IntPtr](($code -shl 16) -bor $id)
@@ -1967,6 +1988,88 @@ function Invoke-S10 {
     }
 }
 
+# ---------------------------------------------------------------- S11
+function Get-GuestText([string]$path) {
+    try {
+        $bytes = [IO.File]::ReadAllBytes($path)
+        return [Text.Encoding]::UTF8.GetString($bytes)
+    } catch {
+        return $null
+    }
+}
+function Wait-GuestText([string]$path, [string]$expect) {
+    $text = $null
+    for ($i = 0; $i -lt 20 -and $text -ne $expect; $i++) {
+        Start-Sleep -Milliseconds 200
+        $text = Get-GuestText $path
+    }
+    return $text
+}
+function Test-S11Focus([IntPtr]$hwnd, [string]$tag) {
+    [void][Bred4Win]::SetForegroundWindow($hwnd)
+    Start-Sleep -Milliseconds 400
+    $pane = Get-EditPane $hwnd
+    $focus = Get-FocusOf $hwnd
+    $ok = ($pane -and $focus -eq $pane.hwnd)
+    Step ($tag + '-focus') $ok ("pane={0} focus=0x{1:X}" -f
+         $(if ($pane) { 'ok' } else { 'none' }), $focus.ToInt64())
+    return @($ok, $pane)
+}
+function Invoke-S11 {
+    $dir = Join-Path $AppDir 's11'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $word = Join-Path $dir 'worddel.txt'
+    $back = Join-Path $dir 'wordback.txt'
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $nl = "`r`n"
+    $script:extra.s11 = @{}
+
+    [IO.File]::WriteAllText($word, ("`t`t`t`t`t" + '$r=2' + $nl), $utf8)
+    $a = Start-AppEx $word
+    try {
+        Step 's11-word-start' ($a.hwnd -ne [IntPtr]::Zero) $word
+        if ($a.hwnd -eq [IntPtr]::Zero) { throw 'main window missing' }
+        $focus = Test-S11Focus $a.hwnd 's11-word'
+        if (-not $focus[0]) { throw 'edit pane is not focused' }
+        Send-Key 0x24                       # Home
+        Send-CtrlKey 0x2E                   # Ctrl+Del
+        Send-CtrlKey 0x53                   # Ctrl+S
+        $expect = '$r=2' + $nl
+        $text = Wait-GuestText $word $expect
+        $script:extra.s11.forward = $text
+        Step 's11-word-forward' ($text -eq $expect) `
+            ("text={0}" -f ($text -replace "`t", '<TAB>'))
+        Shot 's11-word-forward'
+        $code = Close-App $a
+        Step 's11-word-close' ($code -eq 0) ("exit={0}" -f $code)
+        $a = $null
+    } finally {
+        if ($a) { [void](Close-App $a) }
+    }
+
+    [IO.File]::WriteAllText($back, ('foo;  ' + $nl), $utf8)
+    $b = Start-AppEx $back
+    try {
+        Step 's11-back-start' ($b.hwnd -ne [IntPtr]::Zero) $back
+        if ($b.hwnd -eq [IntPtr]::Zero) { throw 'main window missing' }
+        $focus = Test-S11Focus $b.hwnd 's11-back'
+        if (-not $focus[0]) { throw 'edit pane is not focused' }
+        Send-Key 0x23                       # End
+        Send-CtrlKey 0x08                   # Ctrl+Backspace
+        Send-CtrlKey 0x53                   # Ctrl+S
+        $expect = 'foo;' + $nl
+        $text = Wait-GuestText $back $expect
+        $script:extra.s11.backward = $text
+        Step 's11-back-backward' ($text -eq $expect) ("text={0}" -f $text)
+        Shot 's11-back-backward'
+        $code = Close-App $b
+        Step 's11-back-close' ($code -eq 0) ("exit={0}" -f $code)
+        $b = $null
+    } finally {
+        if ($b) { [void](Close-App $b) }
+    }
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
@@ -2024,6 +2127,7 @@ try {
     if (Want 'S6') { Invoke-S6 $app }
     if (Want 'S7') { Invoke-S7 $app }
     if (Want 'S8') { $app = Invoke-S8 $app }
+    if (Want 'S11') { Invoke-S11 }
 
     $code = Close-App $app
     Step 'close' ($code -eq 0) ("exit={0}" -f $code)
