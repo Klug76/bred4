@@ -89,3 +89,13 @@
 **2× (временно включён HiDPI-режим id 5: 960×540 pt, 1920×1080 px).** Окно 960×445 pt (обрезано экраном по высоте, строки видны); `screencapture -x -R 0,30,960,445` — 1920×890 px, масштаб 2. 9 строк — 87.680 px = 43.840 pt против формулы 43.848 pt (Δ 0.008 pt); 10 строк — 109.360 px = 54.680 pt против 54.685 pt (Δ 0.005 pt); скачок 9→10 = 21.680 px = `digitW`. Номера и бейджи внутри полосы: 9 строк — бейдж x 40..69, цифры 46..63, разделитель 86–87; 10 строк — бейдж x 62..91, цифры 48..85, разделитель 108–109. После приёмки дисплей возвращён в режим id 29 (`1920×1080`, проверено `CGDisplayCopyDisplayMode`).
 
 **Выход.** Все 5 инстансов завершены Cmd+Q через CUA; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` (pids 45014, 45089, 45156, 45199, 45223). Замечание: CUA-скриншот окна ресемплит пиксели (на 9 строках давал сдвиг ~0.13 px), для замеров использован `screencapture`; визуальная проверка — CUA.
+
+## 2026-12-23 — mac: word-классы — сборка, тесты, GUI-приёмка
+
+**Сборка и тесты.** По `handoff-2026-12-23-233641.md`: `./build.sh Debug` — чисто (ядерные заголовки изменились, `build.sh` сбросил 543 Swift-объекта); `ctest --test-dir build -LE perf --output-on-failure` — **79/79 passed** (97.29 с), включая `test_brd_word`, `test_edit_state` и Swift-тесты без правок. TTY/Swift-код не менялся.
+
+**GUI-приёмка.** По разрешению автора; App Support сохранён в `/tmp/bred4_appsupport_backup_wordgui_2026-12-23` и восстановлен после (`diff -rq` пуст). Фикстуры — `/tmp/bred4_gui_accept_2026-12-23/word_{indent,comment,back,move,dclick}.txt`, запуск `open -n build/bred4.app --args <файл>`. Сценарии: `"\t\t\t\t\t$r=2"` с Col 1 + `⌥Fn+Delete` → `$r=2` (байты `24 72 3d 32`, статус `U+0024`); `"// comment"` с Col 1 + `⌥Fn+Delete` → `" comment"` (`20 63 6f 6d 6d 65 6e 74`, статус `U+0020`); `"foo;  "` + End (Col 7) + `⌥Delete` → `"foo;"` (`66 6f 6f 3b`, Col 5); `"\t$r"` + `⌥→` дважды — Col 1 `U+0009` → Col 2 `U+0024` → Col 3 `U+0072`; double-click по первому табу `"\t\tfoo"` выделяет только два таба (`foo` не выделен), Backspace + Save → `"foo"` (`66 6f 6f`).
+
+**CUA.** Аккорды с модификаторами доходят (`cmd+s`/`cmd+q`, `alt+forwarddelete`, `alt+backspace`, `alt+Right`); координатный `click` работает только со `strategy: "event"` (auto/a11y и клик по индексу custom view — no-op). Наблюдение записано в `memo/facts-macos.md`.
+
+**Выход.** Все 5 инстансов завершены Cmd+Q через CUA; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` (pids 47117, 47173, 47184, 47202, 47213). Отклонений от handoff нет, новый handoff не требуется.
