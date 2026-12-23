@@ -35,7 +35,7 @@
 #define PAD_LEFT_PX        4.0f
 #define PAD_TOP_PX         1.0f
 #define PAD_RIGHT_CELLS    2.0f    /* room for the EOL markers      */
-#define GUTTER_MIN_DIGITS  5       /* 4-digit line numbers + 1 reserve */
+#define GUTTER_RESERVE_DIGITS 1    /* spare digit cell beyond the widest number */
 #define GUTTER_HIDDEN_INSET_PX 1.0f /* keeps text off the client edge */
 #define SLICE_MARGIN_CELLS 4
 #define CACHE_MIN_SLOTS    256
@@ -221,13 +221,13 @@ static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem)
     return true;
 }
 
-/* Gutter width in px: line-number digits (>= GUTTER_MIN_DIGITS) plus
- * one cell of padding on each side. */
+/* Gutter width in px: line-number digits plus one spare digit cell and
+ * one cell of padding on each side. Cells carry DPI and font size. */
 static float gutter_w(const EditRenderer *r, const BrdDoc *doc)
 {
-    int lines = doc ? doc->line_count : 1;
-    int digits = GUTTER_MIN_DIGITS;
-    while (lines >= 100) {
+    int lines = doc && doc->line_count > 0 ? doc->line_count : 1;
+    int digits = 1 + GUTTER_RESERVE_DIGITS;
+    while (lines >= 10) {
         lines /= 10;
         digits++;
     }

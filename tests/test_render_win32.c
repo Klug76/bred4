@@ -286,7 +286,7 @@ UTEST(render, malayalam_letter_two_cells)
 
     ASSERT_EQ(1, hit_col(g_ren, &view, 0, origin + 1.5f * cw));
     ASSERT_EQ(4, hit_col(g_ren, &view, 0, origin + 2.5f * cw));
-    ASSERT_EQ(5, hit_col(g_ren, &view, 0, origin + 3.5f * cw));
+    ASSERT_EQ(5, hit_col(g_ren, &view, 0, origin + 3.75f * cw));
     ASSERT_LT(fabsf(col_x(g_ren, &view, 0, 4)
                     - (origin + 3.0f * cw)), 0.3f);
 
@@ -2454,6 +2454,80 @@ UTEST(render, diag_gutter_badge_multidigit)
     if (pad_x > 2.0f) pad_x = 2.0f;
     ASSERT_NEAR(marks[0].x, gw - cw - 2.0f * cw - pad_x, 0.05f);
     ASSERT_NEAR(marks[0].w, 2.0f * cw + 2.0f * pad_x, 0.05f);
+    close_mem_doc(file, doc, pool);
+}
+
+/* Exactly `lines` rows: LFs between rows, no trailing empty line. */
+static BrdDoc *lines_doc(int lines, FloPool *pool, BrdFile **file_out)
+{
+    if (lines < 1) lines = 1;
+    size_t n = (size_t)lines;
+    uint8_t *buf = (uint8_t *)malloc(n + 1);
+    if (!buf) return NULL;
+    memset(buf, '\n', n - 1);
+    buf[n - 1] = 'x';
+    buf[n] = 0;
+    *file_out = brd_file_from_mem(buf, (uint32_t)n);
+    return *file_out ? brd_doc_from_file(*file_out, pool) : NULL;
+}
+
+/* Band width: line-number digits plus one spare digit cell and one
+ * padding cell per side, all riding on cell_w (DPI and font size). */
+UTEST(render, gutter_width_rule)
+{
+    ASSERT_TRUE(ensure_renderer());
+    float cw96 = cell_w();
+    ASSERT_TRUE(cw96 > 0.0f);
+
+    static const int counts[] = { 1, 9, 10, 99, 100, 999, 1000, 9999 };
+    int prev_cells = 0;
+    float prev_gw = 0.0f;
+    for (size_t i = 0; i < sizeof counts / sizeof counts[0]; i++) {
+        int lines = counts[i];
+        FloPool *pool = flo_pool_create(4, test_vmem_ops());
+        ASSERT_TRUE(pool != NULL);
+        BrdFile *file = NULL;
+        BrdDoc *doc = lines_doc(lines, pool, &file);
+        ASSERT_TRUE(doc != NULL);
+        ASSERT_EQ((int32_t)lines, doc->line_count);
+
+        int digits = 1;
+        for (int v = lines; v >= 10; v /= 10) digits++;
+        int cells = digits + 3;
+        float gw = g_vt->gutter_width(g_ren, doc);
+        ASSERT_NEAR(gw, (float)cells * cw96, 0.01f);
+        BrdView view = { .doc = doc };
+        ASSERT_NEAR(origin_x(&view), gw + 4.0f, 0.01f);
+        if (i > 0)
+            ASSERT_NEAR(gw - prev_gw, (float)(cells - prev_cells) * cw96,
+                        0.01f);
+        prev_cells = cells;
+        prev_gw = gw;
+        close_mem_doc(file, doc, pool);
+    }
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = NULL;
+    BrdDoc *doc = lines_doc(1000, pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_NEAR(g_vt->gutter_width(g_ren, doc), 7.0f * cw96, 0.01f);
+
+    BrdView view = { .doc = doc };
+    g_vt->set_gutter(g_ren, false);
+    ASSERT_NEAR(g_vt->gutter_width(g_ren, doc), 0.0f, 0.001f);
+    ASSERT_NEAR(origin_x(&view), 1.0f, 0.01f);
+    g_vt->set_gutter(g_ren, true);
+
+    HWND hi_wnd = NULL;
+    EditRenderer *hi = extra_renderer(192, &hi_wnd);
+    ASSERT_TRUE(hi != NULL);
+    float cw192 = 0.0f, lh, pl, pt, pr;
+    g_vt->get_geometry(hi, doc, &cw192, &lh, &pl, &pt, &pr);
+    ASSERT_NEAR(cw192, 2.0f * cw96, 0.5f);
+    ASSERT_NEAR(g_vt->gutter_width(hi, doc), 7.0f * cw192, 0.01f);
+    g_vt->destroy(hi);
+    DestroyWindow(hi_wnd);
     close_mem_doc(file, doc, pool);
 }
 
