@@ -172,6 +172,25 @@ final class MacSession {
         applyLanguage()
     }
 
+    /* Indent defaults follow the language that would highlight the file
+     * (the manual choice, else auto-detection), like the TTY layer. */
+    var indentLanguage: BrdLang {
+        language != BRD_LANG_NONE ? language : autoLanguage
+    }
+
+    /* Per-type indentation lives on the shared document; the caller
+     * refreshes each pane's wrap/caret when the tab stop width changed. */
+    func applyIndent(_ prefs: BrdIndentPrefs) -> Bool {
+        guard let doc = doc else { return false }
+        let size = Int32(prefs.tab_size)
+        let tabChanged = doc.pointee.tab_size != size
+        if tabChanged { brd_doc_set_tab_size(doc, size) }
+        if doc.pointee.indent_mode != UInt8(prefs.mode.rawValue) {
+            brd_doc_set_indent_mode(doc, prefs.mode)
+        }
+        return tabChanged
+    }
+
     private func refreshAutoLanguage() {
         guard let doc = doc else { return }
         autoLanguage = Self.detectLanguage(path: path, doc: doc,

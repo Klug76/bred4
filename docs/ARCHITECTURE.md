@@ -177,13 +177,28 @@ find-хит, reload-анкоры и clipboard-движок через
    показывает Cancel/Reload/Save Over. Reload — новая сессия на тот же путь с
    per-pane `brd_edit_capture_reload`/`restore_reload` (floor-viewport, без
    `finishCaret`), активная панель сохраняется. Активация окна/приложения —
-   `MacDiskPolicy` (чистый → auto reload, dirty → ask; missing → alert;
-   inaccessible → тихо), `lastDiskNotice` гасит повтор и даёт `diskPending`
-   (Save доступен на чистом устаревшем буфере), статус-бар показывает
-   расхождение, `MacLog.event` пишет строки в unified log/stderr. MRU хранит
-   кодировку (`MruStore.encoding(for:)`), `openRecent` открывает через `_force`.
-   FS-владельцы mac и статический тест — `check_fs_policy_mac.cmake`
-   (`DocLoader`/`FileState`/`FileWriter`/`MacSession`/state stores).
+   `MacDiskPolicy` (режим `[settings] reload_on_activate`: 0 notify, 1 ask,
+   2 auto — default; auto: чистый → reload, dirty → ask; ask → ask для
+   чистого/dirty; notify → только `lastDiskNotice`/статус/лог без alert для
+   changed/missing/inaccessible; для auto/ask missing → alert, inaccessible →
+   тихо), `lastDiskNotice` гасит повтор и даёт `diskPending` (Save доступен на
+   чистом устаревшем буфере), статус-бар показывает расхождение (в т.ч.
+   `file deleted`/`disk unreadable`), `MacLog.event` пишет строки в unified
+   log/stderr. Смена reload-режима сбрасывает `lastDiskNotice`, чтобы новый
+   режим переоценил расхождение. **Per-type Indentation (23.12):**
+   `[indent] tab.<ext>=1..16`, `indent.<ext>=spaces|tabs` (`auto` при чтении =
+   нет override), `vspace.<ext>=1|0` (on/off читается); дефолт языка —
+   `brd_indent_defaults` по эффективному языку сессии (`session.language` или
+   `autoLanguage`), выбор значения, равного дефолту, снимает ключ. Doc
+   `tab_size`/`indent_mode` общие для панелей; при смене tab size панели
+   проходят `repairAfterTabChange` + `syncWrap`/scrub cache (как
+   `win_edit_set_tab_size`). Settings-окно содержит все display-переключатели
+   (Line Numbers/Word Wrap/Show Invisibles/Crosshair/Highlight Brackets),
+   reload-попап и Indentation-строку; View-тоглы синхронизируют окно.
+   MRU хранит кодировку (`MruStore.encoding(for:)`), `openRecent` открывает
+   через `_force`. FS-владельцы mac и статический тест —
+   `check_fs_policy_mac.cmake` (`DocLoader`/`FileState`/`FileWriter`/
+   `MacSession`/state stores).
 
    **Windows elevated save (21.12).** `win_elevate.[ch]` — единственный
    владелец pipe-протокола: `ACCESS_DENIED` от обычного

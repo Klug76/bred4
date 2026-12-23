@@ -1,10 +1,10 @@
 import Bred4Core
 import AppKit
 
-/* Settings page (M9.5c): the master switches, the view display toggles
- * plus the syntax and diagnostics policy for one file type. Every change
- * is written through SettingsStore immediately and the controller
- * reapplies it to the open session. */
+/* Settings page (M9.5c): the master switches, view display toggles,
+ * activation reload policy and per-type syntax/diagnostics/indentation.
+ * Every change is written through SettingsStore immediately and the
+ * controller reapplies it to the open session. */
 final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let settings: SettingsStore
     var onChange: (() -> Void)?
@@ -24,13 +24,24 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         checkboxWithTitle: "Word Wrap", target: nil, action: nil)
     private let invisiblesBox = NSButton(
         checkboxWithTitle: "Show Invisibles", target: nil, action: nil)
+    private let crosshairBox = NSButton(
+        checkboxWithTitle: "Crosshair", target: nil, action: nil)
+    private let bracketsBox = NSButton(
+        checkboxWithTitle: "Highlight Brackets", target: nil, action: nil)
+    private let reloadPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let extField = NSTextField(string: "")
     private let fontField = NSTextField(string: "")
     private let marginXField = NSTextField(string: "")
     private let marginYField = NSTextField(string: "")
+    private let tabField = NSTextField(string: "")
     private let syntaxPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let diagPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let indentPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let vspaceBox = NSButton(
+        checkboxWithTitle: "Virtual space", target: nil, action: nil)
     private var ext = "txt"
+    private var sessionPath: String?
+    private var sessionLanguage: BrdLang?
 
     init(settings: SettingsStore) {
         self.settings = settings
@@ -45,12 +56,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
-    func show(forPath path: String?) {
+    func show(forPath path: String?, language: BrdLang?) {
+        sessionPath = path
+        sessionLanguage = language
         ext = SettingsStore.extensionKey(forPath: path)
         let values = settings.values
         syntaxBox.state = values.syntaxEnabled ? .on : .off
         diagBox.state = values.diagnosticsEnabled ? .on : .off
         tipsBox.state = values.diagTips ? .on : .off
+        reloadPopup.selectItem(withTag: Int(values.reloadMode))
         syncViewToggles()
         fontField.stringValue = String(values.fontPt)
         marginXField.stringValue = String(values.printMarginXmm)
@@ -66,6 +80,60 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         lineNumbersBox.state = values.lineNumbers ? .on : .off
         wrapBox.state = values.wrap ? .on : .off
         invisiblesBox.state = values.invisibles ? .on : .off
+        crosshairBox.state = values.crosshair ? .on : .off
+        bracketsBox.state = values.highlightBrackets ? .on : .off
+    }
+
+    func syncIndent(forPath path: String?, language: BrdLang?) {
+        sessionPath = path
+        sessionLanguage = language
+        loadIndentFields()
+    }
+
+    /* Save As can change the path/extension/language while Settings is
+     * open; keep the controls in step with the new file type. */
+    func refreshSession(path: String?, language: BrdLang?) {
+        sessionPath = path
+        sessionLanguage = language
+        guard window?.isVisible == true else { return }
+        let newExt = SettingsStore.extensionKey(forPath: path)
+        if newExt != ext {
+            ext = newExt
+            extField.stringValue = ext
+            loadOverrides()
+        } else {
+            loadIndentFields()
+            reloadPopup.selectItem(withTag: Int(settings.values.reloadMode))
+            syncViewToggles()
+        }
+    }
+
+    private func effectiveLanguage(for ext: String) -> BrdLang? {
+        if let path = sessionPath,
+           SettingsStore.extensionKey(forPath: path) == ext {
+            return sessionLanguage
+        }
+        return nil
+    }
+
+    private static func indentTag(_ mode: BrdIndentMode) -> Int {
+        if mode == BRD_INDENT_SPACES { return 1 }
+        if mode == BRD_INDENT_TABS { return 2 }
+        return 0
+    }
+
+    private static func indentMode(forTag tag: Int) -> BrdIndentMode {
+        if tag == 1 { return BRD_INDENT_SPACES }
+        if tag == 2 { return BRD_INDENT_TABS }
+        return BRD_INDENT_AUTO
+    }
+
+    private func loadIndentFields() {
+        let indent = settings.indent(forExtension: ext,
+                                     language: effectiveLanguage(for: ext))
+        tabField.stringValue = String(indent.tab_size)
+        indentPopup.selectItem(withTag: Self.indentTag(indent.mode))
+        vspaceBox.state = indent.vspace ? .on : .off
     }
 
     private func loadOverrides() {
@@ -76,6 +144,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             syntaxPopup.selectItem(withTag: -1)
         }
         diagPopup.selectItem(withTag: Int(settings.diagValue(forExtension: ext)))
+        loadIndentFields()
     }
 
     private func build() {
@@ -98,6 +167,18 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         diagPopup.lastItem?.tag = 1
         diagPopup.addItem(withTitle: "Off")
         diagPopup.lastItem?.tag = 2
+        reloadPopup.addItem(withTitle: "Reload automatically")
+        reloadPopup.lastItem?.tag = Int(MacReloadMode.auto.settingValue)
+        reloadPopup.addItem(withTitle: "Ask before reloading")
+        reloadPopup.lastItem?.tag = Int(MacReloadMode.ask.settingValue)
+        reloadPopup.addItem(withTitle: "Notify only")
+        reloadPopup.lastItem?.tag = Int(MacReloadMode.notify.settingValue)
+        indentPopup.addItem(withTitle: "Auto")
+        indentPopup.lastItem?.tag = 0
+        indentPopup.addItem(withTitle: "Spaces")
+        indentPopup.lastItem?.tag = 1
+        indentPopup.addItem(withTitle: "Tabs")
+        indentPopup.lastItem?.tag = 2
 
         syntaxBox.target = self
         syntaxBox.action = #selector(masterChanged)
@@ -105,13 +186,22 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         diagBox.action = #selector(masterChanged)
         tipsBox.target = self
         tipsBox.action = #selector(masterChanged)
-        for box in [lineNumbersBox, wrapBox, invisiblesBox] {
+        for box in [lineNumbersBox, wrapBox, invisiblesBox,
+                    crosshairBox, bracketsBox] {
             box.target = self
             box.action = #selector(displayChanged)
         }
+        reloadPopup.target = self
+        reloadPopup.action = #selector(reloadChanged)
+        extField.delegate = self
+        extField.target = self
+        extField.action = #selector(extensionCommitted)
         fontField.target = self
         fontField.action = #selector(fontChanged)
         fontField.widthAnchor.constraint(equalToConstant: 48).isActive = true
+        tabField.delegate = self
+        tabField.alignment = .right
+        tabField.widthAnchor.constraint(equalToConstant: 40).isActive = true
 
         for field in [marginXField, marginYField] {
             field.delegate = self
@@ -120,6 +210,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             field.alignment = .right
             field.widthAnchor.constraint(equalToConstant: 40).isActive = true
         }
+
+        let reloadRow = NSStackView(views: [
+            NSTextField(labelWithString: "Changed on disk:"), reloadPopup,
+        ])
+        reloadRow.orientation = .horizontal
+        reloadRow.spacing = 6
+        reloadRow.alignment = .firstBaseline
 
         let marginRow = NSStackView(views: [
             NSTextField(labelWithString: "Print margins (mm):"),
@@ -152,6 +249,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         columns.alignment = .firstBaseline
         extField.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
+        let indentRow = NSStackView(views: [
+            NSTextField(labelWithString: "Indentation:  tab size"), tabField,
+            NSTextField(labelWithString: "indent"), indentPopup,
+            vspaceBox,
+        ])
+        indentRow.orientation = .horizontal
+        indentRow.spacing = 6
+        indentRow.alignment = .firstBaseline
+
         let fontRow = NSStackView(views: [
             NSTextField(labelWithString: "Font size:"), fontField,
         ])
@@ -162,14 +268,18 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             NSStackView(views: [syntaxBox]),
             NSStackView(views: [diagBox]),
             NSStackView(views: [tipsBox]),
+            reloadRow,
             NSBox.separator(),
             NSStackView(views: [lineNumbersBox]),
             NSStackView(views: [wrapBox]),
             NSStackView(views: [invisiblesBox]),
+            NSStackView(views: [crosshairBox]),
+            NSStackView(views: [bracketsBox]),
             fontRow,
             marginRow,
             marginHint,
             columns,
+            indentRow,
             NSTextField(labelWithString:
                 "The overrides apply to files with the extension above; "
                 + "Apply writes them, Remove restores Auto/Default."),
@@ -186,6 +296,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                                             constant: -16),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
         ])
+        let fit = stack.fittingSize
+        window.setContentSize(NSSize(width: max(520, fit.width + 32),
+                                     height: max(460, fit.height + 32)))
     }
 
     @objc private func fontChanged() {
@@ -213,9 +326,18 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     }
 
     func controlTextDidEndEditing(_ obj: Notification) {
-        guard let field = obj.object as? NSTextField,
-              field === marginXField || field === marginYField else { return }
-        marginChanged()
+        guard let field = obj.object as? NSTextField else { return }
+        if field === marginXField || field === marginYField {
+            marginChanged()
+        } else if field === extField {
+            extensionCommitted()
+        } else if field === tabField {
+            if let tab = SettingsStore.parseTabSize(field.stringValue) {
+                field.stringValue = String(tab)
+            } else {
+                loadIndentFields()
+            }
+        }
     }
 
     @objc private func masterChanged() {
@@ -232,24 +354,58 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             $0.lineNumbers = lineNumbersBox.state == .on
             $0.wrap = wrapBox.state == .on
             $0.invisibles = invisiblesBox.state == .on
+            $0.crosshair = crosshairBox.state == .on
+            $0.highlightBrackets = bracketsBox.state == .on
         }
         onChange?()
+    }
+
+    @objc private func reloadChanged() {
+        let mode = MacReloadMode(setting: Int32(reloadPopup.selectedTag()))
+        settings.setReloadMode(mode)
+        onChange?()
+    }
+
+    @objc private func extensionCommitted() {
+        guard let name = enteredExtension(), name != ext else { return }
+        ext = name
+        extField.stringValue = ext
+        loadOverrides()
     }
 
     private func enteredExtension() -> String? {
         var name = extField.stringValue.trimmingCharacters(in: .whitespaces)
             .lowercased()
         if name.hasPrefix(".") { name.removeFirst() }
-        return name.isEmpty ? nil : name
+        guard !name.isEmpty else { return nil }
+        for scalar in name.unicodeScalars
+            where scalar.value == 0x3D || scalar.value == 0x2F
+                || scalar.value == 0x5C || scalar.value < 0x20
+                || scalar.value == 0x7F {
+            return nil
+        }
+        return name
     }
 
     @objc private func applyOverride() {
         guard let name = enteredExtension() else { return }
-        ext = name
-        let syntax = syntaxPopup.selectedTag()
-        settings.setSyntax(syntax < 0 ? nil : Int32(syntax),
-                           forExtension: ext)
-        settings.setDiag(Int32(diagPopup.selectedTag()), forExtension: ext)
+        if name != ext {
+            ext = name
+            extField.stringValue = ext
+            loadOverrides()
+        }
+        guard let tab = SettingsStore.parseTabSize(tabField.stringValue) else {
+            loadIndentFields()
+            return
+        }
+        let syntaxTag = syntaxPopup.selectedTag()
+        let mode = Self.indentMode(forTag: indentPopup.selectedTag())
+        settings.setTypeOverrides(
+            forExtension: ext, language: effectiveLanguage(for: ext),
+            syntax: syntaxTag < 0 ? nil : Int32(syntaxTag),
+            diag: Int32(diagPopup.selectedTag()),
+            tabSize: tab, mode: mode, vspace: vspaceBox.state == .on)
+        tabField.stringValue = String(tab)
         loadOverrides()
         onChange?()
     }
@@ -257,8 +413,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     @objc private func removeOverride() {
         guard let name = enteredExtension() else { return }
         ext = name
-        settings.setSyntax(nil, forExtension: ext)
-        settings.setDiag(0, forExtension: ext)
+        extField.stringValue = ext
+        settings.clearTypeOverrides(forExtension: ext)
         loadOverrides()
         onChange?()
     }

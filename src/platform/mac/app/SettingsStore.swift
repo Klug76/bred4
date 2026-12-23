@@ -14,6 +14,12 @@ struct MacSettings: Equatable {
     var fontPt: Int32 = 13
     var theme: Int32 = 0     /* 0 system, 1 light, 2 dark */
     var vspaceOverrides: [String: Bool] = [:]
+    /* Extension -> tab stop width (1...16); absent means the default. */
+    var tabSizeOverrides: [String: Int32] = [:]
+    /* Extension -> 1 spaces, 2 tabs; absent means Auto. */
+    var indentOverrides: [String: Int32] = [:]
+    /* 0 notify, 1 ask, 2 auto (Win32 reload_on_activate). */
+    var reloadMode: Int32 = 2
     var syntaxEnabled = true
     var diagnosticsEnabled = true
     var diagTips = true
@@ -47,6 +53,11 @@ private struct SettingsPatch {
     var printMarginYmm: Int32?
     var vspaceSet: [String: Bool] = [:]
     var vspaceRemove: Set<String> = []
+    var tabSizeSet: [String: Int32] = [:]
+    var tabSizeRemove: Set<String> = []
+    var indentSet: [String: Int32] = [:]
+    var indentRemove: Set<String> = []
+    var reloadMode: Int32?
     var syntaxSet: [String: Int32] = [:]
     var syntaxRemove: Set<String> = []
     var diagSet: [String: Int32] = [:]
@@ -64,6 +75,7 @@ private struct SettingsPatch {
         if old.wrap != new.wrap { wrap = new.wrap }
         if old.fontPt != new.fontPt { fontPt = new.fontPt }
         if old.theme != new.theme { theme = new.theme }
+        if old.reloadMode != new.reloadMode { reloadMode = new.reloadMode }
         if old.syntaxEnabled != new.syntaxEnabled {
             syntaxEnabled = new.syntaxEnabled
         }
@@ -91,6 +103,22 @@ private struct SettingsPatch {
             where new.vspaceOverrides[key] == nil {
             vspaceRemove.insert(key)
         }
+        for (key, value) in new.tabSizeOverrides
+            where old.tabSizeOverrides[key] != value {
+            tabSizeSet[key] = value
+        }
+        for key in old.tabSizeOverrides.keys
+            where new.tabSizeOverrides[key] == nil {
+            tabSizeRemove.insert(key)
+        }
+        for (key, value) in new.indentOverrides
+            where old.indentOverrides[key] != value {
+            indentSet[key] = value
+        }
+        for key in old.indentOverrides.keys
+            where new.indentOverrides[key] == nil {
+            indentRemove.insert(key)
+        }
         for (key, value) in new.syntaxOverrides
             where old.syntaxOverrides[key] != value {
             syntaxSet[key] = value
@@ -116,7 +144,10 @@ private struct SettingsPatch {
             && diagnosticsEnabled == nil && diagTips == nil
             && printSyntaxColors == nil && printPageNumbers == nil
             && printMarginXmm == nil && printMarginYmm == nil
+            && reloadMode == nil
             && vspaceSet.isEmpty && vspaceRemove.isEmpty
+            && tabSizeSet.isEmpty && tabSizeRemove.isEmpty
+            && indentSet.isEmpty && indentRemove.isEmpty
             && syntaxSet.isEmpty && syntaxRemove.isEmpty
             && diagSet.isEmpty && diagRemove.isEmpty
     }
@@ -129,6 +160,7 @@ private struct SettingsPatch {
         if let value = newer.wrap { wrap = value }
         if let value = newer.fontPt { fontPt = value }
         if let value = newer.theme { theme = value }
+        if let value = newer.reloadMode { reloadMode = value }
         if let value = newer.syntaxEnabled { syntaxEnabled = value }
         if let value = newer.diagnosticsEnabled {
             diagnosticsEnabled = value
@@ -145,6 +177,22 @@ private struct SettingsPatch {
         for key in newer.vspaceRemove {
             vspaceSet.removeValue(forKey: key)
             vspaceRemove.insert(key)
+        }
+        for (key, value) in newer.tabSizeSet {
+            tabSizeRemove.remove(key)
+            tabSizeSet[key] = value
+        }
+        for key in newer.tabSizeRemove {
+            tabSizeSet.removeValue(forKey: key)
+            tabSizeRemove.insert(key)
+        }
+        for (key, value) in newer.indentSet {
+            indentRemove.remove(key)
+            indentSet[key] = value
+        }
+        for key in newer.indentRemove {
+            indentSet.removeValue(forKey: key)
+            indentRemove.insert(key)
         }
         for (key, value) in newer.syntaxSet {
             syntaxRemove.remove(key)
@@ -172,6 +220,7 @@ private struct SettingsPatch {
         if let value = wrap { settings.wrap = value }
         if let value = fontPt { settings.fontPt = value }
         if let value = theme { settings.theme = value }
+        if let value = reloadMode { settings.reloadMode = value }
         if let value = syntaxEnabled { settings.syntaxEnabled = value }
         if let value = diagnosticsEnabled {
             settings.diagnosticsEnabled = value
@@ -186,6 +235,18 @@ private struct SettingsPatch {
         }
         for key in vspaceRemove {
             settings.vspaceOverrides.removeValue(forKey: key)
+        }
+        for (key, value) in tabSizeSet {
+            settings.tabSizeOverrides[key] = value
+        }
+        for key in tabSizeRemove {
+            settings.tabSizeOverrides.removeValue(forKey: key)
+        }
+        for (key, value) in indentSet {
+            settings.indentOverrides[key] = value
+        }
+        for key in indentRemove {
+            settings.indentOverrides.removeValue(forKey: key)
         }
         for (key, value) in syntaxSet {
             settings.syntaxOverrides[key] = value
@@ -241,13 +302,15 @@ final class SettingsStore {
         return safeExtension(ext) ?? "untitled"
     }
 
-    /* An extension becomes part of an INI key line: a control character or
-     * '=' would split the line or the key, so those fold to '_'. */
+    /* An extension becomes part of an INI key line: a path separator,
+     * '=' or control character would split the line or the key, so those
+     * fold to '_'. */
     private static func safeExtension(_ ext: String) -> String? {
         guard !ext.isEmpty else { return nil }
         var out = String.UnicodeScalarView()
         for scalar in ext.unicodeScalars {
-            if scalar.value == 0x3D || scalar.value < 0x20
+            if scalar.value == 0x3D || scalar.value == 0x2F
+                || scalar.value == 0x5C || scalar.value < 0x20
                 || scalar.value == 0x7F {
                 out.append("_")
             } else {
@@ -262,34 +325,256 @@ final class SettingsStore {
     private static func storedExtension(_ ext: String) -> String? {
         guard !ext.isEmpty else { return nil }
         for scalar in ext.unicodeScalars
-            where scalar.value == 0x3D || scalar.value < 0x20
+            where scalar.value == 0x3D || scalar.value == 0x2F
+                || scalar.value == 0x5C || scalar.value < 0x20
                 || scalar.value == 0x7F {
             return nil
         }
         return ext
     }
 
-    /* Plain text (and an untitled buffer) keeps virtual space off; other
-     * languages turn it on, matching brd_indent_defaults. */
-    private static func defaultVspace(forPath path: String?) -> Bool {
-        let lang: BrdLang
-        if let path = path, !path.isEmpty {
-            lang = path.withCString { brd_lang_from_path($0) }
-        } else {
-            lang = BRD_LANG_NONE
+    private static func normalizedExtension(_ ext: String) -> String {
+        let lower = ext.trimmingCharacters(in: .whitespaces).lowercased()
+        return safeExtension(lower) ?? "untitled"
+    }
+
+    static func languageForPath(_ path: String?) -> BrdLang {
+        guard let path = path, !path.isEmpty else { return BRD_LANG_NONE }
+        return path.withCString { brd_lang_from_path($0) }
+    }
+
+    static func languageForExtension(_ ext: String) -> BrdLang {
+        let key = normalizedExtension(ext)
+        if key == "untitled" { return BRD_LANG_NONE }
+        return ("x." + key).withCString { brd_lang_from_path($0) }
+    }
+
+    static func defaultIndent(forLanguage lang: BrdLang) -> BrdIndentPrefs {
+        brd_indent_defaults(lang)
+    }
+
+    static func defaultIndent(forPath path: String?) -> BrdIndentPrefs {
+        brd_indent_defaults(languageForPath(path))
+    }
+
+    static func clampTabSize(_ size: Int32) -> Int32 {
+        min(max(size, 1), 16)
+    }
+
+    static func parseTabSize(_ text: String) -> Int32? {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard let value = Int(trimmed) else { return nil }
+        return clampTabSize(Int32(clamping: value))
+    }
+
+    private func resolveIndent(key: String, language: BrdLang) -> BrdIndentPrefs {
+        var prefs = brd_indent_defaults(language)
+        if let size = values.tabSizeOverrides[key] {
+            prefs.tab_size = size
         }
-        return brd_indent_defaults(lang).vspace
+        if let raw = values.indentOverrides[key], raw >= 0, raw <= 2 {
+            prefs.mode = BrdIndentMode(UInt32(raw))
+        }
+        if let on = values.vspaceOverrides[key] { prefs.vspace = on }
+        return prefs
     }
 
-    func vspace(forPath path: String?) -> Bool {
+    func indent(forPath path: String?, language: BrdLang? = nil) -> BrdIndentPrefs {
         let key = Self.extKey(forPath: path)
-        if let value = values.vspaceOverrides[key] { return value }
-        return Self.defaultVspace(forPath: path)
+        let lang = language ?? Self.languageForPath(path)
+        return resolveIndent(key: key, language: lang)
     }
 
-    func setVspace(_ on: Bool, forPath path: String?) {
+    func indent(forExtension ext: String,
+                language: BrdLang? = nil) -> BrdIndentPrefs {
+        let key = Self.normalizedExtension(ext)
+        let lang = language ?? Self.languageForExtension(key)
+        return resolveIndent(key: key, language: lang)
+    }
+
+    func tabSize(forPath path: String?, language: BrdLang? = nil) -> Int32 {
+        indent(forPath: path, language: language).tab_size
+    }
+
+    func indentMode(forPath path: String?,
+                    language: BrdLang? = nil) -> BrdIndentMode {
+        indent(forPath: path, language: language).mode
+    }
+
+    func vspace(forPath path: String?, language: BrdLang? = nil) -> Bool {
+        indent(forPath: path, language: language).vspace
+    }
+
+    func vspace(forExtension ext: String, language: BrdLang? = nil) -> Bool {
+        indent(forExtension: ext, language: language).vspace
+    }
+
+    private func applyTabSize(_ size: Int32, key: String, defaultSize: Int32) {
+        let clamped = Self.clampTabSize(size)
+        update {
+            if clamped == defaultSize {
+                $0.tabSizeOverrides.removeValue(forKey: key)
+            } else {
+                $0.tabSizeOverrides[key] = clamped
+            }
+        }
+    }
+
+    func setTabSize(_ size: Int32, forPath path: String?,
+                    language: BrdLang? = nil) {
         let key = Self.extKey(forPath: path)
-        update { $0.vspaceOverrides[key] = on }
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForPath(path))
+        applyTabSize(size, key: key, defaultSize: def.tab_size)
+    }
+
+    func setTabSize(_ size: Int32, forExtension ext: String,
+                    language: BrdLang? = nil) {
+        let key = Self.normalizedExtension(ext)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForExtension(key))
+        applyTabSize(size, key: key, defaultSize: def.tab_size)
+    }
+
+    private static func indentModeValue(_ mode: BrdIndentMode) -> Int32 {
+        if mode == BRD_INDENT_SPACES { return 1 }
+        if mode == BRD_INDENT_TABS { return 2 }
+        return 0
+    }
+
+    private func applyIndentMode(_ mode: BrdIndentMode, key: String,
+                                 defaultMode: BrdIndentMode) {
+        let raw = Self.indentModeValue(mode)
+        update {
+            if raw == 0 || mode == defaultMode {
+                $0.indentOverrides.removeValue(forKey: key)
+            } else {
+                $0.indentOverrides[key] = raw
+            }
+        }
+    }
+
+    func setIndentMode(_ mode: BrdIndentMode, forPath path: String?,
+                       language: BrdLang? = nil) {
+        let key = Self.extKey(forPath: path)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForPath(path))
+        applyIndentMode(mode, key: key, defaultMode: def.mode)
+    }
+
+    func setIndentMode(_ mode: BrdIndentMode, forExtension ext: String,
+                       language: BrdLang? = nil) {
+        let key = Self.normalizedExtension(ext)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForExtension(key))
+        applyIndentMode(mode, key: key, defaultMode: def.mode)
+    }
+
+    private func applyVspace(_ on: Bool, key: String, defaultOn: Bool) {
+        update {
+            if on == defaultOn {
+                $0.vspaceOverrides.removeValue(forKey: key)
+            } else {
+                $0.vspaceOverrides[key] = on
+            }
+        }
+    }
+
+    func setVspace(_ on: Bool, forPath path: String?,
+                   language: BrdLang? = nil) {
+        let key = Self.extKey(forPath: path)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForPath(path))
+        applyVspace(on, key: key, defaultOn: def.vspace)
+    }
+
+    func setVspace(_ on: Bool, forExtension ext: String,
+                   language: BrdLang? = nil) {
+        let key = Self.normalizedExtension(ext)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForExtension(key))
+        applyVspace(on, key: key, defaultOn: def.vspace)
+    }
+
+    func setIndent(tabSize: Int32, mode: BrdIndentMode, vspace: Bool,
+                   forExtension ext: String, language: BrdLang? = nil) {
+        let key = Self.normalizedExtension(ext)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForExtension(key))
+        let size = Self.clampTabSize(tabSize)
+        let raw = Self.indentModeValue(mode)
+        update { s in
+            if size == def.tab_size {
+                s.tabSizeOverrides.removeValue(forKey: key)
+            } else {
+                s.tabSizeOverrides[key] = size
+            }
+            if raw == 0 || mode == def.mode {
+                s.indentOverrides.removeValue(forKey: key)
+            } else {
+                s.indentOverrides[key] = raw
+            }
+            if vspace == def.vspace {
+                s.vspaceOverrides.removeValue(forKey: key)
+            } else {
+                s.vspaceOverrides[key] = vspace
+            }
+        }
+    }
+
+    func setTypeOverrides(forExtension ext: String, language: BrdLang?,
+                          syntax: Int32?, diag: Int32,
+                          tabSize: Int32, mode: BrdIndentMode,
+                          vspace: Bool) {
+        let key = Self.normalizedExtension(ext)
+        let def = Self.defaultIndent(forLanguage:
+                                        language ?? Self.languageForExtension(key))
+        let size = Self.clampTabSize(tabSize)
+        let raw = Self.indentModeValue(mode)
+        update { s in
+            if let syntax = syntax {
+                s.syntaxOverrides[key] = syntax
+            } else {
+                s.syntaxOverrides.removeValue(forKey: key)
+            }
+            if diag == 0 {
+                s.diagOverrides.removeValue(forKey: key)
+            } else {
+                s.diagOverrides[key] = diag
+            }
+            if size == def.tab_size {
+                s.tabSizeOverrides.removeValue(forKey: key)
+            } else {
+                s.tabSizeOverrides[key] = size
+            }
+            if raw == 0 || mode == def.mode {
+                s.indentOverrides.removeValue(forKey: key)
+            } else {
+                s.indentOverrides[key] = raw
+            }
+            if vspace == def.vspace {
+                s.vspaceOverrides.removeValue(forKey: key)
+            } else {
+                s.vspaceOverrides[key] = vspace
+            }
+        }
+    }
+
+    func clearTypeOverrides(forExtension ext: String) {
+        let key = Self.normalizedExtension(ext)
+        update { s in
+            s.syntaxOverrides.removeValue(forKey: key)
+            s.diagOverrides.removeValue(forKey: key)
+            s.tabSizeOverrides.removeValue(forKey: key)
+            s.indentOverrides.removeValue(forKey: key)
+            s.vspaceOverrides.removeValue(forKey: key)
+        }
+    }
+
+    var reloadMode: MacReloadMode { MacReloadMode(setting: values.reloadMode) }
+
+    func setReloadMode(_ mode: MacReloadMode) {
+        update { $0.reloadMode = mode.settingValue }
     }
 
     static func extensionKey(forPath path: String?) -> String {
@@ -343,11 +628,20 @@ final class SettingsStore {
     private static func clamp(_ settings: inout MacSettings) {
         settings.fontPt = min(max(settings.fontPt, 6), 72)
         settings.theme = min(max(settings.theme, 0), 2)
+        settings.reloadMode = min(max(settings.reloadMode, 0), 2)
         settings.printMarginXmm = PrintMargins.clamp(settings.printMarginXmm)
         settings.printMarginYmm = PrintMargins.clamp(settings.printMarginYmm)
         let langMax = Int32(BRD_LANG_COUNT.rawValue)
         settings.vspaceOverrides = settings.vspaceOverrides.filter {
             Self.storedExtension($0.key) != nil
+        }
+        settings.tabSizeOverrides = settings.tabSizeOverrides.filter {
+            Self.storedExtension($0.key) != nil
+                && $0.value >= 1 && $0.value <= 16
+        }
+        settings.indentOverrides = settings.indentOverrides.filter {
+            Self.storedExtension($0.key) != nil
+                && $0.value >= 1 && $0.value <= 2
         }
         settings.syntaxOverrides = settings.syntaxOverrides.filter {
             Self.storedExtension($0.key) != nil
@@ -372,14 +666,52 @@ final class SettingsStore {
             let name = String(
                 decoding: UnsafeRawBufferPointer(start: key, count: line.key_len),
                 as: UTF8.self)
-            var value: Int32 = 0
-            guard brd_ini_parse_i32(line.value, line.value_len, &value) else {
+            if name.hasPrefix("indent.") {
+                guard let ext = Self.storedExtension(String(name.dropFirst(7)))
+                else { continue }
+                let text = line.value.map {
+                    String(decoding: UnsafeRawBufferPointer(start: $0,
+                                                             count: line.value_len),
+                           as: UTF8.self)
+                } ?? ""
+                switch text {
+                case "spaces": settings.indentOverrides[ext] = 1
+                case "tabs": settings.indentOverrides[ext] = 2
+                case "auto": settings.indentOverrides.removeValue(forKey: ext)
+                default: break
+                }
                 continue
             }
             if name.hasPrefix("vspace.") {
-                if let ext = Self.storedExtension(String(name.dropFirst(7))) {
-                    settings.vspaceOverrides[ext] = value != 0
+                guard let ext = Self.storedExtension(String(name.dropFirst(7)))
+                else { continue }
+                var value: Int32 = 0
+                if brd_ini_parse_i32(line.value, line.value_len, &value) {
+                    if value == 0 || value == 1 {
+                        settings.vspaceOverrides[ext] = value != 0
+                    }
+                } else if let ptr = line.value {
+                    let text = String(
+                        decoding: UnsafeRawBufferPointer(start: ptr,
+                                                         count: line.value_len),
+                        as: UTF8.self)
+                    if text == "on" { settings.vspaceOverrides[ext] = true }
+                    else if text == "off" { settings.vspaceOverrides[ext] = false }
                 }
+                continue
+            }
+            if name.hasPrefix("tab.") {
+                guard let ext = Self.storedExtension(String(name.dropFirst(4)))
+                else { continue }
+                var value: Int32 = 0
+                if brd_ini_parse_i32(line.value, line.value_len, &value),
+                   value >= 1, value <= 16 {
+                    settings.tabSizeOverrides[ext] = value
+                }
+                continue
+            }
+            var value: Int32 = 0
+            guard brd_ini_parse_i32(line.value, line.value_len, &value) else {
                 continue
             }
             if name.hasPrefix("syntax.") {
@@ -402,6 +734,8 @@ final class SettingsStore {
             case "wrap": settings.wrap = value != 0
             case "font_pt": settings.fontPt = value
             case "theme": settings.theme = value
+            case "reload_on_activate":
+                if value >= 0 && value <= 2 { settings.reloadMode = value }
             case "syntax": settings.syntaxEnabled = value != 0
             case "diagnostics": settings.diagnosticsEnabled = value != 0
             case "diag_tips": settings.diagTips = value != 0
@@ -435,12 +769,33 @@ final class SettingsStore {
         brd_ini_w_key_i32(&writer, "wrap", settings.wrap ? 1 : 0)
         brd_ini_w_key_i32(&writer, "font_pt", settings.fontPt)
         brd_ini_w_key_i32(&writer, "theme", settings.theme)
-        if !settings.vspaceOverrides.isEmpty {
+        let indentKeys = Set(settings.tabSizeOverrides.keys)
+            .union(settings.indentOverrides.keys)
+            .union(settings.vspaceOverrides.keys)
+            .filter { Self.storedExtension($0) != nil }
+            .sorted()
+        if !indentKeys.isEmpty {
             brd_ini_w_section(&writer, "indent")
-            for (ext, on) in settings.vspaceOverrides.sorted(by: { $0.key < $1.key })
-                where Self.storedExtension(ext) != nil {
-                ("vspace." + ext).withCString {
-                    brd_ini_w_key_i32(&writer, $0, on ? 1 : 0)
+            for ext in indentKeys {
+                if let size = settings.tabSizeOverrides[ext] {
+                    ("tab." + ext).withCString {
+                        brd_ini_w_key_i32(&writer, $0, size)
+                    }
+                }
+                if let mode = settings.indentOverrides[ext] {
+                    let label = mode == 1 ? "spaces" : "tabs"
+                    let bytes = Array(label.utf8)
+                    ("indent." + ext).withCString { key in
+                        bytes.withUnsafeBufferPointer { bp in
+                            brd_ini_w_key_escaped(&writer, key,
+                                                  bp.baseAddress, bp.count)
+                        }
+                    }
+                }
+                if let on = settings.vspaceOverrides[ext] {
+                    ("vspace." + ext).withCString {
+                        brd_ini_w_key_i32(&writer, $0, on ? 1 : 0)
+                    }
                 }
             }
         }
@@ -470,6 +825,8 @@ final class SettingsStore {
                           settings.printMarginXmm)
         brd_ini_w_key_i32(&writer, "print_margin_y_mm",
                           settings.printMarginYmm)
+        brd_ini_w_section(&writer, "settings")
+        brd_ini_w_key_i32(&writer, "reload_on_activate", settings.reloadMode)
         var len = 0
         guard let raw = brd_ini_w_finish(&writer, &len) else {
             brd_ini_w_free(&writer)

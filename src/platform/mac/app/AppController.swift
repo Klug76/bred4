@@ -77,6 +77,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var powerOffPending = false
     private var evictTimer: Timer?
     private var diskCheckInProgress = false
+    private var lastReloadMode: MacReloadMode = .auto
     private let recovery = RecoveryStore()
     private var recoveryTimer: Timer?
     private var recoveryWriteInProgress = false
@@ -116,7 +117,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         self.session = session
         syncRegistry()
         observePowerEvents()
-        applyLanguagePolicies(to: session)
+        applySessionPolicies(to: session)
 
         let values = settings?.values ?? MacSettings()
         applyAppearance()
@@ -129,7 +130,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         session.state?.setShowInvisibles(values.invisibles)
         session.state?.setCrosshair(values.crosshair)
         session.state?.setHighlightBrackets(values.highlightBrackets)
-        session.state?.setVspace(settings?.vspace(forPath: session.path) ?? false)
+        let indent = settings?.indent(forPath: session.path,
+                                      language: session.indentLanguage)
+            ?? SettingsStore.defaultIndent(forPath: session.path)
+        session.state?.setVspace(indent.vspace)
+        lastReloadMode = settings?.reloadMode ?? .auto
 
         let status = StatusBarView(frame: .zero)
         let split = NSSplitView(frame: rect)
@@ -311,14 +316,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             session.lastDiskNotice = nil
             activePane?.refreshStatus()
         }
+        let mode = settings?.reloadMode ?? .auto
         let action = MacDiskPolicy.activation(
             baseline: session.disk,
             current: current,
             dirty: documentDirty,
-            mode: .auto,
+            mode: mode,
             lastNotice: session.lastDiskNotice)
         switch action {
         case .none:
+            return
+        case .notify:
+            setDiskNotice(current, for: session)
+            MacLog.event("disk check: changed (notify) "
+                         + PathBrief.brief(path, maxChars: 60))
             return
         case .inaccessible:
             setDiskNotice(current, for: session)
@@ -369,7 +380,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 _ = reloadDocument(encoding: session.encoding,
                                    confirmDirty: false)
             }
-        case .none, .inaccessible, .missing:
+        case .none, .notify, .inaccessible, .missing:
             break
         }
     }
@@ -1059,26 +1070,42 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         return true
     }
 
-    /* The session's language policy: master switches plus the per-file-type
-     * overrides, applied to every open pane. */
-    private func applyLanguagePolicies(to session: MacSession) {
+    /* The session policy: language masters + per-type overrides, indent
+     * defaults/overrides (effective language), display flags and vspace,
+     * applied to the shared document and every open pane. */
+    private func applySessionPolicies(to session: MacSession) {
         let values = settings?.values ?? MacSettings()
         session.applyPolicies(
             syntaxEnabled: values.syntaxEnabled,
             syntaxOverride: settings?.syntaxValue(forPath: session.path),
             diagEnabled: values.diagnosticsEnabled,
             diagOverride: settings?.diagValue(forPath: session.path))
-        for pane in panes {
+        let language = session.indentLanguage
+        let indent = settings?.indent(forPath: session.path, language: language)
+            ?? SettingsStore.defaultIndent(forPath: session.path)
+        let reveals = panes.map { $0.caretInViewport() }
+        let tabChanged = session.applyIndent(indent)
+        for (index, pane) in panes.enumerated() {
             pane.diagTipsEnabled = values.diagTips
+            pane.applyDisplay(lineNumbers: values.lineNumbers,
+                              wrap: values.wrap,
+                              invisibles: values.invisibles,
+                              crosshair: values.crosshair,
+                              brackets: values.highlightBrackets)
+            pane.applyIndent(vspace: indent.vspace, tabChanged: tabChanged,
+                             caretWasVisible: index < reveals.count
+                                 && reveals[index])
             pane.documentDidChange()
         }
+        settingsWindow?.refreshSession(path: session.path,
+                                       language: language)
     }
 
     @objc func selectSyntax(_ sender: NSMenuItem) {
         guard let session = session else { return }
         let tag = Int32(sender.tag)
         settings?.setSyntax(tag < 0 ? nil : tag, forPath: session.path)
-        applyLanguagePolicies(to: session)
+        applySessionPolicies(to: session)
     }
 
     @objc func openSettings(_ sender: Any?) {
@@ -1092,19 +1119,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
             settingsWindow = controller
         }
-        settingsWindow?.show(forPath: session?.path)
+        settingsWindow?.show(forPath: session?.path,
+                             language: session?.indentLanguage)
     }
 
     private func settingsChanged() {
         guard let session = session else { return }
-        if let values = settings?.values {
-            for pane in panes {
-                pane.applyDisplay(lineNumbers: values.lineNumbers,
-                                  wrap: values.wrap,
-                                  invisibles: values.invisibles)
+        let mode = settings?.reloadMode ?? .auto
+        if mode != lastReloadMode {
+            lastReloadMode = mode
+            if session.lastDiskNotice != nil {
+                session.lastDiskNotice = nil
+                activePane?.refreshStatus()
             }
+            checkDiskOnActivate()
         }
-        applyLanguagePolicies(to: session)
+        applySessionPolicies(to: session)
         activePane?.needsDisplay = true
     }
 
@@ -1144,6 +1174,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             pane.needsDisplay = true
         }
         settings?.update { $0.crosshair = on }
+        settingsWindow?.syncViewToggles()
     }
 
     @objc func toggleHighlightBrackets(_ sender: Any?) {
@@ -1154,6 +1185,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             pane.needsDisplay = true
         }
         settings?.update { $0.highlightBrackets = on }
+        settingsWindow?.syncViewToggles()
     }
 
     @objc func toggleWordWrap(_ sender: Any?) {
@@ -1171,10 +1203,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let session = session else { return }
         let current = activePane?.state?.vspaceEnabled
             ?? session.state?.vspaceEnabled ?? false
-        settings?.setVspace(!current, forPath: session.path)
-        let on = settings?.vspace(forPath: session.path) ?? false
+        let language = session.indentLanguage
+        settings?.setVspace(!current, forPath: session.path,
+                            language: language)
+        let on = settings?.vspace(forPath: session.path, language: language)
+            ?? SettingsStore.defaultIndent(forPath: session.path).vspace
         for pane in panes { pane.setVirtualSpace(on) }
         activePane?.refreshStatus()
+        settingsWindow?.syncIndent(forPath: session.path, language: language)
     }
 
     /* Two panes over one document: the second view owns its own EditState
@@ -1244,7 +1280,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         state.setCrosshair(settings?.values.crosshair ?? false)
         state.setHighlightBrackets(settings?.values.highlightBrackets ?? true)
         state.setWrap(first.wordWrap)
-        state.setVspace(settings?.vspace(forPath: session.path) ?? false)
+        let indent = settings?.indent(forPath: session.path,
+                                      language: session.indentLanguage)
+            ?? SettingsStore.defaultIndent(forPath: session.path)
+        state.setVspace(indent.vspace)
         let second = EditView(frame: first.frame, session: session,
                               state: state,
                               fontSize: first.fontSize,
@@ -1432,9 +1471,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         cancelRecoveryTimer()
         session.discardRecovery(recovery)
-        applyLanguagePolicies(to: session)
-        let vspace = settings?.vspace(forPath: session.path) ?? false
-        for pane in panes { pane.setVirtualSpace(vspace) }
+        applySessionPolicies(to: session)
         updateTitle()
         activePane?.refreshStatus()
         saveViewState()
@@ -1918,13 +1955,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         session?.close()
         session = fresh
-        applyLanguagePolicies(to: fresh)
+        applySessionPolicies(to: fresh)
 
         let invis = settings?.values.invisibles ?? false
         let cross = settings?.values.crosshair ?? false
         let brackets = settings?.values.highlightBrackets ?? true
         let wrap = view?.wordWrap ?? false
-        let vspace = settings?.vspace(forPath: fresh.path) ?? false
+        let indent = settings?.indent(forPath: fresh.path,
+                                      language: fresh.indentLanguage)
+            ?? SettingsStore.defaultIndent(forPath: fresh.path)
+        let vspace = indent.vspace
         fresh.state?.setShowInvisibles(invis)
         fresh.state?.setCrosshair(cross)
         fresh.state?.setHighlightBrackets(brackets)

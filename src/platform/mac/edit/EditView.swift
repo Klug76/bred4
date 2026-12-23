@@ -909,14 +909,53 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* Settings-window display switches write the same store fields as the
      * View menu; the controller fans the values out to every pane. */
-    func applyDisplay(lineNumbers: Bool, wrap: Bool, invisibles: Bool) {
+    func applyDisplay(lineNumbers: Bool, wrap: Bool, invisibles: Bool,
+                      crosshair: Bool, brackets: Bool) {
         setShowLineNumbers(lineNumbers)
         setWordWrap(wrap)
-        guard let state = state, state.showInvisibles != invisibles else {
-            return
+        guard let state = state else { return }
+        var changed = false
+        if state.showInvisibles != invisibles {
+            state.setShowInvisibles(invisibles)
+            changed = true
         }
-        state.setShowInvisibles(invisibles)
-        refreshStatus()
+        if state.showCrosshair != crosshair {
+            state.setCrosshair(crosshair)
+            changed = true
+        }
+        if state.showHighlightBrackets != brackets {
+            state.setHighlightBrackets(brackets)
+            changed = true
+        }
+        if changed {
+            refreshStatus()
+            needsDisplay = true
+        }
+    }
+
+    func caretInViewport() -> Bool {
+        guard let state = state else { return false }
+        let vp = viewport()
+        return state.caretInViewport(rows: vp.rows, cells: vp.cells)
+    }
+
+    /* Per-type indentation policy: virtual space is per pane; a tab-size
+     * change rewrites document cells, so repair the caret and re-sync wrap. */
+    func applyIndent(vspace: Bool, tabChanged: Bool, caretWasVisible: Bool) {
+        setVirtualSpace(vspace)
+        guard let state = state, tabChanged else { return }
+        rowCache.clear()
+        state.repairAfterTabChange()
+        let vp = viewport()
+        if caretWasVisible && isEditorFocused {
+            state.finishCaret(rows: vp.rows, cells: vp.cells)
+        } else {
+            state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+            state.clampScroll(rows: vp.rows, cells: vp.cells)
+        }
+        pullScrollFromState()
+        startScanTimer()
+        updateStatus()
         needsDisplay = true
     }
 

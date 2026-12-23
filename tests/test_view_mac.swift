@@ -22,6 +22,7 @@ struct TestViewMac {
         testOverwriteCaret()
         testSplitPins()
         testSettingsDisplaySync()
+        testIndentSettingsApply()
         testClipboardCut()
         testPersistSource()
         testEditNotice()
@@ -120,11 +121,15 @@ struct TestViewMac {
      * the View menu reads the same pane values back. */
     private static func testSettingsDisplaySync() {
         withSplit(4) { first, second, _ in
-            for (lineNumbers, wrap, invisibles) in [(false, true, true),
-                                                     (true, false, false)] {
+            for (lineNumbers, wrap, invisibles, crosshair, brackets) in [
+                (false, true, true, true, false),
+                (true, false, false, false, true),
+            ] {
                 for pane in [first, second] {
                     pane.applyDisplay(lineNumbers: lineNumbers, wrap: wrap,
-                                      invisibles: invisibles)
+                                      invisibles: invisibles,
+                                      crosshair: crosshair,
+                                      brackets: brackets)
                 }
                 for pane in [first, second] {
                     let tag = pane === first ? "first" : "second"
@@ -135,7 +140,117 @@ struct TestViewMac {
                     MacTest.expectEq(pane.state?.showInvisibles ?? false,
                                      invisibles,
                                      "\(tag) pane invisibles \(invisibles)")
+                    MacTest.expectEq(pane.state?.showCrosshair ?? false,
+                                     crosshair,
+                                     "\(tag) pane crosshair \(crosshair)")
+                    MacTest.expectEq(pane.state?.showHighlightBrackets ?? false,
+                                     brackets,
+                                     "\(tag) pane brackets \(brackets)")
                 }
+            }
+            /* Crosshair/brackets apply even when invisibles stays put. */
+            let state = first.state
+            first.applyDisplay(lineNumbers: true, wrap: false,
+                               invisibles: false, crosshair: true,
+                               brackets: false)
+            MacTest.expect(state?.showCrosshair == true
+                           && state?.showHighlightBrackets == false,
+                           "display toggles apply independently of invisibles")
+        }
+    }
+
+    private static func testIndentSettingsApply() {
+        withView("a\tb", file: "fixture.c") { view, session in
+            guard let state = view.state, let doc = session.doc else {
+                MacTest.expect(false, "indent view fixture")
+                return
+            }
+            state.setCaret(row: 0, col: 2, updateGoal: true)
+            MacTest.expectEq(state.caretCell(), 4,
+                             "tab size 4 places caret at cell 4")
+            var prefs = brd_indent_defaults(BRD_LANG_CPP)
+            prefs.tab_size = 8
+            prefs.mode = BRD_INDENT_SPACES
+            prefs.vspace = false
+            let tabChanged = session.applyIndent(prefs)
+            view.applyIndent(vspace: false, tabChanged: tabChanged,
+                             caretWasVisible: true)
+            MacTest.expect(tabChanged, "indent policy reports tab change")
+            MacTest.expectEq(state.tabSize, Int32(8), "view reads new tab size")
+            MacTest.expectEq(doc.pointee.indent_mode,
+                             UInt8(truncatingIfNeeded:
+                                    BRD_INDENT_SPACES.rawValue),
+                             "view applies indent mode")
+            MacTest.expectEq(state.view.caret_col, 2,
+                             "tab change keeps the caret byte column")
+            MacTest.expectEq(state.caretCell(), 8,
+                             "tab change remaps the caret cell")
+        }
+
+        withView("\ta", file: "fixture.c") { view, session in
+            guard let state = view.state, let doc = session.doc else { return }
+            view.setVirtualSpace(true)
+            MacTest.expect(state.setCaretCell(row: 0, cell: 7, byteCol: -1,
+                                              updateGoal: true),
+                           "virtual caret placement")
+            MacTest.expectEq(state.view.caret_cell, 7, "virtual caret cell")
+            MacTest.expectEq(state.view.caret_voff, 2, "virtual offset at tab 4")
+            var prefs = brd_indent_defaults(BRD_LANG_CPP)
+            prefs.tab_size = 2
+            prefs.mode = BRD_INDENT_AUTO
+            prefs.vspace = true
+            let tabChanged = session.applyIndent(prefs)
+            view.applyIndent(vspace: true, tabChanged: tabChanged,
+                             caretWasVisible: false)
+            MacTest.expectEq(doc.pointee.tab_size, Int32(2), "narrow tab size")
+            MacTest.expectEq(state.view.caret_cell, 7,
+                             "virtual caret stays at its cell")
+            MacTest.expectEq(state.view.caret_voff, 4,
+                             "virtual offset is repaired after tab change")
+        }
+
+        let longLine = String(repeating: "a", count: 85) + "\t123456789"
+        withView(longLine, wrap: true) { view, session in
+            guard let state = view.state, let doc = session.doc else { return }
+            let vp = view.debugViewport()
+            state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+            MacTest.expectEq(brd_grid_line_cells(doc, 0), UInt32(97),
+                             "tab 4 line cells")
+            let beforeRows = state.totalRows
+            var prefs = brd_indent_defaults(BRD_LANG_NONE)
+            prefs.tab_size = 16
+            prefs.mode = BRD_INDENT_AUTO
+            prefs.vspace = false
+            let tabChanged = session.applyIndent(prefs)
+            view.applyIndent(vspace: false, tabChanged: tabChanged,
+                             caretWasVisible: false)
+            MacTest.expectEq(brd_grid_line_cells(doc, 0), UInt32(105),
+                             "tab 16 line cells")
+            MacTest.expectEq(brd_grid_line_cells(doc, 0) > UInt32(vp.cells),
+                             true, "tab 16 exceeds the wrap width")
+            MacTest.expect(state.totalRows > beforeRows,
+                           "tab change re-syncs the wrap layout")
+        }
+
+        withSplit(4) { first, second, session in
+            var prefs = brd_indent_defaults(BRD_LANG_NONE)
+            prefs.tab_size = 8
+            prefs.mode = BRD_INDENT_SPACES
+            prefs.vspace = true
+            let tabChanged = session.applyIndent(prefs)
+            for pane in [first, second] {
+                pane.applyIndent(vspace: true, tabChanged: tabChanged,
+                                 caretWasVisible: false)
+            }
+            for pane in [first, second] {
+                MacTest.expectEq(pane.state?.tabSize, Int32(8),
+                                 "split pane adopts tab size")
+                MacTest.expect(pane.state?.vspaceEnabled == true,
+                               "split pane adopts virtual space")
+                MacTest.expectEq(pane.state?.doc.pointee.indent_mode,
+                                 UInt8(truncatingIfNeeded:
+                                        BRD_INDENT_SPACES.rawValue),
+                                 "split pane sees indent mode")
             }
         }
     }

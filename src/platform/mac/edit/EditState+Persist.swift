@@ -100,6 +100,30 @@ extension EditState {
         brd_edit_set_vspace(core, on, &vp)
     }
 
+    /* A tab-size change rewrites the document cells; restore the cell-first
+     * caret and goal mirroring win_edit_set_tab_size. */
+    func repairAfterTabChange() {
+        var v = view
+        if v.sel_mode == BRD_SEL_BLOCK && v.caret_cell >= 0 {
+            if let col = colOfCellWrapped(row: v.caret_row,
+                                          cell: UInt32(v.caret_cell)) {
+                v.caret_col = Int32(col)
+            }
+        } else if v.caret_cell >= 0 {
+            if let cells = lineCellsBounded(v.caret_row),
+               v.caret_cell > cells {
+                v.caret_voff = v.caret_cell - cells
+            } else {
+                brd_edit_set_caret(core, v.caret_row, v.caret_col, false)
+                v = view
+            }
+        }
+        view = v
+        if v.caret_cell >= 0 || lineCellsBounded(v.caret_row) != nil {
+            brd_edit_goal_sync(core)
+        }
+    }
+
     /* MARK: - View persistence */
 
     /* The MRU/recovery block: caret, cell projection, scroll and, when

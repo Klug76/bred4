@@ -181,6 +181,8 @@ final class EditState {
         brd_edit_set_highlight_brackets(core, on)
     }
 
+    var showHighlightBrackets: Bool { core.pointee.brackets_enabled }
+
     func refreshBrackets() {
         brd_edit_refresh_brackets(core)
     }

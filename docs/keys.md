@@ -158,7 +158,9 @@ Application — режим при изменении файла на диске 
 В Ask/Auto при несохранённых правках показывается `Reload and Discard` /
 `Keep Changes` (default Keep); Toast всегда только уведомляет. Auto после
 успешного перечитывания показывает тост `Reloaded: <путь>`. Сохраняется в
-`[settings]` как `reload_on_activate=0|1|2`. Current type показывает опции
+`[settings]` как `reload_on_activate=0|1|2` (`0` notify, `1` ask, `2` auto —
+default; тот же маппинг у mac GUI, где notify — статусный индикатор
+`changed on disk`/`file deleted`/`disk unreadable` + лог, без alert). Current type показывает опции
 выбранного типа: группа `Indentation` — `Tab size` (1…16, эффективное
 значение: override типа или дефолт языка), `Indent` (Auto/Spaces/Tabs;
 `[indent] indent.<ext>@<syntax> = auto|spaces|tabs`; Auto — доминирующий
@@ -168,7 +170,12 @@ Application — режим при изменении файла на диске 
 `[indent]` как `tab.<ext>@<syntax> = 1..16`; отсутствие ключа — дефолт
 языка (`brd_indent_defaults`: plain/txt — 4/auto/off, остальные — 4/auto/on).
 Выбор в диалоге значения, равного дефолту языка, снимает per-type override
-(ключ удаляется; пустая запись типа тоже).
+(ключ удаляется; пустая запись типа тоже). mac GUI (23.12) хранит те же поля
+per-extension без `@<syntax>`: `[indent] tab.<ext>=1..16`,
+`indent.<ext>=spaces|tabs` (`auto` читается как отсутствие override),
+`vspace.<ext>=1|0` (читает и `on|off`); дефолт — по эффективному языку
+сессии, значение-дефолт снимает ключ; `Crosshair`/`Highlight Brackets`
+добавлены в окно Settings.
 Виртуальная позиция — каретка правее конца строки; байты появляются только
 при вводе/вставке/Tab (паддинг пробелами, одна undo-запись), Enter паддинг
 не материализует.

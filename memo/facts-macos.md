@@ -865,3 +865,31 @@ scaled-юнит рисуется напрямую. Много-глифовые �
 до фикса (advance 26 при слоте 31.33). Тесты: `testUnitSlotFit`
 (арифметика/метрики 1x..4x, scaled `M`/`😂`/`U+0604`, центрирование `∀`,
 batch parity, GB11 8 клеток), `testGlyphBatchParity` + `U+0604`.
+
+**Settings parity mac (23.12).** Per-type Indentation:
+`[indent] tab.<ext>=1..16`, `indent.<ext>=spaces|tabs` (`auto` при чтении
+снимает override), `vspace.<ext>=1|0` (читает `on|off`); дефолты —
+`brd_indent_defaults` по эффективному языку (`session.language`, иначе
+`autoLanguage`), значение-дефолт снимает ключ (`setTabSize`/`setIndentMode`/
+`setVspace`/`setIndent`, `clearTypeOverrides`). `MacSession.applyIndent`
+ставит doc `tab_size`/`indent_mode`; `EditState.repairAfterTabChange`
+повторяет Win-логику BLOCK/vspace-каретки и goal; `EditView.applyIndent`
+чистит row cache, делает `syncWrap`, reveal/clamp; `AppController`
+`applySessionPolicies` разносит язык/indent/vspace/display по paнелям
+(в `install`/`showSplit` fresh state получает resolved vspace явно).
+Reload: `[settings] reload_on_activate` — **0 notify, 1 ask, 2 auto
+(default)** (Win-маппинг); notify при любом расхождении (changed/missing/
+inaccessible) ставит `lastDiskNotice` + лог и статус (`changed on disk`/
+`file deleted`/`disk unreadable`) без alert; смена режима сбрасывает
+`lastDiskNotice`. SettingsWindow: reload popup, `Tab size`/`Indent`/
+`Virtual space`, `Crosshair`/`Highlight Brackets`; Apply одним update,
+Remove чистит все пять override, `parseTabSize` (не число → reset, число
+клампится 1..16), смена File type перезагружает контролы, высота окна по
+`fittingSize`; View-тоглы синхронизируют окно. Тесты:
+`testSettingsIndentStore`, `testIndentApply`, `testSettingsMerge`/
+`testDiskPolicy`/`testLanguagePolicy` расширены, `testIndentSettingsApply`,
+`testSettingsDisplaySync` (5 полей); `ctest -LE perf` 79/79.
+После изменения layout `MacSettings`/`SettingsPatch` Swift-incremental может
+оставить старые `.o` других тест-таргетов (был SIGSEGV в `SettingsStore.clamp`
+из `test_print_mac`, пока его `test_print_mac.swift.o` от прошлой сборки не
+был удалён): при таких правках — `ninja -C build -t clean && ./build.sh Debug`.

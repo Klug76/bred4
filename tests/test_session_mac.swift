@@ -45,7 +45,9 @@ struct TestSessionMac {
         testOpenRegistryPolicy()
         testPathBrief()
         testSettingsStore(dir)
+        testSettingsIndentStore(dir)
         testSettingsMerge(dir)
+        testIndentApply(dir)
         testLanguagePolicy(dir)
         MacTest.finish()
     }
@@ -1429,6 +1431,251 @@ struct TestSessionMac {
         MacTest.expectEq(MacDropSameFileAlert.action(diskMatches: false,
                                                      dirty: true),
                          .changedDirty, "drop same-file changed dirty")
+
+        for dirty in [false, true] {
+            MacTest.expectEq(
+                MacDiskPolicy.activation(baseline: base, current: changed,
+                                         dirty: dirty, mode: .notify,
+                                         lastNotice: nil), .notify,
+                "disk policy notify clean/dirty \(dirty)")
+            MacTest.expectEq(
+                MacDiskPolicy.activation(baseline: base, current: .missing,
+                                         dirty: dirty, mode: .notify,
+                                         lastNotice: nil), .notify,
+                "disk policy notify missing \(dirty)")
+            MacTest.expectEq(
+                MacDiskPolicy.activation(baseline: base, current: .inaccessible,
+                                         dirty: dirty, mode: .notify,
+                                         lastNotice: nil), .notify,
+                "disk policy notify inaccessible \(dirty)")
+        }
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: changed,
+                                     dirty: false, mode: .notify,
+                                     lastNotice: changed), .none,
+            "disk policy notify suppresses the told snapshot")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: .missing,
+                                     dirty: false, mode: .notify,
+                                     lastNotice: changed), .notify,
+            "disk policy notify reports a newer missing snapshot")
+
+        MacTest.expectEq(MacReloadMode(setting: 0), .notify,
+                         "reload setting 0 is notify")
+        MacTest.expectEq(MacReloadMode(setting: 1), .ask,
+                         "reload setting 1 is ask")
+        MacTest.expectEq(MacReloadMode(setting: 2), .auto,
+                         "reload setting 2 is auto")
+        MacTest.expectEq(MacReloadMode(setting: 9), .auto,
+                         "reload setting fallback is auto")
+        for mode in [MacReloadMode.notify, .ask, .auto] {
+            MacTest.expectEq(MacReloadMode(setting: mode.settingValue), mode,
+                             "reload setting round-trip \(mode)")
+        }
+        MacTest.expectEq(MacSettings().reloadMode, Int32(2),
+                         "reload default is auto (2)")
+    }
+
+    private static func testSettingsIndentStore(_ dir: URL) {
+        let file = url(dir, "settings-indent.ini")
+        guard let store = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "indent store")
+            return
+        }
+        MacTest.expectEq(store.tabSize(forPath: "/tmp/a.txt"), Int32(4),
+                         "indent default tab size")
+        MacTest.expectEq(store.indentMode(forPath: "/tmp/a.txt"),
+                         BRD_INDENT_AUTO, "indent default mode auto")
+        MacTest.expect(!store.indent(forPath: "/tmp/a.txt").vspace,
+                       "indent default vspace txt off")
+        MacTest.expect(store.indent(forPath: "/tmp/a.c").vspace,
+                       "indent default vspace C on")
+        MacTest.expect(store.indent(forPath: "/tmp/Makefile").vspace,
+                       "indent default follows exact filename language")
+        MacTest.expect(store.indent(forPath: "/tmp/.gitconfig").vspace,
+                       "indent default follows dotfile language")
+        MacTest.expect(!store.indent(forExtension: "untitled",
+                                     language: BRD_LANG_NONE).vspace,
+                       "indent extension untitled default off")
+        MacTest.expect(store.indent(forExtension: "untitled",
+                                    language: BRD_LANG_MAKE).vspace,
+                       "indent explicit language default on")
+        MacTest.expect(store.indent(forExtension: "foo",
+                                    language: BRD_LANG_PYTHON).vspace,
+                       "indent syntax override language default on")
+
+        store.setTabSize(8, forPath: "/tmp/a.txt")
+        store.setIndentMode(BRD_INDENT_SPACES, forPath: "/tmp/a.txt")
+        store.setVspace(true, forPath: "/tmp/a.txt")
+        store.setReloadMode(.notify)
+        guard let reloaded = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "indent store reload")
+            return
+        }
+        MacTest.expectEq(reloaded.values.tabSizeOverrides["txt"], Int32(8),
+                         "tab size override persisted")
+        MacTest.expectEq(reloaded.values.indentOverrides["txt"], Int32(1),
+                         "indent override persisted")
+        MacTest.expect(reloaded.values.vspaceOverrides["txt"] == true,
+                       "vspace override persisted")
+        MacTest.expectEq(reloaded.values.reloadMode, Int32(0),
+                         "reload notify persisted")
+        let raw = text(read(file))
+        MacTest.expect(raw.contains("tab.txt=8"), "tab key written")
+        MacTest.expect(raw.contains("indent.txt=spaces"),
+                       "indent key written as string")
+        MacTest.expect(raw.contains("vspace.txt=1"), "vspace key written")
+        MacTest.expect(raw.contains("reload_on_activate=0"),
+                       "reload key written")
+        let resolved = reloaded.indent(forPath: "/tmp/a.txt")
+        MacTest.expectEq(resolved.tab_size, Int32(8), "resolved tab size")
+        MacTest.expectEq(resolved.mode, BRD_INDENT_SPACES, "resolved mode")
+        MacTest.expect(resolved.vspace, "resolved vspace")
+
+        reloaded.setTabSize(99, forPath: "/tmp/a.txt")
+        MacTest.expectEq(reloaded.values.tabSizeOverrides["txt"], Int32(16),
+                         "setter clamps tab size high")
+        reloaded.setTabSize(0, forPath: "/tmp/a.txt")
+        MacTest.expectEq(reloaded.values.tabSizeOverrides["txt"], Int32(1),
+                         "setter clamps tab size low")
+        reloaded.setTabSize(4, forPath: "/tmp/a.txt")
+        MacTest.expect(reloaded.values.tabSizeOverrides["txt"] == nil,
+                       "default tab size prunes the override")
+        reloaded.setIndentMode(BRD_INDENT_AUTO, forPath: "/tmp/a.txt")
+        MacTest.expect(reloaded.values.indentOverrides["txt"] == nil,
+                       "auto indent prunes the override")
+        reloaded.setVspace(false, forPath: "/tmp/a.txt")
+        MacTest.expect(reloaded.values.vspaceOverrides["txt"] == nil,
+                       "default vspace prunes the override")
+
+        reloaded.setSyntax(Int32(BRD_LANG_JSON.rawValue), forExtension: "json")
+        reloaded.setDiag(2, forExtension: "json")
+        reloaded.setTabSize(8, forExtension: "json")
+        reloaded.setIndentMode(BRD_INDENT_TABS, forExtension: "json")
+        reloaded.setVspace(false, forExtension: "json")
+        reloaded.clearTypeOverrides(forExtension: "json")
+        guard let cleared = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "indent cleared reload")
+            return
+        }
+        MacTest.expect(cleared.syntaxValue(forExtension: "json") == nil
+                       && cleared.diagValue(forExtension: "json") == 0
+                       && cleared.values.tabSizeOverrides["json"] == nil
+                       && cleared.values.indentOverrides["json"] == nil
+                       && cleared.values.vspaceOverrides["json"] == nil,
+                       "clear removes all five type overrides")
+
+        reloaded.setTabSize(7, forExtension: "a/b")
+        reloaded.setTypeOverrides(
+            forExtension: "md", language: BRD_LANG_MD,
+            syntax: Int32(BRD_LANG_MD.rawValue), diag: 1,
+            tabSize: 2, mode: BRD_INDENT_TABS, vspace: false)
+        guard let typed = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "typed overrides reload")
+            return
+        }
+        MacTest.expectEq(typed.values.tabSizeOverrides["a_b"], Int32(7),
+                         "slash extension key folds to underscore")
+        MacTest.expectEq(typed.syntaxValue(forExtension: "md"),
+                         Int32(BRD_LANG_MD.rawValue), "typed syntax")
+        MacTest.expectEq(typed.diagValue(forExtension: "md"), Int32(1),
+                         "typed diag")
+        MacTest.expectEq(typed.values.tabSizeOverrides["md"], Int32(2),
+                         "typed tab size")
+        MacTest.expectEq(typed.values.indentOverrides["md"], Int32(2),
+                         "typed indent tabs")
+        MacTest.expect(typed.values.vspaceOverrides["md"] == false,
+                       "typed vspace override")
+
+        let fixture = url(dir, "indent-read.ini")
+        let ini = "version=1\n[indent]\n"
+            + "tab.txt=7\nindent.txt=spaces\nindent.txt=auto\n"
+            + "vspace.txt=on\ntab.c=99\nindent.c=weird\n"
+            + "tab.bad/x=3\nvspace.c=off\n"
+            + "[settings]\nreload_on_activate=1\n"
+        MacTest.expect(write(Array(ini.utf8), to: fixture), "indent read fixture")
+        guard let fixtureStore = SettingsStore(fileURL: fixture) else {
+            MacTest.expect(false, "indent read store")
+            return
+        }
+        MacTest.expectEq(fixtureStore.values.tabSizeOverrides["txt"], Int32(7),
+                         "read tab size")
+        MacTest.expect(fixtureStore.values.indentOverrides["txt"] == nil,
+                       "auto after spaces clears indent override")
+        MacTest.expect(fixtureStore.values.vspaceOverrides["txt"] == true,
+                       "read vspace on")
+        MacTest.expect(fixtureStore.values.tabSizeOverrides["c"] == nil,
+                       "read ignores out-of-range tab size")
+        MacTest.expect(fixtureStore.values.indentOverrides["c"] == nil,
+                       "read ignores invalid indent value")
+        MacTest.expect(fixtureStore.values.vspaceOverrides["c"] == false,
+                       "read vspace off")
+        MacTest.expect(fixtureStore.values.tabSizeOverrides["bad/x"] == nil,
+                       "read rejects slash extension key")
+        MacTest.expectEq(fixtureStore.values.reloadMode, Int32(1),
+                         "read reload ask")
+
+        let invalid = url(dir, "indent-invalid.ini")
+        MacTest.expect(write(Array(
+            ("version=1\n[indent]\ntab.txt=0\nvspace.txt=maybe\n"
+             + "[settings]\nreload_on_activate=9\n").utf8),
+            to: invalid), "indent invalid fixture")
+        guard let invalidStore = SettingsStore(fileURL: invalid) else {
+            MacTest.expect(false, "indent invalid store")
+            return
+        }
+        MacTest.expect(invalidStore.values.tabSizeOverrides["txt"] == nil,
+                       "read ignores zero tab size")
+        MacTest.expect(invalidStore.values.vspaceOverrides["txt"] == nil,
+                       "read ignores bad vspace value")
+        MacTest.expectEq(invalidStore.values.reloadMode, Int32(2),
+                         "read ignores invalid reload mode")
+
+        MacTest.expectEq(SettingsStore.parseTabSize("8"), Int32(8),
+                         "parse tab size")
+        MacTest.expectEq(SettingsStore.parseTabSize(" 99 "), Int32(16),
+                         "parse tab size clamps")
+        MacTest.expectEq(SettingsStore.parseTabSize("-2"), Int32(1),
+                         "parse tab size clamps low")
+        MacTest.expect(SettingsStore.parseTabSize("abc") == nil,
+                       "parse tab size rejects text")
+        MacTest.expect(SettingsStore.parseTabSize("") == nil,
+                       "parse tab size rejects empty")
+    }
+
+    private static func testIndentApply(_ dir: URL) {
+        let file = url(dir, "indent-apply.c")
+        MacTest.expect(write(Array("a\tb\n".utf8), to: file), "indent fixture")
+        guard let session = MacSession.open(path: file.path),
+              let doc = session.doc else {
+            MacTest.expect(false, "indent apply open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(doc.pointee.tab_size, Int32(4), "initial tab size")
+        MacTest.expectEq(doc.pointee.indent_mode, UInt8(0), "initial indent auto")
+        MacTest.expectEq(brd_grid_line_cells(doc, 0), UInt32(5),
+                         "initial tab cells")
+        var prefs = brd_indent_defaults(BRD_LANG_CPP)
+        prefs.tab_size = 8
+        prefs.mode = BRD_INDENT_SPACES
+        prefs.vspace = false
+        let changed = session.applyIndent(prefs)
+        MacTest.expect(changed, "apply indent reports tab change")
+        MacTest.expectEq(doc.pointee.tab_size, Int32(8), "apply tab size")
+        MacTest.expectEq(doc.pointee.indent_mode,
+                         UInt8(truncatingIfNeeded: BRD_INDENT_SPACES.rawValue),
+                         "apply indent mode")
+        MacTest.expectEq(brd_grid_line_cells(doc, 0), UInt32(9),
+                         "apply tab changes cells")
+        MacTest.expect(!session.applyIndent(prefs),
+                       "same tab size is not a change")
+        prefs.mode = BRD_INDENT_TABS
+        MacTest.expect(!session.applyIndent(prefs),
+                       "mode-only change is not a tab change")
+        MacTest.expectEq(doc.pointee.indent_mode,
+                         UInt8(truncatingIfNeeded: BRD_INDENT_TABS.rawValue),
+                         "mode-only change applied")
     }
 
     private static func testSettingsStore(_ dir: URL) {
@@ -1652,6 +1899,27 @@ struct TestSessionMac {
                          "pending theme flushes on the next save")
         MacTest.expectEq(flushed.values.fontPt, Int32(24),
                          "next change flushes with the pending one")
+
+        a.setTabSize(8, forPath: "/tmp/settings-merge.txt")
+        b.setIndentMode(BRD_INDENT_TABS, forPath: "/tmp/settings-merge.txt")
+        b.setReloadMode(.notify)
+        guard let mergedIndent = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings indent merge reload")
+            return
+        }
+        MacTest.expectEq(mergedIndent.values.tabSizeOverrides["txt"], Int32(8),
+                         "merged tab size survives another instance")
+        MacTest.expectEq(mergedIndent.values.indentOverrides["txt"], Int32(2),
+                         "merged indent mode survives another instance")
+        MacTest.expectEq(mergedIndent.values.reloadMode, Int32(0),
+                         "merged reload mode")
+        b.setReloadMode(.auto)
+        guard let mergedReload = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings reload merge reload")
+            return
+        }
+        MacTest.expectEq(mergedReload.values.reloadMode, Int32(2),
+                         "last reload mode writer wins")
     }
 
     private static func scanDiagnostics(_ session: MacSession) {
