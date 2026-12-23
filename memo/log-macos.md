@@ -25,3 +25,19 @@
 **Тесты.** `test_session_mac`: новые `testSettingsIndentStore` (пути/языки, strings/auto, invalid/out-of-range, prune, clear, setTypeOverrides, weird ext, parseTabSize), `testIndentApply`; `testDiskPolicy` (notify clean/dirty/missing/inaccessible/lastNotice + mapping/default); `testSettingsMerge` (tab/indent/reload merge). `test_view_mac`: `testSettingsDisplaySync` на 5 полей + независимость, новый `testIndentSettingsApply` (cell/caret, vspace-каретка, wrap reflow, split). **Проверка:** `./build.sh Debug` — чисто; полный `ctest --test-dir build -LE perf` — **79/79 passed** (93.6 с). Обновлены `docs/ARCHITECTURE.md`, `docs/keys.md`, `memo/facts-macos.md`.
 
 **Сборка (важно).** После расширения `MacSettings` Swift-incremental оставил старый `test_print_mac.swift.o` (15:50) при новом `SettingsStore.swift.o` — SIGSEGV в `SettingsStore.clamp` из `test_print_mac`; после `ninja -C build -t clean && ./build.sh Debug` тест зелёный. Живая GUI-проверка нового окна Settings не запускалась (нужно разрешение автора).
+
+## 2026-12-23 — GUI-приёмка mac: Settings-паритет (indent, reload, display)
+
+**Запуск и бэкап.** По просьбе автора проведена живая GUI-приёмка этапа 2. Перед запуском `./build.sh Debug` (mac-исходники были новее бинаря, пересборка 32 шага, чисто). App Support сохранён в `/tmp/bred4_appsupport_backup_gui3_2026-12-23` и восстановлен после (`diff -rq` с бэкапом пуст). Инстансы запускались `open -n build/bred4.app --args <фикстура>`; фикстуры — `/tmp/bred4_gui_accept_2026-12-23/{settings_parity.txt,brackets.c}`, на диске не менялись.
+
+**Окно Settings.** Открыто через Bred4 → Settings…: 679×511, все новые контролы видны без обрезки — reload-попап `Changed on disk:` (Reload automatically / Ask before reloading / Notify only), чекбоксы Crosshair и Highlight Brackets в блоке display, строка `Indentation: tab size [4] indent [Auto] Virtual space`, Apply/Remove и нижний hint целиком. AX-дерево — 48 элементов.
+
+**Reload popup.** Выбор Notify only записал `[settings] reload_on_activate=0` сразу; после перезапуска попап показывает Notify only.
+
+**Apply и немедленный эффект (txt).** Tab size 2, Indent Tabs, Virtual space on → Apply записал `[indent] tab.txt=2`, `indent.txt=tabs`, `vspace.txt=1`; ширина табов в редакторе сразу сузилась с 4 до 2 клеток; Enter в конце строки с табом вставил таб (новая строка `→`, затем Undo → Save снова disabled). После снятия Word Wrap 13×Right из Ln 1 Col 1 дал `Ln 1, Col 14` — каретка ушла в пустоту за EOL (vspace применён сразу); при включённом wrap vspace не срабатывает ожидаемо (`brd_edit_move.c`: vspace только без wrap). После перезапуска все три значения восстановлены (Settings: 2 / Tabs / Virtual space=1; визуально ширина таба 2).
+
+**Remove (txt).** Удалил все пять override: `[indent]` исчез из `settings.ini`, контролы вернулись к дефолтам (tab 4, Auto, Virtual space off), ширина табов в редакторе сразу вернулась к 4 клеткам; 13×Right снова переходит на `Ln 2, Col 1` (vspace off немедленно).
+
+**Display-чекбоксы.** Crosshair off → `crosshair=0`; пиксельный дифф скриншотов (полоса строки каретки + столбец) 26 629 px. Highlight Brackets: для `.txt` подсветка не рисуется — у Plain Text (`BRD_LANG_NONE`) в ядре нет bracket-pairs; на `brackets.c` с кареткой на `{` (`Ln 2, Col 1 U+007B`) видна голубая пара `{`…`}` (дифф ON/OFF 595 px, после off плашки `{`/`}` исчезли, `highlight_brackets=0`); состояния ON→OFF и `crosshair=0`/`wrap=0` пережили перезапуск. Word Wrap off сразу убрал перенос длинной строки. Нюанс фокуса: после закрытия Settings редактор теряет key-focus (`es_bracket_refresh` чистит пару до клика в редактор).
+
+**Чистый выход.** Три инстанса завершены Bred4 → Quit Bred4; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` (17:58:06 pid 41379, 17:59:35 pid 41610, 18:01:07 pid 41650). App Support восстановлен из бэкапа — `settings.ini` снова исходный (`crosshair=1`, `highlight_brackets=1`, `wrap=1`, без `[indent]` и `[settings]`).
