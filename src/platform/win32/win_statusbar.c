@@ -159,5 +159,9 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
     if (session->meta.has_notified)
         pending = session->meta.notified.exists ? L"changed on disk"
                                                 : L"file deleted";
+    else if (session->meta.rec_failed)
+        pending = L"recovery failed";
+    else if (session->meta.rec_paused)
+        pending = L"recovery off: large file";
     SendMessageW(bar, SB_SETTEXTW, 5, (LPARAM)pending);
 }

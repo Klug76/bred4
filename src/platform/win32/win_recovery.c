@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#include <wctype.h>
 #include <stdint.h>
 #include <limits.h>
 #include "win_recovery.h"
@@ -42,6 +43,12 @@
 
 /* The internal form may be up to 3x the raw file (every byte an escape). */
 #define REC_MAX_BYTES  (3u * BRD_MAX_FILE_SIZE + 4096u)
+
+/* One owned container per process (one document per process). The mutex
+ * is an existence marker, not a wait lock: the object dies with the last
+ * handle, i.e. with the process. */
+static HANDLE g_lock;
+static WCHAR  g_lock_path[MAX_PATH];
 
 typedef struct {
     uint8_t *p;
@@ -188,6 +195,88 @@ static bool claim_base(const WCHAR *claim, WCHAR out[MAX_PATH], DWORD *out_pid)
     memcpy(out, claim, base * sizeof(WCHAR));
     out[base] = 0;
     return true;
+}
+
+static uint64_t lock_hash(const WCHAR *s)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (; s && *s; s++) {
+        h ^= (uint64_t)(uint16_t)towlower(*s);
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+/* The mutex is keyed by the base name, so a claim and its .brd share it. */
+static bool lock_base_path(const WCHAR *file, WCHAR out[MAX_PATH])
+{
+    if (!file || !file[0]) return false;
+    WCHAR base[MAX_PATH];
+    const WCHAR *use = file;
+    if (claim_base(file, base, NULL)) use = base;
+    wcsncpy(out, use, MAX_PATH - 1);
+    out[MAX_PATH - 1] = 0;
+    return true;
+}
+
+static bool lock_name(const WCHAR *path, WCHAR out[64])
+{
+    int k = swprintf(out, 64, L"Global\\Bred4Recovery-%016I64x",
+                     (ULONGLONG)lock_hash(path));
+    return k > 0 && k < 64;
+}
+
+static bool lock_live(const WCHAR *path)
+{
+    WCHAR base[MAX_PATH], name[64];
+    if (!lock_base_path(path, base) || !lock_name(base, name)) return false;
+    if (g_lock && _wcsicmp(g_lock_path, base) == 0) return true;
+    HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, name);
+    if (h) {
+        CloseHandle(h);
+        return true;
+    }
+    return GetLastError() == ERROR_ACCESS_DENIED;
+}
+
+static bool lock_acquire(const WCHAR *path)
+{
+    WCHAR base[MAX_PATH], name[64];
+    if (!lock_base_path(path, base) || !lock_name(base, name)) return false;
+    if (g_lock && _wcsicmp(g_lock_path, base) == 0) return true;
+
+    HANDLE h = CreateMutexW(NULL, FALSE, name);
+    if (!h) {
+        win_log(WIN_LOG_ERROR, "recovery: lock create failed (err %lu): %ls",
+                GetLastError(), base);
+        return false;
+    }
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        win_log(WIN_LOG_WARN, "recovery: container is in use: %ls", base);
+        return false;
+    }
+    if (g_lock) CloseHandle(g_lock);
+    g_lock = h;
+    wcsncpy(g_lock_path, base, MAX_PATH - 1);
+    g_lock_path[MAX_PATH - 1] = 0;
+    return true;
+}
+
+static void lock_release_for(const WCHAR *path)
+{
+    if (!g_lock || !g_lock_path[0]) return;
+    WCHAR base[MAX_PATH];
+    if (!lock_base_path(path, base)) return;
+    if (_wcsicmp(g_lock_path, base) == 0)
+        win_recovery_lock_release();
+}
+
+void win_recovery_lock_release(void)
+{
+    if (g_lock) CloseHandle(g_lock);
+    g_lock = NULL;
+    g_lock_path[0] = 0;
 }
 
 /* Rename preserves the recovery file's mtime; the claim's age must start
@@ -391,8 +480,8 @@ static RecProbe recovery_probe(const WCHAR *file, uint16_t *out_version)
     return version == REC_VERSION ? REC_PROBE_CURRENT : REC_PROBE_FOREIGN;
 }
 
-bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
-                        WCHAR inout_file[MAX_PATH])
+static bool rec_write(BrdDoc *doc, const RecoveryInfo *info,
+                      WCHAR inout_file[MAX_PATH], bool force)
 {
     if (!doc || !info || !inout_file) return false;
 
@@ -448,6 +537,11 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
             win_log(WIN_LOG_ERROR, "recovery: cannot pick a file name");
             return false;
         }
+    }
+
+    if (!force && !lock_acquire(final)) {
+        free(snap);
+        return false;
     }
 
     WCHAR tmp[MAX_PATH];
@@ -540,6 +634,18 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
     return true;
 }
 
+bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
+                        WCHAR inout_file[MAX_PATH])
+{
+    return rec_write(doc, info, inout_file, false);
+}
+
+bool win_recovery_write_forced(BrdDoc *doc, const RecoveryInfo *info,
+                               WCHAR inout_file[MAX_PATH])
+{
+    return rec_write(doc, info, inout_file, true);
+}
+
 bool win_recovery_peek(const WCHAR *file, RecoveryInfo *info)
 {
     RecoveryInfo tmp;
@@ -602,7 +708,7 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
 
     RecoveryInfo tmp;
     uint32_t header_size = 0, snap_len = 0;
-    if (!read_header_handle(h, &tmp, &header_size, &snap_len, NULL)
+    if (!read_header_handle(h, &tmp, &header_size, &snap_len, &tmp.time_ft)
         || snap_len < 32 || snap_len > REC_MAX_BYTES) {
         CloseHandle(h);
         return NULL;
@@ -643,6 +749,12 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
         return NULL;
     }
     free(snap);
+    if (!lock_acquire(file)) {
+        if (out_status) *out_status = WIN_RECOVERY_LOAD_IO;
+        if (doc->file) brd_file_close(doc->file);
+        brd_doc_close(doc);
+        return NULL;
+    }
     if (out_status) *out_status = WIN_RECOVERY_LOAD_OK;
     if (info) *info = tmp;
     if (out_file) *out_file = doc->file;
@@ -652,7 +764,10 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
 bool win_recovery_delete(const WCHAR *file)
 {
     if (!file || !file[0]) return true;
-    if (DeleteFileW(file)) return true;
+    if (DeleteFileW(file)) {
+        lock_release_for(file);
+        return true;
+    }
     DWORD e = GetLastError();
     if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return true;
     win_log(WIN_LOG_WARN, "recovery: delete failed: %ls (err %lu)", file, e);
@@ -678,6 +793,7 @@ bool win_recovery_quarantine(const WCHAR *file, const WCHAR *tag,
             return false;
         }
         win_log(WIN_LOG_WARN, "recovery: quarantined %ls as %ls", file, dst);
+        lock_release_for(file);
         if (out_quarantined) wcscpy(out_quarantined, dst);
         return true;
     }
@@ -722,6 +838,11 @@ bool win_recovery_claim_next(const WCHAR *only_path, WCHAR out_claim[MAX_PATH])
         WCHAR path[MAX_PATH];
         if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName) <= 0)
             continue;
+        if (lock_live(path)) {
+            win_log(WIN_LOG_INFO, "recovery: skipped live container: %ls",
+                    path);
+            continue;
+        }
 
         RecoveryInfo info;
         uint64_t time_ft = 0;
@@ -885,6 +1006,7 @@ void win_recovery_cleanup(void)
     WCHAR *paths = scan_files(dir, L"*.brd", &count, &times);
     for (size_t i = 0; i < count; i++) {
         WCHAR *path = paths + i * MAX_PATH;
+        if (lock_live(path)) continue;
         RecoveryInfo info;
         if (recovery_read_header(path, &info, NULL, NULL, NULL))
             continue;

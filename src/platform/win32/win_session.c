@@ -410,6 +410,8 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     strncpy(s->meta.lang, info->lang, sizeof(s->meta.lang) - 1);
     s->meta.lang[sizeof(s->meta.lang) - 1] = 0;
     s->meta.disk = info->disk;
+    s->meta.recovered = true;
+    s->meta.recovered_time_ft = info->time_ft;
     s->meta.dirty = true;
     s->meta.saved_once = true;
     if (doc && info->eol_policy != BRD_EOL_NONE)
@@ -439,6 +441,8 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
                 "baseline: %ls", s->meta.path);
     s->meta.has_notified = false;
     s->meta.saved_once = true;
+    s->meta.recovered = false;
+    s->meta.recovered_time_ft = 0;
     brd_doc_mark_saved(s->doc);
     s->meta.dirty = brd_edit_dirty(s->doc, s->meta.saved_once);
     if (path_changed && !s->meta.lang[0])

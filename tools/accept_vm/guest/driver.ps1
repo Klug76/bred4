@@ -1,7 +1,9 @@
 # bred4 GUI acceptance driver (runs in the guest's interactive session).
 # Scenarios: S1 menus, S2 Replace All, S3 print window, S4 settings, S5 exit,
 # S6 live system theme switch + toolbar survival, S7 end-session block,
-# S8 color emoji fitted into the 2-cell slot.
+# S8 color emoji fitted into the 2-cell slot, S9 elevated save,
+# S10 periodic recovery (crash restore, undo-to-clean, Don't Save,
+# second instance). S9/S10 run alone (-Scenarios S9|S10).
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -1743,6 +1745,228 @@ $f.Height = 120
     }
 }
 
+# ---------------------------------------------------------------- S10
+# Periodic recovery: container appears without a save, survives a hard
+# kill, restores with the (recovered) marker, drops on undo-to-clean, is
+# not resurrected by Don't Save, and a live container is not claimed by a
+# second instance.
+function Get-S10Main([int]$procId) {
+    return @(Get-AppWindows $procId 'Bred4MainWnd') |
+           Select-Object -First 1
+}
+function Get-S10Rec([string]$dir) {
+    return @(Get-ChildItem -Path $dir -Filter 'rec-*.brd' `
+            -ErrorAction SilentlyContinue)
+}
+function Send-S10Char([IntPtr]$pane, [int]$code) {
+    [void][Bred4Win]::PostMessageW($pane, 0x0102, [IntPtr]$code, [IntPtr]1)
+}
+function Wait-S10Title([int]$procId, [string]$needle, [bool]$present,
+                       [int]$timeoutMs) {
+    $deadline = (Get-Date).AddMilliseconds($timeoutMs)
+    do {
+        $w = Get-S10Main $procId
+        if ($w) {
+            $has = $w.title.Contains($needle)
+            if ($has -eq $present) { return $w }
+        }
+        Start-Sleep -Milliseconds 150
+    } while ((Get-Date) -lt $deadline)
+    return $null
+}
+function Start-S10NoArgs {
+    $p = Start-Process -FilePath $Exe -PassThru
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 250
+        $main = @(Get-AppWindows $p.Id 'Bred4MainWnd') |
+                Select-Object -First 1
+        if ($main) { return @{ proc = $p; hwnd = $main.hwnd } }
+        if ($p.HasExited) { break }
+    }
+    return @{ proc = $p; hwnd = [IntPtr]::Zero }
+}
+function Invoke-S10 {
+    $recDir = 'C:\testshare\s10-rec'
+    $doc = Join-Path $AppDir 's10.txt'
+    $script:extra.s10 = @{}
+    $script:methods += "s10: BRED4_RECOVERY_DIR=$recDir"
+    $oldRec = $env:BRED4_RECOVERY_DIR
+    $env:BRED4_RECOVERY_DIR = $recDir
+    $env:BRED4_LOG = 'info'
+    $env:BRED4_LOG_FILE = $Log
+    $apps = @()
+    try {
+        if (Test-Path $recDir) { Remove-Item $recDir -Recurse -Force }
+        New-Item -ItemType Directory -Path $recDir -Force | Out-Null
+        Remove-Item $Log -Force -ErrorAction SilentlyContinue
+
+        # A: periodic snapshot, hard kill, restore, save, marker cleared.
+        [IO.File]::WriteAllText($doc, "base line`r`n")
+        $a = Start-AppEx $doc
+        $apps += $a
+        Step 's10a-start' ($a.hwnd -ne [IntPtr]::Zero) `
+            ("pid={0}" -f $a.proc.Id)
+        [void][Bred4Win]::SetForegroundWindow($a.hwnd)
+        $pane = Get-EditPane $a.hwnd
+        Step 's10a-pane' ($pane -ne $null) 'edit pane'
+        if (-not $pane) { throw 'edit pane missing' }
+        Send-S10Char $pane.hwnd 0x78
+        $dirty = Wait-S10Title $a.proc.Id '*' $true 5000
+        Step 's10a-dirty' ($dirty -ne $null) 'dirty title'
+        $recs = @()
+        for ($i = 0; $i -lt 40 -and $recs.Count -eq 0; $i++) {
+            Start-Sleep -Milliseconds 250
+            $recs = Get-S10Rec $recDir
+        }
+        Step 's10a-container' ($recs.Count -ge 1) `
+            ("files={0}" -f $recs.Count)
+        Shot 's10a-container'
+
+        Stop-Process -Id $a.proc.Id -Force -ErrorAction SilentlyContinue
+        [void]$a.proc.WaitForExit(5000)
+
+        $b = Start-AppEx $doc
+        $apps += $b
+        $restored = Wait-S10Title $b.proc.Id '(recovered)' $true 10000
+        Step 's10a-restored' ($restored -ne $null) `
+            ("title={0}" -f $(if ($restored) { $restored.title } else { '' }))
+        $logText = if (Test-Path $Log) { Get-Content $Log -Raw } else { '' }
+        Step 's10a-log-restored' ($logText -match 'recovery: restored') `
+            'recovery: restored'
+        Shot 's10a-restored'
+
+        Post-Cmd $b.hwnd 202 | Out-Null
+        $saved = Wait-S10Title $b.proc.Id '(recovered)' $false 5000
+        Step 's10a-saved' ($saved -ne $null) `
+            ("title={0}" -f $(if ($saved) { $saved.title } else { '' }))
+        $text = if (Test-Path $doc) { [IO.File]::ReadAllText($doc) } else { '' }
+        Step 's10a-text' ($text.Contains('x')) $text.Trim()
+        $code = Close-App $b
+        Step 's10a-close' ($code -eq 0) ("exit={0}" -f $code)
+
+        # B: undo back to the saved baseline drops the container.
+        [IO.File]::WriteAllText($doc, "undo base`r`n")
+        $c = Start-AppEx $doc
+        $apps += $c
+        [void][Bred4Win]::SetForegroundWindow($c.hwnd)
+        $pane = Get-EditPane $c.hwnd
+        Step 's10b-start' ($pane -ne $null) 'edit pane'
+        if (-not $pane) { throw 'edit pane missing' }
+        Send-S10Char $pane.hwnd 0x79
+        [void](Wait-S10Title $c.proc.Id '*' $true 5000)
+        $recs = @()
+        for ($i = 0; $i -lt 40 -and $recs.Count -eq 0; $i++) {
+            Start-Sleep -Milliseconds 250
+            $recs = Get-S10Rec $recDir
+        }
+        Step 's10b-container' ($recs.Count -ge 1) `
+            ("files={0}" -f $recs.Count)
+        Post-Cmd $c.hwnd 600 | Out-Null
+        $clean = Wait-S10Title $c.proc.Id '*' $false 5000
+        Step 's10b-clean' ($clean -ne $null) 'clean title'
+        $recs = @(Get-S10Rec $recDir)
+        for ($i = 0; $i -lt 30 -and $recs.Count -gt 0; $i++) {
+            Start-Sleep -Milliseconds 250
+            $recs = @(Get-S10Rec $recDir)
+        }
+        Step 's10b-dropped' ($recs.Count -eq 0) `
+            ("files={0}" -f $recs.Count)
+        Stop-Process -Id $c.proc.Id -Force -ErrorAction SilentlyContinue
+        [void]$c.proc.WaitForExit(5000)
+
+        $d = Start-AppEx $doc
+        $apps += $d
+        Start-Sleep -Milliseconds 1500
+        $dTitle = Get-S10Main $d.proc.Id
+        Step 's10b-no-restore' ($dTitle -and
+             -not $dTitle.title.Contains('(recovered)')) `
+            ("title={0}" -f $(if ($dTitle) { $dTitle.title } else { '' }))
+        [void](Close-App $d)
+
+        # C: Don't Save without a container must not resurrect the text.
+        [IO.File]::WriteAllText($doc, "discard base`r`n")
+        $e = Start-AppEx $doc
+        $apps += $e
+        [void][Bred4Win]::SetForegroundWindow($e.hwnd)
+        $pane = Get-EditPane $e.hwnd
+        Step 's10c-start' ($pane -ne $null) 'edit pane'
+        if (-not $pane) { throw 'edit pane missing' }
+        Send-S10Char $pane.hwnd 0x7A
+        $closed = Close-S9App -procId $e.proc.Id -hwnd $e.hwnd `
+                  -discardLabel "Don't Save"
+        Step 's10c-discarded' $closed 'closed via Don''t Save'
+        Start-Sleep -Seconds 2
+        $recs = @(Get-S10Rec $recDir)
+        Step 's10c-no-container' ($recs.Count -eq 0) `
+            ("files={0}" -f $recs.Count)
+        $f = Start-AppEx $doc
+        $apps += $f
+        Start-Sleep -Milliseconds 1500
+        $fTitle = Get-S10Main $f.proc.Id
+        Step 's10c-no-restore' ($fTitle -and
+             -not $fTitle.title.Contains('(recovered)')) `
+            ("title={0}" -f $(if ($fTitle) { $fTitle.title } else { '' }))
+        [void](Close-App $f)
+
+        # D: a live container is skipped by a second instance.
+        [IO.File]::WriteAllText($doc, "live base`r`n")
+        $g = Start-AppEx $doc
+        $apps += $g
+        [void][Bred4Win]::SetForegroundWindow($g.hwnd)
+        $pane = Get-EditPane $g.hwnd
+        Step 's10d-start' ($pane -ne $null) 'edit pane'
+        if (-not $pane) { throw 'edit pane missing' }
+        Send-S10Char $pane.hwnd 0x71
+        $recs = @()
+        for ($i = 0; $i -lt 40 -and $recs.Count -eq 0; $i++) {
+            Start-Sleep -Milliseconds 250
+            $recs = Get-S10Rec $recDir
+        }
+        Step 's10d-container' ($recs.Count -ge 1) `
+            ("files={0}" -f $recs.Count)
+        if ($recs.Count -eq 0) { throw 'no live container' }
+        $before = (Get-Item $recs[0].FullName).LastWriteTimeUtc
+
+        $h = Start-S10NoArgs
+        $apps += $h
+        Start-Sleep -Seconds 2
+        $hTitle = Get-S10Main $h.proc.Id
+        Step 's10d-b-start' ($hTitle -and
+             -not $hTitle.title.Contains('(recovered)')) `
+            ("title={0}" -f $(if ($hTitle) { $hTitle.title } else { '' }))
+        $logText = if (Test-Path $Log) { Get-Content $Log -Raw } else { '' }
+        Step 's10d-log-skip' ($logText -match 'skipped live container') `
+            'skipped live container'
+
+        [void][Bred4Win]::SetForegroundWindow($g.hwnd)
+        $pane = Get-EditPane $g.hwnd
+        Send-S10Char $pane.hwnd 0x72
+        Start-Sleep -Seconds 5
+        $recs = @(Get-S10Rec $recDir)
+        $after = if ($recs.Count -gt 0) {
+            (Get-Item $recs[0].FullName).LastWriteTimeUtc
+        } else { $before }
+        Step 's10d-a-writes' ($after -gt $before) `
+            ("before={0} after={1}" -f $before, $after)
+        Shot 's10d-two-instances'
+
+        [void](Close-App $h)
+        Stop-Process -Id $g.proc.Id -Force -ErrorAction SilentlyContinue
+        [void]$g.proc.WaitForExit(5000)
+    } finally {
+        foreach ($p in $apps) {
+            if ($p -and $p.proc -and -not $p.proc.HasExited) {
+                Stop-Process -Id $p.proc.Id -Force -ErrorAction SilentlyContinue
+            }
+        }
+        if ($oldRec) { $env:BRED4_RECOVERY_DIR = $oldRec }
+        else { Remove-Item Env:\BRED4_RECOVERY_DIR -ErrorAction SilentlyContinue }
+        if (Test-Path $recDir) {
+            Remove-Item $recDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
@@ -1752,6 +1976,12 @@ try {
     $onlyS9 = ($want.Count -eq 1 -and $want[0] -eq 'S9')
     if ($onlyS9) {
         Invoke-S9
+        Save-Result
+    }
+
+    $onlyS10 = ($want.Count -eq 1 -and $want[0] -eq 'S10')
+    if ($onlyS10) {
+        Invoke-S10
         Save-Result
     }
 

@@ -1,5 +1,16 @@
 #include "win_main_internal.h"
+#include "win_recovery_sched.h"
 #include "win_elevate.h"
+#include <limits.h>
+
+#define RECOVERY_TIMER 3
+
+static WinRecoverySched g_rec_sched;
+static bool g_rec_shutdown;
+static bool g_rec_write_failed;
+
+static void recovery_periodic_tick(void);
+static void recovery_set_status(bool paused, bool failed);
 
 void recovery_session_end_unblock(void)
 {
@@ -8,9 +19,14 @@ void recovery_session_end_unblock(void)
     win_log(WIN_LOG_INFO, "endsession: unblocked");
 }
 
-void recovery_forget(void)
+/* Deletes the tracked container without touching the shutdown block
+ * reason. Used by save/new/open, by the tick when the document returns
+ * to clean, and by recovery_forget. */
+void recovery_drop_current(void)
 {
-    recovery_session_end_unblock();
+    win_recovery_sched_reset(&g_rec_sched);
+    g_rec_write_failed = false;
+    if (g_main) KillTimer(g_main, RECOVERY_TIMER);
     if (!g_recovery_file[0]) return;
     if (!win_recovery_delete(g_recovery_file)) {
         win_log(WIN_LOG_WARN, "recovery: delete failed, still tracking %ls",
@@ -19,6 +35,13 @@ void recovery_forget(void)
     }
     win_log(WIN_LOG_INFO, "recovery: dropped %ls", g_recovery_file);
     g_recovery_file[0] = 0;
+}
+
+void recovery_forget(void)
+{
+    recovery_session_end_unblock();
+    recovery_drop_current();
+    recovery_set_status(false, false);
 }
 
 static void clamp_placement(WINDOWPLACEMENT *wp)
@@ -172,12 +195,38 @@ void recovery_quarantine_claim(const WCHAR *claim,
     win_recovery_quarantine(file, L"bad", NULL);
 }
 
-bool recovery_write_if_dirty(void)
+static void recovery_status_refresh(void)
 {
-    if (!g_session.doc || !win_session_dirty(&g_session)) {
-        recovery_forget();
-        return true;
-    }
+    if (g_status) win_statusbar_set_doc(g_status, &g_session);
+}
+
+static void recovery_set_status(bool paused, bool failed)
+{
+    if (g_session.meta.rec_paused == paused
+        && g_session.meta.rec_failed == failed)
+        return;
+    g_session.meta.rec_paused = paused;
+    g_session.meta.rec_failed = failed;
+    recovery_status_refresh();
+}
+
+/* The snapshot bound needs the line count and the text bytes. When the
+ * line index alone exceeds the cap, the O(lines) text walk is skipped and
+ * zero bytes are passed; the bound is still over the cap. */
+static void recovery_doc_size(uint64_t *text_bytes, uint64_t *line_count)
+{
+    *text_bytes = 0;
+    *line_count = 0;
+    if (!g_session.doc) return;
+    *line_count = (uint64_t)g_session.doc->line_count;
+    if (win_recovery_sched_snapshot_bound(0, *line_count)
+        <= WIN_REC_PERIODIC_MAX)
+        *text_bytes = brd_doc_text_bytes(g_session.doc);
+}
+
+static bool recovery_write_current(bool forced)
+{
+    if (!g_session.doc) return false;
 
     RecoveryInfo info;
     memset(&info, 0, sizeof(info));
@@ -204,11 +253,163 @@ bool recovery_write_if_dirty(void)
                     GetLastError());
     }
 
-    if (!win_recovery_write(g_session.doc, &info, g_recovery_file)) {
+    return forced
+        ? win_recovery_write_forced(g_session.doc, &info, g_recovery_file)
+        : win_recovery_write(g_session.doc, &info, g_recovery_file);
+}
+
+static void recovery_arm(void);
+
+static void CALLBACK recovery_timer_proc(HWND wnd, UINT msg, UINT_PTR id,
+                                         DWORD ticks)
+{
+    (void)msg;
+    (void)id;
+    (void)ticks;
+    if (!wnd) return;
+    KillTimer(wnd, RECOVERY_TIMER);
+    recovery_periodic_tick();
+    recovery_arm();
+}
+
+static void recovery_arm(void)
+{
+    if (!g_main || g_rec_shutdown) return;
+    uint64_t now = GetTickCount64();
+    uint64_t next = win_recovery_sched_next_ms(&g_rec_sched, now);
+    if (!next) {
+        KillTimer(g_main, RECOVERY_TIMER);
+        return;
+    }
+    uint64_t delay = next > now ? next - now : 1;
+    if (delay > INT_MAX) delay = INT_MAX;
+    if (!SetTimer(g_main, RECOVERY_TIMER, (UINT)delay, recovery_timer_proc))
+        win_log(WIN_LOG_WARN, "recovery: timer arm failed (err %lu)",
+                GetLastError());
+}
+
+void recovery_note_edit(void)
+{
+    if (!g_session.doc || g_rec_shutdown) return;
+    win_recovery_sched_note_edit(&g_rec_sched, GetTickCount64());
+    recovery_arm();
+}
+
+static void recovery_write_result(bool ok, uint64_t now)
+{
+    if (ok) {
+        win_recovery_sched_written(&g_rec_sched);
+        g_rec_write_failed = false;
+        recovery_set_status(false, false);
+        return;
+    }
+    win_recovery_sched_failed(&g_rec_sched, now);
+    if (!g_rec_write_failed) {
+        win_log(WIN_LOG_WARN, "recovery: write failed");
+        g_rec_write_failed = true;
+    }
+    recovery_set_status(false, true);
+}
+
+static void recovery_periodic_tick(void)
+{
+    if (!g_session.doc || g_rec_shutdown) return;
+
+    uint64_t text_bytes = 0, line_count = 0;
+    recovery_doc_size(&text_bytes, &line_count);
+    bool dirty = win_session_dirty(&g_session);
+    bool was_paused = g_rec_sched.paused;
+    uint64_t now = GetTickCount64();
+
+    switch (win_recovery_sched_tick(&g_rec_sched, dirty, text_bytes,
+                                    line_count, now)) {
+    case WIN_REC_DROP:
+        recovery_drop_current();
+        recovery_set_status(false, false);
+        break;
+    case WIN_REC_PAUSE:
+        if (!was_paused)
+            win_log(WIN_LOG_INFO,
+                    "recovery: periodic paused: document >16 MiB");
+        recovery_set_status(true, g_session.meta.rec_failed);
+        break;
+    case WIN_REC_WRITE:
+        recovery_write_result(recovery_write_current(false), now);
+        break;
+    default:
+        break;
+    }
+}
+
+void recovery_flush_background(void)
+{
+    if (!g_session.doc || g_rec_shutdown) return;
+
+    uint64_t text_bytes = 0, line_count = 0;
+    recovery_doc_size(&text_bytes, &line_count);
+    bool dirty = win_session_dirty(&g_session);
+    bool was_paused = g_rec_sched.paused;
+    uint64_t now = GetTickCount64();
+
+    switch (win_recovery_sched_flush(&g_rec_sched, dirty, text_bytes,
+                                     line_count)) {
+    case WIN_REC_DROP:
+        recovery_drop_current();
+        recovery_set_status(false, false);
+        break;
+    case WIN_REC_PAUSE:
+        if (!was_paused)
+            win_log(WIN_LOG_INFO,
+                    "recovery: background paused: document >16 MiB");
+        recovery_set_status(true, g_session.meta.rec_failed);
+        break;
+    case WIN_REC_WRITE:
+        recovery_write_result(recovery_write_current(false), now);
+        recovery_arm();
+        break;
+    default:
+        break;
+    }
+}
+
+bool recovery_write_if_dirty(void)
+{
+    if (!g_session.doc || !win_session_dirty(&g_session)) {
+        recovery_forget();
+        return true;
+    }
+
+    uint64_t now = GetTickCount64();
+    if (!recovery_write_current(true)) {
         win_log(WIN_LOG_ERROR, "recovery: write failed");
         return false;
     }
+    recovery_write_result(true, now);
     return true;
+}
+
+void recovery_shutdown(void)
+{
+    g_rec_shutdown = true;
+    win_recovery_sched_reset(&g_rec_sched);
+    if (g_main) KillTimer(g_main, RECOVERY_TIMER);
+    win_recovery_lock_release();
+}
+
+static void format_snap_time(uint64_t ft, WCHAR out[32])
+{
+    out[0] = 0;
+    if (!ft) return;
+    FILETIME f;
+    f.dwLowDateTime  = (DWORD)ft;
+    f.dwHighDateTime = (DWORD)(ft >> 32);
+    FILETIME local;
+    if (!FileTimeToLocalFileTime(&f, &local)) return;
+    SYSTEMTIME st;
+    if (!FileTimeToSystemTime(&local, &st)) return;
+    if (!GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, &st, NULL,
+                        out, 32))
+        out[0] = 0;
 }
 
 /* Restore a minimized window and ask the shell for the foreground.
@@ -216,15 +417,29 @@ bool recovery_write_if_dirty(void)
 void recovery_toast(int restored, bool primary_restored, bool child)
 {
     if (child || restored <= 0) return;
+    WCHAR when[32];
+    format_snap_time(g_session.meta.recovered_time_ft, when);
     if (restored == 1 && primary_restored) {
-        if (g_session.meta.path[0])
-            win_toast_show_path(L"Restored unsaved changes: ", g_session.meta.path);
+        WCHAR lead[64];
+        if (when[0])
+            swprintf(lead, ARRAYSIZE(lead),
+                     L"Restored unsaved changes from %ls: ", when);
         else
+            wcscpy(lead, L"Restored unsaved changes: ");
+        if (g_session.meta.path[0]) {
+            win_toast_show_path(lead, g_session.meta.path);
+            return;
+        }
+        if (when[0]) {
+            swprintf(lead, ARRAYSIZE(lead),
+                     L"Restored unsaved changes from %ls.", when);
+            win_toast_show(lead);
+        } else {
             win_toast_show(L"Restored unsaved changes.");
+        }
         return;
     }
     WCHAR text[96];
     swprintf(text, 96, L"Restored %d unsaved document(s).", restored);
     win_toast_show(text);
 }
-

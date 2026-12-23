@@ -806,6 +806,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_file_type.c
   src/platform/win32/win_lex_notice.c
   src/platform/win32/win_recovery.c
+  src/platform/win32/win_recovery_sched.c
   src/platform/win32/win_recovery_spawn.c
   src/platform/win32/win_mru.c
   src/platform/win32/win_state_file.c
@@ -1301,6 +1302,7 @@ target_compile_definitions(test_monkey_block_win32 PRIVATE WIN_LOG_TEST WIN_TOAS
 # cleanup of stale/invalid files (own temp directory via env override).
 add_executable(test_recovery_win32 tests/test_recovery_win32.c
   src/platform/win32/win_recovery.c
+  src/platform/win32/win_recovery_sched.c
   src/platform/win32/win_recovery_spawn.c
   src/platform/win32/win_file_io.c
   $<TARGET_OBJECTS:bred4_log_test_objs>

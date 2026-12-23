@@ -48,6 +48,10 @@ typedef struct {
     char         lang[16];              /* per-file syntax or "" = auto */
     bool         dirty;
     bool         saved_once;            /* dirty becomes sticky after it */
+    bool         recovered;             /* installed from a recovery container */
+    uint64_t     recovered_time_ft;     /* container timestamp (FILETIME) */
+    bool         rec_paused;            /* autosave off: snapshot over the cap */
+    bool         rec_failed;            /* the last autosave write failed */
     WinFileStat  notified;              /* disk state already reported */
     bool         has_notified;          /* notified is valid */
     WinFileStat  disk;                  /* mtime/size of the loaded file */

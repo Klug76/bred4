@@ -16,9 +16,14 @@
  * written atomically (.tmp + MoveFileExW). A file is claimed by renaming
  * it to "<name>.<pid>.claim" before loading; unclaim renames it back.
  *
+ * A live process holds a named mutex ("Global\Bred4Recovery-<hash>") for
+ * the container it owns: the scan and cleanup skip containers whose
+ * mutex still exists, so a second instance cannot claim a live snapshot.
+ * Process death closes the handle and drops the protection.
+ *
  * Policy lives in win_main; process spawning and the child environment
- * protocol live in win_recovery_spawn.h. This module only stores, finds,
- * loads and releases recovery containers.
+ * protocol live in win_recovery_spawn.h. This module stores, finds,
+ * loads and releases recovery containers and owns the liveness mutex.
  */
 
 #define BRED4_RECOVERY_DIR_ENV     L"BRED4_RECOVERY_DIR"
@@ -32,13 +37,24 @@ typedef struct {
     WinFileStat    disk;             /* base stat captured with the buffer */
     BrdViewPersist view;             /* caret, anchor and scroll */
     WINDOWPLACEMENT placement;
+    uint64_t       time_ft;          /* container timestamp (FILETIME) */
 } RecoveryInfo;
 
 /* Writes (or atomically replaces) the recovery file. When *inout_file is
  * empty a new name is generated and stored there; otherwise that tracked
- * file is replaced. */
+ * file is replaced. Acquires the liveness mutex and refuses the write when
+ * another process owns the name. */
 bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
                         WCHAR inout_file[MAX_PATH]);
+
+/* Session-end variant: writes even when the mutex cannot be acquired.
+ * Shutdown must not be blocked by a liveness conflict. */
+bool win_recovery_write_forced(BrdDoc *doc, const RecoveryInfo *info,
+                               WCHAR inout_file[MAX_PATH]);
+
+/* Releases the process-wide liveness mutex. The OS does this on exit;
+ * tests use it to simulate a dead owner. */
+void win_recovery_lock_release(void);
 
 /* Claims the newest valid recovery, or the newest one whose path matches
  * only_path (NULL/empty = any). Paths are compared as stored canonical

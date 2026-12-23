@@ -933,10 +933,13 @@ UTEST_F(SessionFixture, InstallRecoveryRoundTrip)
     info.save_bom = true;
     info.eol_policy = BRD_EOL_LF;
     info.disk = win_file_stat(path);
+    info.time_ft = 0x123456789abcdefull;
 
     win_session_install_recovery(&utest_fixture->s, file, doc, &info);
     ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
     ASSERT_TRUE(utest_fixture->s.meta.saved_once);
+    ASSERT_TRUE(utest_fixture->s.meta.recovered);
+    ASSERT_TRUE(utest_fixture->s.meta.recovered_time_ft == info.time_ft);
     ASSERT_EQ(0, doc->hist.pos);
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, info.path));
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.canon, info.path));
@@ -954,6 +957,33 @@ UTEST_F(SessionFixture, InstallRecoveryRoundTrip)
     ASSERT_TRUE(out.save_bom);
     ASSERT_EQ(BRD_EOL_LF, out.eol_policy);
     ASSERT_TRUE(win_file_stat_equal(&out.disk, &info.disk));
+}
+
+UTEST_F(SessionFixture, SaveClearsRecoveredFlag)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"recsave.txt", path));
+    ASSERT_TRUE(write_all(path, "xy"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "xy", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+
+    RecoveryInfo info;
+    memset(&info, 0, sizeof(info));
+    ASSERT_TRUE(win_path_canonical(path, info.path));
+    info.save_encoding = BRD_ENC_UTF8;
+    info.eol_policy = BRD_EOL_CRLF;
+    info.disk = win_file_stat(path);
+    info.time_ft = 7;
+    win_session_install_recovery(&utest_fixture->s, file, doc, &info);
+    ASSERT_TRUE(utest_fixture->s.meta.recovered);
+
+    win_session_save_committed(&utest_fixture->s, path, BRD_ENC_UTF8, false,
+                               BRD_EOL_CRLF);
+    ASSERT_FALSE(utest_fixture->s.meta.recovered);
+    ASSERT_TRUE(utest_fixture->s.meta.recovered_time_ft == 0);
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
 }
 
 UTEST_F(SessionFixture, RecoveryRejectsRelativePath)

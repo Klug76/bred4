@@ -1372,13 +1372,24 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   (`GENERIC_WRITE, FILE_SHARE_READ`): Save на живой файл падает с причиной,
   оригинал не трогается. TTY/POSIX уже не имеют мандаторного шаринга; mac —
   отдельный срез проброса `NSError`.
-- Recovery: снимок пишется только на завершении сеанса Windows; падение процесса или
+- Recovery: ~~снимок пишется только на завершении сеанса Windows; падение процесса или
   принудительное убийство покрываются, лишь если recovery уже лежит на диске (после
   восстановления или отменённого выключения). Периодический autosave с debounce —
-  кандидат. Не переносятся split-состояние, выделение и undo-история; NoName-окна пока
+  кандидат.~~ **СДЕЛАНО 23.12: периодический autosave.** `win_recovery_sched.{h,c}` —
+  чистый планировщик (debounce 3 с, hard 15 с, лимит 16 МиБ по оценке
+  `32 + 8·lines + text_bytes`), `RECOVERY_TIMER 3` в `win_main_recovery.c`, снимок
+  при `WM_ACTIVATEAPP` (тот же лимит), session end — forced без лимита; undo-to-clean
+  удаляет контейнер; `recovered`-маркер в заголовке и время снимка в тосте; статус
+  `recovery off: large file`/`recovery failed`; liveness — `Global\` named mutex на
+  контейнер (claim/cleanup пропускают живой файл). Тесты: политика/liveness/
+  cross-process в `test_recovery_win32`, session-флаги; gate 83/83 + 6/6 perf;
+  GUI-приёмка S10 — Hyper-V. План/аудит — `docs/notes/plan_win_recovery_autosave_2026-12-23.md`,
+  `audit_plan_win_recovery_autosave_2026-12-23.md`.
+  Не переносятся split-состояние, выделение и undo-история; NoName-окна пока
   неразличимы по заголовку (первая строка/номер); Open/DnD файла, уже открытого в другом
   экземпляре, окно не активирует (только CLI); hardlink'и с разными путями канонизация не
-  объединяет; несколько recovery на один путь не дедуплицируются.
+  объединяет; несколько recovery на один путь не дедуплицируются; baseline конфликта —
+  size+mtime без hash (P3).
 - **macOS: неблокирующий end session + recovery — сделано 30.11.** Recovery-
   контейнер вокруг `brd_doc_snapshot` (`RecoveryStore.swift`: UTF-8 path,
   encoding/BOM/EOL, disk baseline, `BrdViewPersist`; атомарная замена) живёт в

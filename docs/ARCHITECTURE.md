@@ -136,6 +136,24 @@ find-хит, reload-анкоры и clipboard-движок через
    `win_recovery_spawn`; оба в allow-list `fs_policy`. Файлы
    независимы: межфайловых инвариантов нет, поэтому набор не обязан быть атомарным,
    атомарен каждый файл по отдельности.
+
+   **Recovery (Windows, 23.12).** Контейнер `REC_VERSION 4` вокруг core
+   snapshot v2 (`win_recovery.{c,h}`) пишется атомарно в
+   `Recovery\rec-<pid>-<tick>-<n>.brd` (override `BRED4_RECOVERY_DIR`);
+   политика — `win_main_recovery.c` + чистый `win_recovery_sched.{c,h}`:
+   session end (`WM_QUERYENDSESSION`, forced, без лимита), periodic для
+   dirty (debounce 3 с, жёсткий максимум 15 с), потеря активации
+   (`WM_ACTIVATEAPP`, тот же лимит). Снимок пишется, если
+   `32 + 8·lines + text_bytes` (верхняя оценка) ≤ 16 МиБ; больше —
+   `recovery off: large file` в статус-строке, ошибка записи —
+   `recovery failed`. Save/new/open/close и undo-to-clean удаляют
+   контейнер. Один owning-контейнер на процесс защищён named mutex
+   `Global\Bred4Recovery-<fnv64 пути>` (маркер существования, не
+   Wait-lock): `claim_next`/cleanup пропускают живой файл, поэтому второй
+   экземпляр не захватывает чужой буфер. Restore silent + тост со временем
+   снимка; буфер dirty до первого save, в заголовке `(recovered)`.
+   Save-time конфликт с диском — существующий `win_session_save_conflict`
+   по baseline из контейнера.
 4. **Shell-диалоги Open/Save** — обход каталога выполняет comdlg32 (встроенный
    шаблон) или shell через `IFileDialog` (опция `system_file_dialogs`); превью
    выделенного файла считается осознанным кликом пользователя.

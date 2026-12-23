@@ -15,8 +15,10 @@
 #include "core/brd_doc.h"
 #include "core/brd_save.h"
 #include "platform/win32/win_recovery.h"
+#include "platform/win32/win_recovery_sched.h"
 #include "platform/win32/win_recovery_spawn.h"
 #include "platform/win32/win_log.h"
+#include "core/brd_snapshot.h"
 #include "test_vmem.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -237,6 +239,8 @@ static bool write_rec_pair(const WCHAR *dir, FloPool *pool)
     bool ok = fill_info(&info, a) && win_recovery_write(doc, &info, tracked);
     tracked[0] = 0;
     ok = ok && fill_info(&info, b) && win_recovery_write(doc, &info, tracked);
+    /* the pair stands for two crashed owners: no live lock */
+    win_recovery_lock_release();
     close_doc(doc);
     return ok;
 }
@@ -305,6 +309,7 @@ UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
     CharUpperW(variant);
 
     WCHAR claim[MAX_PATH];
+    win_recovery_lock_release();   /* the writer process is gone */
     ASSERT_TRUE(win_recovery_claim_next(variant, claim));
 
     RecoveryInfo loaded_info;
@@ -348,6 +353,7 @@ UTEST_F(RecFixture, ForeignPathDoesNotMatch)
     ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
 
     WCHAR claim[MAX_PATH];
+    win_recovery_lock_release();   /* the writer process is gone */
     ASSERT_FALSE(win_recovery_claim_next(b, claim));
     ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
 
@@ -639,6 +645,7 @@ UTEST_F(RecFixture, FanOutSkipsClaimed)
     ASSERT_EQ(2u, count_brd(utest_fixture->dir));
 
     WCHAR claim1[MAX_PATH], claim2[MAX_PATH];
+    win_recovery_lock_release();
     ASSERT_TRUE(win_recovery_claim_next(NULL, claim1));
     ASSERT_EQ(1u, count_brd(utest_fixture->dir));   /* the claim is hidden */
     ASSERT_TRUE(win_recovery_claim_next(NULL, claim2));
@@ -697,6 +704,7 @@ UTEST_F(RecFixture, FreshClaimSurvivesCleanup)
      * so claim_next has to touch it */
     ASSERT_TRUE(set_file_time_old(tracked));
     WCHAR claim[MAX_PATH];
+    win_recovery_lock_release();   /* the writer process is gone */
     ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
     win_recovery_cleanup();
     ASSERT_TRUE(GetFileAttributesW(claim) != INVALID_FILE_ATTRIBUTES);
@@ -933,6 +941,312 @@ UTEST(RecoveryStatus, Retryable)
     ASSERT_TRUE(win_recovery_status_retryable(WIN_RECOVERY_LOAD_IO));
 }
 
+UTEST(RecoverySched, DebounceAndHardDeadline)
+{
+    WinRecoverySched s = { 0 };
+    win_recovery_sched_note_edit(&s, 0);
+    ASSERT_TRUE(win_recovery_sched_next_ms(&s, 0) == 3000);
+    ASSERT_FALSE(win_recovery_sched_should_write(&s, 2999));
+    ASSERT_TRUE(win_recovery_sched_should_write(&s, 3000));
+
+    win_recovery_sched_note_edit(&s, 2000);
+    ASSERT_FALSE(win_recovery_sched_should_write(&s, 4999));
+    ASSERT_TRUE(win_recovery_sched_should_write(&s, 5000));
+
+    win_recovery_sched_reset(&s);
+    for (uint64_t t = 0; t <= 14000; t += 2000)
+        win_recovery_sched_note_edit(&s, t);
+    ASSERT_FALSE(win_recovery_sched_should_write(&s, 14999));
+    ASSERT_TRUE(win_recovery_sched_should_write(&s, 15000));
+}
+
+UTEST(RecoverySched, NextNeverUnderflows)
+{
+    WinRecoverySched s = { 0 };
+    ASSERT_TRUE(win_recovery_sched_next_ms(&s, 100) == 0);
+    win_recovery_sched_note_edit(&s, 100);
+    ASSERT_TRUE(win_recovery_sched_next_ms(&s, 100) == 3100);
+    ASSERT_TRUE(win_recovery_sched_next_ms(&s, 3000) == 3100);
+    ASSERT_TRUE(win_recovery_sched_next_ms(&s, 20000) == 20000);
+}
+
+UTEST(RecoverySched, FailureRetriesAfterDebounce)
+{
+    WinRecoverySched s = { 0 };
+    win_recovery_sched_note_edit(&s, 0);
+    ASSERT_TRUE(win_recovery_sched_should_write(&s, 3000));
+    win_recovery_sched_failed(&s, 3000);
+    ASSERT_FALSE(win_recovery_sched_should_write(&s, 3000));
+    ASSERT_TRUE(win_recovery_sched_should_write(&s, 6000));
+    win_recovery_sched_written(&s);
+    ASSERT_TRUE(win_recovery_sched_next_ms(&s, 6000) == 0);
+    ASSERT_FALSE(win_recovery_sched_should_write(&s, 60000));
+}
+
+UTEST(RecoverySched, PauseLatchAndShrink)
+{
+    WinRecoverySched s = { 0 };
+    win_recovery_sched_note_edit(&s, 0);
+    uint64_t cap = WIN_REC_PERIODIC_MAX;
+    ASSERT_EQ(WIN_REC_PAUSE,
+              win_recovery_sched_tick(&s, true, cap, 1, 3000));
+    ASSERT_TRUE(s.paused);
+    ASSERT_FALSE(s.active);
+
+    win_recovery_sched_note_edit(&s, 4000);
+    ASSERT_EQ(WIN_REC_PAUSE,
+              win_recovery_sched_tick(&s, true, cap, 1, 7000));
+    ASSERT_TRUE(s.paused);
+
+    win_recovery_sched_note_edit(&s, 7500);
+    ASSERT_EQ(WIN_REC_WRITE,
+              win_recovery_sched_tick(&s, true, 0, 1, 10500));
+    ASSERT_FALSE(s.paused);
+}
+
+UTEST(RecoverySched, TickAndFlushDecisions)
+{
+    WinRecoverySched s = { 0 };
+    ASSERT_EQ(WIN_REC_DROP, win_recovery_sched_tick(&s, false, 0, 0, 0));
+
+    win_recovery_sched_note_edit(&s, 0);
+    ASSERT_EQ(WIN_REC_NONE, win_recovery_sched_tick(&s, true, 0, 1, 100));
+    ASSERT_EQ(WIN_REC_WRITE, win_recovery_sched_tick(&s, true, 0, 1, 3000));
+
+    win_recovery_sched_written(&s);
+    win_recovery_sched_note_edit(&s, 4000);
+    ASSERT_EQ(WIN_REC_WRITE, win_recovery_sched_flush(&s, true, 0, 1));
+    win_recovery_sched_written(&s);
+    ASSERT_EQ(WIN_REC_NONE, win_recovery_sched_flush(&s, true, 0, 1));
+    ASSERT_EQ(WIN_REC_DROP, win_recovery_sched_flush(&s, false, 0, 1));
+}
+
+UTEST(RecoverySched, SnapshotBound)
+{
+    ASSERT_TRUE(win_recovery_sched_snapshot_bound(0, 1) == 40);
+    uint64_t cap = WIN_REC_PERIODIC_MAX;
+    ASSERT_TRUE(win_recovery_sched_fits(cap - 40, 1, cap));
+    ASSERT_FALSE(win_recovery_sched_fits(cap - 39, 1, cap));
+    ASSERT_FALSE(win_recovery_sched_fits(0, UINT64_MAX, cap));
+}
+
+UTEST_F(RecFixture, SnapshotWithinBound)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "abc\ndef\n");
+    ASSERT_TRUE(doc != NULL);
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint64_t bound = win_recovery_sched_snapshot_bound(
+        brd_doc_text_bytes(doc), (uint64_t)doc->line_count);
+    ASSERT_TRUE((uint64_t)len <= bound);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, WriteLocksUntilReleased)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(NULL, claim));
+    win_recovery_lock_release();
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    win_recovery_delete(back);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, RewriteKeepsLock)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(NULL, claim));
+    win_recovery_lock_release();
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    win_recovery_delete(back);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, NewNameMovesLock)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR a[MAX_PATH] = L"";
+    WCHAR b[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, a));
+    ASSERT_TRUE(win_recovery_write(doc, &info, b));
+    ASSERT_NE(0, wcscmp(a, b));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+    ASSERT_NE(0, wcscmp(claim, b));
+    WCHAR probe[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(NULL, probe));
+
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    ASSERT_EQ(0, wcscmp(back, a));
+    win_recovery_delete(back);
+
+    win_recovery_lock_release();
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    win_recovery_delete(back);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, DeleteReleasesLock)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR backup[MAX_PATH];
+    ASSERT_TRUE(swprintf(backup, MAX_PATH, L"%ls.copy", tracked) > 0);
+    ASSERT_TRUE(CopyFileW(tracked, backup, FALSE));
+    ASSERT_TRUE(win_recovery_delete(tracked));
+    ASSERT_TRUE(CopyFileW(backup, tracked, FALSE));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    win_recovery_delete(back);
+    DeleteFileW(backup);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, CleanupSkipsLocked)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    static const char junk[64] = { 0 };
+    ASSERT_TRUE(write_bytes(tracked, junk, (DWORD)sizeof junk));
+
+    WCHAR bad[MAX_PATH];
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls.bad", tracked) > 0);
+    win_recovery_cleanup();
+    ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(bad));
+
+    win_recovery_lock_release();
+    win_recovery_delete(tracked);
+    close_doc(doc);
+}
+
+/* A real second process owns the container: the claim scan must see the
+ * named mutex across processes and skip it until that process is gone. */
+UTEST_F(RecFixture, LiveContainerSkippedAcrossProcesses)
+{
+    WCHAR sig[128], stop[128];
+    unsigned id = (unsigned)GetCurrentProcessId();
+    ASSERT_TRUE(swprintf(sig, ARRAYSIZE(sig), L"Local\\Bred4RecTest-%u-sig",
+                         id) > 0);
+    ASSERT_TRUE(swprintf(stop, ARRAYSIZE(stop), L"Local\\Bred4RecTest-%u-stop",
+                         id) > 0);
+    HANDLE hs = CreateEventW(NULL, FALSE, FALSE, sig);
+    HANDLE hw = CreateEventW(NULL, FALSE, FALSE, stop);
+    ASSERT_TRUE(hs != NULL);
+    ASSERT_TRUE(hw != NULL);
+
+    WCHAR exe[MAX_PATH];
+    ASSERT_TRUE(GetModuleFileNameW(NULL, exe, MAX_PATH) > 0);
+    WCHAR cmd[MAX_PATH + 256];
+    ASSERT_TRUE(swprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" --hold %ls %ls",
+                         exe, sig, stop) > 0);
+
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof pi);
+    ASSERT_TRUE(CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL,
+                               &si, &pi) != 0);
+    CloseHandle(pi.hThread);
+
+    ASSERT_TRUE(WaitForSingleObject(hs, 15000) == WAIT_OBJECT_0);
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(NULL, claim));
+    ASSERT_EQ(1u, count_brd(utest_fixture->dir));
+
+    SetEvent(hw);
+    ASSERT_TRUE(WaitForSingleObject(pi.hProcess, 15000) == WAIT_OBJECT_0);
+    CloseHandle(pi.hProcess);
+
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    win_recovery_delete(back);
+
+    CloseHandle(hs);
+    CloseHandle(hw);
+}
+
+/* --hold <signal-event> <stop-event>: write one container, hold its
+ * liveness mutex until the parent asks it to stop, then exit and leave
+ * the file behind (a crashed owner). */
+static int recovery_hold_child(const char *sig_arg, const char *stop_arg)
+{
+    WCHAR sig[128], stop[128];
+    if (!sig_arg || !stop_arg) return 2;
+    if (mbstowcs(sig, sig_arg, ARRAYSIZE(sig)) == (size_t)-1) return 2;
+    if (mbstowcs(stop, stop_arg, ARRAYSIZE(stop)) == (size_t)-1) return 2;
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    if (!pool) return 3;
+    BrdDoc *doc = make_doc(pool, "live child buffer");
+    if (!doc) {
+        flo_pool_destroy(pool);
+        return 3;
+    }
+
+    RecoveryInfo info;
+    fill_info(&info, NULL);
+    WCHAR tracked[MAX_PATH] = L"";
+    bool wrote = win_recovery_write(doc, &info, tracked);
+
+    HANDLE hs = OpenEventW(EVENT_MODIFY_STATE, FALSE, sig);
+    HANDLE hw = OpenEventW(SYNCHRONIZE, FALSE, stop);
+    if (wrote && hs) SetEvent(hs);
+    if (hw) WaitForSingleObject(hw, 10000);
+    if (hs) CloseHandle(hs);
+    if (hw) CloseHandle(hw);
+
+    win_recovery_lock_release();
+    close_doc(doc);
+    flo_pool_destroy(pool);
+    return wrote ? 0 : 1;
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
@@ -941,7 +1255,11 @@ int main(int argc, const char *const argv[])
 #endif
     win_log_init();
     setvbuf(stdout, NULL, _IONBF, 0);
-    int rc = utest_main(argc, argv);
+    int rc;
+    if (argc >= 4 && strcmp(argv[1], "--hold") == 0)
+        rc = recovery_hold_child(argv[2], argv[3]);
+    else
+        rc = utest_main(argc, argv);
     win_log_shutdown();
     return rc;
 }

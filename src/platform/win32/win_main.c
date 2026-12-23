@@ -270,8 +270,9 @@ static void update_title(void)
                            && full[0] ? full : g_session.meta.path;
         win_path_brief(src, TITLE_PATH_CHARS, path);
     }
-    swprintf(buf, MAX_PATH + 64, L"%ls%ls - Bred4 " APP_VERSION,
-             win_session_dirty(&g_session) ? L"*" : L"", path);
+    swprintf(buf, MAX_PATH + 64, L"%ls%ls%ls - Bred4 " APP_VERSION,
+             win_session_dirty(&g_session) ? L"*" : L"", path,
+             g_session.meta.recovered ? L" (recovered)" : L"");
     SetWindowTextW(g_main, buf);
 }
 
@@ -1414,6 +1415,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 SendMessageW(g_panes[i], BRED4WM_DOC_APPLY, 0, lp);
         win_find_on_doc_changed();
         doc_dirty_recheck();
+        recovery_note_edit();
         win_statusbar_set_doc(g_status, &g_session);
         win_toolbar_update_state();
         return 0;
@@ -1556,6 +1558,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_panes[i])
                 win_edit_notify_app_active(g_panes[i], wp != 0);
         win_toolbar_refresh_clipboard();
+        if (!wp) recovery_flush_background();
         return 0;
 
     case WM_SETTINGCHANGE:
@@ -1655,6 +1658,7 @@ static void app_shutdown(void)
 {
     win_find_destroy();
     win_drop_shutdown();
+    recovery_shutdown();
     if (g_main) {
         KillTimer(g_main, EVICT_TIMER);
         DestroyWindow(g_main);
