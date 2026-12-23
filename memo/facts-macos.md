@@ -871,7 +871,9 @@ baseline)`. Закрыты ink-only 152 кодпойнта (`U+0104`, `#`, `U+20
 (арифметика, ink-shift/scale/zero-advance/wide-ink, `U+0104`/`U+20DE`/
 `x◌́`/GB11 parity, scaled `M`/`😂`/`U+0604`, `∀`), `testGlyphBatchParity`
 (GB11/combining/wide fallback), `testGlyphBatchMultiRun`. Вертикальный клип
-scaled-юнита по-прежнему может срезать ~0.21 px у `U+1F747`.
+scaled-юнита может срезать ~0.21 px у `U+1F747` — **accepted limitation**
+(решение автора 23.12; не чиним, пока нет реальной жалобы/переделки
+вертикального клипа).
 
 **Settings parity mac (23.12).** Per-type Indentation:
 `[indent] tab.<ext>=1..16`, `indent.<ext>=spaces|tabs` (`auto` при чтении
