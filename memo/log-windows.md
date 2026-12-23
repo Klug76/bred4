@@ -33,3 +33,9 @@
 **Тесты/проверка.** `test_tty_app`: `StatusErrorBadgePaintsCells`, `StatusErrorFromOpenFailure` (реальный open-failure → бейдж), `StatusErrorBadgeNarrowsWithWidth` (20 и 7 колонок), `StatusErrorBadgeHiddenInConfirm`; `test_tty_paint`: `ErrorBadgeSgr` (truecolor `0;38;2;0;0;0;48;2;244;71;71`, 256 `0;38;5;16;48;5;203`). WSL `ctest -LE perf` — **66/66**. Ручной смоук остаётся за автором: `br4 /etc` (бейдж), Ctrl+F с отсутствующим словом (нейтральное без бейджа), сужение до <24 колонок (`! `).
 
 **Доки.** `docs/ARCHITECTURE.md` — раздел статус-строки (API, бейдж, классификация); план — ред. 3 (отклонение: `tty_app_msg_hold` для Esc-подсказки и `msg_commit`); `memo/facts-common.md` — факт про API и бейдж.
+
+## 2026-12-23 — Синхронизация: mac-фикс «accepted limitation» (f814af0c)
+
+**Что пришло.** Один коммит `f814af0c` — только документация: вертикальный клип scaled-юнита (`U+1F747`, срез 0.21 px) на mac зафиксирован как **accepted limitation** (замер `inkY [-8.39, 5.80] * 0.859` против полосы `[-7, 25]`), правки в `docs/PLAN.md`, `docs/notes/plan_glyph_unit_fit_mac_2026-12-23.md`, `memo/facts-macos.md`, `memo/log-macos.md`.
+
+**Действий на Windows не нужно.** Кода в диффе нет; монохромный Win-путь (`win_edit_renderer_d2d.c` — сегментация по font-слотам, без per-cluster ink-fit) по решению автора не трогали. Порт ink-fit на D2D — отдельная задача, не сейчас.
