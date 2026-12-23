@@ -1,7 +1,7 @@
 # План: elevated-save в TTY (`br4`, Linux-first) через sudo + Unix socket
 
-Статус: ред. 3 — реализовано 2026-12-23 (отклонения и результаты —
-раздел 13).
+Статус: ред. 3 — реализовано и прошло ручную приёмку 2026-12-23
+(отклонения и результаты — раздел 13).
 Основание: grilling Q1–Q16 (`docs/notes/audit/audit22.12.26/2/`), аудит
 `docs/notes/audit_plan_tty_elevate_2026-12-22.md`, second opinion
 `docs/notes/audit/audit22.12.26/3/`, решения раунда 2026-12-22 (ниже —
@@ -471,7 +471,32 @@ exit 0) и child-cancel (`n` → `Save cancelled`, target не тронут, dir
 quit через confirm, exit 0) — зелёные. Временные sudo-правила и файлы
 в WSL после прогона удалены.
 
-**Остаётся ручной приёмочный чек-лист** (раздел 11): неверный пароль/
-`Ctrl+C`/`Ctrl+Z` на пароле sudo и child-промпте, kill parent/child на
-шагах commit, 0600 root Save As с `Saved (elevated; verified by child)`,
-EROfs/immutable/0444/FIFO, default ACL/SELinux, `use_pty` off, sudo-rs.
+**Ручная приёмка (23.12, WSL, `sudo 1.9.15p5`, реальный пароль).**
+Пройдены сценарии: happy path `0644` (запись, mode/owner сохранены,
+temp/сокета нет); отказы TUI (`Enter`/`Esc`/`n`) и child (`Enter`/`n`/
+`Ctrl+C`) → `Save cancelled`, dirty; три неверных пароля, `Ctrl+C` и
+`Ctrl+Z`+`fg` на приглашении sudo — parent жив, TUI восстановлен;
+Save Over после внешнего изменения (baseline после подтверждения свежий,
+`CHANGED` нет); изменение во время приглашения пароля → `CHANGED` без
+записи; Save As в `0600 root:root` → `Saved (elevated; verified by
+child)`; preflight-отказы `0444`/setuid/immutable/hardlink/`/tmp` — без
+вопроса и без sudo; Save As по симлинку показал `Requested path`;
+`use_pty` off — поведение без изменений; kill parent на child-промпте —
+child отменил запись и убрал сокет-каталог; kill child — `UNKNOWN`,
+dirty; файлов root в `$HOME` нет.
+
+**Найдено и исправлено.** Notice после elevated-флоу гас в первом кадре:
+`msg_hold_us` считался от `a->now_us`, замороженного на время sudo
+(`tty_app_iterate` обновляет часы до диспетчера ввода). Фикс — обновлять
+`now_us` в `tty_app_resume` (коммит `8948055b`), регрессионный тест
+`TtyApp.ElevateNoticeSurvivesLongSudo` (fake-sudo сдвигает виртуальные
+часы на 60 с; без фикса падает).
+
+**Уточнения.** `Requested path` достижим только через Save As по
+симлинку: открытие канонизирует `s->path` (`session_abs_path`) до
+elevated-флоу. SIGKILL parent'а оставляет недописанную child-строку, prompt
+шелла рисуется по неверной колонке — лечится `reset`, данных не касается.
+FIFO (открытие на запись блокируется) и EROFS (обычная запись падает
+раньше с `EROFS`, preflight недостижим) сняты с ручного прогона — guard
+покрыт юнит-тестами; sudo-rs в WSL нет (отдельная машина). Backlog:
+красный текст/фон для error-сообщений статус-строки (запрос 23.12).
