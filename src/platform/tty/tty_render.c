@@ -581,7 +581,19 @@ static void render_status(BrdTtyApp *a)
     if (a->msg[0] && a->mode != TTY_MODE_CONFIRM) {
         /* the message owns the whole row: the caret/path details of the
          * current document would only obscure what went wrong */
-        tty_render_text_utf8(a, row, 0, a->msg, (uint32_t)strlen(a->msg),
+        int32_t badge = a->msg_error ? tty_app_badge_cells(cols) : 0;
+        if (badge == 7)
+            tty_render_text_utf8(a, row, 0, " ERROR ", 7, 0x000000u, 0);
+        else if (badge == 2)
+            tty_render_text_utf8(a, row, 0, "! ", 2, 0x000000u, 0);
+        /* cell_put resets bg, so the badge background is set after its
+         * glyphs: the painter diffs cells, not styles */
+        for (int32_t i = 0; i < badge; i++) {
+            BrdTtyCell *c = tty_screen_at(&a->cur, row, i);
+            if (c) c->bg = a->theme.error;
+        }
+        tty_render_text_utf8(a, row, badge, a->msg,
+                             (uint32_t)strlen(a->msg),
                              BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
         return;
     }

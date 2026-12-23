@@ -203,13 +203,11 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
     uint8_t *bytes = NULL;
     size_t len = 0;
     if (!tty_clip_exec_read(&bytes, &len)) {
-        snprintf(a->msg, sizeof a->msg, "clipboard is unavailable");
-        a->needs_paint = true;
+        tty_app_msg(a, "clipboard is unavailable");
         return;
     }
     if (len > UINT32_MAX) {
-        snprintf(a->msg, sizeof a->msg, "paste: too large");
-        a->needs_paint = true;
+        tty_app_msg(a, "paste: too large");
         free(bytes);
         return;
     }
@@ -426,8 +424,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_MRU_CLEAR:
         tty_session_clear_mru(a);
-        snprintf(a->msg, sizeof a->msg, "recent list cleared");
-        a->needs_paint = true;
+        tty_app_msg(a, "recent list cleared");
         return;
     case TTY_ACT_RECOVERY:
         if (tty_session_dirty(a)) {
@@ -467,7 +464,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_RELOAD:
         if (!a->sess.has_path) {
-            snprintf(a->msg, sizeof a->msg, "reload: no file name");
+            tty_app_msg(a, "reload: no file name");
             return;
         }
         if (tty_session_dirty(a)) {
@@ -481,7 +478,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_RELOAD_AS: {
         if (!a->sess.has_path) {
-            snprintf(a->msg, sizeof a->msg, "reload: no file name");
+            tty_app_msg(a, "reload: no file name");
             return;
         }
         int enc = arg;
@@ -503,8 +500,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_REPLACE:
         /* win parity: the search commands are off on an empty document */
         if (!brd_doc_has_text(a->sess.doc)) {
-            snprintf(a->msg, sizeof a->msg, "document is empty");
-            a->needs_paint = true;
+            tty_app_msg(a, "document is empty");
             return;
         }
         if (act == TTY_ACT_GOTO) {
@@ -532,8 +528,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_PRINT: {
         if (!brd_doc_has_text(a->sess.doc)) {
-            snprintf(a->msg, sizeof a->msg, "document is empty");
-            a->needs_paint = true;
+            tty_app_msg(a, "document is empty");
             return;
         }
         char dflt[128] = { 0 };
@@ -543,8 +538,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     }
     case TTY_ACT_PRINT_PDF: {
         if (!brd_doc_has_text(a->sess.doc)) {
-            snprintf(a->msg, sizeof a->msg, "document is empty");
-            a->needs_paint = true;
+            tty_app_msg(a, "document is empty");
             return;
         }
         char path[4096];
@@ -876,9 +870,7 @@ static void mouse_select_lines(BrdTtyApp *a, int anchor_line, int cur_line)
 static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (a->msg[0] && ev->mouse_row == a->cur.rows - 1) {
-        a->msg[0] = 0;
-        a->msg_hold_us = 0;
-        a->needs_paint = true;
+        tty_app_msg_clear(a);
         return;
     }
     bool left = ev->mouse_btn == 0;
@@ -1107,9 +1099,8 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         if (!again) {
             a->esc_wait = true;
             a->esc_us = a->now_us;
-            snprintf(a->msg, sizeof a->msg, "press Esc again to quit");
-            a->msg_hold_us = a->now_us + TTY_ESC_QUIT_US;
-            a->needs_paint = true;
+            tty_app_msg_hold(a, a->now_us + TTY_ESC_QUIT_US,
+                             "press Esc again to quit");
             return;
         }
         a->esc_wait = false;
@@ -1136,7 +1127,7 @@ static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
 #define TTY_PASTE_CAP (256u * 1024u * 1024u)
     uint64_t need = (uint64_t)a->paste_len + len;
     if (need > TTY_PASTE_CAP) {
-        snprintf(a->msg, sizeof a->msg, "paste: too large");
+        tty_app_msg(a, "paste: too large");
         a->paste_on = false;
         return;
     }
@@ -1145,7 +1136,7 @@ static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
         while ((uint64_t)cap < need) cap *= 2;
         uint8_t *p = (uint8_t *)realloc(a->paste_buf, cap);
         if (!p) {
-            snprintf(a->msg, sizeof a->msg, "paste: out of memory");
+            tty_app_msg(a, "paste: out of memory");
             a->paste_on = false;
             return;
         }
@@ -1181,10 +1172,8 @@ static void paste_end(BrdTtyApp *a)
 
 void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
-    if (a->msg[0] && (a->msg_hold_us == 0 || a->now_us >= a->msg_hold_us)) {
-        a->msg[0] = 0;
-        a->msg_hold_us = 0;
-    }
+    if (a->msg[0] && (a->msg_hold_us == 0 || a->now_us >= a->msg_hold_us))
+        tty_app_msg_clear(a);
     /* the result outlives the mouse release that follows a menu click */
     if (ev->kind == BRD_TTY_EV_TEXT || ev->kind == BRD_TTY_EV_KEY
         || ev->kind == BRD_TTY_EV_PASTE

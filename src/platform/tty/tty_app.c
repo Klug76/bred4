@@ -138,7 +138,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
     a->pool = flo_pool_create(TTY_POOL_MB, tty_vmem_ops());
     if (!a->pool) {
-        snprintf(a->msg, sizeof a->msg, "no memory for the document pool");
+        tty_app_msg_err(a, "no memory for the document pool");
         return false;
     }
     brd_oom_set_hook(app_oom_report);
@@ -211,7 +211,7 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
 {
     TtySession *s = &a->sess;
     if (!doc) {
-        snprintf(a->msg, sizeof a->msg, "document does not fit the pool");
+        tty_app_msg_err(a, "document does not fit the pool");
         a->failed = true;
         return;
     }
@@ -343,7 +343,7 @@ bool tty_app_enter_screen(BrdTtyApp *a)
 {
     if (a->alt_entered) return true;
     if (!a->ops.raw_enter(a->ops.ud)) {
-        snprintf(a->msg, sizeof a->msg, "terminal: raw mode failed");
+        tty_app_msg_err(a, "terminal: raw mode failed");
         return false;
     }
     a->alt_entered = true;
@@ -457,12 +457,80 @@ static int app_idle_ms(BrdTtyApp *a)
     return TTY_IDLE_SLOW_MS;
 }
 
+int32_t tty_app_badge_cells(int32_t cols)
+{
+    if (cols >= 24) return 7;
+    if (cols >= 8) return 2;
+    return 0;
+}
+
+static void msg_commit(BrdTtyApp *a, bool error, uint64_t hold_us)
+{
+    a->msg_error = error;
+    a->msg_hold_us = hold_us;
+    a->needs_paint = true;
+}
+
+static void msg_set_v(BrdTtyApp *a, bool error, uint64_t hold_us,
+                      const char *fmt, va_list ap)
+{
+    if (!a || !fmt) return;
+    if (vsnprintf(a->msg, sizeof a->msg, fmt, ap) < 0) a->msg[0] = 0;
+    msg_commit(a, error, hold_us);
+}
+
+void tty_app_msg_clear(BrdTtyApp *a)
+{
+    if (!a) return;
+    if (!a->msg[0] && !a->msg_error && !a->msg_hold_us) return;
+    a->msg[0] = 0;
+    a->msg_error = false;
+    a->msg_hold_us = 0;
+    a->needs_paint = true;
+}
+
+void tty_app_msg(BrdTtyApp *a, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    msg_set_v(a, false, 0, fmt, ap);
+    va_end(ap);
+}
+
+void tty_app_msg_hold(BrdTtyApp *a, uint64_t hold_us, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    msg_set_v(a, false, hold_us, fmt, ap);
+    va_end(ap);
+}
+
+void tty_app_msg_err(BrdTtyApp *a, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    msg_set_v(a, true, 0, fmt, ap);
+    va_end(ap);
+}
+
+void tty_app_notice_v(BrdTtyApp *a, bool error, const char *fmt, va_list ap)
+{
+    if (!a) return;
+    msg_set_v(a, error, a->now_us + TTY_MSG_HOLD_US, fmt, ap);
+}
+
 void tty_app_notice(BrdTtyApp *a, const char *text)
 {
     if (!a || !text || !*text) return;
     snprintf(a->msg, sizeof a->msg, "%s", text);
-    a->msg_hold_us = a->now_us + TTY_MSG_HOLD_US;
-    a->needs_paint = true;
+    msg_commit(a, false, a->now_us + TTY_MSG_HOLD_US);
+}
+
+void tty_app_notice_err(BrdTtyApp *a, const char *text)
+{
+    if (!a || !text || !*text) return;
+    snprintf(a->msg, sizeof a->msg, "%s", text);
+    msg_commit(a, true, a->now_us + TTY_MSG_HOLD_US);
 }
 
 void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark)
@@ -482,11 +550,8 @@ void tty_app_iterate(BrdTtyApp *a)
 {
     if (a->quit) return;
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
-    if (a->msg[0] && a->msg_hold_us && a->now_us >= a->msg_hold_us) {
-        a->msg[0] = 0;
-        a->msg_hold_us = 0;
-        a->needs_paint = true;
-    }
+    if (a->msg[0] && a->msg_hold_us && a->now_us >= a->msg_hold_us)
+        tty_app_msg_clear(a);
 
     if (app_signal_quit()) {
         /* terminal death: a synchronous snapshot without any prompt, then

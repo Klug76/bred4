@@ -476,16 +476,16 @@ static bool find_range_capture(BrdTtyApp *a)
 {
     BrdView *v = &a->edit[a->pane].view;
     if (!v->has_selection) {
-        snprintf(a->msg, sizeof a->msg, "no selection to search in");
+        tty_app_msg(a, "no selection to search in");
         return false;
     }
     if (v->sel_mode != BRD_SEL_STREAM) {
-        snprintf(a->msg, sizeof a->msg, "block selection: search all");
+        tty_app_msg(a, "block selection: search all");
         return false;
     }
     if (v->sel_row0 > v->sel_row1
         || (v->sel_row0 == v->sel_row1 && v->sel_col0 >= v->sel_col1)) {
-        snprintf(a->msg, sizeof a->msg, "empty selection");
+        tty_app_msg(a, "empty selection");
         return false;
     }
     a->find_range.active = true;
@@ -508,8 +508,7 @@ static uint8_t *find_query_build(BrdTtyApp *a, BrdFindQuery *q)
     uint8_t *p = brd_sesc_unescape_ui((const uint8_t *)a->find_query,
                                       a->find_len, &n);
     if (!p) {
-        snprintf(a->msg, sizeof a->msg, "invalid search pattern");
-        a->needs_paint = true;
+        tty_app_msg(a, "invalid search pattern");
         return NULL;
     }
     q->bytes = p;
@@ -522,8 +521,7 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
 {
     BrdDoc *doc = a->sess.doc;
     if (!a->find_len) {
-        snprintf(a->msg, sizeof a->msg, "no search pattern");
-        a->needs_paint = true;
+        tty_app_msg(a, "no search pattern");
         return;
     }
     BrdFindQuery q;
@@ -549,9 +547,8 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
             : brd_find_search(doc, &q, 0, 0, false, &hit, &stats);
     free(pat);
     if (!ok) {
-        snprintf(a->msg, sizeof a->msg, "not found: %.*s",
-                 (int)a->find_len, a->find_query);
-        a->needs_paint = true;
+        tty_app_msg(a, "not found: %.*s",
+                    (int)a->find_len, a->find_query);
         return;
     }
     brd_view_clear_selection(&a->edit[a->pane].view);
@@ -688,7 +685,7 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
         rp = brd_sesc_unescape_ui((const uint8_t *)a->mb.rbuf,
                                   a->mb.rlen, &rlen_sz);
         if (!rp) {
-            snprintf(a->msg, sizeof a->msg, "invalid replacement");
+            tty_app_msg(a, "invalid replacement");
             return false;
         }
     }
@@ -731,7 +728,7 @@ static void replace_all_finish(BrdTtyApp *a, BrdFindMatch *all,
         if (a->mb.rlen)
             hist_push(a->prefs.replace, &a->prefs.replace_count,
                       a->mb.rbuf, a->mb.rlen);
-        snprintf(a->msg, sizeof a->msg, "replaced %d", (int)count);
+        tty_app_msg(a, "replaced %d", (int)count);
     }
     free(all);
     tty_minibuf_close(a);
@@ -749,16 +746,15 @@ static void replace_all_start(BrdTtyApp *a, bool confirmed)
     free(pat);
     if (!ok || count <= 0) {
         free(all);
-        snprintf(a->msg, sizeof a->msg, "not found: %.*s",
-                 (int)a->find_len, a->find_query);
+        tty_app_msg(a, "not found: %.*s",
+                    (int)a->find_len, a->find_query);
         tty_minibuf_close(a);
         return;
     }
     for (int32_t i = 0; i < count; i++) {
         if (all[i].end_row != all[i].row) {
             free(all);
-            snprintf(a->msg, sizeof a->msg,
-                     "multi-line matches: search only");
+            tty_app_msg(a, "multi-line matches: search only");
             return;
         }
     }
@@ -1169,8 +1165,7 @@ static void mb_execute(BrdTtyApp *a)
     case TTY_MB_PRINT_PAGES: {
         uint32_t first = 0, last = 0;
         if (!tty_print_parse_pages(mb->buf, mb->len, &first, &last)) {
-            snprintf(a->msg, sizeof a->msg, "print: bad page range");
-            a->needs_paint = true;
+            tty_app_msg(a, "print: bad page range");
             return;   /* the prompt stays open */
         }
         tty_minibuf_close(a);
@@ -1229,9 +1224,7 @@ static void mb_execute(BrdTtyApp *a)
         }
         if (a->edit[a->pane].view.sel_row0
             != a->edit[a->pane].view.sel_row1) {
-            snprintf(a->msg, sizeof a->msg,
-                     "multi-line matches: search only");
-            a->needs_paint = true;
+            tty_app_msg(a, "multi-line matches: search only");
             return;
         }
         BrdFindMatch one;
@@ -1417,8 +1410,8 @@ static void mb_arrow(BrdTtyApp *a, int dir)
 static void mb_toggle_flag(BrdTtyApp *a, uint32_t bit, const char *name)
 {
     a->prefs.flags ^= bit;
-    snprintf(a->msg, sizeof a->msg, "%s %s", name,
-             a->prefs.flags & bit ? "on" : "off");
+    tty_app_msg(a, "%s %s", name,
+                a->prefs.flags & bit ? "on" : "off");
 }
 
 void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -1485,9 +1478,9 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         if (search_prompt && ch == 's') {
             if (find_range_valid(a)) {
                 find_range_clear(a);
-                snprintf(a->msg, sizeof a->msg, "selection off");
+                tty_app_msg(a, "selection off");
             } else if (find_range_capture(a)) {
-                snprintf(a->msg, sizeof a->msg, "selection on");
+                tty_app_msg(a, "selection on");
             }
             a->needs_paint = true;
         }

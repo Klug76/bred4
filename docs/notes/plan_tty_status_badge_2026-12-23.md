@@ -1,7 +1,9 @@
 # План: error-бейдж в статус-строке `br4`
 
-Статус: ред. 2 — учтены находки аудита
-`docs/notes/audit_plan_tty_status_badge_2026-12-23.md` (2026-12-23).
+Статус: ред. 3 — реализовано 2026-12-23 (отклонение: добавлен
+`tty_app_msg_hold` для Esc-подсказки с hold 1.5 с и `msg_commit` как
+общая точка флага/hold/paint; остальное — по плану ред. 2).
+Аудит: `docs/notes/audit_plan_tty_status_badge_2026-12-23.md`.
 Основание: грилинг 2026-12-23 (Q1–Q7), внешнее ревью
 `docs/notes/audit/audit23.12.26/br4-status-error-coloring-review.md`.
 
@@ -48,6 +50,8 @@
   `msg_hold_us=0`;
 - `void tty_app_msg(BrdTtyApp *a, const char *fmt, ...)` — sticky
   нейтральное (`hold=0`);
+- `void tty_app_msg_hold(BrdTtyApp *a, uint64_t hold_us, const char *fmt,
+  ...)` — нейтральное с явным hold (Esc-подсказка `TTY_ESC_QUIT_US`);
 - `void tty_app_msg_err(BrdTtyApp *a, const char *fmt, ...)` — sticky
   error;
 - `void tty_app_notice(BrdTtyApp *a, const char *text)` — существующее

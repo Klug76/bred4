@@ -1512,6 +1512,27 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `test_tty_elevate` и сценарии `test_tty_app`; реальный WSL-pty smoke с
   sudo 1.9.15p5 `use_pty` пройден (happy path + child cancel), остальной
   ручной чек-лист — в плане.
+- tty статус-строка (СДЕЛАНО 23.12; план и аудит —
+  `docs/notes/plan_tty_status_badge_2026-12-23.md`,
+  `docs/notes/audit_plan_tty_status_badge_2026-12-23.md`): одно поле
+  важности `msg_error` и единый владелец текста в `tty_app`
+  (`tty_app_msg`/`tty_app_msg_err` — sticky до следующего события,
+  `tty_app_msg_hold` — явный hold для Esc-подсказки,
+  `tty_app_notice`/`tty_app_notice_err` — 7 с, `tty_app_notice_v` — для
+  сессионных форматтеров, `tty_app_msg_clear` — сброс текста/флага/hold);
+  все прямые `snprintf(a->msg…)` переведены на хелперы. Error-сообщение
+  рисуется бейджем ` ERROR ` (7 клеток: fg `#000000`, bg `theme.error`
+  `0xF44747`; bg ставится post-pass по клеткам, `cell_put` не менялся) и
+  текстом с колонки 7 в обычном `REVERSE`; при `cols<24` — `! `
+  (2 клетки), при `cols<8` — без бейджа; в confirm-режиме бейджа нет.
+  `session_set_error` уменьшает cap пути на ширину бейджа. Классификация:
+  error — провал файловой/буферной операции (`session_set_error`,
+  decode/pool/serialize, `CHANGED`/`UNKNOWN`/`CONFLICT`, preflight-отказы,
+  sudo failed); нейтральные — успехи/отмены/OOM/лимиты/find/print/
+  selection/persist. Тесты: `test_tty_app` (клетки бейджа, узкая ширина,
+  confirm, сброс флага нейтральным сообщением, реальный open-failure) и
+  `test_tty_paint` (SGR truecolor/256: `0;38;2;0;0;0;48;2;244;71;71`,
+  `0;38;5;16;48;5;203`).
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:

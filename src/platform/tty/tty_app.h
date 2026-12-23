@@ -1,4 +1,5 @@
 #pragma once
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include "core/brd_edit_state.h"
@@ -228,6 +229,7 @@ typedef struct BrdTtyApp {
     uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
     uint64_t   msg_hold_us;           /* 0 = clear on the next input */
+    bool       msg_error;             /* paint the status message as an error */
     char       find_info[32];         /* last find result, a detail field */
     uint64_t   esc_us;                 /* the first Esc of a quit pair */
     bool       esc_wait;               /* that pair is still open */
@@ -239,6 +241,20 @@ void tty_app_close(BrdTtyApp *a);
 
 /* Transient status-line notice (TTY_MSG_HOLD_US). */
 void tty_app_notice(BrdTtyApp *a, const char *text);
+/* Same, painted as an error. */
+void tty_app_notice_err(BrdTtyApp *a, const char *text);
+/* Sticky status line: lives until the next input event. */
+void tty_app_msg(BrdTtyApp *a, const char *fmt, ...);
+/* Same with an explicit hold (the Esc-quit hint); 0 = sticky. */
+void tty_app_msg_hold(BrdTtyApp *a, uint64_t hold_us, const char *fmt, ...);
+/* Same, painted as an error. */
+void tty_app_msg_err(BrdTtyApp *a, const char *fmt, ...);
+/* Formatted notice for the session layer (already-va_list callers). */
+void tty_app_notice_v(BrdTtyApp *a, bool error, const char *fmt, va_list ap);
+/* Drop the message and its severity (expiry, any input, explicit clear). */
+void tty_app_msg_clear(BrdTtyApp *a);
+/* Cells taken by the error badge at this width (0 = none). */
+int32_t tty_app_badge_cells(int32_t cols);
 /* Show the earliest unrecovered OOM report since mark, if any. */
 void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark);
 

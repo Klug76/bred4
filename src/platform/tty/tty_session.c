@@ -363,10 +363,16 @@ static void session_message(BrdTtyApp *a, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(a->msg, sizeof a->msg, fmt, ap);
+    tty_app_notice_v(a, false, fmt, ap);
     va_end(ap);
-    a->msg_hold_us = a->now_us + TTY_MSG_HOLD_US;
-    a->needs_paint = true;
+}
+
+static void session_message_err(BrdTtyApp *a, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    tty_app_notice_v(a, true, fmt, ap);
+    va_end(ap);
 }
 
 /* Reason text from the portable kind: fixed English phrases (win toast
@@ -387,18 +393,20 @@ static void session_set_error(BrdTtyApp *a, const char *what,
     file_reason(reason, sizeof reason, err, writing);
     snprintf(lead, sizeof lead, "%s (%s)", what, reason);
     size_t cap = a->cur.cols > 0 ? (size_t)a->cur.cols : 80u;
+    size_t badge = (size_t)tty_app_badge_cells(a->cur.cols);
+    if (cap > badge) cap -= badge;
     if (cap > sizeof a->msg - 1) cap = sizeof a->msg - 1;
     size_t leadlen = strlen(lead) + 2;       /* ": " */
     size_t plen = strlen(path);
     if (leadlen + plen <= cap) {
-        session_message(a, "%s: %s", lead, path);
+        session_message_err(a, "%s: %s", lead, path);
         return;
     }
     /* the reason sits beside the lead (win toast order), so only the
      * directory prefix of the path is what we can afford to drop */
     size_t room = cap > leadlen + 3 ? cap - leadlen - 3 : 1;
     if (room > plen) room = plen;
-    session_message(a, "%s: …%s", lead, path + plen - room);
+    session_message_err(a, "%s: …%s", lead, path + plen - room);
 }
 
 /* The session path is absolute: a relative name breaks Open Recent from
@@ -471,13 +479,13 @@ bool tty_session_open_file_enc(BrdTtyApp *a, const char *path, int encoding)
         file = brd_file_from_mem_enc(raw, raw_len, pick);
     }
     if (!file) {
-        session_message(a, "open: decode failed");
+        session_message_err(a, "open: decode failed");
         return false;
     }
     BrdDoc *doc = brd_doc_from_file(file, a->pool);
     if (!doc) {
         brd_file_close(file);
-        session_message(a, "open: document does not fit the pool");
+        session_message_err(a, "open: document does not fit the pool");
         return false;
     }
     brd_cells_max_prime(doc);
@@ -572,7 +580,7 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
 {
     TtySession *s = &a->sess;
     if (!s->has_path) {
-        session_message(a, "save: no file name");
+        session_message_err(a, "save: no file name");
         return TTY_SAVE_FAILED;
     }
     BrdSaveOpts opts = { s->encoding, s->eol_policy, s->bom };
@@ -580,7 +588,7 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
     BrdSaveStats stats;
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
     if (!bytes) {
-        session_message(a, "save: serialize failed");
+        session_message_err(a, "save: serialize failed");
         return TTY_SAVE_FAILED;
     }
     uint32_t werr = 0;
@@ -596,12 +604,11 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
                          s->path);
                 snprintf(a->elev.canonical, sizeof a->elev.canonical, "%s",
                          canon);
-                a->msg[0] = 0;
-                a->msg_hold_us = 0;
+                tty_app_msg_clear(a);
                 return TTY_SAVE_NEED_ELEVATE;
             }
             const char *m = tty_elevate_pre_message(pre);
-            if (m) session_message(a, "%s", m);
+            if (m) session_message_err(a, "%s", m);
             else session_set_error(a, "Cannot save file", s->path, werr, true);
             return TTY_SAVE_FAILED;
         }
@@ -677,7 +684,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         a->confirm_goal = goal;
         a->save_resume = false;
         a->elev.active = false;
-        session_message(a, "save: serialize failed");
+        session_message_err(a, "save: serialize failed");
         return;
     }
     (void)tty_recovery_flush(a, TTY_REC_FLUSH_SUSPEND);
@@ -707,10 +714,8 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         else if (out.result == TTY_ELEV_RES_UNVERIFIED_NO_STAT)
             session_message(a, "Saved (elevated; verified by child; parent "
                                "read-back unavailable)");
-        else {
-            a->msg[0] = 0;
-            a->msg_hold_us = 0;
-        }
+        else
+            tty_app_msg_clear(a);
         a->needs_paint = true;
         if (resume_confirm) tty_keys_confirm_resume(a);
         return;
@@ -724,23 +729,23 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
                            "file may not be durable");
         break;
     case TTY_ELEV_RES_CHANGED:
-        session_message(a, "The file changed on disk and was not saved. "
-                           "Press Ctrl+S again to resolve.");
+        session_message_err(a, "The file changed on disk and was not saved. "
+                               "Press Ctrl+S again to resolve.");
         break;
     case TTY_ELEV_RES_CANCELLED:
         session_message(a, "Save cancelled");
         break;
     case TTY_ELEV_RES_SUDO_FAILED:
-        session_message(a, "Cannot save file: sudo authentication or "
-                           "execution failed");
+        session_message_err(a, "Cannot save file: sudo authentication or "
+                               "execution failed");
         break;
     case TTY_ELEV_RES_UNKNOWN:
-        session_message(a, "Cannot save file: elevated save result unknown; "
-                           "file may have changed on disk");
+        session_message_err(a, "Cannot save file: elevated save result unknown; "
+                               "file may have changed on disk");
         break;
     case TTY_ELEV_RES_CONFLICT:
-        session_message(a, "Cannot save file: file changed on disk after "
-                           "the save");
+        session_message_err(a, "Cannot save file: file changed on disk after "
+                               "the save");
         break;
     case TTY_ELEV_RES_REFUSED: {
         const char *m = tty_elevate_pre_message(out.pre);
@@ -748,7 +753,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         else if (out.err_no)
             session_set_error(a, "Cannot save file", s->path, out.err_no, true);
         else
-            session_message(a, "Cannot save elevated: refused");
+            session_message_err(a, "Cannot save elevated: refused");
         break;
     }
     case TTY_ELEV_RES_FAILED:
@@ -759,7 +764,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         else if (out.err_no)
             session_set_error(a, "Cannot save file", s->path, out.err_no, true);
         else
-            session_message(a, "Cannot save file: elevated save failed");
+            session_message_err(a, "Cannot save file: elevated save failed");
         break;
     }
     }
@@ -843,7 +848,7 @@ bool tty_session_reload(BrdTtyApp *a)
 bool tty_session_reload_as(BrdTtyApp *a, int encoding)
 {
     if (!a->sess.has_path) {
-        session_message(a, "reload: no file name");
+        session_message_err(a, "reload: no file name");
         return false;
     }
     BrdViewPersist snap[2];
@@ -859,9 +864,7 @@ bool tty_session_reload_as(BrdTtyApp *a, int encoding)
         if (!have[i] || (i == 1 && !a->split)) continue;
         brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp_reveal[i]);
     }
-    snprintf(a->msg, sizeof a->msg, "reloaded");
-    a->msg_hold_us = 0;
-    a->needs_paint = true;
+    tty_app_msg(a, "reloaded");
     return true;
 }
 

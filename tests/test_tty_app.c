@@ -223,6 +223,18 @@ static bool cell_flags(BrdTtyApp *a, int32_t row, int32_t col,
     return c && (c->flags & flags) == flags;
 }
 
+static bool cell_fg(BrdTtyApp *a, int32_t row, int32_t col, uint32_t fg)
+{
+    const BrdTtyCell *c = tty_screen_at(&a->cur, row, col);
+    return c && c->fg == fg;
+}
+
+static bool cell_bg(BrdTtyApp *a, int32_t row, int32_t col, uint32_t bg)
+{
+    const BrdTtyCell *c = tty_screen_at(&a->cur, row, col);
+    return c && c->bg == bg;
+}
+
 /* ASCII run anywhere on the row (the paint buffer, not the output
  * stream: this reads what the frame says). */
 static bool row_has(BrdTtyApp *a, int32_t row, const char *needle)
@@ -436,6 +448,114 @@ UTEST(TtyApp, OpenRendersTextAndStatusline)
     ASSERT_TRUE(strstr(row, "UTF-8") != NULL);
     ASSERT_TRUE(strstr(row, "Plain Text") != NULL);
 
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, StatusErrorBadgePaintsCells)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    tty_app_msg_err(&a, "Cannot save file: test");
+    ASSERT_TRUE(a.msg_error);
+    app_step(&a);
+    int32_t row = TTY_ROWS - 1;
+    ASSERT_TRUE(cell_is(&a, row, 0, ' '));
+    ASSERT_TRUE(cell_is(&a, row, 1, 'E'));
+    ASSERT_TRUE(cell_is(&a, row, 6, ' '));
+    for (int32_t c = 0; c < 7; c++) {
+        ASSERT_TRUE(cell_bg(&a, row, c, a.theme.error));
+        ASSERT_TRUE(cell_fg(&a, row, c, 0x000000u));
+        ASSERT_FALSE(cell_flags(&a, row, c, BRD_TTY_CF_REVERSE));
+    }
+    ASSERT_TRUE(cell_is(&a, row, 7, 'C'));
+    ASSERT_TRUE(cell_flags(&a, row, 7, BRD_TTY_CF_REVERSE));
+    ASSERT_TRUE(cell_bg(&a, row, 7, BRD_TTY_COLOR_DEFAULT));
+
+    /* a later neutral message drops the badge and the severity */
+    tty_app_msg(&a, "Save cancelled");
+    ASSERT_FALSE(a.msg_error);
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, row, 0, 'S'));
+    ASSERT_TRUE(cell_flags(&a, row, 0, BRD_TTY_CF_REVERSE));
+    ASSERT_TRUE(cell_bg(&a, row, 0, BRD_TTY_COLOR_DEFAULT));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, StatusErrorFromOpenFailure)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_FALSE(tty_app_load(&a, "/"));
+    ASSERT_TRUE(a.msg_error);
+    ASSERT_TRUE(strstr(a.msg, "Cannot open file") != NULL);
+    app_step(&a);
+    ASSERT_TRUE(cell_bg(&a, TTY_ROWS - 1, 0, a.theme.error));
+    ASSERT_TRUE(cell_fg(&a, TTY_ROWS - 1, 1, 0x000000u));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, StatusErrorBadgeNarrowsWithWidth)
+{
+    FakeOps f;
+    fake_init(&f);
+    f.cols = 20;
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    tty_app_msg_err(&a, "Cannot save file: test");
+    app_step(&a);
+    int32_t row = TTY_ROWS - 1;
+    ASSERT_TRUE(cell_is(&a, row, 0, '!'));
+    ASSERT_TRUE(cell_is(&a, row, 1, ' '));
+    ASSERT_TRUE(cell_bg(&a, row, 0, a.theme.error));
+    ASSERT_TRUE(cell_bg(&a, row, 1, a.theme.error));
+    ASSERT_TRUE(cell_is(&a, row, 2, 'C'));
+    tty_app_close(&a);
+
+    FakeOps g;
+    fake_init(&g);
+    g.cols = 7;
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&g);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    tty_app_msg_err(&b, "Cannot save file: test");
+    app_step(&b);
+    row = TTY_ROWS - 1;
+    ASSERT_TRUE(cell_is(&b, row, 0, 'C'));
+    ASSERT_TRUE(cell_flags(&b, row, 0, BRD_TTY_CF_REVERSE));
+    ASSERT_TRUE(cell_bg(&b, row, 0, BRD_TTY_COLOR_DEFAULT));
+    tty_app_close(&b);
+}
+
+UTEST(TtyApp, StatusErrorBadgeHiddenInConfirm)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    tty_app_msg_err(&a, "Cannot save file: test");
+    a.mode = TTY_MODE_CONFIRM;
+    a.confirm_goal = TTY_CONFIRM_QUIT;
+    a.needs_paint = true;
+    app_step(&a);
+    int32_t row = TTY_ROWS - 1;
+    ASSERT_TRUE(row_has(&a, row, "Save changes?"));
+    ASSERT_TRUE(cell_is(&a, row, 0, '['));
+    ASSERT_TRUE(cell_flags(&a, row, 0, BRD_TTY_CF_REVERSE));
+    ASSERT_TRUE(cell_bg(&a, row, 0, BRD_TTY_COLOR_DEFAULT));
     tty_app_close(&a);
 }
 

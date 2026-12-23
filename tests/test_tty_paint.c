@@ -570,4 +570,54 @@ UTEST(TtyPaint, SeqStrayTailErasesWithAttrReset)
     tty_screen_close(&prev);
 }
 
+UTEST(TtyPaint, ErrorBadgeSgr)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 10);
+    tty_screen_resize(&prev, 1, 10);
+    static const char badge[] = " ERROR ";
+    for (int i = 0; i < 7; i++)
+        put(&cur, 0, i, (uint32_t)(unsigned char)badge[i], 1,
+            0x000000u, 0xF44747u, 0);
+    for (int i = 7; i < 10; i++)
+        put(&cur, 0, i, 'z', 1, BRD_TTY_COLOR_DEFAULT,
+            BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H"
+                       "\x1b[0;38;2;0;0;0;48;2;244;71;71m"
+                       " ERROR "
+                       "\x1b[0;7;39;49m"
+                       "zzz";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    /* 256-color mode quantizes the pair: black 16, error red 203 */
+    tty_screen_close(&prev);
+    tty_screen_init(&prev);
+    tty_screen_resize(&prev, 1, 10);
+    tty_paint_state_init(&st);
+    tty_paint_set_color256(&st, true);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    want = "\x1b[1;1H"
+           "\x1b[0;38;5;16;48;5;203m"
+           " ERROR "
+           "\x1b[0;7;39;49m"
+           "zzz";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
 UTEST_MAIN()
