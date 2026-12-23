@@ -60,3 +60,19 @@
 **Тесты.** Новый `render.gutter_width_rule`: количества строк 1/9/10/99/100/999/1000/9999 → `gutter_width == (digits+3)*cell_w`, скачок ровно на клетку только на порогах 10/100/1000, `pad_left == gw + 4`, скрытый режим (0 и 1 px), DPI 192 через `extra_renderer`: `cw192 ≈ 2*cw96`, ширина `7*cw192`. Гейт Debug: полный ctest 100% (fast 80, core 42, win32 31, slow 3, policy 10, без скипов), perf 6/6.
 
 **Осталось.** mac-часть — через handoff: формула `(digits + 2) * digitW + 1 px` (digits = разряды + 1), `EditGeometry.gutterPad` (6 px) заменить на `digitW`, поправить `RowPainter` (`rightEdge`, `drawDiagBadge`) и ожидания в `test_edit_mac` (715–733) и `test_render_mac` (290, 1228, 1345, 1451), добавить проверку инвариантности 1×/2×. TTY не трогаем (`digits + 1`, минимум 3).
+
+## 2026-12-23 — Word: три класса слово-ранов
+
+**Симптом и причина.** Ctrl+Del из col 0 на `"\t\t\t\t\t$r=2"` удалял 5 табов и `$`: `brd_word` держал два класса (WORD и «всё остальное»), и `es_delete_word` удалял один не-слово-ран, куда попадали и табы, и пунктуация. Та же слитность давала `"// comment"` → `"// "` и `"foo;  "` + Ctrl+Backspace → `";  "`.
+
+**Правка.** `brd_word` переведён на три класса: WORD (Alphabetic | Nd | `_` + extends), WS (ровно `0x20`/`0x09`), OTHER (пунктуация, эмодзи, byte-escapes, Unicode-пробелы); `cluster_class` отдаёт класс, `brd_word_next/prev/expand` и `run_start_before` сравнивают класс. `es_delete_word`/`es_word_move`/`es_caret_cluster_strict` не менялись: delete по-прежнему удаляет один ран, пробелы и пунктуация больше не склеиваются. Контракт и границы с VS Code — `docs/notes/plan_word_classes_2026-12-23.md`; аудит `docs/notes/audit_plan_word_classes_2026-12-23.md` (approve-with-changes, P1 нет, P2 внесены до кода). Доки — `docs/keys.md` (Ctrl+Del/Backspace, Ctrl+←/→), `docs/keys_mac.md` (⌥Delete/⌥Fn+Delete, ⌥←/→); durable-факт — `memo/facts-common.md` («Слово-раны `brd_word`»).
+
+**Тесты.** `BrdWord.EmojiRunsAsNonWord` обновлён (пробел — отдельный ран), добавлены `WhitespaceRunsSplit`, `SpaceWithCombiningMarkIsWhitespace`; в `test_edit_state` — `DeleteWordFwdSkipsIndentPunctuation`, `DeleteWordFwdPunctuationRun`, `DeleteWordBackWhitespaceRun`, `WordRightStopsAtWhitespaceBoundary`; в `test_edit_matrix_win32` — `cdel-indent-punct`, `cdel-space-punct`, `cdel-punct-run`, `cdel-mixed-ws`, `cdel-indent-word`, `cbs-punct-space` (`k_word_delete` 10→16 кейсов, всё с undo). Остальные word/move/selection/prefill/whole-word тесты зелёные без правок.
+
+**Win32-гейт.** Debug `gate.bat`: 83/83 + perf 6/6, skipped нет; fast 80/80. DebugStatic собран для VM.
+
+**VM-приёмка (Hyper-V, S11).** В `tools/accept_vm` добавлен S11: свой файл `s11\worddel.txt` (`\t\t\t\t\t$r=2`), свой экземпляр, `SetForegroundWindow` + проверка фокуса edit-панели, реальные клавиши `keybd_event` (Home, Ctrl+Del, Ctrl+S; затем `foo;  `, End, Ctrl+Backspace, Ctrl+S), проверка байт на диске. Прогон `-Mode smoke -Scenarios S11,S5 -Config DebugStatic` на `bred4win32-20261219-153927-01` — PASS 13 шагов: forward `$r=2\r\n`, backward `foo;\r\n`, оба close exit 0, `flo exit: 0`, LEAK нет; скриншоты `s11-word-forward.png`/`s11-back-backward.png`, артефакты `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261223-233420`.
+
+**WSL (TTY).** Ubuntu-24.04, out-of-tree `$HOME/bred4-build`, `--clean-first` + точечные цели (14, включая `test_tty_file_io` — известный `-Werror=format-truncation` больше не блокирует): ctest `test_brd_word|test_edit_state|test_tty_|test_print_tty` — 15/15 (13 tty + core), 2.7 с. Полный `-LE perf` в WSL не гонялся.
+
+**macOS.** Не собирался и не проверялся; handoff — следующим шагом. Ожидаемые GUI-эффекты: `⌥Delete`/`⌥Fn+Delete`, `⌥←/→`, double-click получают границу WS↔OTHER; Swift-код не менялся.
