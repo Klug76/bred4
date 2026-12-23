@@ -359,6 +359,8 @@ if (NOT WIN32)
       src/platform/tty/tty_term.c
       src/platform/tty/tty_file_io.c
       src/platform/tty/tty_file_error.c
+      src/platform/tty/tty_sha256.c
+      src/platform/tty/tty_elevate.c
       src/platform/tty/tty_path_hist.c
       src/platform/tty/tty_theme.c
       src/platform/tty/tty_clip_exec.c
@@ -893,6 +895,7 @@ if (NOT WIN32)
   bred4_add_tty_test(test_tty_clip)
   bred4_add_tty_test(test_tty_term)
   bred4_add_tty_test(test_tty_file_io)
+  bred4_add_tty_test(test_tty_elevate)
   bred4_add_tty_test(test_tty_path_hist)
   bred4_add_tty_test(test_tty_theme)
   bred4_add_tty_test(test_print_tty tests/test_print_tty_font_data.c)

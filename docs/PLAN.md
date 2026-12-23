@@ -1410,6 +1410,21 @@ Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (
   `docs/notes/audit_plan_save_elevation_2026-12-19.md`; S0-пробы —
   `docs/notes/probe_save_elevation_2026-12-19.md`; ручной чек-лист UAC/TaskDialog —
   `docs/notes/manual_save_elevation_checklist_2026-12-19.md` (pending).
+- tty elevated save (СДЕЛАНО 23.12; план и аудит —
+  `docs/notes/plan_tty_elevate_2026-12-22.md`,
+  `docs/notes/audit_plan_tty_elevate_2026-12-22.md`): `tty_elevate.[ch]`
+  (UDS-протокол с nonce/SHA-256, `SO_PEERCRED`, poll сокета+pidfd,
+  same-pgrp sudo без setpgid/tcsetpgrp, child prompt в `/dev/tty`) и
+  `tty_sha256.[ch]`, FS-примитивы в `tty_file_io.[ch]` (trusted-walk
+  canonical path, guard hardlink/special/caps/readonly/immutable,
+  `temp+renameat` с exact xattr, fsync-dir статус, read-back),
+  `TTY_CONFIRM_ELEVATE` (Enter/Esc=No) и `TtySaveResult` в session/keys/
+  prompt/render, `--elevated-save` в `tty_main` до app init; статусы
+  `NOT_WRITTEN`/`COMMITTED`/`COMMITTED_UNVERIFIED`/`COMMITTED_NOT_DURABLE`/
+  `UNKNOWN`; тесты `test_tty_elevate` + 4 сценария `test_tty_app`; WSL
+  ctest 66/66, реальный sudo 1.9.15p5 `use_pty` pty-smoke happy path и
+  child-cancel зелёные. Остался ручной чек-лист (пароль/Ctrl+C/Z, kill
+  child, 0600 read-back, ACL/SELinux, use_pty off, sudo-rs).
 - Шифрование payload save elevation: при pipe-транспорте payload идёт по
   named pipe в памяти (на диск не пишется); для v1 `CryptProtectData` не нужен.
   Если вернётся temp-вариант — учесть, что DPAPI CurrentUser ломает

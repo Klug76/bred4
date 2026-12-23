@@ -20,7 +20,9 @@
 #include "platform/tty/tty_paint.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_scan.h"
+#include "platform/tty/tty_elevate.h"
 #include "platform/tty/tty_file_error.h"
+#include "platform/tty/tty_sha256.h"
 #include "tty_keys.h"
 #include "tty_prompt.h"
 
@@ -545,12 +547,33 @@ void tty_session_capture_view(BrdTtyApp *a)
     }
 }
 
-bool tty_session_save(BrdTtyApp *a)
+static void session_saved_commit(BrdTtyApp *a, bool have_final,
+                                 const TtyFileIdent *final)
+{
+    TtySession *s = &a->sess;
+    session_abs_path(s);
+    tty_session_note_path(a, s->path);
+    if (have_final) {
+        s->disk.exists = true;
+        s->disk.size = final->size;
+        s->disk.mtime_ns = (uint64_t)final->mtime_ns;
+    } else {
+        tty_file_stat_ex(s->path, &s->disk);
+    }
+    s->saved_once = true;
+    brd_doc_mark_saved(s->doc);
+    tty_recovery_drop(a);
+    brd_mru_touch(&a->mru, s->path, NULL);
+    mru_set_encoding(a, s->path, s->encoding);
+    flo_squeeze(a->pool);
+}
+
+TtySaveResult tty_session_save(BrdTtyApp *a)
 {
     TtySession *s = &a->sess;
     if (!s->has_path) {
         session_message(a, "save: no file name");
-        return false;
+        return TTY_SAVE_FAILED;
     }
     BrdSaveOpts opts = { s->encoding, s->eol_policy, s->bom };
     size_t len = 0;
@@ -558,25 +581,35 @@ bool tty_session_save(BrdTtyApp *a)
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
     if (!bytes) {
         session_message(a, "save: serialize failed");
-        return false;
+        return TTY_SAVE_FAILED;
     }
     uint32_t werr = 0;
     bool ok = tty_file_write_atomic(s->path, bytes, len, &werr);
     free(bytes);
     if (!ok) {
+        if (werr == EACCES || werr == EPERM) {
+            char canon[sizeof a->elev.canonical];
+            canon[0] = 0;
+            TtyElevPre pre = tty_elevate_preflight(s->path, canon, sizeof canon);
+            if (pre == TTY_ELEV_PRE_OK && canon[0]) {
+                snprintf(a->elev.requested, sizeof a->elev.requested, "%s",
+                         s->path);
+                snprintf(a->elev.canonical, sizeof a->elev.canonical, "%s",
+                         canon);
+                a->msg[0] = 0;
+                a->msg_hold_us = 0;
+                return TTY_SAVE_NEED_ELEVATE;
+            }
+            const char *m = tty_elevate_pre_message(pre);
+            if (m) session_message(a, "%s", m);
+            else session_set_error(a, "Cannot save file", s->path, werr, true);
+            return TTY_SAVE_FAILED;
+        }
         session_set_error(a, "Cannot save file", s->path, werr, true);
-        return false;
+        return TTY_SAVE_FAILED;
     }
-    session_abs_path(s);
-    tty_session_note_path(a, s->path);
-    tty_file_stat_ex(s->path, &s->disk);
-    s->saved_once = true;
-    brd_doc_mark_saved(s->doc);
-    tty_recovery_drop(a);
-    brd_mru_touch(&a->mru, s->path, NULL);
-    mru_set_encoding(a, s->path, s->encoding);
-    flo_squeeze(a->pool);
-    return true;
+    session_saved_commit(a, false, NULL);
+    return TTY_SAVE_OK;
 }
 
 bool tty_session_disk_changed(BrdTtyApp *a)
@@ -586,6 +619,155 @@ bool tty_session_disk_changed(BrdTtyApp *a)
     TtyFileStat cur;
     if (!tty_file_stat_ex(s->path, &cur)) return true;
     return !tty_file_stat_equal(&s->disk, &cur);
+}
+
+void tty_session_elevate_enter(BrdTtyApp *a, bool resume_confirm,
+                               bool apply_language)
+{
+    if (!a || !a->elev.canonical[0]) return;
+    a->elev.active = true;
+    a->elev.goal = a->confirm_goal;
+    a->elev.resume_confirm = resume_confirm;
+    a->elev.apply_language = apply_language;
+    a->elev.restore_save_as = false;
+    a->elev.old_path[0] = 0;
+    a->elev.old_has_path = false;
+    a->elev.old_enc = a->sess.encoding;
+    a->elev.old_bom = a->sess.bom;
+    a->elev.old_eol = a->sess.eol_policy;
+    a->confirm_goal = TTY_CONFIRM_ELEVATE;
+    a->mode = TTY_MODE_CONFIRM;
+    a->needs_paint = true;
+}
+
+static void elevate_restore_save_as(BrdTtyApp *a)
+{
+    if (!a->elev.restore_save_as) return;
+    TtySession *s = &a->sess;
+    snprintf(s->path, sizeof s->path, "%s", a->elev.old_path);
+    s->has_path = a->elev.old_has_path;
+    s->encoding = a->elev.old_enc;
+    s->bom = a->elev.old_bom;
+    s->eol_policy = a->elev.old_eol;
+    a->elev.restore_save_as = false;
+}
+
+void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
+{
+    if (!a || !a->elev.active) return;
+    TtySession *s = &a->sess;
+    TtyConfirmGoal goal = a->elev.goal;
+    bool apply_lang = a->elev.apply_language;
+    bool resume_confirm = a->elev.resume_confirm;
+    a->mode = TTY_MODE_NONE;
+    if (!yes) {
+        elevate_restore_save_as(a);
+        a->confirm_goal = goal;
+        a->save_resume = false;
+        a->elev.active = false;
+        session_message(a, "Save cancelled");
+        return;
+    }
+    BrdSaveOpts opts = { s->encoding, s->eol_policy, s->bom };
+    size_t len = 0;
+    BrdSaveStats stats;
+    uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
+    if (!bytes) {
+        elevate_restore_save_as(a);
+        a->confirm_goal = goal;
+        a->save_resume = false;
+        a->elev.active = false;
+        session_message(a, "save: serialize failed");
+        return;
+    }
+    (void)tty_recovery_flush(a, TTY_REC_FLUSH_SUSPEND);
+    (void)tty_app_suspend(a);
+    TtyElevOutcome out;
+    memset(&out, 0, sizeof out);
+    tty_elevate_run(a->elev.canonical, a->elev.requested, bytes, len, &out);
+    tty_secure_zero(bytes, len);
+    free(bytes);
+    if (!tty_app_resume(a)) {
+        a->confirm_goal = goal;
+        a->save_resume = false;
+        a->elev.active = false;
+        return;
+    }
+    bool committed = out.result == TTY_ELEV_RES_OK
+                  || out.result == TTY_ELEV_RES_UNVERIFIED
+                  || out.result == TTY_ELEV_RES_UNVERIFIED_NO_STAT;
+    if (committed) {
+        session_saved_commit(a, true, &out.final_ident);
+        if (apply_lang) tty_session_apply_language(a);
+        a->confirm_goal = goal;
+        a->save_resume = false;
+        a->elev.active = false;
+        if (out.result == TTY_ELEV_RES_UNVERIFIED)
+            session_message(a, "Saved (elevated; verified by child)");
+        else if (out.result == TTY_ELEV_RES_UNVERIFIED_NO_STAT)
+            session_message(a, "Saved (elevated; verified by child; parent "
+                               "read-back unavailable)");
+        else {
+            a->msg[0] = 0;
+            a->msg_hold_us = 0;
+        }
+        a->needs_paint = true;
+        if (resume_confirm) tty_keys_confirm_resume(a);
+        return;
+    }
+    bool restore_sa = a->elev.restore_save_as
+                   && out.result != TTY_ELEV_RES_NOT_DURABLE
+                   && out.result != TTY_ELEV_RES_CONFLICT;
+    switch (out.result) {
+    case TTY_ELEV_RES_NOT_DURABLE:
+        session_message(a, "Saved (elevated) but directory sync failed; "
+                           "file may not be durable");
+        break;
+    case TTY_ELEV_RES_CHANGED:
+        session_message(a, "The file changed on disk and was not saved. "
+                           "Press Ctrl+S again to resolve.");
+        break;
+    case TTY_ELEV_RES_CANCELLED:
+        session_message(a, "Save cancelled");
+        break;
+    case TTY_ELEV_RES_SUDO_FAILED:
+        session_message(a, "Cannot save file: sudo authentication or "
+                           "execution failed");
+        break;
+    case TTY_ELEV_RES_UNKNOWN:
+        session_message(a, "Cannot save file: elevated save result unknown; "
+                           "file may have changed on disk");
+        break;
+    case TTY_ELEV_RES_CONFLICT:
+        session_message(a, "Cannot save file: file changed on disk after "
+                           "the save");
+        break;
+    case TTY_ELEV_RES_REFUSED: {
+        const char *m = tty_elevate_pre_message(out.pre);
+        if (m) session_message(a, "%s", m);
+        else if (out.err_no)
+            session_set_error(a, "Cannot save file", s->path, out.err_no, true);
+        else
+            session_message(a, "Cannot save elevated: refused");
+        break;
+    }
+    case TTY_ELEV_RES_FAILED:
+    default: {
+        const char *m = tty_elevate_pre_message(out.pre);
+        if (out.pre != TTY_ELEV_PRE_OK && m)
+            session_message(a, "%s", m);
+        else if (out.err_no)
+            session_set_error(a, "Cannot save file", s->path, out.err_no, true);
+        else
+            session_message(a, "Cannot save file: elevated save failed");
+        break;
+    }
+    }
+    if (restore_sa) elevate_restore_save_as(a);
+    a->confirm_goal = goal;
+    a->save_resume = false;
+    a->elev.active = false;
+    a->needs_paint = true;
 }
 
 void tty_session_save_flow(BrdTtyApp *a)
@@ -600,11 +782,14 @@ void tty_session_save_flow(BrdTtyApp *a)
         a->needs_paint = true;
         return;
     }
-    if (tty_session_save(a)) {
+    TtySaveResult r = tty_session_save(a);
+    if (r == TTY_SAVE_OK) {
         if (a->save_resume) {
             a->save_resume = false;
             tty_keys_confirm_resume(a);
         }
+    } else if (r == TTY_SAVE_NEED_ELEVATE) {
+        tty_session_elevate_enter(a, a->save_resume, false);
     } else {
         a->save_resume = false;
     }

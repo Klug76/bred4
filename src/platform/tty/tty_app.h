@@ -91,6 +91,23 @@ typedef enum {
     TTY_REC_PROMPT_SINGLE
 } TtyRecPromptKind;
 
+/* Pending elevated-save flow: the original confirm goal/save resume and the
+ * Save As rollback snapshot while the user answers the elevation dialog. */
+typedef struct {
+    bool          active;
+    bool          resume_confirm;
+    bool          apply_language;
+    bool          restore_save_as;
+    bool          old_has_path;
+    BrdEncoding   old_enc;
+    bool          old_bom;
+    BrdEol        old_eol;
+    TtyConfirmGoal goal;
+    char          requested[4096];
+    char          canonical[4096];
+    char          old_path[4096];
+} TtyElevPending;
+
 typedef struct {
     TtyRecoveryHeader hdr;
     char       container[1200];
@@ -175,6 +192,7 @@ typedef struct BrdTtyApp {
     bool       confirm_path_is_pdf;
     bool       confirm_target_resume; /* resume the dirty goal after save */
     bool       save_resume;           /* save_flow resumes the dirty goal */
+    TtyElevPending elev;
     char       pending_open_path[4096]; /* OPEN_RECENT target awaiting y/n */
     int        pending_open_enc;        /* its normalized encoding */
     int        pending_reload_enc;      /* RELOAD_AS choice awaiting y/n */

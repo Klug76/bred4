@@ -628,10 +628,16 @@ static void confirm_answer(BrdTtyApp *a, char ch)
     if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
         if (ch == 'y' || ch == 'Y') {
             a->mode = TTY_MODE_NONE;
-            bool saved = tty_session_save(a);
-            if (saved && a->save_resume) {
+            TtySaveResult r = tty_session_save(a);
+            if (r == TTY_SAVE_OK) {
+                if (a->save_resume) {
+                    a->save_resume = false;
+                    tty_keys_confirm_resume(a);
+                }
+            } else if (r == TTY_SAVE_NEED_ELEVATE) {
+                tty_session_elevate_enter(a, a->save_resume, false);
+            } else {
                 a->save_resume = false;
-                tty_keys_confirm_resume(a);
             }
         } else if (ch == 'n' || ch == 'N') {
             a->mode = TTY_MODE_NONE;
@@ -676,9 +682,14 @@ static void confirm_answer(BrdTtyApp *a, char ch)
             tty_minibuf_begin(a, TTY_MB_SAVE_AS, "");
             return;
         }
-        if (tty_session_save(a)) {
+        TtySaveResult r = tty_session_save(a);
+        if (r == TTY_SAVE_OK) {
             a->mode = TTY_MODE_NONE;
             tty_keys_confirm_resume(a);
+        } else if (r == TTY_SAVE_NEED_ELEVATE) {
+            tty_session_elevate_enter(a, true, false);
+        } else {
+            a->save_resume = false;
         }
         return;
     }
@@ -690,6 +701,20 @@ static void confirm_answer(BrdTtyApp *a, char ch)
 
 static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
+    if (a->confirm_goal == TTY_CONFIRM_ELEVATE) {
+        if (ev->kind == BRD_TTY_EV_KEY) {
+            if (ev->key == BRD_TTY_KEY_ESC || ev->key == BRD_TTY_KEY_ENTER)
+                tty_session_elevate_answer(a, false);
+            return;
+        }
+        if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
+        uint32_t cp = tty_ev_first_cp(ev);
+        if (cp == 'y' || cp == 'Y' || cp == 0x043D || cp == 0x041D)
+            tty_session_elevate_answer(a, true);
+        else if (cp == 'n' || cp == 'N' || cp == 0x0442 || cp == 0x0422)
+            tty_session_elevate_answer(a, false);
+        return;
+    }
     if (ev->kind == BRD_TTY_EV_KEY) {
         if (ev->key == BRD_TTY_KEY_ESC) {
             if (a->confirm_goal == TTY_CONFIRM_REPLACE_ALL) {

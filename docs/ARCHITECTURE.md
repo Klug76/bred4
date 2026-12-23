@@ -1457,6 +1457,46 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   `.bad`, валидные не удаляются; `BRED4_RECOVERY_DIR` и герметичные
   тесты — `test_tty_recovery`, `test_tty_app`. Win/mac recovery и core
   snapshot не менялись.
+- tty elevated save (СДЕЛАНО 23.12; план и аудит —
+  `docs/notes/plan_tty_elevate_2026-12-22.md`,
+  `docs/notes/audit_plan_tty_elevate_2026-12-22.md`): Linux-first
+  `tty_elevate.[ch]` + `tty_sha256.[ch]`; при `EACCES`/`EPERM` от
+  `tty_file_write_atomic` guard (`tty_file_elev_preflight`: canonical
+  `realpath`, trusted-walk `openat(O_PATH|O_DIRECTORY|O_NOFOLLOW)` до
+  root-owned/non-g+w предков, regular/single-link/no `07000`/no
+  capability/ima/evm xattr/not-readonly/not-immutable/writable FS)
+  переводит `tty_session_save` в `TTY_CONFIRM_ELEVATE` (`Save with
+  administrator rights? [y/N]`, Enter/Esc=No); `y` сохраняет recovery,
+  снимает TUI (`tty_app_suspend`), родитель поднимает приватный UDS
+  (`0700`, socket `0600`, `$XDG_RUNTIME_DIR` или `/tmp`, `sun_path<=107`),
+  `fork/execve` фиксированного `/usr/bin/sudo|/bin/sudo` (`st_uid==0`,
+  `S_ISUID`, no g/o write) с очищенным envp (`TERM`, `LANG/LC_ALL`,
+  `PATH`) и `-- <exe> --elevated-save <socket>`; same-pgrp job control
+  (родитель игнорирует `SIGINT/SIGQUIT`, `TSTP` default, `tcflush` перед
+  raw-mode и child-промптом), `SO_PEERCRED uid==0` + nonce + pidfd,
+  non-blocking poll сокета/`pidfd`/`waitpid`, partial send/recv, `CHANGED`/
+  `UNKNOWN`/`CANCELLED`/`SUDO_FAILED`-классификация. Дочерний
+  `--elevated-save` (до `tty_app_init`/prefs/recovery) проверяет размер/
+  SHA payload до `/dev/tty`, открывает canonical target через dirfd
+  (`O_NOFOLLOW|O_NONBLOCK`), сверяет baseline (`dev/ino/size/mtime/ctime/
+  mode/uid/gid/nlink`), показывает экранированный путь/размер и `Continue?
+  [y/N]` (явный `y/Y`; Ctrl+C/EOF/HUP сокета/сигналы — отмена, сигналы
+  блокируются на commit); запись `temp+renameat` (temp `O_EXCL 0600`,
+  `fsync`→SHA verify→`fchown`→`fchmod(mode&0777)`→точный набор xattr из
+  `base_fd` с удалением лишних и verify→`fsync`→revalidate→`renameat`→
+  `fsync(dir)`), лимит payload 600 MiB, exit codes 0/10..15. Родитель
+  проверяет response (nonce/SHA/status/exit/final ident), делает read-back
+  (`MATCH`; `EACCES` open + stat match → `Saved (elevated; verified by
+  child)`; stat EACCES → тот же статус с оговоркой; mismatch → conflict;
+  `rename`+fsync dir fail → `COMMITTED_NOT_DURABLE`), обновляет
+  `s->disk` из final stat, commit/recovery/MRU/`save_resume`, Save As
+  откатывает path/options при отмене/ошибке до commit; `COMMITTED_NOT_DURABLE`/
+  `UNKNOWN` оставляют dirty. Протокол request расширен `requested_len` +
+  байтами requested path (показ `Requested path` в child-промпте); FS-вызовы —
+  только через `tty_file_io` (fs-policy allowlist обновлён); тесты
+  `test_tty_elevate` и сценарии `test_tty_app`; реальный WSL-pty smoke с
+  sudo 1.9.15p5 `use_pty` пройден (happy path + child cancel), остальной
+  ручной чек-лист — в плане.
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:

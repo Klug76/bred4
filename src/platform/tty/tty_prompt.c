@@ -906,9 +906,18 @@ static void save_as_commit(BrdTtyApp *a, const char *path,
     s->bom = bom;
     s->eol_policy = eol;
     tty_minibuf_close(a);
-    if (tty_session_save(a)) {
+    TtySaveResult r = tty_session_save(a);
+    if (r == TTY_SAVE_OK) {
         tty_session_apply_language(a);
         if (resume) tty_keys_confirm_resume(a);
+    } else if (r == TTY_SAVE_NEED_ELEVATE) {
+        tty_session_elevate_enter(a, resume, true);
+        a->elev.restore_save_as = true;
+        snprintf(a->elev.old_path, sizeof a->elev.old_path, "%s", old_path);
+        a->elev.old_has_path = old_has;
+        a->elev.old_enc = old_enc;
+        a->elev.old_bom = old_bom;
+        a->elev.old_eol = old_eol;
     } else {
         snprintf(s->path, sizeof s->path, "%s", old_path);
         s->has_path = old_has;

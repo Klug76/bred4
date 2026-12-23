@@ -16,6 +16,7 @@
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_elevate.h"
 #include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_print_exec.h"
@@ -3262,7 +3263,7 @@ UTEST(TtyApp, SaveStoresSessionEncoding)
     ASSERT_TRUE(tty_session_open_file_enc(&a, path, BRD_ENC_CP866));
     a.sess.encoding = BRD_ENC_CP1251;
     a.sess.bom = false;
-    ASSERT_TRUE(tty_session_save(&a));
+    ASSERT_EQ(TTY_SAVE_OK, tty_session_save(&a));
     ASSERT_EQ((size_t)1, a.mru.count);
     ASSERT_EQ((int)BRD_ENC_CP1251, a.mru.items[0].encoding);
 
@@ -9066,6 +9067,277 @@ UTEST(TtyApp, RecoveryMenuDirtyConfirm)
     app_feed(&a, "\x1b");
     app_step(&a);
     tty_app_close(&a);
+}
+
+typedef struct {
+    TtyElevPre pre;
+    TtyElevResult result;
+    int run_calls;
+    char canon[4096];
+    char requested[4096];
+    size_t last_len;
+    uint32_t err_no;
+    TtyFileIdent final_ident;
+} FakeElev;
+
+static TtyElevPre fe_preflight(void *ud, const char *path, char *canon,
+                               size_t cap)
+{
+    FakeElev *fe = (FakeElev *)ud;
+    if (fe->pre != TTY_ELEV_PRE_OK && fe->pre != TTY_ELEV_PRE_NOT_ELIGIBLE)
+        return fe->pre;
+    if (fe->pre == TTY_ELEV_PRE_NOT_ELIGIBLE) return fe->pre;
+    snprintf(canon, cap, "%s", path);
+    return TTY_ELEV_PRE_OK;
+}
+
+static void fe_run(void *ud, const char *canonical, const char *requested,
+                   const uint8_t *bytes, size_t len, TtyElevOutcome *out)
+{
+    FakeElev *fe = (FakeElev *)ud;
+    (void)bytes;
+    fe->run_calls++;
+    snprintf(fe->canon, sizeof fe->canon, "%s", canonical);
+    snprintf(fe->requested, sizeof fe->requested, "%s",
+             requested ? requested : "");
+    fe->last_len = len;
+    memset(out, 0, sizeof *out);
+    out->result = fe->result;
+    out->pre = TTY_ELEV_PRE_OK;
+    out->err_no = fe->err_no;
+    out->final_ident = fe->final_ident;
+}
+
+static void fe_install(FakeElev *fe, TtyElevPre pre, TtyElevResult res)
+{
+    memset(fe, 0, sizeof *fe);
+    fe->pre = pre;
+    fe->result = res;
+    TtyElevBackend b = { fe_preflight, fe_run, fe };
+    tty_elevate_set_backend(&b);
+}
+
+static void fe_uninstall(void)
+{
+    tty_elevate_set_backend(NULL);
+}
+
+UTEST(TtyApp, ElevateConfirmNoCancelAndPreflightRefusal)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    ASSERT_EQ(0, chmod(td.dir, 0555));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "X");
+    app_step(&a);
+
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    ASSERT_TRUE(a.elev.active);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1,
+                        "Save with administrator rights? [y/N]"));
+    ASSERT_EQ(0, fe.run_calls);
+
+    app_feed(&a, "\r");     /* Enter is No for the elevation dialog */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.elev.active);
+    ASSERT_EQ(0, fe.run_calls);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "Save cancelled") != NULL);
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "start\n") == 0);
+
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    app_feed(&a, "\x1b");   /* Esc is No too */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "Save cancelled") != NULL);
+    ASSERT_TRUE(tty_session_dirty(&a));
+
+    tty_app_close(&a);
+
+    fe_install(&fe, TTY_ELEV_PRE_HARDLINK, TTY_ELEV_RES_OK);
+    fake_init(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "Y");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.elev.active);
+    ASSERT_EQ(0, fe.run_calls);
+    ASSERT_TRUE(strstr(a.msg, "multiple hard links") != NULL);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td.dir, 0755));
+    fe_uninstall();
+}
+
+UTEST(TtyApp, ElevateYesCommitsAndQuitResumes)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    fe.final_ident.size = 7;
+    fe.final_ident.mtime_ns = 123456789;
+    fe.final_ident.mode = 0100644;
+    fe.final_ident.nlink = 1;
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    ASSERT_EQ(0, chmod(td.dir, 0555));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(1, fe.run_calls);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_EQ(7u, a.sess.disk.size);
+    ASSERT_EQ(123456789u, (unsigned)a.sess.disk.mtime_ns);
+    ASSERT_EQ(7u, (unsigned)fe.last_len);
+    ASSERT_EQ(0, (int)(a.msg[0] != 0));
+
+    /* dirty quit resumes its goal after a committed elevated save */
+    app_feed(&a, "Q");
+    app_step(&a);
+    app_feed(&a, "\x11");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(2, fe.run_calls);
+    ASSERT_TRUE(a.quit);
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td.dir, 0755));
+    fe_uninstall();
+}
+
+UTEST(TtyApp, ElevateChangedAndUnverifiedMessages)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_CHANGED);
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    ASSERT_EQ(0, chmod(td.dir, 0555));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "C");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "changed on disk") != NULL);
+
+    fe.result = TTY_ELEV_RES_UNVERIFIED;
+    fe.final_ident.size = 6;
+    fe.final_ident.mtime_ns = 42;
+    fe.final_ident.mode = 0100644;
+    fe.final_ident.nlink = 1;
+    app_feed(&a, "\x13");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "Saved (elevated; verified by child)") != NULL);
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td.dir, 0755));
+    fe_uninstall();
+}
+
+UTEST(TtyApp, ElevateSaveAsRollsBackPathOnCancel)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    FakeOps f;
+    fake_init(&f);
+    TempDir src;
+    TempDir ro;
+    ASSERT_TRUE(td_make(&src));
+    ASSERT_TRUE(td_make(&ro));
+    ASSERT_TRUE(td_write(&src, "orig.txt", "start\n"));
+    ASSERT_TRUE(td_write(&ro, "target.txt", "old\n"));
+    ASSERT_EQ(0, chmod(ro.dir, 0555));
+    char orig[300], target[300];
+    td_path(&src, "orig.txt", orig, sizeof orig);
+    td_path(&ro, "target.txt", target, sizeof target);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, orig));
+    app_step(&a);
+    app_feed(&a, "Z");
+    app_step(&a);
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, target);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.confirm_target);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    ASSERT_TRUE(a.elev.restore_save_as);
+    ASSERT_TRUE(strcmp(a.sess.path, target) == 0);
+
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(0, fe.run_calls);
+    ASSERT_TRUE(strcmp(a.sess.path, orig) == 0);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "Save cancelled") != NULL);
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(ro.dir, 0755));
+    fe_uninstall();
 }
 
 UTEST(TtyApp, CloseOnZeroedApp)

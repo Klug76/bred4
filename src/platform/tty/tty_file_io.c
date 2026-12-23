@@ -1,4 +1,8 @@
+#if defined(__linux__)
+#define _GNU_SOURCE
+#endif
 #include "tty_file_io.h"
+#include "tty_sha256.h"
 
 #include "core/brd_file.h"
 
@@ -12,6 +16,13 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#include <sys/random.h>
+#include <sys/statvfs.h>
+#include <sys/xattr.h>
+#endif
 
 static uint64_t stat_mtime_ns(const struct stat *st)
 {
@@ -726,3 +737,1226 @@ bool tty_file_expand_path(const char *in, char *out, uint32_t cap)
     int n = snprintf(out, cap, "%s/%s", home, in + 2);
     return n > 0 && (uint32_t)n < cap;
 }
+
+/* ── elevated-save filesystem primitives ────────────────────────────── */
+
+bool tty_file_ident_equal(const TtyFileIdent *a, const TtyFileIdent *b)
+{
+    return a->dev == b->dev && a->ino == b->ino && a->size == b->size
+        && a->mtime_ns == b->mtime_ns && a->ctime_ns == b->ctime_ns
+        && a->mode == b->mode && a->uid == b->uid && a->gid == b->gid
+        && a->nlink == b->nlink;
+}
+
+#if defined(__linux__)
+
+static int64_t stat_ts_ns(const struct timespec *ts)
+{
+    return (int64_t)ts->tv_sec * 1000000000LL + (int64_t)ts->tv_nsec;
+}
+
+static void ident_from_stat(const struct stat *st, TtyFileIdent *id)
+{
+    memset(id, 0, sizeof *id);
+    id->dev = (uint64_t)st->st_dev;
+    id->ino = (uint64_t)st->st_ino;
+    id->size = (uint64_t)st->st_size;
+    id->mtime_ns = stat_ts_ns(&st->st_mtim);
+    id->ctime_ns = stat_ts_ns(&st->st_ctim);
+    id->mode = (uint32_t)st->st_mode;
+    id->uid = (uint32_t)st->st_uid;
+    id->gid = (uint32_t)st->st_gid;
+    id->nlink = (uint32_t)st->st_nlink;
+}
+
+static bool canon_split(const char *canon, char *dir, size_t dir_cap,
+                        char *leaf, size_t leaf_cap)
+{
+    if (!canon || canon[0] != '/') return false;
+    size_t len = strlen(canon);
+    if (len < 2 || len >= 4096 || canon[len - 1] == '/') return false;
+    const char *slash = strrchr(canon, '/');
+    if (!slash || !slash[1]) return false;
+    size_t llen = strlen(slash + 1);
+    if (llen >= leaf_cap || llen > 255) return false;
+    memcpy(leaf, slash + 1, llen + 1);
+    if (slash == canon) {
+        if (dir_cap < 2) return false;
+        dir[0] = '/';
+        dir[1] = 0;
+        return true;
+    }
+    size_t dlen = (size_t)(slash - canon);
+    if (dlen >= dir_cap) return false;
+    memcpy(dir, canon, dlen);
+    dir[dlen] = 0;
+    return true;
+}
+
+static bool dir_trusted(const struct stat *st)
+{
+    return S_ISDIR(st->st_mode) && st->st_uid == 0
+        && (st->st_mode & 0022) == 0;
+}
+
+/* Walk the canonical parent path from / through openat(O_PATH ...). The final
+ * directory is opened for reading when need_fd is set (fsync/openat/renameat),
+ * otherwise O_PATH is enough for fstatat/openat. */
+static TtyElevGuard trusted_dir_open(const char *dir_path, bool need_fd,
+                                     int *out_fd, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    *out_fd = -1;
+    int flags = need_fd ? (O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+                        : (O_PATH | O_DIRECTORY | O_CLOEXEC);
+    bool root_only = strcmp(dir_path, "/") == 0;
+    int fd = open("/", flags);
+    if (fd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        close(fd);
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    if (!dir_trusted(&st)) {
+        close(fd);
+        return TTY_ELEV_GUARD_UNTRUSTED_DIR;
+    }
+    if (root_only) {
+        *out_fd = fd;
+        return TTY_ELEV_GUARD_OK;
+    }
+    const char *p = dir_path + 1;
+    while (*p) {
+        const char *slash = strchr(p, '/');
+        size_t clen = slash ? (size_t)(slash - p) : strlen(p);
+        if (clen == 0 || clen > 255) {
+            close(fd);
+            if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+            return TTY_ELEV_GUARD_ERROR;
+        }
+        char comp[256];
+        memcpy(comp, p, clen);
+        comp[clen] = 0;
+        bool last = slash == NULL;
+        int cflags = (last && need_fd)
+                         ? (O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                         : (O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int nfd = openat(fd, comp, cflags);
+        if (nfd < 0) {
+            int e = errno;
+            close(fd);
+            if (out_errno) *out_errno = (uint32_t)e;
+            if (e == EACCES || e == ENOENT)
+                return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+            if (e == ELOOP || e == ENOTDIR)
+                return TTY_ELEV_GUARD_UNTRUSTED_DIR;
+            if (e == ENAMETOOLONG)
+                return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+            return TTY_ELEV_GUARD_ERROR;
+        }
+        close(fd);
+        fd = nfd;
+        if (fstat(fd, &st) != 0) {
+            if (out_errno) *out_errno = (uint32_t)errno;
+            close(fd);
+            return TTY_ELEV_GUARD_ERROR;
+        }
+        if (!dir_trusted(&st)) {
+            close(fd);
+            return TTY_ELEV_GUARD_UNTRUSTED_DIR;
+        }
+        p += clen;
+        if (*p == '/') p++;
+    }
+    *out_fd = fd;
+    return TTY_ELEV_GUARD_OK;
+}
+
+static bool xattr_name_in(const char *names, size_t len, const char *name)
+{
+    size_t pos = 0;
+    size_t nlen = strlen(name);
+    while (pos < len) {
+        size_t r = len - pos;
+        size_t sl = strnlen(names + pos, r);
+        if (sl == r) break;
+        if (sl == nlen && memcmp(names + pos, name, nlen) == 0)
+            return true;
+        pos += sl + 1;
+    }
+    return false;
+}
+
+static const char *const k_forbidden_xattrs[] = {
+    "security.capability",
+    "security.ima",
+    "security.evm"
+};
+
+static bool xattr_list_alloc(int fd, char **out_buf, size_t *out_len,
+                             bool *out_supported, uint32_t *out_errno)
+{
+    *out_buf = NULL;
+    *out_len = 0;
+    *out_supported = false;
+    for (int tries = 0; tries < 4; tries++) {
+        ssize_t n = flistxattr(fd, NULL, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (errno == ENOTSUP || errno == EOPNOTSUPP) {
+                *out_supported = false;
+                return true;
+            }
+            if (out_errno) *out_errno = (uint32_t)errno;
+            return false;
+        }
+        if (n == 0) {
+            *out_supported = true;
+            return true;
+        }
+        char *buf = (char *)malloc((size_t)n);
+        if (!buf) {
+            if (out_errno) *out_errno = (uint32_t)ENOMEM;
+            return false;
+        }
+        ssize_t m = flistxattr(fd, buf, (size_t)n);
+        if (m < 0) {
+            int e = errno;
+            free(buf);
+            if (e == EINTR || e == ERANGE) continue;
+            if (e == ENOTSUP || e == EOPNOTSUPP) {
+                *out_supported = false;
+                return true;
+            }
+            if (out_errno) *out_errno = (uint32_t)e;
+            return false;
+        }
+        *out_buf = buf;
+        *out_len = (size_t)m;
+        *out_supported = true;
+        return true;
+    }
+    if (out_errno) *out_errno = (uint32_t)EIO;
+    return false;
+}
+
+static bool xattr_get_alloc(int fd, const char *name, uint8_t **out,
+                            size_t *out_len, uint32_t *out_errno)
+{
+    *out = NULL;
+    *out_len = 0;
+    for (int tries = 0; tries < 4; tries++) {
+        ssize_t n = fgetxattr(fd, name, NULL, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (out_errno) *out_errno = (uint32_t)errno;
+            return false;
+        }
+        uint8_t *val = (uint8_t *)malloc((size_t)n ? (size_t)n : 1u);
+        if (!val) {
+            if (out_errno) *out_errno = (uint32_t)ENOMEM;
+            return false;
+        }
+        ssize_t m = fgetxattr(fd, name, val, (size_t)n);
+        if (m < 0) {
+            int e = errno;
+            free(val);
+            if (e == EINTR || e == ERANGE) continue;
+            if (out_errno) *out_errno = (uint32_t)e;
+            return false;
+        }
+        *out = val;
+        *out_len = (size_t)m;
+        return true;
+    }
+    if (out_errno) *out_errno = (uint32_t)EIO;
+    return false;
+}
+
+static bool xattr_check_forbidden(int fd, uint32_t *out_errno)
+{
+    char *names = NULL;
+    size_t len = 0;
+    bool supported = false;
+    if (!xattr_list_alloc(fd, &names, &len, &supported, out_errno))
+        return false;
+    if (!supported) return true;   /* the filesystem has no xattrs at all */
+    bool forbidden = false;
+    for (size_t i = 0; i < sizeof k_forbidden_xattrs / sizeof k_forbidden_xattrs[0];
+         i++) {
+        if (xattr_name_in(names, len, k_forbidden_xattrs[i])) {
+            forbidden = true;
+            break;
+        }
+    }
+    free(names);
+    if (forbidden) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        return false;
+    }
+    return true;
+}
+
+static bool fs_is_readonly(int fd, uint32_t *out_errno)
+{
+    struct statvfs sv;
+    if (fstatvfs(fd, &sv) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (sv.f_flag & ST_RDONLY) {
+        if (out_errno) *out_errno = (uint32_t)EROFS;
+        return false;
+    }
+    return true;
+}
+
+static bool fs_path_is_readonly(const char *path, uint32_t *out_errno)
+{
+    struct statvfs sv;
+    if (statvfs(path, &sv) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (sv.f_flag & ST_RDONLY) {
+        if (out_errno) *out_errno = (uint32_t)EROFS;
+        return false;
+    }
+    return true;
+}
+
+static bool file_is_immutable(int fd, uint32_t *out_errno)
+{
+    int flags = 0;
+    if (ioctl(fd, FS_IOC_GETFLAGS, &flags) != 0) {
+        int e = errno;
+        if (e == ENOTTY || e == EOPNOTSUPP || e == EINVAL || e == ENOSYS
+            || e == EACCES || e == EPERM)
+            return true;
+        if (out_errno) *out_errno = (uint32_t)e;
+        return false;
+    }
+    if (flags & FS_IMMUTABLE_FL) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        return false;
+    }
+    return true;
+}
+
+static TtyElevGuard basic_ident_checks(const TtyFileIdent *id)
+{
+    if (!S_ISREG((mode_t)id->mode)) return TTY_ELEV_GUARD_NOT_REGULAR;
+    if (id->nlink > 1) return TTY_ELEV_GUARD_HARDLINK;
+    if ((id->mode & 07000u) != 0) return TTY_ELEV_GUARD_SPECIAL;
+    if ((id->mode & 0222u) == 0) return TTY_ELEV_GUARD_READONLY_MODE;
+    return TTY_ELEV_GUARD_OK;
+}
+
+static TtyElevGuard fd_extra_checks(int fd, const char *path_for_vfs,
+                                    uint32_t *out_errno)
+{
+    uint32_t e = 0;
+    if (!xattr_check_forbidden(fd, &e)) {
+        if (e == EPERM) return TTY_ELEV_GUARD_SPECIAL;
+        if (out_errno) *out_errno = e;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    if (!file_is_immutable(fd, &e)) {
+        if (e == EPERM) return TTY_ELEV_GUARD_IMMUTABLE;
+        if (out_errno) *out_errno = e;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    if (path_for_vfs) {
+        if (!fs_path_is_readonly(path_for_vfs, &e)) {
+            if (e == EROFS) return TTY_ELEV_GUARD_READONLY_FS;
+            if (out_errno) *out_errno = e;
+            return TTY_ELEV_GUARD_ERROR;
+        }
+    } else {
+        if (!fs_is_readonly(fd, &e)) {
+            if (e == EROFS) return TTY_ELEV_GUARD_READONLY_FS;
+            if (out_errno) *out_errno = e;
+            return TTY_ELEV_GUARD_ERROR;
+        }
+    }
+    return TTY_ELEV_GUARD_OK;
+}
+
+static TtyElevGuard guard_canon_impl(const char *canon, TtyFileIdent *out_ident,
+                                     uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    char dir[4096];
+    char leaf[256];
+    if (!canon_split(canon, dir, sizeof dir, leaf, sizeof leaf)) {
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+    }
+    int dirfd = -1;
+    TtyElevGuard g = trusted_dir_open(dir, false, &dirfd, out_errno);
+    if (g != TTY_ELEV_GUARD_OK) return g;
+
+    struct stat st;
+    if (fstatat(dirfd, leaf, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        int e = errno;
+        close(dirfd);
+        if (out_errno) *out_errno = (uint32_t)e;
+        if (e == ENOENT || e == ENOTDIR || e == EACCES || e == EPERM
+            || e == ELOOP)
+            return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    TtyFileIdent id;
+    ident_from_stat(&st, &id);
+    g = basic_ident_checks(&id);
+    if (g != TTY_ELEV_GUARD_OK) {
+        close(dirfd);
+        return g;
+    }
+
+    int basefd = openat(dirfd, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK
+                                     | O_CLOEXEC);
+    if (basefd >= 0) {
+        struct stat fst;
+        if (fstat(basefd, &fst) != 0) {
+            int e = errno;
+            if (out_errno) *out_errno = (uint32_t)e;
+            close(basefd);
+            close(dirfd);
+            return TTY_ELEV_GUARD_ERROR;
+        }
+        TtyFileIdent fid;
+        ident_from_stat(&fst, &fid);
+        if (!tty_file_ident_equal(&id, &fid)) {
+            close(basefd);
+            close(dirfd);
+            if (out_errno) *out_errno = (uint32_t)ESTALE;
+            return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+        }
+        g = basic_ident_checks(&fid);
+        if (g == TTY_ELEV_GUARD_OK)
+            g = fd_extra_checks(basefd, NULL, out_errno);
+        close(basefd);
+        if (g != TTY_ELEV_GUARD_OK) {
+            close(dirfd);
+            return g;
+        }
+        id = fid;
+    } else if (errno == EACCES || errno == EPERM) {
+        uint32_t e = 0;
+        if (!fs_path_is_readonly(canon, &e)) {
+            close(dirfd);
+            if (out_errno) *out_errno = e;
+            return e == EROFS ? TTY_ELEV_GUARD_READONLY_FS
+                              : TTY_ELEV_GUARD_ERROR;
+        }
+    } else {
+        int e = errno;
+        close(dirfd);
+        if (out_errno) *out_errno = (uint32_t)e;
+        if (e == ELOOP) return TTY_ELEV_GUARD_NOT_REGULAR;
+        if (e == ENOENT || e == ENOTDIR) return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    close(dirfd);
+    if (out_ident) *out_ident = id;
+    return TTY_ELEV_GUARD_OK;
+}
+
+TtyElevGuard tty_file_elev_preflight(const char *path, char *out_canon,
+                                     size_t canon_cap, TtyFileIdent *out_ident,
+                                     uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (out_canon && canon_cap) out_canon[0] = 0;
+    char *abs = realpath(path, NULL);
+    if (!abs) {
+        int e = errno;
+        if (out_errno) *out_errno = (uint32_t)e;
+        if (e == ENOENT || e == ENOTDIR || e == EACCES || e == EPERM
+            || e == ELOOP)
+            return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    size_t n = strlen(abs);
+    if (n >= 4096) {
+        free(abs);
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    if (out_canon && canon_cap) {
+        if (n >= canon_cap) {
+            free(abs);
+            if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+            return TTY_ELEV_GUARD_ERROR;
+        }
+        memcpy(out_canon, abs, n + 1);
+    }
+    char canon[4096];
+    memcpy(canon, abs, n + 1);
+    free(abs);
+    return guard_canon_impl(canon, out_ident, out_errno);
+}
+
+TtyElevGuard tty_file_elev_check_path(const char *canon, TtyFileIdent *out_ident,
+                                      uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (!canon || canon[0] != '/')
+        return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+    return guard_canon_impl(canon, out_ident, out_errno);
+}
+
+TtyElevGuard tty_file_elev_open_target(const char *canon, int *out_dirfd,
+                                       int *out_basefd, char *out_leaf,
+                                       size_t leaf_cap, TtyFileIdent *out_ident,
+                                       uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    *out_dirfd = -1;
+    *out_basefd = -1;
+    if (out_leaf && leaf_cap) out_leaf[0] = 0;
+    char dir[4096];
+    char leaf[256];
+    if (!canon_split(canon, dir, sizeof dir, leaf, sizeof leaf)) {
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+    }
+    int dirfd = -1;
+    TtyElevGuard g = trusted_dir_open(dir, true, &dirfd, out_errno);
+    if (g != TTY_ELEV_GUARD_OK) return g;
+
+    struct stat lst;
+    if (fstatat(dirfd, leaf, &lst, AT_SYMLINK_NOFOLLOW) != 0) {
+        int e = errno;
+        close(dirfd);
+        if (out_errno) *out_errno = (uint32_t)e;
+        return (e == ENOENT || e == ENOTDIR || e == EACCES || e == EPERM)
+                   ? TTY_ELEV_GUARD_NOT_ELIGIBLE
+                   : TTY_ELEV_GUARD_ERROR;
+    }
+    if (!S_ISREG(lst.st_mode)) {
+        close(dirfd);
+        return TTY_ELEV_GUARD_NOT_REGULAR;
+    }
+    int basefd = openat(dirfd, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK
+                                     | O_CLOEXEC);
+    if (basefd < 0) {
+        int e = errno;
+        close(dirfd);
+        if (out_errno) *out_errno = (uint32_t)e;
+        if (e == EACCES || e == EPERM || e == ENOENT)
+            return TTY_ELEV_GUARD_NOT_ELIGIBLE;
+        if (e == ELOOP) return TTY_ELEV_GUARD_NOT_REGULAR;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    struct stat st;
+    if (fstat(basefd, &st) != 0) {
+        int e = errno;
+        close(basefd);
+        close(dirfd);
+        if (out_errno) *out_errno = (uint32_t)e;
+        return TTY_ELEV_GUARD_ERROR;
+    }
+    TtyFileIdent id;
+    ident_from_stat(&st, &id);
+    *out_dirfd = dirfd;
+    *out_basefd = basefd;
+    if (out_leaf) snprintf(out_leaf, leaf_cap, "%s", leaf);
+    if (out_ident) *out_ident = id;
+    return TTY_ELEV_GUARD_OK;
+}
+
+TtyElevGuard tty_file_elev_guard_target(int base_fd, const TtyFileIdent *id,
+                                        uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    TtyElevGuard g = basic_ident_checks(id);
+    if (g != TTY_ELEV_GUARD_OK) return g;
+    return fd_extra_checks(base_fd, NULL, out_errno);
+}
+
+bool tty_file_elev_revalidate(int dir_fd, int base_fd, const char *leaf,
+                              const TtyFileIdent *baseline,
+                              uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    struct stat st;
+    if (fstatat(dir_fd, leaf, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        int e = errno;
+        if (out_errno)
+            *out_errno = (e == ENOENT || e == ENOTDIR || e == ELOOP)
+                             ? (uint32_t)ESTALE
+                             : (uint32_t)e;
+        return false;
+    }
+    TtyFileIdent id;
+    ident_from_stat(&st, &id);
+    if (!tty_file_ident_equal(&id, baseline)) {
+        if (out_errno) *out_errno = (uint32_t)ESTALE;
+        return false;
+    }
+    if (fstat(base_fd, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    ident_from_stat(&st, &id);
+    if (!tty_file_ident_equal(&id, baseline)) {
+        if (out_errno) *out_errno = (uint32_t)ESTALE;
+        return false;
+    }
+    return true;
+}
+
+static bool elev_random(void *buf, size_t len)
+{
+    uint8_t *p = (uint8_t *)buf;
+    size_t left = len;
+    while (left) {
+        ssize_t n = getrandom(p, left, 0);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        if (n == 0) continue;
+        p += n;
+        left -= (size_t)n;
+    }
+    return true;
+}
+
+static bool write_all_fd(int fd, const uint8_t *bytes, size_t len,
+                         uint32_t *out_errno)
+{
+    size_t put = 0;
+    while (put < len) {
+        ssize_t n = write(fd, bytes + put, len - put);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (out_errno) *out_errno = (uint32_t)errno;
+            return false;
+        }
+        if (n == 0) {
+            if (out_errno) *out_errno = (uint32_t)EIO;
+            return false;
+        }
+        put += (size_t)n;
+    }
+    return true;
+}
+
+static bool xattr_names_equal_sets(const char *a, size_t alen,
+                                   const char *b, size_t blen)
+{
+    size_t pos = 0;
+    while (pos < alen) {
+        size_t sl = strnlen(a + pos, alen - pos);
+        if (sl == alen - pos) return false;
+        if (!xattr_name_in(b, blen, a + pos)) return false;
+        pos += sl + 1;
+    }
+    pos = 0;
+    while (pos < blen) {
+        size_t sl = strnlen(b + pos, blen - pos);
+        if (sl == blen - pos) return false;
+        if (!xattr_name_in(a, alen, b + pos)) return false;
+        pos += sl + 1;
+    }
+    return true;
+}
+
+static bool elev_copy_xattrs(int base_fd, int temp_fd, uint32_t *out_errno)
+{
+    char *bnames = NULL, *tnames = NULL;
+    size_t blen = 0, tlen = 0;
+    bool bsup = false, tsup = false;
+    if (!xattr_list_alloc(base_fd, &bnames, &blen, &bsup, out_errno))
+        return false;
+    if (!bsup) {
+        free(bnames);
+        return true;
+    }
+    size_t pos = 0;
+    while (pos < blen) {
+        size_t sl = strnlen(bnames + pos, blen - pos);
+        if (sl == blen - pos) {
+            free(bnames);
+            if (out_errno) *out_errno = (uint32_t)EIO;
+            return false;
+        }
+        const char *name = bnames + pos;
+        uint8_t *val = NULL;
+        size_t vlen = 0;
+        if (!xattr_get_alloc(base_fd, name, &val, &vlen, out_errno)) {
+            free(bnames);
+            return false;
+        }
+        if (fsetxattr(temp_fd, name, val, vlen, 0) != 0) {
+            int e = errno;
+            tty_secure_zero(val, vlen);
+            free(val);
+            free(bnames);
+            if (out_errno) *out_errno = (uint32_t)e;
+            return false;
+        }
+        tty_secure_zero(val, vlen);
+        free(val);
+        pos += sl + 1;
+    }
+    if (!xattr_list_alloc(temp_fd, &tnames, &tlen, &tsup, out_errno)) {
+        free(bnames);
+        return false;
+    }
+    if (!tsup) {
+        free(tnames);
+        free(bnames);
+        if (out_errno) *out_errno = (uint32_t)EOPNOTSUPP;
+        return false;
+    }
+    pos = 0;
+    while (pos < tlen) {
+        size_t sl = strnlen(tnames + pos, tlen - pos);
+        if (sl == tlen - pos) {
+            free(tnames);
+            free(bnames);
+            if (out_errno) *out_errno = (uint32_t)EIO;
+            return false;
+        }
+        const char *name = tnames + pos;
+        if (!xattr_name_in(bnames, blen, name)) {
+            if (fremovexattr(temp_fd, name) != 0 && errno != ENODATA) {
+                int e = errno;
+                free(tnames);
+                free(bnames);
+                if (out_errno) *out_errno = (uint32_t)e;
+                return false;
+            }
+        }
+        pos += sl + 1;
+    }
+    /* verify the exact sets and values */
+    if (!xattr_names_equal_sets(bnames, blen, tnames, tlen)) {
+        free(tnames);
+        free(bnames);
+        if (out_errno) *out_errno = (uint32_t)EIO;
+        return false;
+    }
+    pos = 0;
+    while (pos < blen) {
+        size_t sl = strnlen(bnames + pos, blen - pos);
+        const char *name = bnames + pos;
+        uint8_t *bv = NULL, *tv = NULL;
+        size_t bvlen = 0, tvlen = 0;
+        bool ok = xattr_get_alloc(base_fd, name, &bv, &bvlen, out_errno)
+               && xattr_get_alloc(temp_fd, name, &tv, &tvlen, out_errno);
+        if (ok && (bvlen != tvlen || (bvlen && memcmp(bv, tv, bvlen) != 0)))
+            ok = false;
+        if (bv) { tty_secure_zero(bv, bvlen); free(bv); }
+        if (tv) { tty_secure_zero(tv, tvlen); free(tv); }
+        if (!ok) {
+            if (out_errno && *out_errno == 0) *out_errno = (uint32_t)EIO;
+            free(tnames);
+            free(bnames);
+            return false;
+        }
+        pos += sl + 1;
+    }
+    free(tnames);
+    free(bnames);
+    return true;
+}
+
+TtyElevWriteResult tty_file_elev_write(int dir_fd, int base_fd,
+                                       const char *leaf,
+                                       const TtyFileIdent *baseline,
+                                       const uint8_t *bytes, size_t len,
+                                       const uint8_t sha[32],
+                                       TtyFileIdent *out_final,
+                                       uint8_t out_sha[32],
+                                       uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (out_final) memset(out_final, 0, sizeof *out_final);
+    if (out_sha) memset(out_sha, 0, 32);
+    uint32_t e = 0;
+    if (!tty_file_elev_revalidate(dir_fd, base_fd, leaf, baseline, &e)) {
+        if (out_errno) *out_errno = e ? e : (uint32_t)ESTALE;
+        return TTY_ELEV_WRITE_CHANGED;
+    }
+
+    char tmp[64] = { 0 };
+    int tfd = -1;
+    bool created = false;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        uint8_t rnd[12];
+        if (!elev_random(rnd, sizeof rnd)) {
+            e = (uint32_t)errno;
+            break;
+        }
+        char hex[25];
+        static const char digits[] = "0123456789abcdef";
+        for (size_t i = 0; i < sizeof rnd; i++) {
+            hex[i * 2] = digits[rnd[i] >> 4];
+            hex[i * 2 + 1] = digits[rnd[i] & 0x0f];
+        }
+        hex[24] = 0;
+        tty_secure_zero(rnd, sizeof rnd);
+        snprintf(tmp, sizeof tmp, ".bred4-elev-%s", hex);
+        tfd = openat(dir_fd, tmp, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW
+                                    | O_CLOEXEC, 0600);
+        if (tfd >= 0) {
+            created = true;
+            break;
+        }
+        if (errno == EEXIST) continue;
+        e = (uint32_t)errno;
+        break;
+    }
+    if (!created) {
+        if (out_errno) *out_errno = e ? e : (uint32_t)EEXIST;
+        return TTY_ELEV_WRITE_FAILED;
+    }
+
+    TtyElevWriteResult res = TTY_ELEV_WRITE_FAILED;
+    bool renamed = false;
+    if (fchmod(tfd, 0600) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    if (!write_all_fd(tfd, bytes, len, &e)) goto done;
+    if (fsync(tfd) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    uint8_t check[32];
+    if (!tty_sha256_fd(tfd, check, &e)) goto done;
+    if (memcmp(check, sha, 32) != 0) {
+        tty_secure_zero(check, sizeof check);
+        e = (uint32_t)EIO;
+        res = TTY_ELEV_WRITE_VERIFY_FAILED;
+        goto done;
+    }
+    tty_secure_zero(check, sizeof check);
+    if (fchown(tfd, (uid_t)baseline->uid, (gid_t)baseline->gid) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    if (fchmod(tfd, (mode_t)(baseline->mode & 0777u)) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    if (!elev_copy_xattrs(base_fd, tfd, &e)) goto done;
+
+    struct stat tst;
+    if (fstat(tfd, &tst) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    if (!S_ISREG(tst.st_mode) || (uint64_t)tst.st_size != (uint64_t)len
+        || (uint32_t)tst.st_uid != baseline->uid
+        || (uint32_t)tst.st_gid != baseline->gid
+        || (uint32_t)(tst.st_mode & 07777u)
+               != (baseline->mode & 07777u)) {
+        e = (uint32_t)EIO;
+        goto done;
+    }
+    if (fsync(tfd) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    if (!tty_file_elev_revalidate(dir_fd, base_fd, leaf, baseline, &e)) {
+        res = TTY_ELEV_WRITE_CHANGED;
+        if (!e) e = (uint32_t)ESTALE;
+        goto done;
+    }
+    if (renameat(dir_fd, tmp, dir_fd, leaf) != 0) {
+        e = (uint32_t)errno;
+        goto done;
+    }
+    renamed = true;
+
+    uint32_t dur_err = 0;
+    if (fsync(dir_fd) != 0) dur_err = (uint32_t)errno;
+    if (fstat(tfd, &tst) != 0) {
+        e = (uint32_t)errno;
+        res = TTY_ELEV_WRITE_NOT_DURABLE;
+        goto done;
+    }
+    TtyFileIdent fin;
+    ident_from_stat(&tst, &fin);
+    uint8_t fsha[32];
+    if (!tty_sha256_fd(tfd, fsha, &e)) {
+        res = TTY_ELEV_WRITE_NOT_DURABLE;
+        goto done;
+    }
+    if (out_final) *out_final = fin;
+    if (out_sha) memcpy(out_sha, fsha, 32);
+    if (dur_err) {
+        e = dur_err;
+        res = TTY_ELEV_WRITE_NOT_DURABLE;
+    } else {
+        res = TTY_ELEV_WRITE_OK;
+    }
+
+done:
+    if (tfd >= 0) close(tfd);
+    if (created && !renamed) unlinkat(dir_fd, tmp, 0);
+    if (out_errno) *out_errno = e;
+    return res;
+}
+
+TtyElevReadback tty_file_elev_readback(const char *canon,
+                                       const uint8_t *bytes, size_t len,
+                                       const TtyFileIdent *final_ident,
+                                       uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    struct stat st;
+    if (lstat(canon, &st) != 0) {
+        int e = errno;
+        if (out_errno) *out_errno = (uint32_t)e;
+        if (e == EACCES || e == EPERM)
+            return TTY_ELEV_RB_UNVERIFIED_NO_STAT;
+        if (e == ENOENT || e == ENOTDIR || e == ELOOP)
+            return TTY_ELEV_RB_MISMATCH;
+        return TTY_ELEV_RB_ERROR;
+    }
+    TtyFileIdent id;
+    ident_from_stat(&st, &id);
+    if (!tty_file_ident_equal(&id, final_ident)) {
+        if (out_errno) *out_errno = (uint32_t)ESTALE;
+        return TTY_ELEV_RB_MISMATCH;
+    }
+    int fd = open(canon, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        int e = errno;
+        if (out_errno) *out_errno = (uint32_t)e;
+        if (e == EACCES || e == EPERM) return TTY_ELEV_RB_UNVERIFIED_STAT;
+        if (e == ENOENT || e == ELOOP) return TTY_ELEV_RB_MISMATCH;
+        return TTY_ELEV_RB_ERROR;
+    }
+    struct stat fst;
+    if (fstat(fd, &fst) != 0) {
+        int e = errno;
+        close(fd);
+        if (out_errno) *out_errno = (uint32_t)e;
+        return TTY_ELEV_RB_ERROR;
+    }
+    TtyFileIdent fid;
+    ident_from_stat(&fst, &fid);
+    if (!tty_file_ident_equal(&fid, final_ident)) {
+        close(fd);
+        if (out_errno) *out_errno = (uint32_t)ESTALE;
+        return TTY_ELEV_RB_MISMATCH;
+    }
+    uint8_t buf[65536];
+    size_t got = 0;
+    while (got < len) {
+        size_t want = len - got;
+        if (want > sizeof buf) want = sizeof buf;
+        ssize_t n = read(fd, buf, want);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            int e = errno;
+            close(fd);
+            if (out_errno) *out_errno = (uint32_t)e;
+            return TTY_ELEV_RB_ERROR;
+        }
+        if (n == 0 || memcmp(buf, bytes + got, (size_t)n) != 0) {
+            close(fd);
+            if (out_errno) *out_errno = (uint32_t)ESTALE;
+            return TTY_ELEV_RB_MISMATCH;
+        }
+        got += (size_t)n;
+    }
+    uint8_t extra = 0;
+    for (;;) {
+        ssize_t n = read(fd, &extra, 1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            int e = errno;
+            close(fd);
+            if (out_errno) *out_errno = (uint32_t)e;
+            return TTY_ELEV_RB_ERROR;
+        }
+        if (n > 0) {
+            close(fd);
+            if (out_errno) *out_errno = (uint32_t)ESTALE;
+            return TTY_ELEV_RB_MISMATCH;
+        }
+        break;
+    }
+    close(fd);
+    return TTY_ELEV_RB_MATCH;
+}
+
+bool tty_file_elev_socket_create(char *out_dir, size_t dir_cap,
+                                 char *out_sock, size_t sock_cap,
+                                 uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (dir_cap) out_dir[0] = 0;
+    if (sock_cap) out_sock[0] = 0;
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    bool use_xdg = false;
+    if (xdg && xdg[0]) {
+        struct stat st;
+        if (stat(xdg, &st) == 0 && S_ISDIR(st.st_mode)
+            && st.st_uid == geteuid() && (st.st_mode & 0777) == 0700)
+            use_xdg = true;
+    }
+    for (int attempt = 0; attempt < 2; attempt++) {
+        char tmpl[1200];
+        if (use_xdg)
+            snprintf(tmpl, sizeof tmpl, "%s/bred4-elevate-XXXXXX", xdg);
+        else
+            snprintf(tmpl, sizeof tmpl, "/tmp/bred4-elevate-XXXXXX");
+        if (!mkdtemp(tmpl)) {
+            if (out_errno) *out_errno = (uint32_t)errno;
+            return false;
+        }
+        if (chmod(tmpl, 0700) != 0) {
+            int e = errno;
+            rmdir(tmpl);
+            if (out_errno) *out_errno = (uint32_t)e;
+            return false;
+        }
+        char sock[1200];
+        int n = snprintf(sock, sizeof sock, "%s/s", tmpl);
+        if (n <= 0 || (size_t)n >= sizeof sock || (size_t)n > 107
+            || strlen(tmpl) >= dir_cap || (size_t)n >= sock_cap) {
+            rmdir(tmpl);
+            if (use_xdg) {
+                use_xdg = false;
+                continue;
+            }
+            if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+            return false;
+        }
+        snprintf(out_dir, dir_cap, "%s", tmpl);
+        snprintf(out_sock, sock_cap, "%s", sock);
+        return true;
+    }
+    if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+    return false;
+}
+
+bool tty_file_elev_socket_chmod(const char *sock, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (chmod(sock, 0600) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    return true;
+}
+
+void tty_file_elev_socket_cleanup(const char *dir, const char *sock)
+{
+    if (sock && sock[0]) unlink(sock);
+    if (dir && dir[0]) rmdir(dir);
+}
+
+void tty_file_elev_socket_cleanup_path(const char *sock)
+{
+    if (!sock || sock[0] != '/') return;
+    char dir[1200];
+    size_t n = strlen(sock);
+    if (n >= sizeof dir) return;
+    memcpy(dir, sock, n + 1);
+    char *slash = strrchr(dir, '/');
+    if (!slash || slash == dir) return;
+    *slash = 0;
+    unlink(sock);
+    rmdir(dir);
+}
+
+int tty_file_open_tty(uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0 && out_errno) *out_errno = (uint32_t)errno;
+    return fd;
+}
+
+bool tty_file_tty_available(void)
+{
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) return false;
+    int fd = tty_file_open_tty(NULL);
+    if (fd < 0) return false;
+    close(fd);
+    return true;
+}
+
+bool tty_file_self_exe(char *out, size_t cap, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (cap < 2) {
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return false;
+    }
+    ssize_t n = readlink("/proc/self/exe", out, cap - 1);
+    if (n < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if ((size_t)n >= cap - 1) {
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return false;
+    }
+    out[n] = 0;
+    static const char k_deleted[] = " (deleted)";
+    size_t dlen = sizeof k_deleted - 1;
+    if ((size_t)n >= dlen && strcmp(out + (size_t)n - dlen, k_deleted) == 0) {
+        if (out_errno) *out_errno = (uint32_t)ESTALE;
+        out[0] = 0;
+        return false;
+    }
+    return true;
+}
+
+bool tty_file_validate_sudo(const char *path, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (!S_ISREG(st.st_mode) || st.st_uid != 0
+        || (st.st_mode & S_ISUID) == 0 || (st.st_mode & 0022) != 0) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        return false;
+    }
+    return true;
+}
+
+#else /* !__linux__ */
+
+TtyElevGuard tty_file_elev_preflight(const char *path, char *out_canon,
+                                     size_t canon_cap, TtyFileIdent *out_ident,
+                                     uint32_t *out_errno)
+{
+    (void)path; (void)out_canon; (void)canon_cap; (void)out_ident;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return TTY_ELEV_GUARD_ERROR;
+}
+
+TtyElevGuard tty_file_elev_check_path(const char *canon, TtyFileIdent *out_ident,
+                                      uint32_t *out_errno)
+{
+    (void)canon; (void)out_ident;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return TTY_ELEV_GUARD_ERROR;
+}
+
+TtyElevGuard tty_file_elev_open_target(const char *canon, int *out_dirfd,
+                                       int *out_basefd, char *out_leaf,
+                                       size_t leaf_cap, TtyFileIdent *out_ident,
+                                       uint32_t *out_errno)
+{
+    (void)canon; (void)out_leaf; (void)leaf_cap; (void)out_ident;
+    if (out_dirfd) *out_dirfd = -1;
+    if (out_basefd) *out_basefd = -1;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return TTY_ELEV_GUARD_ERROR;
+}
+
+TtyElevGuard tty_file_elev_guard_target(int base_fd, const TtyFileIdent *id,
+                                        uint32_t *out_errno)
+{
+    (void)base_fd; (void)id;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return TTY_ELEV_GUARD_ERROR;
+}
+
+bool tty_file_elev_revalidate(int dir_fd, int base_fd, const char *leaf,
+                              const TtyFileIdent *baseline,
+                              uint32_t *out_errno)
+{
+    (void)dir_fd; (void)base_fd; (void)leaf; (void)baseline;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+TtyElevWriteResult tty_file_elev_write(int dir_fd, int base_fd,
+                                       const char *leaf,
+                                       const TtyFileIdent *baseline,
+                                       const uint8_t *bytes, size_t len,
+                                       const uint8_t sha[32],
+                                       TtyFileIdent *out_final,
+                                       uint8_t out_sha[32],
+                                       uint32_t *out_errno)
+{
+    (void)dir_fd; (void)base_fd; (void)leaf; (void)baseline; (void)bytes;
+    (void)len; (void)sha; (void)out_final; (void)out_sha;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return TTY_ELEV_WRITE_FAILED;
+}
+
+TtyElevReadback tty_file_elev_readback(const char *canon,
+                                       const uint8_t *bytes, size_t len,
+                                       const TtyFileIdent *final_ident,
+                                       uint32_t *out_errno)
+{
+    (void)canon; (void)bytes; (void)len; (void)final_ident;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return TTY_ELEV_RB_ERROR;
+}
+
+bool tty_file_elev_socket_create(char *out_dir, size_t dir_cap,
+                                 char *out_sock, size_t sock_cap,
+                                 uint32_t *out_errno)
+{
+    (void)out_dir; (void)dir_cap; (void)out_sock; (void)sock_cap;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+bool tty_file_elev_socket_chmod(const char *sock, uint32_t *out_errno)
+{
+    (void)sock;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+void tty_file_elev_socket_cleanup(const char *dir, const char *sock)
+{
+    (void)dir; (void)sock;
+}
+
+void tty_file_elev_socket_cleanup_path(const char *sock)
+{
+    (void)sock;
+}
+
+int tty_file_open_tty(uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return -1;
+}
+
+bool tty_file_tty_available(void)
+{
+    return false;
+}
+
+bool tty_file_self_exe(char *out, size_t cap, uint32_t *out_errno)
+{
+    (void)out; (void)cap;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+bool tty_file_validate_sudo(const char *path, uint32_t *out_errno)
+{
+    (void)path;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+#endif

@@ -1,7 +1,9 @@
 #include <stdio.h>
+#include <string.h>
 
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_cli.h"
+#include "platform/tty/tty_elevate.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
 
@@ -16,6 +18,13 @@
 
 int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "--elevated-save") == 0) {
+        if (argc != 3) {
+            fprintf(stderr, "usage: br4 --elevated-save <socket>\n");
+            return TTY_ELEV_EXIT_BAD_REQUEST;
+        }
+        return tty_elevate_child_main(argv[2]);
+    }
     if (argc > 1 && argv[1][0] == '-') {
         TtyCliPrint cl;
         char err[256];

@@ -1,6 +1,7 @@
 # План: elevated-save в TTY (`br4`, Linux-first) через sudo + Unix socket
 
-Статус: ред. 2 — план этапа на 2026-12-22, реализация **не начата**.
+Статус: ред. 3 — реализовано 2026-12-23 (отклонения и результаты —
+раздел 13).
 Основание: grilling Q1–Q16 (`docs/notes/audit/audit22.12.26/2/`), аудит
 `docs/notes/audit_plan_tty_elevate_2026-12-22.md`, second opinion
 `docs/notes/audit/audit22.12.26/3/`, решения раунда 2026-12-22 (ниже —
@@ -440,3 +441,37 @@ UI English-only, через `session_message`/`session_set_error`; dirty/recover
   невозможности точного переноса.
 - Hash-at-load для `disk_changed` — отдельная задача; текущий детект
   stat-only.
+
+## 13. Статус реализации (2026-12-23)
+
+**Сделано.** `src/platform/tty/tty_sha256.[ch]` (локальный SHA-256 +
+`tty_secure_zero`), `src/platform/tty/tty_elevate.[ch]` (протокол,
+UDS, peer-cred, parent poll/wait, child prompt/flow, тестовый backend-seam),
+расширение `tty_file_io.[ch]` (canonical/trusted-walk, guard, open/revalidate,
+verified temp+rename с exact xattr, fsync(dir) статус, readback, socket dir,
+`/dev/tty`, `/proc/self/exe`, sudo stat). Интеграция: `TTY_CONFIRM_ELEVATE`
+в `tty_prompt.h`/`tty_keys.c`/`tty_render.c`, `TtySaveResult`
+(`OK/FAILED/NEED_ELEVATE`) в `tty_session.{c,h}`, Save As rollback в
+`tty_prompt.c`, `--elevated-save` в `tty_main.c`, CMake и fs-policy allowlist.
+Протокол расширен полем `requested_len` (+ байты requested path) — иначе
+ребование показывать `Requested path` в child-промпте невыполнимо; guard
+открытия вынесен в `tty_file_elev_guard_target`, чтобы child сравнивал
+baseline до guard-проверок (изменённый mode даёт `CHANGED`, а не
+`write_failed`).
+
+**Проверено.** WSL Ubuntu 24.04: `test_tty_elevate` (12 кейсов: SHA-векторы,
+codec/лимиты/tamper, write temp+rename/xattr/verify/revalidate, readback
+`EACCES`, trusted chain/symlink), новые сценарии `test_tty_app` (вопрос/`No`/
+`Esc`, preflight-отказ, commit + quit-resume, `CHANGED`, `UNVERIFIED`,
+Save As rollback), полный `ctest -LE perf` — 66/66 (включая `fs_policy_tty`,
+`test_hermetic`, `policy_selftest`). Реальный pty-smoke с `sudo 1.9.15p5`
+(`use_pty` default on, NOPASSWD): happy path (edit → TUI `[y/N]` → child
+`Continue? [y/N]` → `y` → запись, mode/owner сохранены, socket/temp убраны,
+exit 0) и child-cancel (`n` → `Save cancelled`, target не тронут, dirty,
+quit через confirm, exit 0) — зелёные. Временные sudo-правила и файлы
+в WSL после прогона удалены.
+
+**Остаётся ручной приёмочный чек-лист** (раздел 11): неверный пароль/
+`Ctrl+C`/`Ctrl+Z` на пароле sudo и child-промпте, kill parent/child на
+шагах commit, 0600 root Save As с `Saved (elevated; verified by child)`,
+EROfs/immutable/0444/FIFO, default ACL/SELinux, `use_pty` off, sudo-rs.

@@ -135,3 +135,137 @@ bool tty_file_lock_path(const char *path, TtyFileLock *lock, bool wait,
 /* "~" and "~/..." expand from $HOME; other input copies verbatim
  * (false = the "~user" form or a too-small buffer). */
 bool tty_file_expand_path(const char *in, char *out, uint32_t cap);
+
+/* ── elevated-save filesystem primitives (Linux; stubs elsewhere) ───── */
+
+/* Full identity of a regular file: the elevated baseline and the final
+ * state after temp+rename. Times are nanoseconds since the epoch. */
+typedef struct {
+    uint64_t dev;
+    uint64_t ino;
+    uint64_t size;
+    int64_t  mtime_ns;
+    int64_t  ctime_ns;
+    uint32_t mode;   /* full st_mode */
+    uint32_t uid;
+    uint32_t gid;
+    uint32_t nlink;
+} TtyFileIdent;
+
+bool tty_file_ident_equal(const TtyFileIdent *a, const TtyFileIdent *b);
+
+typedef enum {
+    TTY_ELEV_GUARD_OK = 0,
+    TTY_ELEV_GUARD_NOT_ELIGIBLE,  /* missing, unreadable target, euid==0 */
+    TTY_ELEV_GUARD_NOT_REGULAR,
+    TTY_ELEV_GUARD_HARDLINK,
+    TTY_ELEV_GUARD_SPECIAL,       /* 07000 or capability/ima/evm xattrs */
+    TTY_ELEV_GUARD_READONLY_MODE,
+    TTY_ELEV_GUARD_READONLY_FS,
+    TTY_ELEV_GUARD_IMMUTABLE,
+    TTY_ELEV_GUARD_UNTRUSTED_DIR, /* ancestor not root-owned or g/o-writable */
+    TTY_ELEV_GUARD_ERROR
+} TtyElevGuard;
+
+/* Resolve to the canonical path (realpath), walk the canonical ancestors
+ * through openat(O_PATH|O_DIRECTORY|O_NOFOLLOW) requiring root ownership
+ * and no group/other write, stat the target, then apply the target guard
+ * (regular, single link, no special bits/security xattrs, writable mode,
+ * writable FS, not immutable). Immutable/xattr checks run when the file
+ * can be opened read-only; otherwise the child repeats them. */
+TtyElevGuard tty_file_elev_preflight(const char *path, char *out_canon,
+                                     size_t canon_cap,
+                                     TtyFileIdent *out_ident,
+                                     uint32_t *out_errno);
+
+/* Same trusted walk and guard on an already canonical path (fresh
+ * baseline immediately before spawning sudo). */
+TtyElevGuard tty_file_elev_check_path(const char *canon,
+                                      TtyFileIdent *out_ident,
+                                      uint32_t *out_errno);
+
+/* Child side: trusted walk on the canonical path, opens the parent
+ * directory fd and the target (O_NOFOLLOW|O_NONBLOCK, no O_CREAT), returns
+ * dirfd/basefd/leaf/identity. The caller compares the baseline and then
+ * runs tty_file_elev_guard_target on the open fd. */
+TtyElevGuard tty_file_elev_open_target(const char *canon, int *out_dirfd,
+                                       int *out_basefd, char *out_leaf,
+                                       size_t leaf_cap,
+                                       TtyFileIdent *out_ident,
+                                       uint32_t *out_errno);
+
+/* Target guard on an open fd: regular, single link, no special bits or
+ * security xattrs, writable mode, writable FS, not immutable. */
+TtyElevGuard tty_file_elev_guard_target(int base_fd, const TtyFileIdent *id,
+                                        uint32_t *out_errno);
+
+/* Revalidate the leaf and the open base fd against the baseline. False +
+ * *out_errno = ESTALE on any mismatch/missing target, otherwise the
+ * syscall errno. */
+bool tty_file_elev_revalidate(int dir_fd, int base_fd, const char *leaf,
+                              const TtyFileIdent *baseline,
+                              uint32_t *out_errno);
+
+typedef enum {
+    TTY_ELEV_WRITE_OK = 0,
+    TTY_ELEV_WRITE_CHANGED,
+    TTY_ELEV_WRITE_VERIFY_FAILED,
+    TTY_ELEV_WRITE_FAILED,
+    TTY_ELEV_WRITE_NOT_DURABLE
+} TtyElevWriteResult;
+
+/* Write `bytes` to a temp file beside the baseline inode, copy metadata
+ * (uid/gid from baseline, mode & 0777, exact xattr set), verify the temp
+ * SHA, revalidate the target, renameat and fsync the directory. On every
+ * failure before rename the temp file is unlinked and the target is
+ * untouched. `out_sha` is the SHA-256 of the final content through the
+ * open fd; `out_final` is the final identity (after rename when OK or
+ * NOT_DURABLE). */
+TtyElevWriteResult tty_file_elev_write(int dir_fd, int base_fd,
+                                       const char *leaf,
+                                       const TtyFileIdent *baseline,
+                                       const uint8_t *bytes, size_t len,
+                                       const uint8_t sha[32],
+                                       TtyFileIdent *out_final,
+                                       uint8_t out_sha[32],
+                                       uint32_t *out_errno);
+
+typedef enum {
+    TTY_ELEV_RB_MATCH = 0,
+    TTY_ELEV_RB_UNVERIFIED_STAT,     /* open denied, stat matched final */
+    TTY_ELEV_RB_UNVERIFIED_NO_STAT,  /* open and stat denied */
+    TTY_ELEV_RB_MISMATCH,
+    TTY_ELEV_RB_ERROR
+} TtyElevReadback;
+
+/* Parent read-back after a child commit: open the canonical target with
+ * O_NOFOLLOW, compare identity with the child's final stat and content
+ * with the payload. When the parent cannot open the file but the stat
+ * matches it returns UNVERIFIED_STAT; when even the stat is denied it
+ * returns UNVERIFIED_NO_STAT. */
+TtyElevReadback tty_file_elev_readback(const char *canon,
+                                       const uint8_t *bytes, size_t len,
+                                       const TtyFileIdent *final_ident,
+                                       uint32_t *out_errno);
+
+/* Private runtime socket directory (0700) and socket path (<=107 bytes).
+ * Prefers a mkdtemp subdirectory under $XDG_RUNTIME_DIR when that is
+ * owned by euid and mode 0700, otherwise /tmp/bred4-elevate.XXXXXX. */
+bool tty_file_elev_socket_create(char *out_dir, size_t dir_cap,
+                                 char *out_sock, size_t sock_cap,
+                                 uint32_t *out_errno);
+bool tty_file_elev_socket_chmod(const char *sock, uint32_t *out_errno);
+void tty_file_elev_socket_cleanup(const char *dir, const char *sock);
+void tty_file_elev_socket_cleanup_path(const char *sock);
+
+/* /dev/tty for the elevated child prompt. */
+int  tty_file_open_tty(uint32_t *out_errno);
+bool tty_file_tty_available(void);
+
+/* Absolute path of the running binary; false when /proc/self/exe cannot
+ * be resolved or ends with " (deleted)". */
+bool tty_file_self_exe(char *out, size_t cap, uint32_t *out_errno);
+
+/* Validate a fixed sudo candidate: regular file, st_uid == 0, S_ISUID,
+ * no group/other write (symlinks are followed by stat). */
+bool tty_file_validate_sudo(const char *path, uint32_t *out_errno);

@@ -477,6 +477,8 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
             q = qbuf;
         } else if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
             q = "File changed on disk: y=Save Over, n=Reload, Esc=Cancel";
+        } else if (a->confirm_goal == TTY_CONFIRM_ELEVATE) {
+            q = "Save with administrator rights? [y/N]";
         } else if (a->confirm_goal == TTY_CONFIRM_RELOAD) {
             q = "Discard changes and reload? (y/n/Esc)";
         } else if (a->confirm_goal == TTY_CONFIRM_NEW) {

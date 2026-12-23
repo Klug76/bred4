@@ -52,8 +52,26 @@ bool tty_session_open_file(struct BrdTtyApp *a, const char *path);
 bool tty_session_open_file_enc(struct BrdTtyApp *a, const char *path,
                                int encoding);
 
-/* Serialize + atomic write + committed bookkeeping. false = a.msg. */
-bool tty_session_save(struct BrdTtyApp *a);
+typedef enum {
+    TTY_SAVE_OK = 0,
+    TTY_SAVE_FAILED,
+    TTY_SAVE_NEED_ELEVATE
+} TtySaveResult;
+
+/* Serialize + atomic write + committed bookkeeping. FAILED = a.msg; on a
+ * permission error NEED_ELEVATE means the guard accepted the elevated
+ * path and pending.canonical/requested are ready for the dialog. */
+TtySaveResult tty_session_save(struct BrdTtyApp *a);
+
+/* Enter the TTY_CONFIRM_ELEVATE dialog after NEED_ELEVATE. resume_confirm
+ * runs tty_keys_confirm_resume after a committed save (restoring the
+ * original confirm_goal); apply_language is the Save As step. */
+void tty_session_elevate_enter(struct BrdTtyApp *a, bool resume_confirm,
+                               bool apply_language);
+
+/* User answered the elevation dialog: yes=false cancels; yes=true runs the
+ * suspended elevated flow, verifies and commits or rolls back Save As. */
+void tty_session_elevate_answer(struct BrdTtyApp *a, bool yes);
 
 /* true when the bytes on disk no longer match the open/save baseline. */
 bool tty_session_disk_changed(struct BrdTtyApp *a);

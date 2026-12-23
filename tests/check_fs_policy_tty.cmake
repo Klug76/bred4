@@ -65,7 +65,8 @@ set(fs_tokens
     "lutimes(" "lchown(" "lchmod(" "chmod(" "chown("
     "link(" "linkat(" "symlink(" "symlinkat("
     "statx(" "statfs(" "statvfs(" "creat(" "rmdir("
-    "chdir(" "getcwd(" "fsync(" "flock(")
+    "chdir(" "getcwd(" "fsync(" "flock("
+    "flistxattr(" "fgetxattr(" "fsetxattr(" "fremovexattr(")
 
 set(tty_wrappers
     tty_file_read_bytes tty_file_write_atomic tty_file_write_direct
@@ -76,7 +77,15 @@ set(tty_wrappers
     tty_file_expand_path
     tty_file_state_dir tty_file_make_dirs tty_file_write_atomic_private
     tty_file_read_limited tty_file_read_prefix tty_file_remove
-    tty_file_move tty_file_lock_path)
+    tty_file_move tty_file_lock_path
+    tty_file_ident_equal tty_file_elev_preflight tty_file_elev_check_path
+    tty_file_elev_open_target tty_file_elev_guard_target
+    tty_file_elev_revalidate tty_file_elev_write
+    tty_file_elev_readback tty_file_elev_socket_create
+    tty_file_elev_socket_chmod tty_file_elev_socket_cleanup
+    tty_file_elev_socket_cleanup_path
+    tty_file_open_tty tty_file_tty_available tty_file_self_exe
+    tty_file_validate_sudo)
 
 set(wrap_tty_file_read_bytes      "tty_file_io.c;tty_cli.c;tty_session.c")
 set(wrap_tty_file_write_atomic    "tty_file_io.c;tty_session.c;tty_print.c")
@@ -101,6 +110,22 @@ set(wrap_tty_file_read_prefix     "tty_file_io.c;tty_recovery.c")
 set(wrap_tty_file_remove          "tty_file_io.c;tty_recovery.c")
 set(wrap_tty_file_move            "tty_file_io.c;tty_recovery.c")
 set(wrap_tty_file_lock_path       "tty_file_io.c;tty_recovery.c")
+set(wrap_tty_file_ident_equal     "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_preflight  "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_check_path "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_open_target "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_guard_target "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_revalidate "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_write      "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_readback   "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_socket_create "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_socket_chmod "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_socket_cleanup "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_socket_cleanup_path "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_open_tty        "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_tty_available   "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_self_exe        "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_validate_sudo   "tty_file_io.c;tty_elevate.c")
 
 foreach(src IN LISTS tty_sources)
   file(RELATIVE_PATH rel "${tty_dir}" "${src}")
