@@ -287,7 +287,7 @@ struct TestRenderMac {
             return (c.redComponent, c.greenComponent, c.blueComponent)
         }
         let numberY = Int(EditGeometry.padTop + metrics.lineH * 1.5)
-        let numberX = Int(gutter - EditGeometry.gutterPad - metrics.digitW * 0.5)
+        let numberX = Int(gutter - metrics.digitW - metrics.digitW * 0.5)
         let (nr, ng, nb) = grgb(numberX, numberY)
         MacTest.expect(nr < 0.9 && ng < 0.9 && nb < 0.9,
                        "line number painted in the gutter")
@@ -1225,7 +1225,7 @@ struct TestRenderMac {
             MacTest.expect(zigzag, "diagnostic zigzag painted")
             MacTest.expect(zigzagHigh, "diagnostic zigzag strengthened")
 
-            let rightEdge = gutter - EditGeometry.gutterPad
+            let rightEdge = gutter - metrics.digitW
             let unit = max(1, metrics.scale)
             let padY = unit
             let midY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
@@ -1342,7 +1342,7 @@ struct TestRenderMac {
             }
             MacTest.expect(zigzag, "warning zigzag painted yellow")
 
-            let rightEdge = gutter - EditGeometry.gutterPad
+            let rightEdge = gutter - metrics.digitW
             let midY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
             let xRight = Int(rightEdge) + 1
             MacTest.expect(isYellowTint(xRight, midY),
@@ -1448,7 +1448,7 @@ struct TestRenderMac {
             MacTest.expect(red, "error zigzag painted over the overlap")
             MacTest.expect(!yellow, "warning zigzag suppressed by error")
 
-            let rightEdge = gutter - EditGeometry.gutterPad
+            let rightEdge = gutter - metrics.digitW
             let midY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
             let xRight = Int(rightEdge) + 1
             MacTest.expect(isRedTint(xRight, midY),

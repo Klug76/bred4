@@ -509,8 +509,9 @@ ctest --test-dir build -LE perf --output-on-failure
   статус `N err`/`M warn` через `MacSession.diagCounts` (`brd_diag_counts`,
   `diagCount` остаётся общим для меню/F8), tooltip предпочитает error.
 
-- **Хром/статус:** гуттер с номерами (ширина = разряды `line_count` ×
-  `digitW` + отступы + правило; по умолчанию ВКЛ), невидимые
+- **Хром/статус:** гуттер с номерами (ширина = `(digits + 2) × digitW`
+  + 1 px правило, `digits` = разряды `line_count` + 1 резервная цифра;
+  паддинг — одна клетка с каждой стороны; по умолчанию ВКЛ), невидимые
   (`win_edit_glyphs_build`), crosshair, зум 6..72 pt, темы light/dark,
   статус-бар из 5 частей (`Ln/Col` через `brd_grid_char_col`,
   `U+XXXX`/`byte 0xNN`, кодировка+BOM, EOL/Mixed, `×N`/`bin`) с AX-value.

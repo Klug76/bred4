@@ -8,7 +8,6 @@ import CoreGraphics
 enum EditGeometry {
     static let padLeft = GridMetrics.padLeftPx
     static let padTop = GridMetrics.padTopPx
-    static let gutterPad: CGFloat = 6
     static let gutterRule: CGFloat = 1
 
     /* Scroll headroom past the last row/column, as on Windows. */
@@ -16,12 +15,13 @@ enum EditGeometry {
     static let scrollMarginCells = 4
 
     /* Width of the line-number gutter: as many digit cells as the largest
-     * row number needs, plus padding and the separator rule. */
+     * row number needs, one spare digit cell, one cell of padding on each
+     * side, and the separator rule. */
     static func gutterWidth(lineCount: Int, metrics: GridMetrics,
                             showLineNumbers: Bool) -> CGFloat {
         guard showLineNumbers else { return 0 }
-        let digits = max(1, String(max(1, lineCount)).count)
-        return CGFloat(digits) * metrics.digitW + 2 * gutterPad + gutterRule
+        let digits = max(1, String(max(1, lineCount)).count) + 1
+        return CGFloat(digits + 2) * metrics.digitW + gutterRule
     }
 
     static func textOrigin(gutter: CGFloat) -> CGFloat {

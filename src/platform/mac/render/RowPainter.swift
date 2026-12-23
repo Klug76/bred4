@@ -219,7 +219,7 @@ enum RowPainter {
         ctx.fill(CGRect(x: gutter - EditGeometry.gutterRule, y: 0,
                         width: EditGeometry.gutterRule, height: viewPxH))
         guard visibleRows > 0 else { return }
-        let rightEdge = gutter - EditGeometry.gutterPad
+        let rightEdge = gutter - metrics.digitW
         for row in rows where row.screenRow < visibleRows {
             let rowBottom = viewPxH - GridMetrics.padTopPx
                 - CGFloat(row.screenRow + 1) * metrics.lineH
@@ -272,7 +272,7 @@ enum RowPainter {
                                       rowBottom: CGFloat, color: CGColor) {
         let unit = max(1, metrics.scale)
         let textW = CGFloat(String(value).utf16.count) * metrics.digitW
-        let padX = min(2 * unit, max(1, EditGeometry.gutterPad - unit))
+        let padX = min(2 * unit, max(1, metrics.digitW - unit))
         let padY = unit
         let height = max(1, metrics.lineH - 2 * padY)
         let rect = CGRect(x: rightEdge - textW - padX,

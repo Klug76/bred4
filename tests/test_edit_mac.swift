@@ -716,11 +716,29 @@ struct TestEditMac {
                                                showLineNumbers: true)
         let gutter2 = EditGeometry.gutterWidth(lineCount: 10, metrics: metrics,
                                                showLineNumbers: true)
+        let gutterOne = EditGeometry.gutterWidth(lineCount: 1, metrics: metrics,
+                                                 showLineNumbers: true)
         let gutterOff = EditGeometry.gutterWidth(lineCount: 9, metrics: metrics,
                                                  showLineNumbers: false)
         MacTest.expect(gutter1 > 0 && metrics.digitW > 0, "gutter and digit width")
         MacTest.expect(abs((gutter2 - gutter1) - metrics.digitW) < 0.001,
                        "gutter grows by one digit cell")
+        let rule = EditGeometry.gutterRule
+        MacTest.expect(abs(gutterOne - (4 * metrics.digitW + rule)) < 0.001,
+                       "single-line gutter keeps one spare digit cell")
+        MacTest.expect(abs(gutter1 - (4 * metrics.digitW + rule)) < 0.001,
+                       "nine-line gutter width rule")
+        MacTest.expect(abs(gutter2 - (5 * metrics.digitW + rule)) < 0.001,
+                       "ten-line gutter width rule")
+        let metrics1x = GridMetrics.make(size: 13, scale: 1)
+        let gutter1x = EditGeometry.gutterWidth(lineCount: 100,
+                                                metrics: metrics1x,
+                                                showLineNumbers: true)
+        let gutter2x = EditGeometry.gutterWidth(lineCount: 100,
+                                                metrics: metrics,
+                                                showLineNumbers: true)
+        MacTest.expect(abs((gutter2x - rule) / 2 - (gutter1x - rule)) < 0.01,
+                       "gutter width scales with the backing scale")
         MacTest.expectEq(gutterOff, 0, "gutter disabled")
         MacTest.expectEq(EditGeometry.cell(
             pxX: gutter1 + EditGeometry.padLeft + metrics.cellW * 3.5,

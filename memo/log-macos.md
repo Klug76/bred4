@@ -71,3 +71,11 @@
 **Замер.** Menlo 13 pt @2x: `ascent = 25`, `descent = 7`, `lineH = 32`; `U+1F747`: advance `36.49` при слоте `31.33` → `scale = 0.859`; inkY `[-8.39, 5.80]` → после масштаба `[-7.21, 4.98]` против полосы `[-7, 25]` → срез **0.21 px** снизу (`U+0604`/эмодзи — без среза). Затрагивает только scaled-юниты с вертикально-экстремальным fallback; 0.21 физического px (~0.1 pt) антиалиасинговой кромки.
 
 **Решение.** По рекомендации автора принято как **accepted limitation**: не чиним, строгий клип по полосе ряда сохраняется (расширение клипа нарушило бы изоляцию строк); вернуться при реальной жалобе на обрезанный вынос или переделке вертикального клипа. Отмечено в `docs/PLAN.md`, `docs/notes/plan_glyph_unit_fit_mac_2026-12-23.md`, `memo/facts-macos.md`.
+
+## 2026-12-23 — mac: паритет ширины гуттера с win32
+
+**Код.** По handoff `handoff-2026-12-23-204718.md` (win32-часть `73cc8f0a`): `EditGeometry.gutterWidth` считает `digits = max(1, разряды line_count) + 1` и возвращает `(digits + 2) * metrics.digitW + gutterRule`; жёсткий `gutterPad = 6` удалён, паддинг номера — одна цифровая клетка `metrics.digitW` с каждой стороны, `gutterRule` остаётся 1 физическим px. `RowPainter.drawGutter`: `rightEdge = gutter - metrics.digitW`; `drawDiagBadge`: `padX = min(2 * unit, max(1, metrics.digitW - unit))` (фактический кламп для Menlo не изменился). Ширина: 1–9 строк — 4 клетки, 10–99 — 5, 100–999 — 6 (было 1–9 — 1 клетка + 12 px, 10–99 — 2 + 12 и т.д.).
+
+**Тесты.** `test_edit_mac.testGeometry`: ожидания по формуле для 1/9/10 строк (`4*digitW + rule`, `4*digitW + rule`, `5*digitW + rule`), разница 9→10 по-прежнему `digitW`, инвариантность масштаба `(gutter(2x) - rule) / 2 == gutter(1x) - rule` (< 0.01). `test_render_mac`: четыре использования `EditGeometry.gutterPad` заменены на `metrics.digitW` (номер, бейдж, оба diag-теста). Wrap/visibleCells-ожидания не сдвинулись.
+
+**Проверка.** `./build.sh Debug` — чисто; `ctest --test-dir build -LE perf --output-on-failure` — **79/79 passed** (87.88 с). GUI-приёмка 1×/2× — за автором (требует разрешения на запуск exe).
