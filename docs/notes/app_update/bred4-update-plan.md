@@ -494,7 +494,8 @@ Payload `kind=update`: `u32 manifest_len | manifest | 64-байтная подп
 | гейт по версии на диске, второе окно, `.old` в папке пользователя | агент | VM |
 | отмена Cancel на медленном канале (троттлинг) | агент | VM |
 | elevation-путь без UAC-консента: UAC off, пользователь-админ, установка в `Program Files` | агент | VM |
-| UAC-одобрение и UAC-отмена | пользователь | только вручную: secure desktop не автоматизируется и крадёт фокус в headless-клоне |
+| UAC-одобрение и UAC-отмена (consent) | агент | VM: `Msvm_Keyboard` по событию `EVENT_SYSTEM_DESKTOPSWITCH` (§15.3) |
+| credential-prompt (обычный пользователь + чужие админские данные) | пользователь | вручную |
 | скрипт подписи и attestation: подмена байта ассета, повторные ассеты, неверный тег/коммит | агент | хост, без GUI |
 | notes, диалоги, состояния меню, сообщения об ошибках | агент | VM со скриншотами изнутри гостя |
 
@@ -506,6 +507,47 @@ Total Commander после обновления, elevated save из старог
 реальные клики и скриншоты изнутри гостя, итог — `docs/notes/acceptance_update_<дата>.md`.
 Запуск `bred4.exe` на рабочем столе хоста — только по отдельному разрешению
 (AGENTS.md).
+
+### 15.3 Автоматизация UAC (проверено пробой 2026-12-24)
+
+Схема: host-helper жмёт клавиши через `Msvm_Keyboard` (WMI `root\virtualization\v2`),
+гостевой watcher сообщает момент появления и закрытия secure desktop. Никакого
+сервиса и изменений golden-образа; helper живёт в `tools/accept_vm/`.
+
+- **Инъекция.** `Msvm_Keyboard.PressKey/ReleaseKey` работают из обычной консоли
+  хоста (пользователь в Hyper-V Administrators), elevated-шелл не нужен. Клавиши
+  попадают на secure desktop как физический ввод.
+- **Детект.** Гостевой watcher (scheduled task в интерактивной сессии,
+  `RunLevel Limited`) ставит `SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH,
+  WINEVENT_OUTOFCONTEXT)`; событие приходит в обе стороны и не требует доступа к
+  Winlogon. Состояние различается `OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS)`:
+  валидный хендл + `UOI_NAME == "Default"` — обычный стол; `NULL` +
+  `ERROR_ACCESS_DENIED (5)` — secure desktop. Имя `Winlogon` не читается ни
+  обычным, ни elevated-токеном — на него не опираемся.
+- **Pump обязателен.** `WINEVENT_OUTOFCONTEXT` доставляет событие в очередь
+  потока, поставившего хук: нужен `PeekMessage`/`DispatchMessage` (или
+  `DoEvents`) плюс heartbeat 200 мс как страховка от пропущенного перехода.
+- **Клавиши.** Отмена — `Esc`. Одобрение — `Alt+Y` (en-US) или локаль-независимое
+  `Left`+`Space` (фокус по умолчанию на `No`, `Left` переводит на `Yes`).
+  **`Enter` отменяет, а не одобряет**: default-кнопка в этом диалоге — `No`.
+- **Тайминги.** Промпт появляется примерно через 0.3 с после `RunAs`; после
+  события ждать ~0.4 с; если через 3 с десктоп не вернулся в `Default`, повторить
+  клавишу один раз и упасть с явной ошибкой. Событие приходит и при блокировке
+  экрана, поэтому нужен guard «приложение действительно ждёт UAC» (в логе есть
+  `start`, нет `exit=`).
+- **Доказательство.** Гостевой скриншот secure desktop не снимает; снимок берётся
+  с хоста: `Msvm_VirtualSystemManagementService.GetVirtualSystemThumbnailImage`.
+  `ImageData` — сырой RGB565 (`width*height*2` байт) плюс 4 служебных байта;
+  полезная нагрузка обычно с индекса 0 (служебные в конце), признак обратного —
+  сдвиг строки на 2 пикселя, тогда `offset = 4`. Копировать построчно по
+  `BitmapData.Stride`; запрошенное разрешение не больше текущего у
+  `Msvm_VideoHead` (иначе код `32775`), для OCR — 1:1. Формат кадра разобран в
+  `../audit/audit24.12.26/hyperv_imagedata_rgb565_guide.md`.
+- **Область.** Так автоматизируется только consent-prompt (пользователь-админ,
+  UAC включён). Credential-prompt остаётся ручным.
+- **Проверено пробой.** 2026-12-24, клон `uacprobe2`: `Alt+Y` → `exit=0,
+  elevated=True`; `Esc` → «canceled by the user», файла нет; событие
+  `ev=0x0020` в обе стороны. Логи и снимки — `C:\HyperV\WinRT\projects\uacprobe2\results`.
 
 ## 16. Этапы
 

@@ -130,3 +130,11 @@
 **Разделение.** B happy path (папка пользователя и `Program Files` с одобрением UAC) — вручную пользователем. A — при реальном релизе. Остальное (C-отказы, отказы путей, гейт по версии и второе окно, `.old`, отмена на медленном канале, elevation-путь при UAC off, скрипт подписи и attestation, notes/диалоги) — агент в одноразовом клоне Hyper-V (`vm-ui-test`/`tools/accept_vm`), итог в `docs/notes/acceptance_update_<дата>.md`. UAC-одобрение и UAC-отмена остаются ручными: secure desktop не автоматизируется и крадёт фокус в headless-клоне (факт из skill `vm-ui-test`).
 
 **Статус.** Реализация не начата; §15 спеки обновлён (§15.1 рецепты, §15.2 матрица «кто проверяет»), этап 7 уточнён.
+
+## 2026-12-24 — автоматизация UAC в VM: проба и рецепт
+
+**Проба.** Одноразовые клоны Hyper-V, гостевая проба `Start-Process -Verb RunAs` и watcher. Подтверждено: `Msvm_Keyboard.PressKey/ReleaseKey` из обычной консоли хоста (Hyper-V Administrators) доставляют клавиши на secure desktop; `Esc` отменяет, `Alt+Y` и `Left`+`Space` одобряют; `Enter` отменяет, потому что default-кнопка в диалоге — `No`; `EVENT_SYSTEM_DESKTOPSWITCH` через `SetWinEventHook` с `WINEVENT_OUTOFCONTEXT` приходит в обе стороны из limited-токена; `OpenInputDesktop` даёт `Default` либо `NULL` + `ERROR_ACCESS_DENIED (5)`, имя `Winlogon` не читается даже elevated-токеном.
+
+**Грабли.** Нужен message pump (`PeekMessage`/`DispatchMessage`) и heartbeat 200 мс; событие приходит и на блокировку экрана — нужен guard по состоянию приложения (в логе есть `start`, нет `exit=`); промпт появляется примерно через 0.3 с после `RunAs`, клавиша через ~0.4 с после события; `GetVirtualSystemThumbnailImage` (`Msvm_VirtualSystemManagementService`) отдаёт сырой RGB565 + 4 служебных байта, копировать построчно по `BitmapData.Stride`, запрошенное разрешение не выше `Msvm_VideoHead` (иначе код 32775).
+
+**Спека.** §15.2 переведён на агентскую автоматизацию UAC для consent-prompt, добавлен §15.3 с рецептом и результатами пробы; credential-prompt остаётся ручным. Логи и снимки — `C:\HyperV\WinRT\projects\uacprobe2\results`.
