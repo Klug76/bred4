@@ -350,6 +350,50 @@ bool brd_update_notes_for_tag(const char *json, size_t len, const char *tag,
     return found;
 }
 
+static bool release_asset_named(const BrdJsonDom *dom, BrdJsonNode rel,
+                                const char *name)
+{
+    BrdJsonNode assets = brd_json_member(dom, rel, "assets");
+    if (brd_json_type(dom, assets) != BRD_JSON_ARRAY) return false;
+    uint32_t n = brd_json_array_len(dom, assets);
+    size_t want = strlen(name);
+    for (uint32_t i = 0; i < n; i++) {
+        BrdJsonNode a = brd_json_at(dom, assets, i);
+        if (brd_json_type(dom, a) != BRD_JSON_OBJECT) continue;
+        uint32_t len = 0;
+        const char *s = NULL;
+        if (!member_string(dom, a, "name", &s, &len)) continue;
+        if ((size_t)len == want && memcmp(s, name, want) == 0) return true;
+    }
+    return false;
+}
+
+bool brd_update_release_signed(const char *json, size_t len, const char *tag)
+{
+    if (!json || !tag) return false;
+    size_t tag_len = strlen(tag);
+    BrdJsonDom *dom = NULL;
+    if (!brd_json_dom_parse(json, len, &dom)) return false;
+    bool ok = false;
+    BrdJsonNode root = brd_json_root(dom);
+    if (brd_json_type(dom, root) == BRD_JSON_ARRAY) {
+        uint32_t n = brd_json_array_len(dom, root);
+        for (uint32_t i = 0; i < n && !ok; i++) {
+            BrdJsonNode rel = brd_json_at(dom, root, i);
+            if (brd_json_type(dom, rel) != BRD_JSON_OBJECT) continue;
+            uint32_t tlen = 0;
+            const char *ttext = NULL;
+            if (!member_string(dom, rel, "tag_name", &ttext, &tlen)) continue;
+            if ((size_t)tlen != tag_len || memcmp(ttext, tag, tag_len) != 0)
+                continue;
+            ok = release_asset_named(dom, rel, "bred4-win64.manifest")
+                && release_asset_named(dom, rel, "bred4-win64.manifest.sig");
+        }
+    }
+    brd_json_dom_free(dom);
+    return ok;
+}
+
 static bool hex_to_bytes(const char *s, uint32_t len, uint8_t *out,
                          uint32_t out_len)
 {

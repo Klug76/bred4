@@ -328,4 +328,20 @@ UTEST(BrdJsonDom, RootArray)
     brd_json_dom_free(dom);
 }
 
+UTEST(BrdUpdateSigned, AssetsRequired)
+{
+    static const char json[] =
+        "["
+        "{\"tag_name\":\"v0.4.0\",\"assets\":[{\"name\":\"bred4-win64.manifest\"},"
+        "{\"name\":\"bred4-win64.manifest.sig\"}]},"
+        "{\"tag_name\":\"v0.3.9\",\"assets\":[{\"name\":\"bred4-win64.manifest\"}]},"
+        "{\"tag_name\":\"v0.3.8\"}"
+        "]";
+    ASSERT_TRUE(brd_update_release_signed(json, strlen(json), "v0.4.0"));
+    ASSERT_FALSE(brd_update_release_signed(json, strlen(json), "v0.3.9"));
+    ASSERT_FALSE(brd_update_release_signed(json, strlen(json), "v0.3.8"));
+    ASSERT_FALSE(brd_update_release_signed(json, strlen(json), "v0.0.1"));
+    ASSERT_FALSE(brd_update_release_signed("[]", 2, "v0.4.0"));
+}
+
 UTEST_MAIN()

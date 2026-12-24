@@ -50,6 +50,10 @@ bool brd_update_releases_select(const char *json, size_t len,
 bool brd_update_notes_for_tag(const char *json, size_t len, const char *tag,
                               char *out, size_t cap);
 
+/* True when the release with `tag` carries both `bred4-win64.manifest` and
+ * `bred4-win64.manifest.sig`; other releases are skipped by the updater. */
+bool brd_update_release_signed(const char *json, size_t len, const char *tag);
+
 /* Extracts the <!-- bred4:update-notes --> section of a release body and
  * renders it as plain text with CRLF line ends: headings stripped, bullets
  * become U+2022, backticks and emphasis markers removed, links turned into

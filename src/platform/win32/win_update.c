@@ -1,4 +1,5 @@
 #include "win_update.h"
+#include "win_update_key.h"
 #include "win_chrome.h"
 #include "win_dark.h"
 #include "win_file_io.h"
@@ -6,6 +7,7 @@
 #include "win_main_internal.h"
 #include "dlg_ids.h"
 #include "core/brd_update.h"
+#include <bcrypt.h>
 #include <winhttp.h>
 #include <process.h>
 #include <stdlib.h>
@@ -17,9 +19,13 @@
 #endif
 
 #define WIN_UPDATE_JSON_MAX (1024u * 1024u)
+#define WIN_UPDATE_MANIFEST_MAX (64u * 1024u)
+#define WIN_UPDATE_SIG_MAX 1024u
 #define WIN_UPDATE_DEADLINE_MS 15000u
 #define WIN_UPDATE_TIMER 1
 #define WIN_UPDATE_BTN_RELEASE 101
+#define WIN_UPDATE_CANDIDATE_MAX 5u
+#define WIN_UPDATE_E_HTTP ((DWORD)0x20000001u)
 
 static const WCHAR k_releases_url[] =
     L"https://api.github.com/repos/Klug76/bred4/releases?per_page=20";
@@ -59,8 +65,8 @@ static bool cancel_requested(volatile LONG *flag)
     return flag && InterlockedCompareExchange(flag, 0, 0) != 0;
 }
 
-static DWORD http_get(const WCHAR *url, char **out, size_t *out_len,
-                      DWORD *status, volatile LONG *cancel)
+static DWORD http_get(const WCHAR *url, size_t max_bytes, char **out,
+                      size_t *out_len, DWORD *status, volatile LONG *cancel)
 {
     *out = NULL;
     *out_len = 0;
@@ -152,7 +158,7 @@ static DWORD http_get(const WCHAR *url, char **out, size_t *out_len,
         *status = code;
     }
 
-    buf = (char *)malloc(WIN_UPDATE_JSON_MAX);
+    buf = (char *)malloc(max_bytes);
     if (!buf) {
         err = ERROR_NOT_ENOUGH_MEMORY;
         goto done;
@@ -174,7 +180,7 @@ static DWORD http_get(const WCHAR *url, char **out, size_t *out_len,
             break;
         }
         if (avail == 0) break;
-        if (used + avail > WIN_UPDATE_JSON_MAX) {
+        if (used + avail > max_bytes) {
             err = ERROR_BUFFER_OVERFLOW;
             break;
         }
@@ -200,22 +206,182 @@ done:
 }
 
 typedef struct {
-    HWND           owner;
-    HANDLE         done;
-    volatile LONG  cancel;
-    char          *json;
-    size_t         json_len;
-    DWORD          error;
-    DWORD          status;
+    HWND             owner;
+    HANDLE           done;
+    volatile LONG    cancel;
+    char            *json;
+    size_t           json_len;
+    DWORD            error;
+    DWORD            status;
+    bool             parse_failed;
+    bool             verify_failed;
+    bool             has_update;
+    char             tag[BRD_UPDATE_TAG_MAX];
+    char             bad_tag[BRD_UPDATE_TAG_MAX];
+    BrdUpdateManifest manifest;
 } WinUpdateJob;
+
+static bool verify_manifest(const uint8_t *data, size_t len,
+                            const uint8_t *sig, size_t sig_len)
+{
+    if (!data || !sig || sig_len != 64) return false;
+
+    BCRYPT_ALG_HANDLE  ecdsa = NULL;
+    BCRYPT_ALG_HANDLE  sha = NULL;
+    BCRYPT_KEY_HANDLE  key = NULL;
+    BCRYPT_HASH_HANDLE hash = NULL;
+    uint8_t digest[32];
+    bool ok = false;
+
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
+            &ecdsa, BCRYPT_ECDSA_P256_ALGORITHM, NULL, 0)))
+        goto done;
+    if (!BCRYPT_SUCCESS(BCryptImportKeyPair(
+            ecdsa, NULL, BCRYPT_ECCPUBLIC_BLOB, &key, (PUCHAR)k_update_pubkey,
+            (ULONG)sizeof(k_update_pubkey), 0)))
+        goto done;
+    if (!BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(
+            &sha, BCRYPT_SHA256_ALGORITHM, NULL, 0)))
+        goto done;
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(sha, &hash, NULL, 0, NULL, 0, 0)))
+        goto done;
+    if (!BCRYPT_SUCCESS(BCryptHashData(hash, (PUCHAR)data, (ULONG)len, 0)))
+        goto done;
+    if (!BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0)))
+        goto done;
+    ok = BCRYPT_SUCCESS(BCryptVerifySignature(key, NULL, digest,
+                                              sizeof(digest), (PUCHAR)sig,
+                                              (ULONG)sig_len, 0));
+
+done:
+    if (hash) BCryptDestroyHash(hash);
+    if (sha) BCryptCloseAlgorithmProvider(sha, 0);
+    if (key) BCryptDestroyKey(key);
+    if (ecdsa) BCryptCloseAlgorithmProvider(ecdsa, 0);
+    return ok;
+}
+
+static void release_asset_url(WCHAR *out, size_t cap, const char *tag,
+                              const char *asset)
+{
+    swprintf_s(out, cap,
+               L"https://github.com/Klug76/bred4/releases/download/%hs/%hs",
+               tag, asset);
+}
+
+/* Fetches bred4-win64.manifest and its signature from the release and
+ * verifies the signature with the embedded key. Returns 1 when the candidate
+ * is verified (manifest filled), 0 when the release has no such assets
+ * (404), and -1 on a hard failure (job->error/status set). */
+static int fetch_manifest(WinUpdateJob *job, const char *tag,
+                          BrdUpdateManifest *out)
+{
+    WCHAR url[1024];
+    char *man = NULL;
+    char *sig = NULL;
+    size_t man_len = 0;
+    size_t sig_len = 0;
+    DWORD status = 0;
+    int rc = -1;
+
+    release_asset_url(url, ARRAYSIZE(url), tag, "bred4-win64.manifest");
+    DWORD err = http_get(url, WIN_UPDATE_MANIFEST_MAX, &man, &man_len, &status,
+                         &job->cancel);
+    if (err == ERROR_SUCCESS && status == 404) {
+        rc = 0;
+        goto done;
+    }
+    if (err != ERROR_SUCCESS) {
+        job->error = err;
+        goto done;
+    }
+    if (status != 200) {
+        job->error = WIN_UPDATE_E_HTTP;
+        job->status = status;
+        goto done;
+    }
+
+    release_asset_url(url, ARRAYSIZE(url), tag, "bred4-win64.manifest.sig");
+    err = http_get(url, WIN_UPDATE_SIG_MAX, &sig, &sig_len, &status,
+                   &job->cancel);
+    if (err == ERROR_SUCCESS && status == 404) {
+        rc = 0;
+        goto done;
+    }
+    if (err != ERROR_SUCCESS) {
+        job->error = err;
+        goto done;
+    }
+    if (status != 200) {
+        job->error = WIN_UPDATE_E_HTTP;
+        job->status = status;
+        goto done;
+    }
+
+    if (!verify_manifest((const uint8_t *)man, man_len, (const uint8_t *)sig,
+                         sig_len)) {
+        job->verify_failed = true;
+        strncpy_s(job->bad_tag, sizeof(job->bad_tag), tag, _TRUNCATE);
+        goto done;
+    }
+    BrdUpdateManifestStatus st = brd_update_manifest_parse(man, man_len, out);
+    if (st != BRD_UPDATE_MANIFEST_OK) {
+        job->verify_failed = true;
+        strncpy_s(job->bad_tag, sizeof(job->bad_tag), tag, _TRUNCATE);
+        goto done;
+    }
+    rc = 1;
+
+done:
+    free(man);
+    free(sig);
+    return rc;
+}
 
 static unsigned __stdcall check_worker(void *arg)
 {
     WinUpdateJob *job = (WinUpdateJob *)arg;
     WCHAR url[1024];
     api_url(url, ARRAYSIZE(url));
-    job->error = http_get(url, &job->json, &job->json_len, &job->status,
-                          &job->cancel);
+    job->error = http_get(url, WIN_UPDATE_JSON_MAX, &job->json, &job->json_len,
+                          &job->status, &job->cancel);
+    if (job->error == ERROR_SUCCESS && job->status != 0 && job->status != 200) {
+        job->error = WIN_UPDATE_E_HTTP;
+    }
+    if (job->error != ERROR_SUCCESS) goto done;
+
+    BrdUpdateCandidates cands;
+    BrdUpdateVersion current;
+    if (!brd_update_version_parse(BRED4_PRODUCT_VERSION,
+                                  strlen(BRED4_PRODUCT_VERSION), &current)
+        || !brd_update_releases_select(job->json, job->json_len,
+                                       BRED4_PRODUCT_VERSION, &cands)) {
+        job->parse_failed = true;
+        goto done;
+    }
+
+    uint32_t attempts = 0;
+    for (uint32_t i = 0; i < cands.count && attempts < WIN_UPDATE_CANDIDATE_MAX;
+         i++) {
+        const char *tag = cands.items[i].tag;
+        if (!brd_update_release_signed(job->json, job->json_len, tag))
+            continue;
+        attempts++;
+
+        BrdUpdateManifest manifest;
+        int rc = fetch_manifest(job, tag, &manifest);
+        if (rc < 0) goto done;
+        if (rc == 0) continue;
+        if (brd_update_version_compare(manifest.version, current) > 0) {
+            job->has_update = true;
+            job->manifest = manifest;
+            strncpy_s(job->tag, sizeof(job->tag), tag, _TRUNCATE);
+            win_log(WIN_LOG_INFO, "update: manifest %s verified", tag);
+            goto done;
+        }
+    }
+
+done:
     SetEvent(job->done);
     return 0;
 }
@@ -331,12 +497,12 @@ static void show_http_error(HWND owner, DWORD status, DWORD code)
     show_error(owner, what);
 }
 
-static void show_available(HWND owner, const BrdUpdateCandidate *c)
+static void show_available(HWND owner, BrdUpdateVersion version)
 {
     WCHAR content[256];
     swprintf_s(content, ARRAYSIZE(content),
-               L"Bred4 %u.%u.%u is available. You have %hs.", c->version.major,
-               c->version.minor, c->version.patch, BRED4_PRODUCT_VERSION);
+               L"Bred4 %u.%u.%u is available. You have %hs.", version.major,
+               version.minor, version.patch, BRED4_PRODUCT_VERSION);
     TASKDIALOG_BUTTON btns[] = {
         { WIN_UPDATE_BTN_RELEASE, L"Release page" },
         { IDCANCEL, L"Close" },
@@ -385,26 +551,28 @@ void win_update_check_flow(HWND owner)
 
     if (job.error == ERROR_WINHTTP_OPERATION_CANCELLED) {
         win_log(WIN_LOG_INFO, "update: check cancelled");
+    } else if (job.error == WIN_UPDATE_E_HTTP) {
+        win_log(WIN_LOG_WARN, "update: HTTP %lu", (unsigned long)job.status);
+        show_http_error(owner, job.status, 0);
     } else if (job.error != ERROR_SUCCESS) {
         win_log(WIN_LOG_WARN, "update: check failed (%lu)",
                 (unsigned long)job.error);
         show_http_error(owner, 0, job.error);
-    } else if (job.status != 0 && job.status != 200) {
-        win_log(WIN_LOG_WARN, "update: HTTP %lu", (unsigned long)job.status);
-        show_http_error(owner, job.status, 0);
+    } else if (job.parse_failed) {
+        win_log(WIN_LOG_ERROR, "update: releases JSON rejected");
+        show_error(owner, L"unexpected response from GitHub");
+    } else if (job.verify_failed) {
+        WCHAR reason[256];
+        win_log(WIN_LOG_ERROR, "update: manifest rejected (%s)", job.bad_tag);
+        swprintf_s(reason, ARRAYSIZE(reason),
+                   L"the update %hs failed verification", job.bad_tag);
+        show_error(owner, reason);
+    } else if (job.has_update) {
+        win_log(WIN_LOG_INFO, "update: %s available", job.tag);
+        show_available(owner, job.manifest.version);
     } else {
-        BrdUpdateCandidates cands;
-        if (!brd_update_releases_select(job.json, job.json_len,
-                                        BRED4_PRODUCT_VERSION, &cands)) {
-            win_log(WIN_LOG_ERROR, "update: releases JSON rejected");
-            show_error(owner, L"unexpected response from GitHub");
-        } else if (cands.count == 0) {
-            win_log(WIN_LOG_INFO, "update: up to date");
-            show_latest(owner);
-        } else {
-            win_log(WIN_LOG_INFO, "update: %s available", cands.items[0].tag);
-            show_available(owner, &cands.items[0]);
-        }
+        win_log(WIN_LOG_INFO, "update: up to date");
+        show_latest(owner);
     }
     free(job.json);
 }
