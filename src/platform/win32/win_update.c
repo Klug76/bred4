@@ -41,6 +41,8 @@ static const WCHAR k_releases_url[] =
 static const WCHAR k_releases_page[] =
     L"https://github.com/Klug76/bred4/releases";
 
+static WCHAR g_installed_version[32];
+
 static bool dev_enabled(void)
 {
     WCHAR v[4];
@@ -619,6 +621,17 @@ static void install_flow(HWND owner, const WinUpdateRelease *rel);
 void win_update_check_flow(HWND owner)
 {
     if (!win_update_available()) return;
+    if (g_installed_version[0]) {
+        WCHAR text[320];
+        swprintf_s(text, ARRAYSIZE(text),
+                   L"Bred4 %ls is installed. Restart Bred4 to use it.",
+                   g_installed_version);
+        TASKDIALOG_BUTTON btns[] = {
+            { IDCANCEL, L"Close" },
+        };
+        show_task(owner, TD_INFORMATION_ICON, text, btns, 1, IDCANCEL);
+        return;
+    }
 
     WinUpdateCheck job;
     memset(&job, 0, sizeof(job));
@@ -830,6 +843,31 @@ done:
     return 0;
 }
 
+static void set_installed(BrdUpdateVersion v)
+{
+    swprintf_s(g_installed_version, ARRAYSIZE(g_installed_version),
+               L"%u.%u.%u", v.major, v.minor, v.patch);
+    win_log(WIN_LOG_INFO, "update: installed %ls, restart required",
+            g_installed_version);
+}
+
+static void win_update_menu_refresh(HWND owner)
+{
+    HMENU help = win_main_menu_help();
+    if (!help) return;
+    WCHAR text[96];
+    if (g_installed_version[0]) {
+        swprintf_s(text, ARRAYSIZE(text),
+                   L"Check for &Updates... (restart required)");
+    } else {
+        wcscpy_s(text, ARRAYSIZE(text), L"Check for &Updates...");
+    }
+    if (ModifyMenuW(help, IDM_HELP_UPDATE, MF_BYCOMMAND | MF_STRING,
+                    IDM_HELP_UPDATE, text)
+        && owner)
+        DrawMenuBar(owner);
+}
+
 static void show_installed(HWND owner, BrdUpdateVersion v)
 {
     WCHAR text[320];
@@ -881,6 +919,8 @@ static void install_flow(HWND owner, const WinUpdateRelease *rel)
             case WIN_ELEVATE_OK:
                 win_log(WIN_LOG_INFO, "update: installed %s (elevated)",
                         job.rel.tag);
+                set_installed(job.rel.manifest.version);
+                win_update_menu_refresh(owner);
                 show_installed(owner, job.rel.manifest.version);
                 break;
             case WIN_ELEVATE_CANCELLED_UAC:
@@ -945,7 +985,23 @@ static void install_flow(HWND owner, const WinUpdateRelease *rel)
         show_http_error(owner, 0, job.error);
     } else {
         win_log(WIN_LOG_INFO, "update: install complete");
+        set_installed(job.rel.manifest.version);
+        win_update_menu_refresh(owner);
         show_installed(owner, job.rel.manifest.version);
     }
     free(job.blob);
+}
+
+void win_update_startup(HWND owner)
+{
+    (void)owner;
+    WCHAR self[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, self, (DWORD)ARRAYSIZE(self));
+    if (n == 0 || n >= ARRAYSIZE(self)) return;
+    win_file_cleanup_old(self);
+    BrdUpdateVersion v;
+    if (win_file_version(self, &v)) {
+        win_log(WIN_LOG_INFO, "update: on disk %u.%u.%u", v.major, v.minor,
+                v.patch);
+    }
 }

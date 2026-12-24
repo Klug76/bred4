@@ -11,3 +11,7 @@
 
 bool win_update_available(void);
 void win_update_check_flow(HWND owner);
+
+/* Called once after the main window is shown: deletes stale ".old-*" files
+ * left by an earlier update and logs the version currently on disk. */
+void win_update_startup(HWND owner);

@@ -193,6 +193,7 @@ bool save_as_flow(void);
 bool save_as_flow_at(const WCHAR *initial_path);
 void reload_as_flow(int enc);
 void build_menus(HINSTANCE inst);
+HMENU win_main_menu_help(void);
 void file_menu_update_state(void);
 void edit_menu_update_state(void);
 void search_menu_update_state(void);

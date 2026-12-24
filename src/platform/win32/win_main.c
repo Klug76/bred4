@@ -2031,6 +2031,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
     UpdateWindow(g_main);
+    win_update_startup(g_main);
     PROF_TMARK("shown");
 #undef PROF_TMARK
     if (!child_mode) SetFocus(g_active_pane);

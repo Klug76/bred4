@@ -6,6 +6,7 @@
 /* ── menus and accelerators ─────────────────────────────────────────── */
 
 static HMENU g_syntax_menu;
+static HMENU g_help_menu;
 
 static bool menu_add_popup(HMENU parent, HMENU sub, const WCHAR *label);
 
@@ -397,6 +398,7 @@ void build_menus(HINSTANCE inst)
     if (!help) {
         win_log(WIN_LOG_ERROR, "menu: help popup failed");
     } else {
+        g_help_menu = help;
         if (win_update_available()) {
             AppendMenuW(help, MF_STRING, IDM_HELP_UPDATE,
                         L"Check for &Updates...");
@@ -462,5 +464,10 @@ void view_menu_update_state(void)
     CheckMenuItem(g_view_menu, IDM_VIEW_SPLIT,
                   MF_BYCOMMAND | (g_split_on ? MF_CHECKED : MF_UNCHECKED));
     syntax_menu_update_state();
+}
+
+HMENU win_main_menu_help(void)
+{
+    return g_help_menu;
 }
 
