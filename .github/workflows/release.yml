@@ -59,6 +59,10 @@ jobs:
     needs: version
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -83,6 +87,11 @@ jobs:
       - name: Stage artifact
         shell: pwsh
         run: Copy-Item build/ReleaseStatic/bred4.exe "bred4-${env:VERSION}-windows-x64.exe"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@96b4a1ef7235a096b17240c259729fdd70c83d45 # v2
+        with:
+          subject-path: bred4-${{ needs.version.outputs.version }}-windows-x64.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -149,6 +158,7 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          overwrite_files: false
           name: Bred4 ${{ needs.version.outputs.version }}
           prerelease: ${{ startsWith(needs.version.outputs.version, '0.') }}
           # The asset list and the "In this build" block are updated by hand
