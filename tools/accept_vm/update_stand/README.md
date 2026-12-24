@@ -52,6 +52,20 @@ cross-machine certificate work is involved.
    The client's VERSIONINFO must be lower than the served release; install it
    into a user folder or `C:\Program Files\Bred4` (the elevated path brings UAC).
 
+## Automated run
+
+`run_stand.ps1 -Vm <clone> -Mode failure|happy -Work <host work dir>` deploys
+the stand and the client into the guest, starts the server task, launches the
+client and drives the dialogs with window messages (`stand_driver.ps1`), then
+reports the on-disk version, `.old-*` siblings and the `update:` log lines.
+`send_seq.ps1` is the keyboard fallback used while debugging.
+
+Prerequisites in `-Work`: `cert\stand.pfx|cer` (from `make_cert.ps1`),
+`root\` (from `make_release.ps1`), `client-0.3.3.exe` and `new-0.3.4.exe`
+(a `ReleaseStatic` client built with the stand key and the stand URL baked in,
+and a `ReleaseStatic` build with the version bumped to the served one).
+The stand key lives outside the repository; the real key is not needed.
+
 ## Notes
 
 - The certificate is valid for `localhost` only; do not use an IP address.
