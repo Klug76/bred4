@@ -210,3 +210,8 @@ bool win_path_media_store_allowed(const WCHAR *path);
  * paths: the activation stat would block on a dead redirector. Extended
  * local paths (\\?\C:\...) stay checkable; only \\?\UNC\ is remote. */
 bool win_file_stat_worth_checking(const WCHAR *path);
+
+/* Opens a plain https:// URL in the default browser. Rejects other schemes,
+ * control characters, empty and overly long input; this is the only place
+ * where the shell is asked to launch anything. */
+bool win_open_url(const WCHAR *url);

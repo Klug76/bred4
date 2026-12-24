@@ -1,6 +1,7 @@
 #include "win_main_internal.h"
 #include "core/diag/brd_diag.h"
 #include "win_enc_ui.h"
+#include "win_update.h"
 
 /* ── menus and accelerators ─────────────────────────────────────────── */
 
@@ -396,6 +397,11 @@ void build_menus(HINSTANCE inst)
     if (!help) {
         win_log(WIN_LOG_ERROR, "menu: help popup failed");
     } else {
+        if (win_update_available()) {
+            AppendMenuW(help, MF_STRING, IDM_HELP_UPDATE,
+                        L"Check for &Updates...");
+            AppendMenuW(help, MF_SEPARATOR, 0, NULL);
+        }
         AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Bred4");
         if (!menu_add_popup(bar, help, L"&Help"))
             win_log(WIN_LOG_ERROR, "menu: help append failed");

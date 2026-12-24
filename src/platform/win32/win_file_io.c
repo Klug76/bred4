@@ -1,9 +1,29 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_file_io.h"
 #include "win_log.h"
+#include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+
+bool win_open_url(const WCHAR *url)
+{
+    if (!url) return false;
+    size_t len = wcslen(url);
+    if (len < 9 || len >= 2048) return false;
+    if (wcsncmp(url, L"https://", 8) != 0) return false;
+    for (size_t i = 0; i < len; i++) {
+        WCHAR c = url[i];
+        if (c < 0x20 || c == 0x7F) return false;
+    }
+    HINSTANCE r = ShellExecuteW(NULL, L"open", url, NULL, NULL, SW_SHOWNORMAL);
+    if ((INT_PTR)r <= 32) {
+        win_log(WIN_LOG_WARN, "open_url: ShellExecuteW failed (%d)",
+                (int)(INT_PTR)r);
+        return false;
+    }
+    return true;
+}
 
 bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
                                 uint8_t **out, size_t *out_len,

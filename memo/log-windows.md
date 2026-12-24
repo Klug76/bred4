@@ -146,3 +146,11 @@
 **Этап 2.** `src/core/brd_update.{c,h}`: разбор и сравнение `X.Y.Z` (суффикс старее), выбор релизов из GitHub-JSON (draft, мусорные теги, порядок, лимит 8, дубликаты), notes по маркерной секции с очисткой в plain text и CRLF, валидация манифеста (schema/product/arch/asset/size/sha256). `brd_json_dom`: склейка surrogate-пар, `brd_json_root`, `brd_json_scalar` (числа текстом; `brd_json_str` числа не отдаёт — на этом поймал первый прогон). `test_brd_update` — 16 кейсов, `test.bat fast` 81/81.
 
 **Статус.** Этапы 1–2 закрыты. Дальше этап 3 (меню, WinHTTP-проверка, диалог); для этапа 4 нужен реальный ключ: `tools/update_keygen.ps1 -HeaderOut src/platform/win32/win_update_key.h` — пароль и offline-бэкап на стороне пользователя.
+
+## 2026-12-24 — этап 3 апдейтера: меню, WinHTTP-проверка, диалог
+
+**Код.** `win_update.{c,h}`: доступность фичи (Release/ReleaseStatic, в Debug — dev-гейт `BRED4_UPDATE_ENABLE`), WinHTTP-запрос списка релизов (`AUTOMATIC_PROXY` с fallback, TLS 1.2/1.3, receive 2 с, общий дедлайн 15 с, лимит 1 МиБ, UA `Bred4/<ver>`, `Accept: application/vnd.github+json`), модальный прогресс с Cancel, разбор через `brd_update`, диалоги «последняя версия» / «доступна версия» / ошибки с кнопкой `Release page`. `IDM_HELP_UPDATE` (801), пункт в Help, `IDD_UPDATE_PROGRESS` в rc. Политика FS: `win_open_url` в `win_file_io.c` (только `https://`, `ShellExecuteW`) с записью в `check_fs_policy`; единственный вызывающий — `win_update.c`.
+
+**Проверка.** `build.bat Debug` зелёный, `test.bat fast` 81/81 (policy включён). Линковка была заблокирована запущенным `build\bred4.exe` — пользователь закрыл; промежуточно собирал во временном `build_verify`, после проверки удалён.
+
+**Дальше.** Этап 4: манифест и подпись, скачивание exe в память, проверки PE/`VERSIONINFO`, диалог `IDD_UPDATE` с notes.

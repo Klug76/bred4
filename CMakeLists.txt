@@ -793,6 +793,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dlg_drop.c
   src/platform/win32/win_main_save.c
   src/platform/win32/win_elevate.c
+  src/platform/win32/win_update.c
   src/platform/win32/win_main_menu.c
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
@@ -839,11 +840,13 @@ add_executable(bred4 WIN32
 )
 target_include_directories(bred4 PRIVATE res ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(bred4 PRIVATE BRED4_PRODUCT_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(bred4 PRIVATE
+  $<$<OR:$<CONFIG:Release>,$<CONFIG:ReleaseStatic>>:BRED4_UPDATE_ENABLED=1>)
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs bred4_darkmodelib
                                    comctl32 d2d1 dwrite d3d11 dxgi dxguid
                                    shell32 comdlg32 uxtheme ole32 uuid
-                                   bcrypt advapi32)
+                                   bcrypt advapi32 winhttp)
 
 endif()   # WIN32: GUI, platform object libraries and the app target
 

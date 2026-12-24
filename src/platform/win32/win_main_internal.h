@@ -95,6 +95,7 @@ typedef enum {
     IDM_TOOLS_SETTINGS = 700,
     IDM_TOOLS_SETTINGS_TYPE,        /* Alt+Enter: dialog on Current type */
     IDM_HELP_ABOUT = 800,
+    IDM_HELP_UPDATE,
 } WinMainCmd;
 
 /* The syntax menu maps language N to IDM_VIEW_SYNTAX_FIRST + N - 1;

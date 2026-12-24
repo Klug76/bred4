@@ -81,3 +81,6 @@
 #define IDC_DROP_COUNT         2191
 #define IDC_DROP_LIST          2192
 #define IDC_DROP_SELECT_ALL    2193
+
+#define IDD_UPDATE_PROGRESS    2200
+#define IDC_UPDATE_STATUS      2201

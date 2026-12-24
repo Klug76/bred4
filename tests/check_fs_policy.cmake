@@ -137,7 +137,8 @@ set(win_wrappers
     win_file_temp_reserve win_file_temp_commit win_file_temp_discard
     win_file_write_bytes_direct win_file_write_parts_direct
     win_file_stat win_file_stat_ex win_file_dir_ensure
-    win_file_identity_get win_file_identity_equal win_file_write_verified)
+    win_file_identity_get win_file_identity_equal win_file_write_verified
+    win_open_url)
 
 set(wrap_win_file_read_bytes       "win_file_io.c;win_main.c")
 set(wrap_win_file_read_bytes_capped "win_file_io.c;win_session.c")
@@ -153,6 +154,7 @@ set(wrap_win_file_dir_ensure       "win_file_io.c;win_state_file.c;win_recovery.
 set(wrap_win_file_identity_get     "win_file_io.c;win_elevate.c")
 set(wrap_win_file_identity_equal   "win_file_io.c;win_elevate.c")
 set(wrap_win_file_write_verified   "win_file_io.c;win_elevate.c")
+set(wrap_win_open_url              "win_file_io.c;win_update.c")
 
 foreach(src IN LISTS platform_sources)
   file(RELATIVE_PATH rel "${platform_dir}" "${src}")
@@ -203,6 +205,10 @@ foreach(forbidden
     if(NOT pos EQUAL -1)
       if(forbidden STREQUAL "ShellExecuteExW"
          AND src MATCHES "platform/win32/win_elevate.c$")
+        continue()
+      endif()
+      if(forbidden STREQUAL "ShellExecuteW"
+         AND src MATCHES "platform/win32/win_file_io.c$")
         continue()
       endif()
       message(FATAL_ERROR

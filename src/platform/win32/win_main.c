@@ -11,6 +11,7 @@
 #include "win_chrome.h"
 #include "win_dark.h"
 #include "win_elevate.h"
+#include "win_update.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "res_ids.h"
 
@@ -1271,6 +1272,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDM_HELP_ABOUT:
             about_flow();
+            break;
+        case IDM_HELP_UPDATE:
+            win_update_check_flow(g_main);
             break;
         default:
             if (id >= IDM_RELOAD_ENC_FIRST && id <= IDM_RELOAD_ENC_LAST) {
