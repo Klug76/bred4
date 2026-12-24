@@ -63,18 +63,22 @@ static void api_url(WCHAR *out, size_t cap)
 #ifndef BRED4_UPDATE_ENABLED
     if (dev_enabled()) {
         DWORD n = GetEnvironmentVariableW(L"BRED4_UPDATE_API", out, (DWORD)cap);
-        if (n > 0 && (size_t)n < cap) return;
+        if (n > 0 && (size_t)n < cap) {
+            if (wcsncmp(out, L"https://", 8) == 0) return;
+            win_log(WIN_LOG_WARN,
+                    "update: BRED4_UPDATE_API is not https, ignored");
+        }
     }
 #endif
     wcscpy_s(out, cap, k_releases_url);
 }
 
-static void release_asset_url(WCHAR *out, size_t cap, const char *tag,
-                              const char *asset)
+static bool url_to_wide(const char *utf8, WCHAR *out, size_t cap)
 {
-    swprintf_s(out, cap,
-               L"https://github.com/Klug76/bred4/releases/download/%hs/%hs",
-               tag, asset);
+    if (!utf8 || !out || cap == 0 || cap > 0x7FFFFFFFu) return false;
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8, -1, out,
+                                (int)cap);
+    return n > 0;
 }
 
 static bool cancel_requested(volatile LONG *flag)
@@ -449,6 +453,14 @@ static int show_update_dialog(HWND owner, BrdUpdateVersion v,
 }
 
 typedef struct {
+    char             tag[BRD_UPDATE_TAG_MAX];
+    BrdUpdateManifest manifest;
+    char             manifest_url[2048];
+    char             sig_url[2048];
+    char             exe_url[2048];
+} WinUpdateRelease;
+
+typedef struct {
     HWND          owner;
     HANDLE        done;
     volatile LONG cancel;
@@ -459,13 +471,14 @@ typedef struct {
     bool          parse_failed;
     bool          verify_failed;
     bool          has_update;
-    char          tag[BRD_UPDATE_TAG_MAX];
     char          bad_tag[BRD_UPDATE_TAG_MAX];
-    BrdUpdateManifest manifest;
+    WinUpdateRelease rel;
 } WinUpdateCheck;
 
+/* Returns 1 when the release is signed and usable, 0 when it lacks the
+ * signature assets or their URLs (skip the candidate), -1 on a hard error. */
 static int fetch_manifest(WinUpdateCheck *job, const char *tag,
-                          BrdUpdateManifest *out)
+                          WinUpdateRelease *out)
 {
     WCHAR url[1024];
     char *man = NULL;
@@ -475,7 +488,22 @@ static int fetch_manifest(WinUpdateCheck *job, const char *tag,
     DWORD status = 0;
     int rc = -1;
 
-    release_asset_url(url, ARRAYSIZE(url), tag, "bred4-win64.manifest");
+    memset(out, 0, sizeof(*out));
+    strncpy_s(out->tag, sizeof(out->tag), tag, _TRUNCATE);
+    if (!brd_update_asset_url(job->json, job->json_len, tag,
+                              "bred4-win64.manifest", out->manifest_url,
+                              sizeof(out->manifest_url))
+        || !brd_update_asset_url(job->json, job->json_len, tag,
+                                 "bred4-win64.manifest.sig", out->sig_url,
+                                 sizeof(out->sig_url))) {
+        rc = 0;
+        goto done;
+    }
+
+    if (!url_to_wide(out->manifest_url, url, ARRAYSIZE(url))) {
+        job->error = WIN_UPDATE_E_VERIFY;
+        goto done;
+    }
     DWORD err = http_get(url, WIN_UPDATE_MANIFEST_MAX, WIN_UPDATE_DEADLINE_MS,
                          &man, &man_len, &status, &job->cancel, NULL);
     if (err == ERROR_SUCCESS && status == 404) {
@@ -492,7 +520,10 @@ static int fetch_manifest(WinUpdateCheck *job, const char *tag,
         goto done;
     }
 
-    release_asset_url(url, ARRAYSIZE(url), tag, "bred4-win64.manifest.sig");
+    if (!url_to_wide(out->sig_url, url, ARRAYSIZE(url))) {
+        job->error = WIN_UPDATE_E_VERIFY;
+        goto done;
+    }
     err = http_get(url, WIN_UPDATE_SIG_MAX, WIN_UPDATE_DEADLINE_MS, &sig,
                    &sig_len, &status, &job->cancel, NULL);
     if (err == ERROR_SUCCESS && status == 404) {
@@ -509,16 +540,22 @@ static int fetch_manifest(WinUpdateCheck *job, const char *tag,
         goto done;
     }
 
-    if (!win_update_verify_manifest((const uint8_t *)man, man_len, (const uint8_t *)sig,
-                         sig_len)) {
+    if (!win_update_verify_manifest((const uint8_t *)man, man_len,
+                                    (const uint8_t *)sig, sig_len)) {
         job->verify_failed = true;
         strncpy_s(job->bad_tag, sizeof(job->bad_tag), tag, _TRUNCATE);
         goto done;
     }
-    BrdUpdateManifestStatus st = brd_update_manifest_parse(man, man_len, out);
-    if (st != BRD_UPDATE_MANIFEST_OK) {
+    if (brd_update_manifest_parse(man, man_len, &out->manifest)
+        != BRD_UPDATE_MANIFEST_OK) {
         job->verify_failed = true;
         strncpy_s(job->bad_tag, sizeof(job->bad_tag), tag, _TRUNCATE);
+        goto done;
+    }
+    if (!brd_update_asset_url(job->json, job->json_len, tag,
+                              out->manifest.asset, out->exe_url,
+                              sizeof(out->exe_url))) {
+        rc = 0;
         goto done;
     }
     rc = 1;
@@ -560,14 +597,13 @@ static unsigned __stdcall check_worker(void *arg)
             continue;
         attempts++;
 
-        BrdUpdateManifest manifest;
-        int rc = fetch_manifest(job, tag, &manifest);
+        WinUpdateRelease rel;
+        int rc = fetch_manifest(job, tag, &rel);
         if (rc < 0) goto done;
         if (rc == 0) continue;
-        if (brd_update_version_compare(manifest.version, current) > 0) {
+        if (brd_update_version_compare(rel.manifest.version, current) > 0) {
             job->has_update = true;
-            job->manifest = manifest;
-            strncpy_s(job->tag, sizeof(job->tag), tag, _TRUNCATE);
+            job->rel = rel;
             win_log(WIN_LOG_INFO, "update: manifest %s verified", tag);
             goto done;
         }
@@ -578,8 +614,7 @@ done:
     return 0;
 }
 
-static void install_flow(HWND owner, const char *tag,
-                          const BrdUpdateManifest *manifest);
+static void install_flow(HWND owner, const WinUpdateRelease *rel);
 
 void win_update_check_flow(HWND owner)
 {
@@ -633,11 +668,11 @@ void win_update_check_flow(HWND owner)
     } else if (job.has_update) {
         char notes[BRD_UPDATE_NOTES_MAX];
         notes[0] = '\0';
-        brd_update_notes_for_tag(job.json, job.json_len, job.tag, notes,
+        brd_update_notes_for_tag(job.json, job.json_len, job.rel.tag, notes,
                                  sizeof(notes));
-        win_log(WIN_LOG_INFO, "update: %s available", job.tag);
-        if (show_update_dialog(owner, job.manifest.version, notes) == IDOK)
-            install_flow(owner, job.tag, &job.manifest);
+        win_log(WIN_LOG_INFO, "update: %s available", job.rel.tag);
+        if (show_update_dialog(owner, job.rel.manifest.version, notes) == IDOK)
+            install_flow(owner, &job.rel);
     } else {
         win_log(WIN_LOG_INFO, "update: up to date");
         show_latest(owner);
@@ -649,8 +684,7 @@ typedef struct {
     HANDLE          done;
     volatile LONG   cancel;
     volatile LONG   progress_kb;
-    char            tag[BRD_UPDATE_TAG_MAX];
-    BrdUpdateManifest manifest;
+    WinUpdateRelease rel;
     DWORD           error;
     DWORD           status;
     WCHAR           exe_path[MAX_PATH];
@@ -673,7 +707,10 @@ static bool build_update_blob(WinUpdateInstall *j, const uint8_t *exe,
     DWORD status = 0;
     bool ok = false;
 
-    release_asset_url(url, ARRAYSIZE(url), j->tag, "bred4-win64.manifest");
+    if (!url_to_wide(j->rel.manifest_url, url, ARRAYSIZE(url))) {
+        j->error = WIN_UPDATE_E_VERIFY;
+        goto done;
+    }
     DWORD err = http_get(url, WIN_UPDATE_MANIFEST_MAX, WIN_UPDATE_DEADLINE_MS,
                          &man, &man_len, &status, &j->cancel, NULL);
     if (err != ERROR_SUCCESS || status != 200) {
@@ -681,7 +718,10 @@ static bool build_update_blob(WinUpdateInstall *j, const uint8_t *exe,
         if (err == ERROR_SUCCESS) j->status = status;
         goto done;
     }
-    release_asset_url(url, ARRAYSIZE(url), j->tag, "bred4-win64.manifest.sig");
+    if (!url_to_wide(j->rel.sig_url, url, ARRAYSIZE(url))) {
+        j->error = WIN_UPDATE_E_VERIFY;
+        goto done;
+    }
     err = http_get(url, WIN_UPDATE_SIG_MAX, WIN_UPDATE_DEADLINE_MS, &sig,
                    &sig_len, &status, &j->cancel, NULL);
     if (err != ERROR_SUCCESS || status != 200) {
@@ -735,15 +775,18 @@ static unsigned __stdcall install_worker(void *arg)
         j->error = WIN_UPDATE_E_VERIFY;
         goto done;
     }
-    if (brd_update_version_compare(j->manifest.version, disk) <= 0) {
+    if (brd_update_version_compare(j->rel.manifest.version, disk) <= 0) {
         j->error = WIN_UPDATE_E_NOT_NEWER;
         goto done;
     }
 
-    release_asset_url(url, ARRAYSIZE(url), j->tag, j->manifest.asset);
+    if (!url_to_wide(j->rel.exe_url, url, ARRAYSIZE(url))) {
+        j->error = WIN_UPDATE_E_VERIFY;
+        goto done;
+    }
     size_t len = 0;
     DWORD status = 0;
-    DWORD err = http_get(url, (size_t)j->manifest.size,
+    DWORD err = http_get(url, (size_t)j->rel.manifest.size,
                          WIN_UPDATE_DOWNLOAD_DEADLINE_MS, &data, &len, &status,
                          &j->cancel, &j->progress_kb);
     if (err == ERROR_SUCCESS && status != 200) {
@@ -755,14 +798,14 @@ static unsigned __stdcall install_worker(void *arg)
         j->error = err;
         goto done;
     }
-    if (len != (size_t)j->manifest.size) {
+    if (len != (size_t)j->rel.manifest.size) {
         j->error = WIN_UPDATE_E_VERIFY;
         goto done;
     }
 
     uint8_t digest[32];
     if (!win_update_sha256((const uint8_t *)data, len, digest)
-        || memcmp(digest, j->manifest.sha256, sizeof(digest)) != 0
+        || memcmp(digest, j->rel.manifest.sha256, sizeof(digest)) != 0
         || !win_update_pe_is_x64((const uint8_t *)data, len)) {
         j->error = WIN_UPDATE_E_VERIFY;
         goto done;
@@ -778,7 +821,7 @@ static unsigned __stdcall install_worker(void *arg)
         }
         goto done;
     }
-    win_log(WIN_LOG_INFO, "update: installed %s", j->tag);
+    win_log(WIN_LOG_INFO, "update: installed %s", j->rel.tag);
 
 done:
     free(data);
@@ -799,8 +842,7 @@ static void show_installed(HWND owner, BrdUpdateVersion v)
     show_task(owner, TD_INFORMATION_ICON, text, btns, 1, IDCANCEL);
 }
 
-static void install_flow(HWND owner, const char *tag,
-                          const BrdUpdateManifest *manifest)
+static void install_flow(HWND owner, const WinUpdateRelease *rel)
 {
     WinUpdateInstall job;
     memset(&job, 0, sizeof(job));
@@ -809,8 +851,7 @@ static void install_flow(HWND owner, const char *tag,
         win_log(WIN_LOG_ERROR, "update: create event failed");
         return;
     }
-    job.manifest = *manifest;
-    strncpy_s(job.tag, sizeof(job.tag), tag, _TRUNCATE);
+    job.rel = *rel;
 
     uintptr_t thread = _beginthreadex(NULL, 0, install_worker, &job, 0, NULL);
     if (!thread) {
@@ -824,7 +865,7 @@ static void install_flow(HWND owner, const char *tag,
     wait.done = job.done;
     wait.cancel = &job.cancel;
     wait.progress_kb = &job.progress_kb;
-    wait.total = (size_t)job.manifest.size;
+    wait.total = (size_t)job.rel.manifest.size;
     DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_UPDATE_PROGRESS), owner,
                     progress_proc, (LPARAM)&wait);
     WaitForSingleObject((HANDLE)thread, INFINITE);
@@ -834,11 +875,12 @@ static void install_flow(HWND owner, const char *tag,
     if (job.needs_elevation) {
         WinElevateResult er;
         if (win_elevate_run_update_modal(owner, job.blob, job.blob_len,
-                                         job.manifest.sha256, &er)) {
+                                         job.rel.manifest.sha256, &er)) {
             switch (er.status) {
             case WIN_ELEVATE_OK:
-                win_log(WIN_LOG_INFO, "update: installed %s (elevated)", tag);
-                show_installed(owner, job.manifest.version);
+                win_log(WIN_LOG_INFO, "update: installed %s (elevated)",
+                        job.rel.tag);
+                show_installed(owner, job.rel.manifest.version);
                 break;
             case WIN_ELEVATE_CANCELLED_UAC:
             case WIN_ELEVATE_CANCELLED_CHILD:
@@ -883,8 +925,8 @@ static void install_flow(HWND owner, const char *tag,
         swprintf_s(text, ARRAYSIZE(text),
                    L"Bred4 %u.%u.%u is already installed. Restart Bred4 to "
                    L"use it.",
-                   job.manifest.version.major, job.manifest.version.minor,
-                   job.manifest.version.patch);
+                   job.rel.manifest.version.major, job.rel.manifest.version.minor,
+                   job.rel.manifest.version.patch);
         TASKDIALOG_BUTTON btns[] = {
             { IDCANCEL, L"Close" },
         };
@@ -902,7 +944,7 @@ static void install_flow(HWND owner, const char *tag,
         show_http_error(owner, 0, job.error);
     } else {
         win_log(WIN_LOG_INFO, "update: install complete");
-        show_installed(owner, job.manifest.version);
+        show_installed(owner, job.rel.manifest.version);
     }
     free(job.blob);
 }

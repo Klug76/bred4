@@ -394,6 +394,67 @@ bool brd_update_release_signed(const char *json, size_t len, const char *tag)
     return ok;
 }
 
+static bool url_is_https(const char *s, uint32_t len)
+{
+    if (len < 9 || memcmp(s, "https://", 8) != 0) return false;
+    for (uint32_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c <= 0x20u || c == 0x7Fu) return false;
+    }
+    return true;
+}
+
+bool brd_update_asset_url(const char *json, size_t len, const char *tag,
+                          const char *asset_name, char *out, size_t cap)
+{
+    if (!json || !tag || !asset_name || !out || cap == 0) return false;
+    out[0] = '\0';
+    size_t tag_len = strlen(tag);
+    size_t name_len = strlen(asset_name);
+    BrdJsonDom *dom = NULL;
+    if (!brd_json_dom_parse(json, len, &dom)) return false;
+
+    bool ok = false;
+    BrdJsonNode root = brd_json_root(dom);
+    if (brd_json_type(dom, root) == BRD_JSON_ARRAY) {
+        uint32_t n = brd_json_array_len(dom, root);
+        for (uint32_t i = 0; i < n && !ok; i++) {
+            BrdJsonNode rel = brd_json_at(dom, root, i);
+            if (brd_json_type(dom, rel) != BRD_JSON_OBJECT) continue;
+            uint32_t tlen = 0;
+            const char *ttext = NULL;
+            if (!member_string(dom, rel, "tag_name", &ttext, &tlen)) continue;
+            if ((size_t)tlen != tag_len || memcmp(ttext, tag, tag_len) != 0)
+                continue;
+            BrdJsonNode assets = brd_json_member(dom, rel, "assets");
+            if (brd_json_type(dom, assets) != BRD_JSON_ARRAY) break;
+            uint32_t an = brd_json_array_len(dom, assets);
+            for (uint32_t k = 0; k < an && !ok; k++) {
+                BrdJsonNode a = brd_json_at(dom, assets, k);
+                if (brd_json_type(dom, a) != BRD_JSON_OBJECT) continue;
+                uint32_t nlen = 0;
+                const char *ntext = NULL;
+                if (!member_string(dom, a, "name", &ntext, &nlen)) continue;
+                if ((size_t)nlen != name_len
+                    || memcmp(ntext, asset_name, name_len) != 0)
+                    continue;
+                uint32_t ulen = 0;
+                const char *url = NULL;
+                if (!member_string(dom, a, "browser_download_url", &url,
+                                   &ulen))
+                    break;
+                if (!url_is_https(url, ulen)) break;
+                if ((size_t)ulen + 1 > cap) break;
+                memcpy(out, url, ulen);
+                out[ulen] = '\0';
+                ok = true;
+            }
+        }
+    }
+    brd_json_dom_free(dom);
+    return ok;
+}
+
 static bool hex_to_bytes(const char *s, uint32_t len, uint8_t *out,
                          uint32_t out_len)
 {

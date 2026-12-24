@@ -344,4 +344,48 @@ UTEST(BrdUpdateSigned, AssetsRequired)
     ASSERT_FALSE(brd_update_release_signed("[]", 2, "v0.4.0"));
 }
 
+UTEST(BrdUpdateAssets, UrlFromJson)
+{
+    static const char json[] =
+        "[{\"tag_name\":\"v0.4.0\",\"assets\":["
+        "{\"name\":\"bred4-win64.manifest\",\"browser_download_url\":"
+        "\"https://example.com/dist/v0.4.0/manifest\"},"
+        "{\"name\":\"bred4-win64.manifest.sig\",\"browser_download_url\":"
+        "\"https://example.com/dist/v0.4.0/sig\"},"
+        "{\"name\":\"bred4-0.4.0-windows-x64.exe\",\"browser_download_url\":"
+        "\"https://example.com/dist/v0.4.0/bred4.exe\"}]},"
+        "{\"tag_name\":\"v0.4.1\",\"assets\":["
+        "{\"name\":\"bred4-win64.manifest\",\"browser_download_url\":"
+        "\"http://example.com/plain\"}]}]";
+    char out[256];
+    ASSERT_TRUE(brd_update_asset_url(json, strlen(json), "v0.4.0",
+                                     "bred4-win64.manifest", out,
+                                     sizeof(out)));
+    ASSERT_STREQ("https://example.com/dist/v0.4.0/manifest", out);
+    ASSERT_TRUE(brd_update_asset_url(json, strlen(json), "v0.4.0",
+                                     "bred4-win64.manifest.sig", out,
+                                     sizeof(out)));
+    ASSERT_STREQ("https://example.com/dist/v0.4.0/sig", out);
+    ASSERT_TRUE(brd_update_asset_url(json, strlen(json), "v0.4.0",
+                                     "bred4-0.4.0-windows-x64.exe", out,
+                                     sizeof(out)));
+    ASSERT_STREQ("https://example.com/dist/v0.4.0/bred4.exe", out);
+
+    ASSERT_FALSE(brd_update_asset_url(json, strlen(json), "v0.4.0",
+                                      "missing", out, sizeof(out)));
+    ASSERT_FALSE(brd_update_asset_url(json, strlen(json), "v0.9.9",
+                                      "bred4-win64.manifest", out,
+                                      sizeof(out)));
+    ASSERT_FALSE(brd_update_asset_url(json, strlen(json), "v0.4.1",
+                                      "bred4-win64.manifest", out,
+                                      sizeof(out)));
+    char small[12];
+    ASSERT_FALSE(brd_update_asset_url(json, strlen(json), "v0.4.0",
+                                      "bred4-win64.manifest", small,
+                                      sizeof(small)));
+    ASSERT_FALSE(brd_update_asset_url("[]", 2, "v0.4.0",
+                                      "bred4-win64.manifest", out,
+                                      sizeof(out)));
+}
+
 UTEST_MAIN()

@@ -54,6 +54,13 @@ bool brd_update_notes_for_tag(const char *json, size_t len, const char *tag,
  * `bred4-win64.manifest.sig`; other releases are skipped by the updater. */
 bool brd_update_release_signed(const char *json, size_t len, const char *tag);
 
+/* Copies the `browser_download_url` of `asset_name` inside the release with
+ * `tag`. Only https URLs without control characters are accepted; false when
+ * the release, the asset or the URL is absent, the URL is not https, does not
+ * fit into `cap`, or the JSON is invalid. */
+bool brd_update_asset_url(const char *json, size_t len, const char *tag,
+                          const char *asset_name, char *out, size_t cap);
+
 /* Extracts the <!-- bred4:update-notes --> section of a release body and
  * renders it as plain text with CRLF line ends: headings stripped, bullets
  * become U+2022, backticks and emphasis markers removed, links turned into
