@@ -794,6 +794,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_save.c
   src/platform/win32/win_elevate.c
   src/platform/win32/win_update.c
+  src/platform/win32/win_update_verify.c
   src/platform/win32/win_main_menu.c
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c

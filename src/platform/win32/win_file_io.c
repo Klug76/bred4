@@ -25,6 +25,104 @@ bool win_open_url(const WCHAR *url)
     return true;
 }
 
+static void replace_suffix(WCHAR *out, size_t cap)
+{
+    ULONGLONG t = GetTickCount64();
+    swprintf_s(out, cap, L"%08lx%04x", (unsigned long)(t & 0xFFFFFFFFu),
+               (unsigned)(GetCurrentProcessId() & 0xFFFFu));
+}
+
+bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
+                          DWORD *out_err)
+{
+    if (out_err) *out_err = 0;
+    if (!path || (!bytes && len != 0)) return false;
+
+    WCHAR lock_path[MAX_PATH];
+    WCHAR new_path[MAX_PATH];
+    WCHAR old_path[MAX_PATH];
+    WCHAR suffix[16];
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    bool new_written = false;
+    DWORD err = ERROR_SUCCESS;
+
+    if (swprintf_s(lock_path, ARRAYSIZE(lock_path), L"%ls.update.lock", path) < 0)
+        goto too_long;
+
+    ULONGLONG deadline = GetTickCount64() + 5000;
+    for (;;) {
+        lock = CreateFileW(lock_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+                           NULL);
+        if (lock != INVALID_HANDLE_VALUE) break;
+        err = GetLastError();
+        if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) goto fail;
+        if (GetTickCount64() >= deadline) {
+            err = ERROR_BUSY;
+            goto fail;
+        }
+        Sleep(100);
+    }
+
+    replace_suffix(suffix, ARRAYSIZE(suffix));
+    if (swprintf_s(new_path, ARRAYSIZE(new_path), L"%ls.new-%ls", path, suffix)
+        < 0)
+        goto too_long;
+    HANDLE nf = CreateFileW(new_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                            FILE_ATTRIBUTE_NORMAL, NULL);
+    if (nf == INVALID_HANDLE_VALUE) {
+        err = GetLastError();
+        goto fail;
+    }
+    size_t off = 0;
+    while (off < len) {
+        size_t left = len - off;
+        DWORD chunk = left > 0x100000u ? 0x100000u : (DWORD)left;
+        DWORD written = 0;
+        if (!WriteFile(nf, bytes + off, chunk, &written, NULL)) {
+            err = GetLastError();
+            break;
+        }
+        if (written == 0) {
+            err = ERROR_WRITE_FAULT;
+            break;
+        }
+        off += written;
+    }
+    if (err == ERROR_SUCCESS && !FlushFileBuffers(nf)) err = GetLastError();
+    CloseHandle(nf);
+    if (err != ERROR_SUCCESS) {
+        DeleteFileW(new_path);
+        goto fail;
+    }
+    new_written = true;
+
+    replace_suffix(suffix, ARRAYSIZE(suffix));
+    if (swprintf_s(old_path, ARRAYSIZE(old_path), L"%ls.old-%ls", path, suffix)
+        < 0)
+        goto too_long;
+    if (!MoveFileExW(path, old_path, 0)) {
+        err = GetLastError();
+        goto fail;
+    }
+    if (!MoveFileExW(new_path, path, 0)) {
+        err = GetLastError();
+        MoveFileExW(old_path, path, 0);
+        goto fail;
+    }
+    new_written = false;
+    CloseHandle(lock);
+    return true;
+
+too_long:
+    err = ERROR_INSUFFICIENT_BUFFER;
+fail:
+    if (new_written) DeleteFileW(new_path);
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    if (out_err) *out_err = err;
+    return false;
+}
+
 bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
                                 uint8_t **out, size_t *out_len,
                                 WinFileStat *out_stat, DWORD *out_err)

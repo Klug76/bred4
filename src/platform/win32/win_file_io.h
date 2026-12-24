@@ -215,3 +215,11 @@ bool win_file_stat_worth_checking(const WCHAR *path);
  * control characters, empty and overly long input; this is the only place
  * where the shell is asked to launch anything. */
 bool win_open_url(const WCHAR *url);
+
+/* Replaces the executable at `path` with `bytes`: writes a unique ".new"
+ * sibling, flushes it, renames the old file to a unique ".old" and the new
+ * one into place, rolling back when the second rename fails. A lock file in
+ * the same directory serializes concurrent installs. The caller verifies the
+ * bytes and the version before calling. */
+bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
+                          DWORD *out_err);
