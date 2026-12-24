@@ -823,6 +823,57 @@ UTEST_F(IoFixture, AtomicSaveFailsWhileWriterHoldsSharedWrite)
     ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
 }
 
+UTEST_F(IoFixture, ReplaceExeChecksVersion)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\app.exe",
+                         utest_fixture->dir) > 0);
+    HANDLE f = CreateFileW(target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(f != INVALID_HANDLE_VALUE);
+    DWORD wrote = 0;
+    ASSERT_TRUE(WriteFile(f, "old", 3, &wrote, NULL));
+    CloseHandle(f);
+
+    BrdUpdateVersion expected = { 9, 9, 9, false };
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                      &expected, &err));
+    ASSERT_EQ((DWORD)ERROR_INVALID_DATA, err);
+
+    HANDLE r = CreateFileW(target, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, 0, NULL);
+    ASSERT_TRUE(r != INVALID_HANDLE_VALUE);
+    char got[8] = { 0 };
+    DWORD got_len = 0;
+    ASSERT_TRUE(ReadFile(r, got, sizeof got, &got_len, NULL));
+    CloseHandle(r);
+    ASSERT_EQ(3u, got_len);
+    ASSERT_EQ(0, memcmp(got, "old", 3));
+
+    WCHAR pattern[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    ASSERT_TRUE(swprintf(pattern, MAX_PATH, L"%ls\\app.exe.new-*",
+                         utest_fixture->dir) > 0);
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    ASSERT_TRUE(h == INVALID_HANDLE_VALUE);
+    ASSERT_TRUE(swprintf(pattern, MAX_PATH, L"%ls\\app.exe.old-*",
+                         utest_fixture->dir) > 0);
+    h = FindFirstFileW(pattern, &fd);
+    ASSERT_TRUE(h == INVALID_HANDLE_VALUE);
+
+    ASSERT_TRUE(win_file_replace_exe(target, (const uint8_t *)"new", 3, NULL,
+                                     &err));
+    r = CreateFileW(target, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                    0, NULL);
+    ASSERT_TRUE(r != INVALID_HANDLE_VALUE);
+    got_len = 0;
+    ASSERT_TRUE(ReadFile(r, got, sizeof got, &got_len, NULL));
+    CloseHandle(r);
+    ASSERT_EQ(3u, got_len);
+    ASSERT_EQ(0, memcmp(got, "new", 3));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

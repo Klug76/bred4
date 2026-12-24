@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#include <winver.h>
 
 bool win_open_url(const WCHAR *url)
 {
@@ -32,11 +33,62 @@ static void replace_suffix(WCHAR *out, size_t cap)
                (unsigned)(GetCurrentProcessId() & 0xFFFFu));
 }
 
+bool win_file_version(const WCHAR *path, BrdUpdateVersion *out)
+{
+    if (!path || !out) return false;
+    DWORD size = GetFileVersionInfoSizeW(path, NULL);
+    if (size == 0) return false;
+    void *block = malloc(size);
+    if (!block) return false;
+    bool ok = false;
+    if (GetFileVersionInfoW(path, 0, size, block)) {
+        VS_FIXEDFILEINFO *info = NULL;
+        UINT info_len = 0;
+        if (VerQueryValueW(block, L"\\", (LPVOID *)&info, &info_len)
+            && info && info_len >= sizeof(*info)) {
+            out->major = HIWORD(info->dwFileVersionMS);
+            out->minor = LOWORD(info->dwFileVersionMS);
+            out->patch = HIWORD(info->dwFileVersionLS);
+            out->suffix = false;
+            ok = true;
+        }
+    }
+    free(block);
+    return ok;
+}
+
+void win_file_cleanup_old(const WCHAR *path)
+{
+    if (!path) return;
+    WCHAR pattern[MAX_PATH];
+    if (swprintf_s(pattern, ARRAYSIZE(pattern), L"%ls.old-*", path) < 0)
+        return;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    WCHAR dir[MAX_PATH];
+    if (wcscpy_s(dir, ARRAYSIZE(dir), path) != 0
+        || wcsrchr(dir, L'\\') == NULL) {
+        FindClose(h);
+        return;
+    }
+    *wcsrchr(dir, L'\\') = L'\0';
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        WCHAR full[MAX_PATH];
+        if (swprintf_s(full, ARRAYSIZE(full), L"%ls\\%ls", dir, fd.cFileName)
+            > 0)
+            DeleteFileW(full);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
-                          DWORD *out_err)
+                          const BrdUpdateVersion *expected, DWORD *out_err)
 {
     if (out_err) *out_err = 0;
     if (!path || (!bytes && len != 0)) return false;
+    win_file_cleanup_old(path);
 
     WCHAR lock_path[MAX_PATH];
     WCHAR new_path[MAX_PATH];
@@ -96,6 +148,17 @@ bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
         goto fail;
     }
     new_written = true;
+
+    if (expected) {
+        BrdUpdateVersion got;
+        if (expected->suffix || !win_file_version(new_path, &got)
+            || got.major != expected->major
+            || got.minor != expected->minor
+            || got.patch != expected->patch) {
+            err = ERROR_INVALID_DATA;
+            goto fail;
+        }
+    }
 
     replace_suffix(suffix, ARRAYSIZE(suffix));
     if (swprintf_s(old_path, ARRAYSIZE(old_path), L"%ls.old-%ls", path, suffix)

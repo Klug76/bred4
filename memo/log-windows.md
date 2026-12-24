@@ -186,3 +186,13 @@
 **Проверка.** `build.bat Debug` и `test.bat fast` 81/81. Новые тесты: v3-запрос остаётся 140 байт с версией 3, v4-roundtrip и отказ на чужом `kind`, `NOT_NEWER` в маппинге exit-кодов, SHA-256/PE-вектора, отказ проверки подписи при нулевой/короткой подписи.
 
 **Дальше.** Этап 7: E2E на первом подписанном релизе (0.3.4 → 0.3.5), агентские VM-прогоны отказов (нужен локальный HTTPS-стенд), документы (`PRIVACY.md`, `REQUIREMENTS.md` Т20, `PLAN.md`, release-skill).
+
+## 2026-12-25 — P1/P2 остатка: URL ассетов из API и проверка VERSIONINFO
+
+**P1.** `brd_update_asset_url` в core: берёт `browser_download_url` нужного ассета из JSON, требует `https://`, отсекает управляющие символы и переполнение. `win_update` держит `WinUpdateRelease` (tag, манифест, три URL) и больше не собирает адреса сам; установка и эскалация используют сохранённые URL; dev-override `BRED4_UPDATE_API` без `https://` игнорируется с записью в лог. Тесты core на найденный/отсутствующий/не-https/короткий буфер.
+
+**P2.** `win_file_version` переехала из `win_update_verify` в `win_file_io`; `win_file_replace_exe` принимает ожидаемую версию, после записи и flush проверяет `VERSIONINFO` `.new` до переименования (суффикс отвергается), при несовпадении — `ERROR_INVALID_DATA`, цель не тронута, `.new` удалён. Helper чистит `<path>.old-*` перед записью. `version.lib` добавлен таргетам, компилирующим `win_file_io.c`. Тест `ReplaceExeChecksVersion`: несовпадение версии и успешный путь.
+
+**Проверка.** `build.bat Debug`, `test.bat fast` 81/81 (policy и hermetic включены).
+
+**Дальше.** P3: `restart required` в меню, очистка `.old` при старте после показа окна, запись состояния в лог.

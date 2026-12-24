@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include "core/brd_file.h"
 #include "core/brd_file_error.h"
+#include "core/brd_update.h"
 
 /*
  * win_file_io.h — file reads, faithful writes and staleness checks.
@@ -217,9 +218,17 @@ bool win_file_stat_worth_checking(const WCHAR *path);
 bool win_open_url(const WCHAR *url);
 
 /* Replaces the executable at `path` with `bytes`: writes a unique ".new"
- * sibling, flushes it, renames the old file to a unique ".old" and the new
- * one into place, rolling back when the second rename fails. A lock file in
- * the same directory serializes concurrent installs. The caller verifies the
- * bytes and the version before calling. */
+ * sibling, flushes it, optionally checks its VERSIONINFO against `expected`,
+ * then renames the old file to a unique ".old" and the new one into place,
+ * rolling back when the second rename fails. A lock file in the same directory
+ * serializes concurrent installs and stale ".old-*" siblings are deleted
+ * first. The caller verifies the bytes before calling. */
 bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
-                          DWORD *out_err);
+                          const BrdUpdateVersion *expected, DWORD *out_err);
+
+/* Numeric VERSIONINFO of a PE file; false when the file has none. */
+bool win_file_version(const WCHAR *path, BrdUpdateVersion *out);
+
+/* Deletes stale "<path>.old-*" siblings left by an earlier update. Failures
+ * are ignored: a running image or a read-only folder simply keeps them. */
+void win_file_cleanup_old(const WCHAR *path);

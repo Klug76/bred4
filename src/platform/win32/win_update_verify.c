@@ -92,27 +92,3 @@ bool win_update_pe_is_x64(const uint8_t *data, size_t len)
     memcpy(&chars, pe + 22, sizeof(chars));
     return machine == 0x8664u && (chars & 0x2000u) == 0;
 }
-
-bool win_update_file_version(const WCHAR *path, BrdUpdateVersion *out)
-{
-    if (!path || !out) return false;
-    DWORD size = GetFileVersionInfoSizeW(path, NULL);
-    if (size == 0) return false;
-    void *block = malloc(size);
-    if (!block) return false;
-    bool ok = false;
-    if (GetFileVersionInfoW(path, 0, size, block)) {
-        VS_FIXEDFILEINFO *info = NULL;
-        UINT info_len = 0;
-        if (VerQueryValueW(block, L"\\", (LPVOID *)&info, &info_len)
-            && info && info_len >= sizeof(*info)) {
-            out->major = HIWORD(info->dwFileVersionMS);
-            out->minor = LOWORD(info->dwFileVersionMS);
-            out->patch = HIWORD(info->dwFileVersionLS);
-            out->suffix = false;
-            ok = true;
-        }
-    }
-    free(block);
-    return ok;
-}

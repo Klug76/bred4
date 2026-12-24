@@ -1830,7 +1830,7 @@ static int child_update(ElevPipe *io, uint32_t version,
                           ERROR_INSUFFICIENT_BUFFER, req->payload_size,
                           req->payload_sha256);
     BrdUpdateVersion disk;
-    if (!win_update_file_version(self, &disk)
+    if (!win_file_version(self, &disk)
         || brd_update_version_compare(m.version, disk) <= 0)
         return child_fail(io, version, req->nonce,
                           WIN_ELEVATE_PROTO_NOT_NEWER, ERROR_SUCCESS,
@@ -1861,7 +1861,7 @@ static int child_update(ElevPipe *io, uint32_t version,
                           req->payload_size, req->payload_sha256);
 
     DWORD werr = 0;
-    if (!win_file_replace_exe(self, exe, exe_len, &werr))
+    if (!win_file_replace_exe(self, exe, exe_len, &m.version, &werr))
         return child_fail(io, version, req->nonce,
                           WIN_ELEVATE_PROTO_WRITE_FAILED, werr,
                           req->payload_size, req->payload_sha256);

@@ -771,7 +771,7 @@ static unsigned __stdcall install_worker(void *arg)
     }
 
     BrdUpdateVersion disk;
-    if (!win_update_file_version(j->exe_path, &disk)) {
+    if (!win_file_version(j->exe_path, &disk)) {
         j->error = WIN_UPDATE_E_VERIFY;
         goto done;
     }
@@ -812,7 +812,8 @@ static unsigned __stdcall install_worker(void *arg)
     }
 
     DWORD rerr = 0;
-    if (!win_file_replace_exe(j->exe_path, (const uint8_t *)data, len, &rerr)) {
+    if (!win_file_replace_exe(j->exe_path, (const uint8_t *)data, len,
+                              &j->rel.manifest.version, &rerr)) {
         if (rerr == ERROR_ACCESS_DENIED || rerr == ERROR_SHARING_VIOLATION) {
             if (build_update_blob(j, (const uint8_t *)data, len))
                 j->needs_elevation = true;
