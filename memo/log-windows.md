@@ -138,3 +138,11 @@
 **Грабли.** Нужен message pump (`PeekMessage`/`DispatchMessage`) и heartbeat 200 мс; событие приходит и на блокировку экрана — нужен guard по состоянию приложения (в логе есть `start`, нет `exit=`); промпт появляется примерно через 0.3 с после `RunAs`, клавиша через ~0.4 с после события; `GetVirtualSystemThumbnailImage` (`Msvm_VirtualSystemManagementService`) отдаёт сырой RGB565 + 4 служебных байта, копировать построчно по `BitmapData.Stride`, запрошенное разрешение не выше `Msvm_VideoHead` (иначе код 32775).
 
 **Спека.** §15.2 переведён на агентскую автоматизацию UAC для consent-prompt, добавлен §15.3 с рецептом и результатами пробы; credential-prompt остаётся ручным. Логи и снимки — `C:\HyperV\WinRT\projects\uacprobe2\results`.
+
+## 2026-12-24 — этапы 1–2 апдейтера: контракт подписи и core
+
+**Этап 1.** `release.yml`: build attestation (`actions/attest-build-provenance` v2, пин по SHA), job-permissions `id-token`/`attestations`, `overwrite_files: false`. `tools/update_keygen.ps1` — самоподписанный ECDSA P-256, зашифрованный PFX, заголовок с 72-байтным `BCRYPT_ECCPUBLIC_BLOB`; `tools/sign_release.ps1` — `gh attestation verify` с привязкой к репозиторию, workflow, коммиту тега и ref, сверка `VERSIONINFO`, детерминированный манифест, raw r‖s, upload без перезаписи. Проверено: на 0.3.3 скрипт падает на отсутствии attestation (как задумано); PS 5.1 не видит `GetECDsaPrivateKey` как extension method — вызов через `ECDsaCertificateExtensions`, а `SignData` без P1363-перегрузки отдаёт нужные 64 байта.
+
+**Этап 2.** `src/core/brd_update.{c,h}`: разбор и сравнение `X.Y.Z` (суффикс старее), выбор релизов из GitHub-JSON (draft, мусорные теги, порядок, лимит 8, дубликаты), notes по маркерной секции с очисткой в plain text и CRLF, валидация манифеста (schema/product/arch/asset/size/sha256). `brd_json_dom`: склейка surrogate-пар, `brd_json_root`, `brd_json_scalar` (числа текстом; `brd_json_str` числа не отдаёт — на этом поймал первый прогон). `test_brd_update` — 16 кейсов, `test.bat fast` 81/81.
+
+**Статус.** Этапы 1–2 закрыты. Дальше этап 3 (меню, WinHTTP-проверка, диалог); для этапа 4 нужен реальный ключ: `tools/update_keygen.ps1 -HeaderOut src/platform/win32/win_update_key.h` — пароль и offline-бэкап на стороне пользователя.

@@ -120,8 +120,44 @@ static bool parse_string_body(DomParse *s, uint32_t *str_off,
                     else if (h >= 'A' && h <= 'F') v |= (unsigned)(h - 'A' + 10);
                     else return false;
                 }
-                /* encode one UTF-8 code point; surrogate pairs are not
-                 * combined (schema text does not rely on them) */
+                if (v >= 0xD800u && v <= 0xDBFFu) {
+                    /* High surrogate: combine with a following \uDC00-\uDFFF. */
+                    size_t save = s->pos;
+                    bool paired = false;
+                    if (s->pos + 6 <= s->len && s->p[s->pos] == '\\'
+                        && s->p[s->pos + 1] == 'u') {
+                        s->pos += 2;
+                        unsigned lo = 0;
+                        bool ok = true;
+                        for (int k = 0; k < 4; k++) {
+                            uint8_t h = (uint8_t)s->p[s->pos++];
+                            lo <<= 4;
+                            if (h >= '0' && h <= '9') lo |= (unsigned)(h - '0');
+                            else if (h >= 'a' && h <= 'f') lo |= (unsigned)(h - 'a' + 10);
+                            else if (h >= 'A' && h <= 'F') lo |= (unsigned)(h - 'A' + 10);
+                            else { ok = false; break; }
+                        }
+                        if (ok && lo >= 0xDC00u && lo <= 0xDFFFu) {
+                            unsigned cp = 0x10000u + ((v - 0xD800u) << 10)
+                                + (lo - 0xDC00u);
+                            uint8_t b[4] = {
+                                (uint8_t)(0xF0u | (cp >> 18)),
+                                (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu)),
+                                (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu)),
+                                (uint8_t)(0x80u | (cp & 0x3Fu))
+                            };
+                            if (!pool_put(d, (const char *)b, 4, &off))
+                                return false;
+                            paired = true;
+                        } else {
+                            s->pos = save;
+                        }
+                    }
+                    if (paired) break;
+                    v = 0xFFFDu;   /* lone surrogate: U+FFFD */
+                } else if (v >= 0xDC00u && v <= 0xDFFFu) {
+                    v = 0xFFFDu;
+                }
                 if (v < 0x80) {
                     if (!pool_putc(d, (uint8_t)v, &off)) return false;
                 } else if (v < 0x800) {
@@ -301,6 +337,11 @@ void brd_json_dom_free(BrdJsonDom *dom)
     free(dom);
 }
 
+BrdJsonNode brd_json_root(const BrdJsonDom *dom)
+{
+    return (dom && dom->count > 0) ? 0 : BRD_JSON_NONE;
+}
+
 BrdJsonType brd_json_type(const BrdJsonDom *dom, BrdJsonNode n)
 {
     if (!dom || n < 0 || (uint32_t)n >= dom->count) return BRD_JSON_NULL;
@@ -383,6 +424,15 @@ bool brd_json_bool(const BrdJsonDom *dom, BrdJsonNode n)
 const char *brd_json_str(const BrdJsonDom *dom, BrdJsonNode n, uint32_t *len)
 {
     if (!dom || n < 0 || dom->nodes[n].type != BRD_JSON_STRING) return NULL;
+    if (len) *len = dom->nodes[n].str_len;
+    return dom->pool + dom->nodes[n].str_off;
+}
+
+const char *brd_json_scalar(const BrdJsonDom *dom, BrdJsonNode n, uint32_t *len)
+{
+    if (!dom || n < 0) return NULL;
+    uint8_t type = dom->nodes[n].type;
+    if (type != BRD_JSON_STRING && type != BRD_JSON_NUMBER) return NULL;
     if (len) *len = dom->nodes[n].str_len;
     return dom->pool + dom->nodes[n].str_off;
 }

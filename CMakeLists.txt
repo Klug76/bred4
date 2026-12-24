@@ -219,6 +219,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_view_persist.c
   src/core/brd_find_prefs.c
   src/core/brd_mru.c
+  src/core/brd_update.c
   src/core/lex/brd_lang.c
   src/core/lex/brd_lang_table.c
   src/core/lex/brd_lex.c
@@ -1026,6 +1027,7 @@ target_sources(test_edit_replay PRIVATE tests/test_edit_replay_data.c
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
+bred4_add_test(test_brd_update)
 bred4_add_test(test_brd_lex)
 bred4_add_test(test_brd_lex_a_tables)
 bred4_add_test(test_brd_lex_inflate)
