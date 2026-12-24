@@ -4,10 +4,17 @@
 #include <stdbool.h>
 #include "win_file_io.h"
 
-#define WIN_ELEVATE_PROTOCOL_VERSION 3u
+#define WIN_ELEVATE_PROTOCOL_VERSION_SAVE 3u
+#define WIN_ELEVATE_PROTOCOL_VERSION_UPDATE 4u
 #define WIN_ELEVATE_MAX_PAYLOAD (600ull * 1024ull * 1024ull)
 #define WIN_ELEVATE_REQ_FIXED 140u
+#define WIN_ELEVATE_REQ_UPDATE_FIXED (WIN_ELEVATE_REQ_FIXED + 4u)
 #define WIN_ELEVATE_RES_FIXED 144u
+
+typedef enum {
+    WIN_ELEVATE_KIND_SAVE = 0,
+    WIN_ELEVATE_KIND_UPDATE = 1,
+} WinElevateKind;
 #define WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED 1u
 #define WIN_ELEVATE_REQ_FLAG_PARENT_RECT 2u
 #define WIN_ELEVATE_CONFIRM_TIMEOUT_MS (10u * 60u * 1000u)
@@ -21,6 +28,7 @@ typedef enum {
     WIN_ELEVATE_PROTO_BAD_REQUEST = 4,
     WIN_ELEVATE_PROTO_NOT_ELEVATED = 5,
     WIN_ELEVATE_PROTO_VERIFY_FAILED = 6,
+    WIN_ELEVATE_PROTO_NOT_NEWER = 7,
 } WinElevateProtoStatus;
 
 typedef enum {
@@ -32,6 +40,7 @@ typedef enum {
     WIN_ELEVATE_BAD_REQUEST,
     WIN_ELEVATE_NOT_ELEVATED,
     WIN_ELEVATE_VERIFY_FAILED,
+    WIN_ELEVATE_NOT_NEWER,
     WIN_ELEVATE_PROTOCOL_ERROR,
     WIN_ELEVATE_LAUNCH_FAILED,
 } WinElevateStatus;
@@ -103,9 +112,20 @@ bool win_elevate_encode_request_header(const WinElevateRequestHeader *req,
 bool win_elevate_decode_request_header(
     const uint8_t in[WIN_ELEVATE_REQ_FIXED], WinElevateRequestHeader *out);
 bool win_elevate_encode_response_header(
-    const WinElevateResponseHeader *res, uint8_t out[WIN_ELEVATE_RES_FIXED]);
+    const WinElevateResponseHeader *res, uint32_t version,
+    uint8_t out[WIN_ELEVATE_RES_FIXED]);
 bool win_elevate_decode_response_header(
-    const uint8_t in[WIN_ELEVATE_RES_FIXED], WinElevateResponseHeader *out);
+    const uint8_t in[WIN_ELEVATE_RES_FIXED], uint32_t version,
+    WinElevateResponseHeader *out);
+
+/* v4 update request: the v3 layout plus a kind word. The child replies with
+ * the request version, so v3 save stays byte-compatible in both directions. */
+bool win_elevate_encode_update_request(
+    const WinElevateRequestHeader *req, uint32_t kind,
+    uint8_t out[WIN_ELEVATE_REQ_UPDATE_FIXED]);
+bool win_elevate_decode_update_request(
+    const uint8_t in[WIN_ELEVATE_REQ_UPDATE_FIXED], uint32_t *kind,
+    WinElevateRequestHeader *out);
 
 bool win_elevate_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
 bool win_elevate_validate_target_path(const WCHAR *path,
@@ -121,6 +141,13 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
                            const uint8_t *bytes, size_t len,
                            const WinFileIdentity *baseline,
                            bool target_existed, WinElevateResult *out);
+
+/* Elevated self-update: `blob` is `u32 manifest_len | manifest | sig | exe`.
+ * The child verifies the manifest signature and the exe, replaces its own
+ * image and reports; the parent then checks the on-disk hash. */
+bool win_elevate_run_update_modal(HWND owner, const uint8_t *blob, size_t len,
+                                  const uint8_t expected_sha256[32],
+                                  WinElevateResult *out);
 int win_elevate_child_main(const WCHAR *pipe_name);
 
 void win_elevate_seen_reset(void);

@@ -1434,12 +1434,13 @@ set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 7
 add_executable(test_elevate_win32 tests/test_elevate_win32.c
   src/platform/win32/win_elevate.c
   src/platform/win32/win_file_io.c
+  src/platform/win32/win_update_verify.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_elevate_win32 PRIVATE bred4_core_test
                                                    shell32 bcrypt advapi32
-                                                   user32 ole32)
+                                                   user32 ole32 version)
 bred4_warnings_as_errors(test_elevate_win32)
 target_compile_definitions(test_elevate_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_elevate_win32 COMMAND test_elevate_win32)

@@ -1,5 +1,6 @@
 #include "win_update.h"
 #include "win_update_verify.h"
+#include "win_elevate.h"
 #include "win_chrome.h"
 #include "win_dark.h"
 #include "win_file_io.h"
@@ -653,7 +654,67 @@ typedef struct {
     DWORD           error;
     DWORD           status;
     WCHAR           exe_path[MAX_PATH];
+    bool            needs_elevation;
+    uint8_t        *blob;
+    size_t          blob_len;
 } WinUpdateInstall;
+
+/* The elevated child re-verifies the manifest, so the parent re-downloads the
+ * signed manifest and signature (a couple of KiB) instead of keeping them
+ * across dialogs. */
+static bool build_update_blob(WinUpdateInstall *j, const uint8_t *exe,
+                              size_t exe_len)
+{
+    WCHAR url[1024];
+    char *man = NULL;
+    char *sig = NULL;
+    size_t man_len = 0;
+    size_t sig_len = 0;
+    DWORD status = 0;
+    bool ok = false;
+
+    release_asset_url(url, ARRAYSIZE(url), j->tag, "bred4-win64.manifest");
+    DWORD err = http_get(url, WIN_UPDATE_MANIFEST_MAX, WIN_UPDATE_DEADLINE_MS,
+                         &man, &man_len, &status, &j->cancel, NULL);
+    if (err != ERROR_SUCCESS || status != 200) {
+        j->error = err != ERROR_SUCCESS ? err : WIN_UPDATE_E_HTTP;
+        if (err == ERROR_SUCCESS) j->status = status;
+        goto done;
+    }
+    release_asset_url(url, ARRAYSIZE(url), j->tag, "bred4-win64.manifest.sig");
+    err = http_get(url, WIN_UPDATE_SIG_MAX, WIN_UPDATE_DEADLINE_MS, &sig,
+                   &sig_len, &status, &j->cancel, NULL);
+    if (err != ERROR_SUCCESS || status != 200) {
+        j->error = err != ERROR_SUCCESS ? err : WIN_UPDATE_E_HTTP;
+        if (err == ERROR_SUCCESS) j->status = status;
+        goto done;
+    }
+    if (sig_len != 64 || man_len > WIN_UPDATE_MANIFEST_MAX) {
+        j->error = WIN_UPDATE_E_VERIFY;
+        goto done;
+    }
+    size_t total = 4u + man_len + sig_len + exe_len;
+    uint8_t *blob = (uint8_t *)malloc(total);
+    if (!blob) {
+        j->error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    blob[0] = (uint8_t)(man_len & 0xFFu);
+    blob[1] = (uint8_t)((man_len >> 8) & 0xFFu);
+    blob[2] = (uint8_t)((man_len >> 16) & 0xFFu);
+    blob[3] = (uint8_t)((man_len >> 24) & 0xFFu);
+    memcpy(blob + 4, man, man_len);
+    memcpy(blob + 4 + man_len, sig, sig_len);
+    memcpy(blob + 4 + man_len + sig_len, exe, exe_len);
+    j->blob = blob;
+    j->blob_len = total;
+    ok = true;
+
+done:
+    free(man);
+    free(sig);
+    return ok;
+}
 
 static unsigned __stdcall install_worker(void *arg)
 {
@@ -709,10 +770,12 @@ static unsigned __stdcall install_worker(void *arg)
 
     DWORD rerr = 0;
     if (!win_file_replace_exe(j->exe_path, (const uint8_t *)data, len, &rerr)) {
-        j->error = (rerr == ERROR_ACCESS_DENIED
-                    || rerr == ERROR_SHARING_VIOLATION)
-            ? WIN_UPDATE_E_ACCESS
-            : rerr;
+        if (rerr == ERROR_ACCESS_DENIED || rerr == ERROR_SHARING_VIOLATION) {
+            if (build_update_blob(j, (const uint8_t *)data, len))
+                j->needs_elevation = true;
+        } else {
+            j->error = rerr;
+        }
         goto done;
     }
     win_log(WIN_LOG_INFO, "update: installed %s", j->tag);
@@ -768,7 +831,41 @@ static void install_flow(HWND owner, const char *tag,
     CloseHandle((HANDLE)thread);
     CloseHandle(job.done);
 
-    if (job.error == ERROR_WINHTTP_OPERATION_CANCELLED) {
+    if (job.needs_elevation) {
+        WinElevateResult er;
+        if (win_elevate_run_update_modal(owner, job.blob, job.blob_len,
+                                         job.manifest.sha256, &er)) {
+            switch (er.status) {
+            case WIN_ELEVATE_OK:
+                win_log(WIN_LOG_INFO, "update: installed %s (elevated)", tag);
+                show_installed(owner, job.manifest.version);
+                break;
+            case WIN_ELEVATE_CANCELLED_UAC:
+            case WIN_ELEVATE_CANCELLED_CHILD:
+                win_log(WIN_LOG_INFO, "update: elevated install cancelled");
+                show_problem(owner,
+                             L"The update was cancelled. Nothing was changed.");
+                break;
+            case WIN_ELEVATE_NOT_NEWER:
+                show_problem(owner,
+                             L"A newer version is already installed. Restart "
+                             L"Bred4 to use it.");
+                break;
+            case WIN_ELEVATE_VERIFY_FAILED:
+                show_problem(owner,
+                             L"The update failed verification and was not "
+                             L"installed.");
+                break;
+            case WIN_ELEVATE_WRITE_FAILED:
+                show_problem(owner,
+                             L"The program file could not be replaced.");
+                break;
+            default:
+                show_problem(owner, L"The update could not be installed.");
+                break;
+            }
+        }
+    } else if (job.error == ERROR_WINHTTP_OPERATION_CANCELLED) {
         win_log(WIN_LOG_INFO, "update: install cancelled");
         show_problem(owner, L"The update was cancelled. Nothing was changed.");
     } else if (job.error == WIN_UPDATE_E_ACCESS) {
@@ -807,4 +904,5 @@ static void install_flow(HWND owner, const char *tag,
         win_log(WIN_LOG_INFO, "update: install complete");
         show_installed(owner, job.manifest.version);
     }
+    free(job.blob);
 }

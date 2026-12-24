@@ -1,6 +1,9 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_elevate.h"
+#include "win_file_io.h"
 #include "win_log.h"
+#include "win_update_verify.h"
+#include "core/brd_update.h"
 #include <bcrypt.h>
 #include <commctrl.h>
 #include <objbase.h>
@@ -69,6 +72,7 @@ uint32_t win_elevate_proto_exit_code(WinElevateProtoStatus status)
     case WIN_ELEVATE_PROTO_BAD_REQUEST: return 13;
     case WIN_ELEVATE_PROTO_NOT_ELEVATED: return 14;
     case WIN_ELEVATE_PROTO_VERIFY_FAILED: return 15;
+    case WIN_ELEVATE_PROTO_NOT_NEWER: return 16;
     default: return 13;
     }
 }
@@ -84,6 +88,7 @@ bool win_elevate_proto_from_exit_code(DWORD code, WinElevateProtoStatus *out)
     case 13: *out = WIN_ELEVATE_PROTO_BAD_REQUEST; return true;
     case 14: *out = WIN_ELEVATE_PROTO_NOT_ELEVATED; return true;
     case 15: *out = WIN_ELEVATE_PROTO_VERIFY_FAILED; return true;
+    case 16: *out = WIN_ELEVATE_PROTO_NOT_NEWER; return true;
     default: return false;
     }
 }
@@ -94,7 +99,7 @@ bool win_elevate_encode_request_header(const WinElevateRequestHeader *req,
     if (!req || !out) return false;
     uint8_t *p = out;
     memcpy(p, k_req_magic, 8); p += 8;
-    put32(p, WIN_ELEVATE_PROTOCOL_VERSION); p += 4;
+    put32(p, WIN_ELEVATE_PROTOCOL_VERSION_SAVE); p += 4;
     put32(p, req->flags); p += 4;
     put32(p, req->target_chars); p += 4;
     memcpy(p, req->nonce, 16); p += 16;
@@ -122,7 +127,7 @@ bool win_elevate_decode_request_header(
     if (memcmp(in, k_req_magic, 8) != 0) return false;
     const uint8_t *p = in + 8;
     uint32_t ver = get32(p); p += 4;
-    if (ver != WIN_ELEVATE_PROTOCOL_VERSION) return false;
+    if (ver != WIN_ELEVATE_PROTOCOL_VERSION_SAVE) return false;
     out->flags = get32(p); p += 4;
     if (out->flags & ~(WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED
                        | WIN_ELEVATE_REQ_FLAG_PARENT_RECT))
@@ -146,12 +151,13 @@ bool win_elevate_decode_request_header(
 }
 
 bool win_elevate_encode_response_header(
-    const WinElevateResponseHeader *res, uint8_t out[WIN_ELEVATE_RES_FIXED])
+    const WinElevateResponseHeader *res, uint32_t version,
+    uint8_t out[WIN_ELEVATE_RES_FIXED])
 {
     if (!res || !out) return false;
     uint8_t *p = out;
     memcpy(p, k_res_magic, 8); p += 8;
-    put32(p, WIN_ELEVATE_PROTOCOL_VERSION); p += 4;
+    put32(p, version); p += 4;
     put32(p, res->status); p += 4;
     put32(p, res->winerr); p += 4;
     put32(p, res->flags); p += 4;
@@ -168,14 +174,15 @@ bool win_elevate_encode_response_header(
 }
 
 bool win_elevate_decode_response_header(
-    const uint8_t in[WIN_ELEVATE_RES_FIXED], WinElevateResponseHeader *out)
+    const uint8_t in[WIN_ELEVATE_RES_FIXED], uint32_t version,
+    WinElevateResponseHeader *out)
 {
     if (!in || !out) return false;
     memset(out, 0, sizeof *out);
     if (memcmp(in, k_res_magic, 8) != 0) return false;
     const uint8_t *p = in + 8;
     uint32_t ver = get32(p); p += 4;
-    if (ver != WIN_ELEVATE_PROTOCOL_VERSION) return false;
+    if (ver != version) return false;
     out->status = get32(p); p += 4;
     out->winerr = get32(p); p += 4;
     out->flags = get32(p); p += 4;
@@ -188,6 +195,70 @@ bool win_elevate_decode_response_header(
     out->final_index = get64(p); p += 8;
     out->final_mtime = get64(p); p += 8;
     out->final_attrs = get32(p); p += 4;
+    return true;
+}
+
+bool win_elevate_encode_update_request(
+    const WinElevateRequestHeader *req, uint32_t kind,
+    uint8_t out[WIN_ELEVATE_REQ_UPDATE_FIXED])
+{
+    if (!req || !out || kind != (uint32_t)WIN_ELEVATE_KIND_UPDATE)
+        return false;
+    uint8_t *p = out;
+    memcpy(p, k_req_magic, 8); p += 8;
+    put32(p, WIN_ELEVATE_PROTOCOL_VERSION_UPDATE); p += 4;
+    put32(p, kind); p += 4;
+    put32(p, req->flags); p += 4;
+    put32(p, req->target_chars); p += 4;
+    memcpy(p, req->nonce, 16); p += 16;
+    put32(p, req->parent_pid); p += 4;
+    put64(p, req->parent_creation_time); p += 8;
+    put64(p, req->baseline_size); p += 8;
+    put64(p, req->baseline_mtime); p += 8;
+    put32(p, req->baseline_volume); p += 4;
+    put64(p, req->baseline_index); p += 8;
+    put32(p, (uint32_t)req->parent_left); p += 4;
+    put32(p, (uint32_t)req->parent_top); p += 4;
+    put32(p, (uint32_t)req->parent_right); p += 4;
+    put32(p, (uint32_t)req->parent_bottom); p += 4;
+    put64(p, req->wait_hwnd); p += 8;
+    put64(p, req->payload_size); p += 8;
+    memcpy(p, req->payload_sha256, 32);
+    return true;
+}
+
+bool win_elevate_decode_update_request(
+    const uint8_t in[WIN_ELEVATE_REQ_UPDATE_FIXED], uint32_t *kind,
+    WinElevateRequestHeader *out)
+{
+    if (!in || !out) return false;
+    memset(out, 0, sizeof *out);
+    if (memcmp(in, k_req_magic, 8) != 0) return false;
+    const uint8_t *p = in + 8;
+    uint32_t ver = get32(p); p += 4;
+    if (ver != WIN_ELEVATE_PROTOCOL_VERSION_UPDATE) return false;
+    uint32_t k = get32(p); p += 4;
+    if (k != (uint32_t)WIN_ELEVATE_KIND_UPDATE) return false;
+    out->flags = get32(p); p += 4;
+    if (out->flags & ~(WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED
+                       | WIN_ELEVATE_REQ_FLAG_PARENT_RECT))
+        return false;
+    out->target_chars = get32(p); p += 4;
+    memcpy(out->nonce, p, 16); p += 16;
+    out->parent_pid = get32(p); p += 4;
+    out->parent_creation_time = get64(p); p += 8;
+    out->baseline_size = get64(p); p += 8;
+    out->baseline_mtime = get64(p); p += 8;
+    out->baseline_volume = get32(p); p += 4;
+    out->baseline_index = get64(p); p += 8;
+    out->parent_left = (int32_t)get32(p); p += 4;
+    out->parent_top = (int32_t)get32(p); p += 4;
+    out->parent_right = (int32_t)get32(p); p += 4;
+    out->parent_bottom = (int32_t)get32(p); p += 4;
+    out->wait_hwnd = get64(p); p += 8;
+    out->payload_size = get64(p); p += 8;
+    memcpy(out->payload_sha256, p, 32);
+    if (kind) *kind = k;
     return true;
 }
 
@@ -799,6 +870,9 @@ typedef struct {
     DWORD             child_pid;
     WinElevateResult  result;
     HANDLE            done;
+    uint32_t          kind;
+    uint8_t           expected_sha[32];
+    bool              verify_expected;
 } ElevJob;
 
 static bool launch_elevated_child(const WCHAR *pipe_name, HWND hwnd,
@@ -928,7 +1002,13 @@ static void execute_elevation(ElevJob *job)
 {
     memset(&job->result, 0, sizeof job->result);
     job->result.status = WIN_ELEVATE_PROTOCOL_ERROR;
-    if (!job->path || job->len > WIN_ELEVATE_MAX_PAYLOAD) {
+    if (job->kind == WIN_ELEVATE_KIND_UPDATE) {
+        if (!job->bytes || job->len == 0
+            || job->len > WIN_ELEVATE_MAX_PAYLOAD) {
+            job->result.status = WIN_ELEVATE_BAD_REQUEST;
+            return;
+        }
+    } else if (!job->path || job->len > WIN_ELEVATE_MAX_PAYLOAD) {
         job->result.status = WIN_ELEVATE_BAD_REQUEST;
         return;
     }
@@ -1004,8 +1084,11 @@ static void execute_elevation(ElevJob *job)
     WinElevateRequestHeader req;
     memset(&req, 0, sizeof req);
     req.flags = job->target_existed ? WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED : 0u;
-    size_t chars = wcslen(job->path) + 1;
-    req.target_chars = (uint32_t)chars;
+    size_t chars = 0;
+    if (job->kind != WIN_ELEVATE_KIND_UPDATE) {
+        chars = wcslen(job->path) + 1;
+        req.target_chars = (uint32_t)chars;
+    }
     memcpy(req.nonce, nonce, 16);
     req.parent_pid = GetCurrentProcessId();
     uint64_t pct = 0;
@@ -1027,13 +1110,30 @@ static void execute_elevation(ElevJob *job)
     }
     req.payload_size = job->len;
     memcpy(req.payload_sha256, payload_sha, 32);
-    uint8_t hdr[WIN_ELEVATE_REQ_FIXED];
-    win_elevate_encode_request_header(&req, hdr);
+    const bool update = job->kind == WIN_ELEVATE_KIND_UPDATE;
+    const uint32_t proto_ver = update ? WIN_ELEVATE_PROTOCOL_VERSION_UPDATE
+                                      : WIN_ELEVATE_PROTOCOL_VERSION_SAVE;
+    uint8_t hdr[WIN_ELEVATE_REQ_UPDATE_FIXED];
+    size_t hdr_len = 0;
+    if (update) {
+        if (!win_elevate_encode_update_request(&req, WIN_ELEVATE_KIND_UPDATE,
+                                               hdr)) {
+            job->result.status = WIN_ELEVATE_BAD_REQUEST;
+            return;
+        }
+        hdr_len = WIN_ELEVATE_REQ_UPDATE_FIXED;
+    } else {
+        if (!win_elevate_encode_request_header(&req, hdr)) {
+            job->result.status = WIN_ELEVATE_BAD_REQUEST;
+            return;
+        }
+        hdr_len = WIN_ELEVATE_REQ_FIXED;
+    }
     ElevPipe io = { pipe, ev };
     DWORD io_err = 0;
-    bool sent = pipe_write_all(&io, hdr, sizeof hdr,
+    bool sent = pipe_write_all(&io, hdr, hdr_len,
                                WIN_ELEVATE_IO_TIMEOUT_MS, &io_err);
-    if (sent)
+    if (sent && !update)
         sent = pipe_write_all(&io, job->path, chars * sizeof(WCHAR),
                               WIN_ELEVATE_IO_TIMEOUT_MS, &io_err);
     if (sent && job->len)
@@ -1058,7 +1158,7 @@ static void execute_elevation(ElevJob *job)
     memset(&resp, 0, sizeof resp);
     bool response_valid = false;
     if (got_res
-        && win_elevate_decode_response_header(res_buf, &resp)
+        && win_elevate_decode_response_header(res_buf, proto_ver, &resp)
         && memcmp(resp.nonce, nonce, 16) == 0)
         response_valid = true;
 
@@ -1082,6 +1182,21 @@ static void execute_elevation(ElevJob *job)
     if (ps != WIN_ELEVATE_PROTO_OK) {
         job->result.status = proto_to_parent(ps);
         job->result.winerr = response_valid ? resp.winerr : 0;
+        return;
+    }
+    if (update) {
+        if (job->verify_expected) {
+            WCHAR self[MAX_PATH];
+            DWORD n = GetModuleFileNameW(NULL, self, (DWORD)ARRAYSIZE(self));
+            uint8_t got[32];
+            if (n == 0 || n >= ARRAYSIZE(self)
+                || !sha_file(self, got, NULL, NULL)
+                || memcmp(got, job->expected_sha, 32) != 0) {
+                job->result.status = WIN_ELEVATE_VERIFY_FAILED;
+                return;
+            }
+        }
+        job->result.status = WIN_ELEVATE_OK;
         return;
     }
     verify_target_result(job, payload_sha, &resp, response_valid);
@@ -1372,6 +1487,77 @@ static bool force_owner_foreground(HWND owner)
     return GetForegroundWindow() == owner;
 }
 
+static bool run_job_modal(HWND owner, ElevJob *job, WinElevateResult *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof *out);
+    out->status = WIN_ELEVATE_PROTOCOL_ERROR;
+
+    static const WCHAR k_text[] =
+        L"Waiting for administrator confirmation...";
+    uint8_t tpl[512];
+    if (!build_wait_dialog_template(tpl, sizeof tpl, k_text)) {
+        CloseHandle(job->done);
+        return false;
+    }
+    HWND prev_fg = owner ? GetForegroundWindow() : NULL;
+    bool owner_was_fg = owner && prev_fg == owner;
+    bool owner_was_iconic = owner && IsIconic(owner);
+    WaitDlgCtx ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.job = job;
+    INT_PTR dret = DialogBoxIndirectParamW(
+        GetModuleHandleW(NULL), (LPCDLGTEMPLATEW)tpl, owner, wait_dlg_proc,
+        (LPARAM)&ctx);
+    if (ctx.font) DeleteObject(ctx.font);
+    if (ctx.thread) {
+        WaitForSingleObject((HANDLE)ctx.thread, INFINITE);
+        CloseHandle((HANDLE)ctx.thread);
+    }
+    if (dret == -1 || ctx.thread_failed) {
+        CloseHandle(job->done);
+        return false;
+    }
+    if (owner) {
+        HWND fg = GetForegroundWindow();
+        bool minimized_during = !owner_was_iconic && IsIconic(owner);
+        bool fg_is_child = false;
+        DWORD fpid = 0;
+        if (fg) {
+            GetWindowThreadProcessId(fg, &fpid);
+            if (job->child_pid) fg_is_child = fpid == job->child_pid;
+        }
+        win_log(WIN_LOG_INFO,
+                "elevate: modal closed fg=%p pid=%lu owner=%p enabled=%d "
+                "owner_was_fg=%d was_fg=%d child=%lu min=%d child_fg=%d",
+                (void *)fg, (unsigned long)fpid, (void *)owner,
+                (int)(owner && IsWindowEnabled(owner)), (int)owner_was_fg,
+                (int)ctx.was_foreground, (unsigned long)job->child_pid,
+                (int)minimized_during, (int)fg_is_child);
+        bool cancelled_uac = job->result.status == WIN_ELEVATE_CANCELLED_UAC;
+        bool may_restore = ctx.was_foreground || fg == NULL || fg_is_child
+                        || (owner_was_fg && cancelled_uac);
+        if (!minimized_during && fg != owner && may_restore) {
+            bool ok = force_owner_foreground(owner);
+            HWND fg2 = GetForegroundWindow();
+            win_log(WIN_LOG_INFO,
+                    "elevate: restore setfg=%d fg=%p cancelled_uac=%d",
+                    (int)ok, (void *)fg2, (int)cancelled_uac);
+            if (!ok) flash_tray(owner);
+        } else if (owner_was_fg && fg != owner && !minimized_during) {
+            win_log(WIN_LOG_INFO, "elevate: restore flash fg=%p",
+                    (void *)fg);
+            flash_tray(owner);
+        } else {
+            win_log(WIN_LOG_INFO, "elevate: restore skip fg=%p",
+                    (void *)fg);
+        }
+    }
+    CloseHandle(job->done);
+    *out = job->result;
+    return true;
+}
+
 bool win_elevate_run_modal(HWND owner, const WCHAR *path,
                            const uint8_t *bytes, size_t len,
                            const WinFileIdentity *baseline,
@@ -1397,70 +1583,35 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
             job.has_parent_rect = true;
         }
     }
+    return run_job_modal(owner, &job, out);
+}
 
-    static const WCHAR k_text[] =
-        L"Waiting for administrator confirmation...";
-    uint8_t tpl[512];
-    if (!build_wait_dialog_template(tpl, sizeof tpl, k_text)) {
-        CloseHandle(job.done);
-        return false;
-    }
-    HWND prev_fg = owner ? GetForegroundWindow() : NULL;
-    bool owner_was_fg = owner && prev_fg == owner;
-    bool owner_was_iconic = owner && IsIconic(owner);
-    WaitDlgCtx ctx;
-    memset(&ctx, 0, sizeof ctx);
-    ctx.job = &job;
-    INT_PTR dret = DialogBoxIndirectParamW(
-        GetModuleHandleW(NULL), (LPCDLGTEMPLATEW)tpl, owner, wait_dlg_proc,
-        (LPARAM)&ctx);
-    if (ctx.font) DeleteObject(ctx.font);
-    if (ctx.thread) {
-        WaitForSingleObject((HANDLE)ctx.thread, INFINITE);
-        CloseHandle((HANDLE)ctx.thread);
-    }
-    if (dret == -1 || ctx.thread_failed) {
-        CloseHandle(job.done);
-        return false;
-    }
+bool win_elevate_run_update_modal(HWND owner, const uint8_t *blob, size_t len,
+                                  const uint8_t expected_sha256[32],
+                                  WinElevateResult *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof *out);
+    out->status = WIN_ELEVATE_PROTOCOL_ERROR;
+    if (!blob || len == 0 || !expected_sha256) return false;
+    ElevJob job;
+    memset(&job, 0, sizeof job);
+    job.kind = WIN_ELEVATE_KIND_UPDATE;
+    job.bytes = blob;
+    job.len = len;
+    memcpy(job.expected_sha, expected_sha256, 32);
+    job.verify_expected = true;
+    job.done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!job.done) return false;
     if (owner) {
-        HWND fg = GetForegroundWindow();
-        bool minimized_during = !owner_was_iconic && IsIconic(owner);
-        bool fg_is_child = false;
-        DWORD fpid = 0;
-        if (fg) {
-            GetWindowThreadProcessId(fg, &fpid);
-            if (job.child_pid) fg_is_child = fpid == job.child_pid;
-        }
-        win_log(WIN_LOG_INFO,
-                "elevate: modal closed fg=%p pid=%lu owner=%p enabled=%d "
-                "owner_was_fg=%d was_fg=%d child=%lu min=%d child_fg=%d",
-                (void *)fg, (unsigned long)fpid, (void *)owner,
-                (int)(owner && IsWindowEnabled(owner)), (int)owner_was_fg,
-                (int)ctx.was_foreground, (unsigned long)job.child_pid,
-                (int)minimized_during, (int)fg_is_child);
-        bool cancelled_uac = job.result.status == WIN_ELEVATE_CANCELLED_UAC;
-        bool may_restore = ctx.was_foreground || fg == NULL || fg_is_child
-                        || (owner_was_fg && cancelled_uac);
-        if (!minimized_during && fg != owner && may_restore) {
-            bool ok = force_owner_foreground(owner);
-            HWND fg2 = GetForegroundWindow();
-            win_log(WIN_LOG_INFO,
-                    "elevate: restore setfg=%d fg=%p cancelled_uac=%d",
-                    (int)ok, (void *)fg2, (int)cancelled_uac);
-            if (!ok) flash_tray(owner);
-        } else if (owner_was_fg && fg != owner && !minimized_during) {
-            win_log(WIN_LOG_INFO, "elevate: restore flash fg=%p",
-                    (void *)fg);
-            flash_tray(owner);
-        } else {
-            win_log(WIN_LOG_INFO, "elevate: restore skip fg=%p",
-                    (void *)fg);
+        RECT pr;
+        if (!IsIconic(owner) && GetWindowRect(owner, &pr)
+            && pr.right > pr.left && pr.bottom > pr.top) {
+            job.parent_rect = pr;
+            job.has_parent_rect = true;
         }
     }
-    CloseHandle(job.done);
-    *out = job.result;
-    return true;
+    return run_job_modal(owner, &job, out);
 }
 
 typedef struct {
@@ -1572,17 +1723,18 @@ static bool pipe_alive(HANDLE pipe)
              || e == ERROR_PIPE_NOT_CONNECTED);
 }
 
-static int child_send_result(ElevPipe *io, const WinElevateResponseHeader *res)
+static int child_send_result(ElevPipe *io, const WinElevateResponseHeader *res,
+                             uint32_t version)
 {
     uint8_t buf[WIN_ELEVATE_RES_FIXED];
-    win_elevate_encode_response_header(res, buf);
+    win_elevate_encode_response_header(res, version, buf);
     DWORD err = 0;
     (void)pipe_write_all(io, buf, sizeof buf, WIN_ELEVATE_IO_TIMEOUT_MS,
                          &err);
     return win_elevate_proto_exit_code((WinElevateProtoStatus)res->status);
 }
 
-static int child_fail(ElevPipe *io, const uint8_t nonce[16],
+static int child_fail(ElevPipe *io, uint32_t version, const uint8_t nonce[16],
                       WinElevateProtoStatus status, DWORD winerr,
                       uint64_t payload_size, const uint8_t payload_sha[32])
 {
@@ -1593,7 +1745,7 @@ static int child_fail(ElevPipe *io, const uint8_t nonce[16],
     res.payload_size = payload_size;
     if (payload_sha) memcpy(res.payload_sha256, payload_sha, 32);
     if (nonce) memcpy(res.nonce, nonce, 16);
-    return child_send_result(io, &res);
+    return child_send_result(io, &res, version);
 }
 
 static HRESULT show_task_dialog(const TASKDIALOGCONFIG *cfg, int *button)
@@ -1607,6 +1759,125 @@ static HRESULT show_task_dialog(const TASKDIALOGCONFIG *cfg, int *button)
         mod, "TaskDialogIndirect");
     if (!fn) return E_FAIL;
     return fn(cfg, button, NULL, NULL);
+}
+
+typedef struct {
+    HANDLE parent_proc;
+    HANDLE pipe;
+} UpdateConfirmCtx;
+
+static HRESULT CALLBACK update_confirm_cb(HWND hwnd, UINT msg, WPARAM wp,
+                                          LPARAM lp, LONG_PTR data)
+{
+    (void)wp;
+    (void)lp;
+    if (msg == TDN_TIMER) {
+        UpdateConfirmCtx *ctx = (UpdateConfirmCtx *)(uintptr_t)data;
+        bool dead = false;
+        if (ctx->parent_proc
+            && WaitForSingleObject(ctx->parent_proc, 0) == WAIT_OBJECT_0)
+            dead = true;
+        if (ctx->pipe && !pipe_alive(ctx->pipe)) dead = true;
+        if (dead) {
+            PostMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
+        }
+    }
+    return S_OK;
+}
+
+static int child_update(ElevPipe *io, uint32_t version,
+                        const WinElevateRequestHeader *req,
+                        const uint8_t *blob, size_t blob_len,
+                        HANDLE parent_proc)
+{
+    if (!blob || blob_len < 4u + 64u + 1u)
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_BAD_REQUEST, ERROR_INVALID_DATA,
+                          req->payload_size, req->payload_sha256);
+
+    uint32_t man_len = get32(blob);
+    if (man_len == 0 || man_len > 64u * 1024u
+        || blob_len < 4u + man_len + 64u)
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_BAD_REQUEST, ERROR_INVALID_DATA,
+                          req->payload_size, req->payload_sha256);
+    size_t exe_len = blob_len - 4u - man_len - 64u;
+    if (exe_len == 0)
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_BAD_REQUEST, ERROR_INVALID_DATA,
+                          req->payload_size, req->payload_sha256);
+
+    const uint8_t *man = blob + 4;
+    const uint8_t *sig = man + man_len;
+    const uint8_t *exe = sig + 64;
+
+    BrdUpdateManifest m;
+    if (!win_update_verify_manifest(man, man_len, sig, 64)
+        || brd_update_manifest_parse((const char *)man, man_len, &m)
+               != BRD_UPDATE_MANIFEST_OK
+        || m.size != exe_len
+        || !win_update_pe_is_x64(exe, exe_len)) {
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_VERIFY_FAILED, ERROR_CRC,
+                          req->payload_size, req->payload_sha256);
+    }
+
+    WCHAR self[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, self, (DWORD)ARRAYSIZE(self));
+    if (n == 0 || n >= ARRAYSIZE(self))
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_VERIFY_FAILED,
+                          ERROR_INSUFFICIENT_BUFFER, req->payload_size,
+                          req->payload_sha256);
+    BrdUpdateVersion disk;
+    if (!win_update_file_version(self, &disk)
+        || brd_update_version_compare(m.version, disk) <= 0)
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_NOT_NEWER, ERROR_SUCCESS,
+                          req->payload_size, req->payload_sha256);
+
+    WCHAR content[600];
+    swprintf_s(content, ARRAYSIZE(content),
+               L"Replace\n%ls\nwith Bred4 %u.%u.%u?", self, m.version.major,
+               m.version.minor, m.version.patch);
+    TASKDIALOGCONFIG cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.cbSize = sizeof cfg;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_CALLBACK_TIMER;
+    cfg.pszWindowTitle = L"Bred4 Update";
+    cfg.pszMainIcon = TD_SHIELD_ICON;
+    cfg.pszMainInstruction = L"Install the update?";
+    cfg.pszContent = content;
+    cfg.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON;
+    cfg.nDefaultButton = IDNO;
+    UpdateConfirmCtx ctx = { parent_proc, io->pipe };
+    cfg.pfCallback = update_confirm_cb;
+    cfg.lpCallbackData = (LONG_PTR)&ctx;
+    int button = IDNO;
+    (void)show_task_dialog(&cfg, &button);
+    if (button != IDYES)
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_CANCELLED, ERROR_CANCELLED,
+                          req->payload_size, req->payload_sha256);
+
+    DWORD werr = 0;
+    if (!win_file_replace_exe(self, exe, exe_len, &werr))
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_WRITE_FAILED, werr,
+                          req->payload_size, req->payload_sha256);
+
+    uint8_t exe_sha[32];
+    if (!win_update_sha256(exe, exe_len, exe_sha))
+        memset(exe_sha, 0, sizeof exe_sha);
+    WinElevateResponseHeader res;
+    memset(&res, 0, sizeof res);
+    res.status = WIN_ELEVATE_PROTO_OK;
+    res.payload_size = req->payload_size;
+    memcpy(res.payload_sha256, req->payload_sha256, 32);
+    memcpy(res.nonce, req->nonce, 16);
+    res.final_size = exe_len;
+    memcpy(res.final_sha256, exe_sha, 32);
+    return child_send_result(io, &res, version);
 }
 
 static HANDLE connect_child_pipe(const WCHAR *pipe_name, DWORD timeout_ms)
@@ -1648,46 +1919,91 @@ int win_elevate_child_main(const WCHAR *pipe_name)
         return 13;
     }
     ElevPipe io = { pipe, ev };
-    uint8_t hdr_buf[WIN_ELEVATE_REQ_FIXED];
+    uint8_t head[12];
     DWORD io_err = 0;
-    if (!pipe_read_all(&io, hdr_buf, sizeof hdr_buf, 30000, &io_err)) {
+    if (!pipe_read_all(&io, head, sizeof head, 30000, &io_err)) {
         CloseHandle(ev);
         CloseHandle(pipe);
         return 13;
     }
+    if (memcmp(head, k_req_magic, 8) != 0) {
+        CloseHandle(ev);
+        CloseHandle(pipe);
+        return 13;
+    }
+    uint32_t proto_ver = get32(head + 8);
     WinElevateRequestHeader req;
-    if (!win_elevate_decode_request_header(hdr_buf, &req)
-        || req.target_chars == 0 || req.target_chars > MAX_PATH
-        || req.payload_size > WIN_ELEVATE_MAX_PAYLOAD) {
-        CloseHandle(ev);
-        CloseHandle(pipe);
-        return 13;
-    }
+    WinElevateKind kind = WIN_ELEVATE_KIND_SAVE;
     WCHAR target[MAX_PATH];
-    if (req.target_chars * sizeof(WCHAR) > sizeof target
-        || !pipe_read_all(&io, target, req.target_chars * sizeof(WCHAR),
-                          30000, &io_err)) {
+    if (proto_ver == WIN_ELEVATE_PROTOCOL_VERSION_SAVE) {
+        uint8_t hdr_buf[WIN_ELEVATE_REQ_FIXED];
+        memcpy(hdr_buf, head, sizeof head);
+        if (!pipe_read_all(&io, hdr_buf + sizeof head,
+                           sizeof hdr_buf - sizeof head, 30000, &io_err)
+            || !win_elevate_decode_request_header(hdr_buf, &req)
+            || req.target_chars == 0 || req.target_chars > MAX_PATH
+            || req.payload_size > WIN_ELEVATE_MAX_PAYLOAD) {
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return 13;
+        }
+    } else if (proto_ver == WIN_ELEVATE_PROTOCOL_VERSION_UPDATE) {
+        uint8_t hdr_buf[WIN_ELEVATE_REQ_UPDATE_FIXED];
+        memcpy(hdr_buf, head, sizeof head);
+        uint32_t k = 0;
+        if (!pipe_read_all(&io, hdr_buf + sizeof head,
+                           sizeof hdr_buf - sizeof head, 30000, &io_err)
+            || !win_elevate_decode_update_request(hdr_buf, &k, &req)
+            || req.target_chars != 0 || req.payload_size == 0
+            || req.payload_size > WIN_ELEVATE_MAX_PAYLOAD) {
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return 13;
+        }
+        kind = (WinElevateKind)k;
+    } else {
+        TASKDIALOGCONFIG cfg;
+        memset(&cfg, 0, sizeof cfg);
+        cfg.cbSize = sizeof cfg;
+        cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
+        cfg.pszWindowTitle = L"Bred4";
+        cfg.pszMainIcon = TD_INFORMATION_ICON;
+        cfg.pszContent = L"Bred4 was updated. Restart the application.";
+        int button = 0;
+        show_task_dialog(&cfg, &button);
         CloseHandle(ev);
         CloseHandle(pipe);
-        return 13;
+        return (int)win_elevate_proto_exit_code(WIN_ELEVATE_PROTO_BAD_REQUEST);
     }
-    if (target[req.target_chars - 1] != 0
-        || wcslen(target) + 1 != req.target_chars) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
-                            ERROR_INVALID_NAME, 0, req.payload_sha256);
-        CloseHandle(ev);
-        CloseHandle(pipe);
-        return rc;
+
+    if (kind == WIN_ELEVATE_KIND_SAVE) {
+        if (req.target_chars * sizeof(WCHAR) > sizeof target
+            || !pipe_read_all(&io, target, req.target_chars * sizeof(WCHAR),
+                              30000, &io_err)) {
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return 13;
+        }
+        if (target[req.target_chars - 1] != 0
+            || wcslen(target) + 1 != req.target_chars) {
+            int rc = child_fail(&io, proto_ver, req.nonce,
+                                WIN_ELEVATE_PROTO_BAD_REQUEST,
+                                ERROR_INVALID_NAME, 0, req.payload_sha256);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+        WCHAR norm[MAX_PATH];
+        if (!win_elevate_validate_target_path(target, norm)) {
+            int rc = child_fail(&io, proto_ver, req.nonce,
+                                WIN_ELEVATE_PROTO_BAD_REQUEST,
+                                ERROR_INVALID_NAME, 0, req.payload_sha256);
+            CloseHandle(ev);
+            CloseHandle(pipe);
+            return rc;
+        }
+        wcscpy(target, norm);
     }
-    WCHAR norm[MAX_PATH];
-    if (!win_elevate_validate_target_path(target, norm)) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
-                            ERROR_INVALID_NAME, 0, req.payload_sha256);
-        CloseHandle(ev);
-        CloseHandle(pipe);
-        return rc;
-    }
-    wcscpy(target, norm);
     HANDLE parent_proc = NULL;
     bool parent_dead = false;
     if (req.parent_pid) {
@@ -1710,7 +2026,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     if (req.payload_size > 0) {
         payload = (uint8_t *)malloc((size_t)req.payload_size);
         if (!payload) {
-            int rc = child_fail(&io, req.nonce,
+            int rc = child_fail(&io, proto_ver, req.nonce,
                                 WIN_ELEVATE_PROTO_WRITE_FAILED,
                                 ERROR_NOT_ENOUGH_MEMORY, 0,
                                 req.payload_sha256);
@@ -1732,8 +2048,18 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     uint8_t payload_sha[32];
     if (!win_elevate_sha256(payload, (size_t)req.payload_size, payload_sha)
         || memcmp(payload_sha, req.payload_sha256, 32) != 0) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
+        int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
                             ERROR_CRC, req.payload_size, req.payload_sha256);
+        free(payload);
+        if (parent_proc) CloseHandle(parent_proc);
+        CloseHandle(ev);
+        CloseHandle(pipe);
+        return rc;
+    }
+
+    if (kind == WIN_ELEVATE_KIND_UPDATE) {
+        int rc = child_update(&io, proto_ver, &req, payload,
+                              (size_t)req.payload_size, parent_proc);
         free(payload);
         if (parent_proc) CloseHandle(parent_proc);
         CloseHandle(ev);
@@ -1753,7 +2079,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     WinFileIdentity cur;
     DWORD cerr = 0;
     if (!win_file_identity_get(target, &cur, &cerr)) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
+        int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
                             cerr, req.payload_size, payload_sha);
         free(payload);
         if (parent_proc) CloseHandle(parent_proc);
@@ -1763,7 +2089,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     }
     if (target_existed) {
         if (!cur.exists) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
+            int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
                                 ERROR_FILE_NOT_FOUND, req.payload_size,
                                 payload_sha);
             free(payload);
@@ -1773,7 +2099,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
             return rc;
         }
         if (cur.attrs & FILE_ATTRIBUTE_DIRECTORY) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
+            int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_BAD_REQUEST,
                                 ERROR_DIRECTORY, req.payload_size,
                                 payload_sha);
             free(payload);
@@ -1783,7 +2109,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
             return rc;
         }
         if (!win_file_identity_equal(&cur, &baseline)) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
+            int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
                                 ERROR_FILE_INVALID, req.payload_size,
                                 payload_sha);
             free(payload);
@@ -1793,7 +2119,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
             return rc;
         }
         if (cur.attrs & FILE_ATTRIBUTE_READONLY) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
+            int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_WRITE_FAILED,
                                 ERROR_ACCESS_DENIED, req.payload_size,
                                 payload_sha);
             free(payload);
@@ -1804,7 +2130,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
         }
     } else {
         if (cur.exists) {
-            int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
+            int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_CHANGED,
                                 ERROR_FILE_EXISTS, req.payload_size,
                                 payload_sha);
             free(payload);
@@ -1816,7 +2142,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     }
 
     if (parent_dead || !pipe_alive(pipe)) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CANCELLED,
+        int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_CANCELLED,
                             ERROR_CANCELLED, req.payload_size, payload_sha);
         if (parent_proc) CloseHandle(parent_proc);
         free(payload);
@@ -1895,7 +2221,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     if (FAILED(hr) || button != 100) {
         WinElevateProtoStatus st = FAILED(hr) ? WIN_ELEVATE_PROTO_BAD_REQUEST
                                               : WIN_ELEVATE_PROTO_CANCELLED;
-        int rc = child_fail(&io, req.nonce, st,
+        int rc = child_fail(&io, proto_ver, req.nonce, st,
                             FAILED(hr) ? ERROR_GEN_FAILURE : ERROR_CANCELLED,
                             req.payload_size, payload_sha);
         if (parent_proc) CloseHandle(parent_proc);
@@ -1907,7 +2233,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
     if (parent_dead || (parent_proc
                         && WaitForSingleObject(parent_proc, 0) == WAIT_OBJECT_0)
         || !pipe_alive(pipe)) {
-        int rc = child_fail(&io, req.nonce, WIN_ELEVATE_PROTO_CANCELLED,
+        int rc = child_fail(&io, proto_ver, req.nonce, WIN_ELEVATE_PROTO_CANCELLED,
                             ERROR_CANCELLED, req.payload_size, payload_sha);
         if (parent_proc) CloseHandle(parent_proc);
         free(payload);
@@ -1962,7 +2288,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
         res.winerr = werr ? werr : ERROR_WRITE_FAULT;
         rc = 11;
     }
-    child_send_result(&io, &res);
+    child_send_result(&io, &res, proto_ver);
     free(payload);
     CloseHandle(ev);
     CloseHandle(pipe);

@@ -4,6 +4,7 @@
 #include "platform/win32/win_elevate.h"
 #include "platform/win32/win_file_io.h"
 #include "platform/win32/win_log.h"
+#include "platform/win32/win_update_verify.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -169,9 +170,11 @@ UTEST(Elevate, ResponseRoundtrip)
         res.final_sha256[i] = (uint8_t)(i * 5);
     }
     uint8_t buf[WIN_ELEVATE_RES_FIXED];
-    ASSERT_TRUE(win_elevate_encode_response_header(&res, buf));
+    ASSERT_TRUE(win_elevate_encode_response_header(
+        &res, WIN_ELEVATE_PROTOCOL_VERSION_SAVE, buf));
     WinElevateResponseHeader got;
-    ASSERT_TRUE(win_elevate_decode_response_header(buf, &got));
+    ASSERT_TRUE(win_elevate_decode_response_header(
+        buf, WIN_ELEVATE_PROTOCOL_VERSION_SAVE, &got));
     ASSERT_EQ(res.status, got.status);
     ASSERT_EQ(res.winerr, got.winerr);
     ASSERT_EQ(res.flags, got.flags);
@@ -185,10 +188,15 @@ UTEST(Elevate, ResponseRoundtrip)
     ASSERT_TRUE(memcmp(res.payload_sha256, got.payload_sha256, 32) == 0);
     ASSERT_TRUE(memcmp(res.final_sha256, got.final_sha256, 32) == 0);
     buf[7] = 0;
-    ASSERT_FALSE(win_elevate_decode_response_header(buf, &got));
-    ASSERT_TRUE(win_elevate_encode_response_header(&res, buf));
+    ASSERT_FALSE(win_elevate_decode_response_header(
+        buf, WIN_ELEVATE_PROTOCOL_VERSION_SAVE, &got));
+    ASSERT_TRUE(win_elevate_encode_response_header(
+        &res, WIN_ELEVATE_PROTOCOL_VERSION_SAVE, buf));
+    ASSERT_FALSE(win_elevate_decode_response_header(
+        buf, WIN_ELEVATE_PROTOCOL_VERSION_UPDATE, &got));
     buf[8] = 2;
-    ASSERT_FALSE(win_elevate_decode_response_header(buf, &got));
+    ASSERT_FALSE(win_elevate_decode_response_header(
+        buf, WIN_ELEVATE_PROTOCOL_VERSION_SAVE, &got));
 }
 
 UTEST(Elevate, ExitCodeMapping)
@@ -200,8 +208,9 @@ UTEST(Elevate, ExitCodeMapping)
     ASSERT_EQ(13u, win_elevate_proto_exit_code(WIN_ELEVATE_PROTO_BAD_REQUEST));
     ASSERT_EQ(14u, win_elevate_proto_exit_code(WIN_ELEVATE_PROTO_NOT_ELEVATED));
     ASSERT_EQ(15u, win_elevate_proto_exit_code(WIN_ELEVATE_PROTO_VERIFY_FAILED));
+    ASSERT_EQ(16u, win_elevate_proto_exit_code(WIN_ELEVATE_PROTO_NOT_NEWER));
     for (int i = (int)WIN_ELEVATE_PROTO_OK;
-         i <= (int)WIN_ELEVATE_PROTO_VERIFY_FAILED; i++) {
+         i <= (int)WIN_ELEVATE_PROTO_NOT_NEWER; i++) {
         WinElevateProtoStatus s = (WinElevateProtoStatus)i;
         DWORD code = win_elevate_proto_exit_code(s);
         WinElevateProtoStatus back;
@@ -210,6 +219,67 @@ UTEST(Elevate, ExitCodeMapping)
     }
     WinElevateProtoStatus bad;
     ASSERT_FALSE(win_elevate_proto_from_exit_code(99, &bad));
+}
+
+static uint32_t test_rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16)
+        | ((uint32_t)p[3] << 24);
+}
+
+UTEST(Elevate, SaveRequestStaysV3)
+{
+    WinElevateRequestHeader req;
+    memset(&req, 0, sizeof req);
+    req.flags = WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED;
+    req.target_chars = 7;
+    req.payload_size = 9;
+    uint8_t buf[WIN_ELEVATE_REQ_FIXED];
+    ASSERT_TRUE(win_elevate_encode_request_header(&req, buf));
+    ASSERT_EQ((uint32_t)WIN_ELEVATE_REQ_FIXED, (uint32_t)sizeof buf);
+    ASSERT_EQ(0, memcmp(buf, "BRD4PIP1", 8));
+    ASSERT_EQ(3u, test_rd32(buf + 8));
+    ASSERT_EQ((uint32_t)WIN_ELEVATE_REQ_FLAG_TARGET_EXISTED,
+              test_rd32(buf + 12));
+    ASSERT_EQ(7u, test_rd32(buf + 16));
+    WinElevateRequestHeader got;
+    ASSERT_TRUE(win_elevate_decode_request_header(buf, &got));
+    ASSERT_EQ(req.target_chars, got.target_chars);
+    ASSERT_EQ(req.payload_size, got.payload_size);
+}
+
+UTEST(Elevate, UpdateRequestRoundtrip)
+{
+    WinElevateRequestHeader req;
+    memset(&req, 0, sizeof req);
+    for (int i = 0; i < 16; i++) req.nonce[i] = (uint8_t)i;
+    req.parent_pid = 4242;
+    req.payload_size = 777;
+    for (int i = 0; i < 32; i++) req.payload_sha256[i] = (uint8_t)(i + 1);
+
+    uint8_t buf[WIN_ELEVATE_REQ_UPDATE_FIXED];
+    ASSERT_TRUE(win_elevate_encode_update_request(
+        &req, WIN_ELEVATE_KIND_UPDATE, buf));
+    ASSERT_EQ((uint32_t)WIN_ELEVATE_REQ_UPDATE_FIXED, (uint32_t)sizeof buf);
+    ASSERT_EQ(0, memcmp(buf, "BRD4PIP1", 8));
+    ASSERT_EQ(4u, test_rd32(buf + 8));
+    ASSERT_EQ(1u, test_rd32(buf + 12));
+    ASSERT_EQ(0u, test_rd32(buf + 16));
+
+    uint32_t kind = 0;
+    WinElevateRequestHeader got;
+    ASSERT_TRUE(win_elevate_decode_update_request(buf, &kind, &got));
+    ASSERT_EQ(1u, kind);
+    ASSERT_EQ(req.parent_pid, got.parent_pid);
+    ASSERT_EQ(req.payload_size, got.payload_size);
+    ASSERT_TRUE(memcmp(req.nonce, got.nonce, 16) == 0);
+    ASSERT_TRUE(memcmp(req.payload_sha256, got.payload_sha256, 32) == 0);
+
+    uint8_t wrong[WIN_ELEVATE_REQ_UPDATE_FIXED];
+    memcpy(wrong, buf, sizeof wrong);
+    wrong[12] = 2;
+    ASSERT_FALSE(win_elevate_decode_update_request(wrong, &kind, &got));
+    ASSERT_FALSE(win_elevate_decode_request_header(buf, &got));
 }
 
 UTEST(Elevate, TargetPathValidation)
@@ -327,6 +397,46 @@ UTEST_F(ElevFixture, IdentityAndVerifiedWrite)
     ASSERT_TRUE(win_file_identity_get(missing, &mid, &err));
     ASSERT_FALSE(mid.exists);
     ASSERT_EQ(0u, err);
+}
+
+UTEST(Elevate, VerifyPrimitives)
+{
+    const uint8_t abc[] = "abc";
+    uint8_t digest[32];
+    ASSERT_TRUE(win_update_sha256(abc, 3, digest));
+    ASSERT_EQ(0xBA, (int)digest[0]);
+    ASSERT_EQ(0x78, (int)digest[1]);
+    ASSERT_EQ(0x16, (int)digest[2]);
+
+    uint8_t pe[0x40 + 24];
+    memset(pe, 0, sizeof pe);
+    pe[0] = 'M';
+    pe[1] = 'Z';
+    pe[0x3C] = 0x40;
+    pe[0x40] = 'P';
+    pe[0x41] = 'E';
+    pe[0x44] = 0x64;
+    pe[0x45] = 0x86;
+    ASSERT_TRUE(win_update_pe_is_x64(pe, sizeof pe));
+    pe[0x45] = 0x14;
+    ASSERT_FALSE(win_update_pe_is_x64(pe, sizeof pe));
+    pe[0x45] = 0x86;
+    pe[0x40] = 'X';
+    ASSERT_FALSE(win_update_pe_is_x64(pe, sizeof pe));
+}
+
+UTEST(Elevate, ManifestSignatureRejected)
+{
+    static const char manifest[] =
+        "{\"schema\":1,\"product\":\"bred4\",\"version\":\"0.3.4\","
+        "\"arch\":\"x64\",\"asset\":\"bred4-0.3.4-windows-x64.exe\","
+        "\"size\":1,\"sha256\":\"00\"}";
+    uint8_t sig[64];
+    memset(sig, 0, sizeof sig);
+    ASSERT_FALSE(win_update_verify_manifest((const uint8_t *)manifest,
+                                             strlen(manifest), sig, 64));
+    ASSERT_FALSE(win_update_verify_manifest((const uint8_t *)manifest,
+                                             strlen(manifest), sig, 63));
 }
 
 UTEST_STATE();
