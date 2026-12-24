@@ -204,3 +204,11 @@
 **Проверка.** `build.bat Debug` и `test.bat fast` 81/81. Ручной критерий (смена пункта после установки) требует стенда или релиза — установку иначе не вызвать.
 
 **Дальше.** P4: `tools/sign_manifest.ps1`, HTTPS-стенд в VM, прогоны отказов.
+
+## 2026-12-25 — P4: локальная подпись и HTTPS-стенд
+
+**Инструменты.** `tools/sign_manifest.ps1` — манифест и подпись по локальному exe, сверка `VERSIONINFO` с версией, `SecureString`-параметр пароля для программных прогонов. `tools/accept_vm/update_stand/`: `make_cert.ps1` (localhost, RSA 2048, PFX+CER, сутки), `make_release.ps1` (раскладка `dist/<tag>` + GitHub-образный `releases.json` с `browser_download_url` на стенд и маркером notes), `guest_server.ps1` (импорт PFX/CER, `netsh sslcert`/`urlacl`, `HttpListener` на `https://localhost:8443`), README.
+
+**Проверка на хосте.** Стендовый релиз собран временным ключом: манифест 221 Б, подпись 64 Б, self-verify; JSON содержит три URL и маркер notes. Сервер и клиент проверяются в VM отдельным прогоном.
+
+**Дальше.** VM: сервер в госте, клиент Debug с dev-гейтом, сценарии отказов (подпись, хеш, не-PE, 404, даунгрейд, отмена, нет места).
