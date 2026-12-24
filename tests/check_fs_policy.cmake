@@ -64,6 +64,8 @@ set(fs_owner_paths
     win_main_drop.c
     # Elevated save owns its pipe, launch and target verification.
     win_elevate.c
+    # The updater owns its .new/.old replacement of the program file.
+    win_update.c
     # PNG diagnostics render into a caller-supplied path (test-only define).
     d2d_com/win_d2d_wrap.cpp)
 

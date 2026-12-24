@@ -846,7 +846,7 @@ bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs bred4_darkmodelib
                                    comctl32 d2d1 dwrite d3d11 dxgi dxguid
                                    shell32 comdlg32 uxtheme ole32 uuid
-                                   bcrypt advapi32 winhttp)
+                                   bcrypt advapi32 winhttp version)
 
 endif()   # WIN32: GUI, platform object libraries and the app target
 

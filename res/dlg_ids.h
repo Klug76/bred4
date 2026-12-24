@@ -84,3 +84,8 @@
 
 #define IDD_UPDATE_PROGRESS    2200
 #define IDC_UPDATE_STATUS      2201
+#define IDD_UPDATE             2203
+#define IDC_UPDATE_VERSIONS    2204
+#define IDC_UPDATE_NOTES       2205
+#define IDC_UPDATE_RELEASE     2206
+#define IDC_UPDATE_BAR         2207
