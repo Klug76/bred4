@@ -25,6 +25,7 @@
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 #endif
 
@@ -696,6 +697,60 @@ static int elev_send_step(int fd, ElevSend *s, uint32_t *out_errno)
     return 1;
 }
 
+#define TTY_ELEV_POLL_MS           250
+#define TTY_ELEV_WAIT_MAX_MS       600000
+#define TTY_ELEV_TERM_GRACE_MS     2000
+#define TTY_ELEV_KILL_WAIT_MS      2000
+#define TTY_ELEV_RESPONSE_REAP_MS  3000
+
+static int64_t elev_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool elev_wait_exit(pid_t pid, int wait_ms, int *status)
+{
+    int64_t deadline = elev_now_ms() + (wait_ms > 0 ? wait_ms : 0);
+    for (;;) {
+        int st = 0;
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) {
+            if (status) *status = st;
+            return true;
+        }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0) {
+            if (status) *status = st;
+            return true;
+        }
+        int64_t now = elev_now_ms();
+        if (now >= deadline) return false;
+        int64_t left = deadline - now;
+        int nap = left > 10 ? 10 : (int)left;
+        struct timespec ts = { 0, (long)nap * 1000000L };
+        nanosleep(&ts, NULL);
+    }
+}
+
+static bool elev_reap_child(pid_t pid, int wait_ms, int *status)
+{
+    if (elev_wait_exit(pid, wait_ms, status)) return true;
+    kill(pid, SIGTERM);
+    if (elev_wait_exit(pid, TTY_ELEV_TERM_GRACE_MS, status)) return true;
+    kill(pid, SIGKILL);
+    return elev_wait_exit(pid, TTY_ELEV_KILL_WAIT_MS, status);
+}
+
+bool tty_elevate_debug_reap(pid_t pid, int wait_ms, int *out_status)
+{
+    int st = 0;
+    bool ok = elev_reap_child(pid, wait_ms, &st);
+    if (out_status) *out_status = st;
+    return ok;
+}
+
 static int elev_wait_status(int status)
 {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
@@ -916,8 +971,21 @@ static void real_run(const char *canonical, const char *requested,
     send_state.req_len = req_len;
     send_state.payload = bytes;
     send_state.payload_len = len;
+    int64_t wait_deadline = elev_now_ms() + TTY_ELEV_WAIT_MAX_MS;
+    bool cancelled = false;
+    uint32_t cancel_err = 0;
 
     for (;;) {
+        if (tty_signal_quit_pending()) {
+            cancelled = true;
+            cancel_err = (uint32_t)EINTR;
+            break;
+        }
+        if (elev_now_ms() >= wait_deadline) {
+            cancelled = true;
+            cancel_err = (uint32_t)ETIMEDOUT;
+            break;
+        }
         if (!child_exited) {
             pid_t w = waitpid(pid, &wstatus, WNOHANG);
             if (w == pid) {
@@ -956,7 +1024,7 @@ static void real_run(const char *canonical, const char *requested,
             pfd[nf].revents = 0;
             ip = nf++;
         }
-        int timeout = (pidfd >= 0 && !child_exited) ? -1 : 25;
+        int timeout = pidfd >= 0 ? TTY_ELEV_POLL_MS : 25;
         int pr = poll(pfd, (nfds_t)nf, timeout);
         if (pr < 0) {
             if (errno == EINTR) continue;
@@ -1046,15 +1114,14 @@ static void real_run(const char *canonical, const char *requested,
     close(lfd);
     if (pidfd >= 0) close(pidfd);
     if (!child_exited) {
-        if (!response_full) kill(pid, SIGTERM);
-        for (;;) {
-            pid_t w = waitpid(pid, &wstatus, 0);
-            if (w == pid) break;
-            if (w < 0 && errno == EINTR) continue;
-            if (w < 0) break;
+        int st = 0;
+        int first_wait = (cancelled || loop_fail) ? 0
+                         : (response_full ? TTY_ELEV_RESPONSE_REAP_MS : 0);
+        if (elev_reap_child(pid, first_wait, &st)) {
+            wstatus = st;
+            child_exited = true;
+            child_exit = elev_wait_status(wstatus);
         }
-        child_exit = elev_wait_status(wstatus);
-        child_exited = true;
     }
     sigaction(SIGINT, &old_int, NULL);
     sigaction(SIGQUIT, &old_quit, NULL);
@@ -1063,6 +1130,12 @@ static void real_run(const char *canonical, const char *requested,
     tty_file_elev_socket_cleanup(sock_dir, sock_path);
     out->child_exit = child_exit;
 
+    if (cancelled) {
+        out->err_no = cancel_err;
+        out->result = TTY_ELEV_RES_FAILED;
+        tty_secure_zero(&req, sizeof req);
+        return;
+    }
     if (loop_fail) {
         out->err_no = loop_err;
         out->result = TTY_ELEV_RES_FAILED;
@@ -1248,8 +1321,17 @@ static bool child_write_prompt(int tty_fd, const char *canon,
 /* 1 = explicit y/Y, 0 = No/cancel/EOF/signal/parent gone. */
 static int child_read_answer(int tty_fd, int sock_fd)
 {
+    sigset_t blockset, orig;
+    sigemptyset(&blockset);
+    sigaddset(&blockset, SIGINT);
+    sigaddset(&blockset, SIGQUIT);
+    sigaddset(&blockset, SIGTERM);
+    sigaddset(&blockset, SIGHUP);
+    sigaddset(&blockset, SIGTSTP);
+    sigprocmask(SIG_BLOCK, &blockset, &orig);
+    int answer = 0;
     for (;;) {
-        if (g_child_cancel) return 0;
+        if (g_child_cancel) break;
         struct pollfd pfd[2];
         pfd[0].fd = tty_fd;
         pfd[0].events = POLLIN;
@@ -1257,35 +1339,34 @@ static int child_read_answer(int tty_fd, int sock_fd)
         pfd[1].fd = sock_fd;
         pfd[1].events = POLLIN;
         pfd[1].revents = 0;
-        int pr = poll(pfd, 2, -1);
+        struct timespec ts = { 0, 500000000L };
+        int pr = ppoll(pfd, 2, &ts, &orig);
         if (pr < 0) {
-            if (errno == EINTR) {
-                if (g_child_cancel) return 0;
-                continue;
-            }
-            return 0;
+            if (errno == EINTR) continue;
+            break;
         }
-        if (pfd[1].revents & (POLLHUP | POLLERR | POLLNVAL)) return 0;
+        if (pr == 0) continue;
+        if (pfd[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
         if (pfd[1].revents & POLLIN) {
             uint8_t scratch[64];
             ssize_t n = recv(sock_fd, scratch, sizeof scratch, 0);
-            if (n <= 0) return 0;
+            if (n <= 0) break;
         }
-        if (pfd[0].revents & (POLLHUP | POLLERR | POLLNVAL)) return 0;
+        if (pfd[0].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
         if (pfd[0].revents & POLLIN) {
             char line[16];
             ssize_t n = read(tty_fd, line, sizeof line);
             if (n < 0) {
-                if (errno == EINTR) {
-                    if (g_child_cancel) return 0;
-                    continue;
-                }
-                return 0;
+                if (errno == EINTR) continue;
+                break;
             }
-            if (n == 0) return 0;
-            return (line[0] == 'y' || line[0] == 'Y') ? 1 : 0;
+            if (n == 0) break;
+            answer = (line[0] == 'y' || line[0] == 'Y') ? 1 : 0;
+            break;
         }
     }
+    sigprocmask(SIG_SETMASK, &orig, NULL);
+    return answer;
 }
 
 static void child_install_signals(void)
@@ -1561,6 +1642,13 @@ int tty_elevate_child_main(const char *socket_path)
 bool tty_elevate_peer_matches(int fd, uint32_t expected_uid)
 {
     (void)fd; (void)expected_uid;
+    return false;
+}
+
+bool tty_elevate_debug_reap(pid_t pid, int wait_ms, int *out_status)
+{
+    (void)pid; (void)wait_ms;
+    if (out_status) *out_status = 0;
     return false;
 }
 

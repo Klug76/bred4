@@ -14,8 +14,13 @@
 int64_t tty_exec_now_ms(void);
 int tty_exec_timeout_ms(void);
 
-/* Reaps pid before deadline_ms; false when it is still running. */
+/* Reaps pid before deadline_ms; false when it is still running or the
+ * editor was asked to quit/stop while waiting. */
 bool tty_exec_wait(pid_t pid, int64_t deadline_ms, int *status);
+
+/* Same wait but never aborted by the quit/stop flags (final reap after a
+ * kill). */
+bool tty_exec_wait_reap(pid_t pid, int64_t deadline_ms, int *status);
 
 /* Kills the process group first, then the leader (both best-effort). */
 void tty_exec_kill(pid_t pid);

@@ -128,13 +128,15 @@ bool tty_file_move(const char *from, const char *to);
 bool tty_file_make_dir(const char *path);
 
 /* Cross-process lock for the read-merge-write state files. The lock file
- * is <dir>/state.lock; acquire creates the directory and blocks. Not
- * reentrant: one lock per commit, no nested acquire. */
+ * is <dir>/state.lock; acquire creates the directory and waits up to one
+ * second. Not reentrant: one lock per commit, no nested acquire. */
 typedef struct {
     int fd;
 } TtyFileLock;
 
 bool tty_file_lock_acquire(const char *dir, TtyFileLock *lock);
+bool tty_file_lock_acquire_timeout(const char *dir, TtyFileLock *lock,
+                                   int wait_ms);
 /* Non-blocking variant for contention tests; false when already held. */
 bool tty_file_lock_try_acquire(const char *dir, TtyFileLock *lock);
 void tty_file_lock_release(TtyFileLock *lock);

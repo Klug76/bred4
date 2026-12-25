@@ -7,6 +7,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "platform/tty/tty_signal.h"
+
 int64_t tty_exec_now_ms(void)
 {
     struct timespec ts;
@@ -27,9 +29,13 @@ int tty_exec_timeout_ms(void)
     return TTY_EXEC_TIMEOUT_MS;
 }
 
-bool tty_exec_wait(pid_t pid, int64_t deadline_ms, int *status)
+static bool exec_wait(pid_t pid, int64_t deadline_ms, int *status,
+                      bool abortable)
 {
     for (;;) {
+        if (abortable && (tty_signal_quit_pending()
+                          || tty_signal_stop_pending()))
+            return false;
         pid_t got = waitpid(pid, status, WNOHANG);
         if (got == pid)
             return true;
@@ -40,6 +46,16 @@ bool tty_exec_wait(pid_t pid, int64_t deadline_ms, int *status)
         struct timespec nap = { 0, 1000000 };
         nanosleep(&nap, NULL);
     }
+}
+
+bool tty_exec_wait(pid_t pid, int64_t deadline_ms, int *status)
+{
+    return exec_wait(pid, deadline_ms, status, true);
+}
+
+bool tty_exec_wait_reap(pid_t pid, int64_t deadline_ms, int *status)
+{
+    return exec_wait(pid, deadline_ms, status, false);
 }
 
 void tty_exec_kill(pid_t pid)

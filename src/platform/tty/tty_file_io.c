@@ -15,6 +15,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <linux/fs.h>
@@ -684,7 +685,30 @@ bool tty_file_make_dir(const char *path)
     return tty_file_make_dirs(path, 0755);
 }
 
-static bool lock_dir(const char *dir, TtyFileLock *lock, int op)
+#define TTY_FILE_LOCK_WAIT_MS 1000
+
+static int64_t lock_now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static bool lock_fd_wait(int fd, int wait_ms)
+{
+    int64_t deadline = lock_now_ms() + (wait_ms > 0 ? wait_ms : 0);
+    for (;;) {
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;
+        int e = errno;
+        if (e == EINTR) continue;
+        if (e != EWOULDBLOCK && e != EAGAIN) return false;
+        if (wait_ms <= 0 || lock_now_ms() >= deadline) return false;
+        struct timespec nap = { 0, 10 * 1000000L };
+        nanosleep(&nap, NULL);
+    }
+}
+
+static bool lock_dir_wait(const char *dir, TtyFileLock *lock, int wait_ms)
 {
     lock->fd = -1;
     if (!dir || !dir[0]) return false;
@@ -699,11 +723,7 @@ static bool lock_dir(const char *dir, TtyFileLock *lock, int op)
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) return false;
 
-    int rc;
-    do {
-        rc = flock(fd, op);
-    } while (rc != 0 && errno == EINTR);
-    if (rc != 0) {
+    if (!lock_fd_wait(fd, wait_ms)) {
         close(fd);
         return false;
     }
@@ -713,12 +733,18 @@ static bool lock_dir(const char *dir, TtyFileLock *lock, int op)
 
 bool tty_file_lock_acquire(const char *dir, TtyFileLock *lock)
 {
-    return lock_dir(dir, lock, LOCK_EX);
+    return lock_dir_wait(dir, lock, TTY_FILE_LOCK_WAIT_MS);
+}
+
+bool tty_file_lock_acquire_timeout(const char *dir, TtyFileLock *lock,
+                                   int wait_ms)
+{
+    return lock_dir_wait(dir, lock, wait_ms > 0 ? wait_ms : 0);
 }
 
 bool tty_file_lock_try_acquire(const char *dir, TtyFileLock *lock)
 {
-    return lock_dir(dir, lock, LOCK_EX | LOCK_NB);
+    return lock_dir_wait(dir, lock, 0);
 }
 
 void tty_file_lock_release(TtyFileLock *lock)
@@ -751,12 +777,7 @@ bool tty_file_lock_path(const char *path, TtyFileLock *lock, bool wait,
     }
     if (out_exists) *out_exists = true;
 
-    int rc;
-    int op = LOCK_EX | (wait ? 0 : LOCK_NB);
-    do {
-        rc = flock(fd, op);
-    } while (rc != 0 && errno == EINTR);
-    if (rc != 0) {
+    if (!lock_fd_wait(fd, wait ? TTY_FILE_LOCK_WAIT_MS : 0)) {
         close(fd);
         return false;
     }

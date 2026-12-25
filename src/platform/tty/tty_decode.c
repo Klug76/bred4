@@ -354,6 +354,12 @@ void tty_decode_reset_input(BrdTtyDecode *d)
     d->paste_hold_len = 0;
     d->in_paste = false;
     d->utf8_hold_len = 0;
+    for (uint32_t i = 0; i < d->ev_count; i++) {
+        BrdTtyEvent *ev = &d->ev[(d->ev_head + i) % d->ev_cap];
+        if (ev->owned) free((void *)ev->bytes);
+    }
+    d->ev_head = 0;
+    d->ev_count = 0;
 }
 
 static bool seq_complete(const BrdTtyDecode *d)

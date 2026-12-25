@@ -43,6 +43,10 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
     char scratch[512];
     bool timed_out = false;
     for (;;) {
+        if (tty_signal_quit_pending() || tty_signal_stop_pending()) {
+            timed_out = true;
+            break;
+        }
         int64_t left = deadline - tty_exec_now_ms();
         if (left <= 0) {
             timed_out = true;
@@ -82,7 +86,7 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
         reaped = tty_exec_wait(pid, deadline, &status);
     if (!reaped) {
         tty_exec_kill(pid);
-        (void)tty_exec_wait(pid, tty_exec_now_ms() + 1000, &status);
+        (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &status);
         if (out_cap)
             snprintf(out, out_cap, "timed out");
         *exit_code = 124;

@@ -82,8 +82,8 @@ int main(int argc, char **argv)
 
     while (!app.quit) tty_app_iterate(&app);
 
-    tty_session_commit_exit(&app);
     tty_app_leave_screen(&app);
+    tty_session_commit_exit(&app);
     tty_recovery_print_signal_error(&app);
     bool failed = app.failed;
     tty_app_close(&app);

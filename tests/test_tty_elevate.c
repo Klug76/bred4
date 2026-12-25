@@ -1,9 +1,11 @@
 #include "utest.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/socket.h>
@@ -627,6 +629,31 @@ UTEST(TtyElevate, PeerCredMatchesConnectedUid)
     ASSERT_FALSE(tty_elevate_peer_matches(sv[0], me ^ 1u));
     close(sv[0]);
     close(sv[1]);
+}
+
+UTEST(TtyElevate, DebugReapWaitsForChildExit)
+{
+    pid_t pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) _exit(7);
+    int st = 0;
+    ASSERT_TRUE(tty_elevate_debug_reap(pid, 1000, &st));
+    ASSERT_TRUE(WIFEXITED(st));
+    ASSERT_EQ(7, WEXITSTATUS(st));
+}
+
+UTEST(TtyElevate, DebugReapEscalatesToKill)
+{
+    pid_t pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        signal(SIGTERM, SIG_IGN);
+        for (;;) pause();
+    }
+    int st = 0;
+    ASSERT_TRUE(tty_elevate_debug_reap(pid, 50, &st));
+    ASSERT_TRUE(WIFSIGNALED(st));
+    ASSERT_EQ(SIGKILL, WTERMSIG(st));
 }
 
 #endif

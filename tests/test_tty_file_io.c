@@ -447,6 +447,20 @@ UTEST(TtyFileIo, LockBlocksAnotherDescriptor)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyFileIo, LockAcquireTimeoutWhenHeld)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    TtyFileLock held = { -1 };
+    ASSERT_TRUE(tty_file_lock_acquire(td.dir, &held));
+    TtyFileLock other = { -1 };
+    ASSERT_FALSE(tty_file_lock_acquire_timeout(td.dir, &other, 20));
+    ASSERT_EQ(-1, other.fd);
+    tty_file_lock_release(&held);
+    ASSERT_TRUE(tty_file_lock_acquire_timeout(td.dir, &other, 20));
+    tty_file_lock_release(&other);
+}
+
 UTEST(TtyFileIo, ExpandPathTilde)
 {
     char out[512];

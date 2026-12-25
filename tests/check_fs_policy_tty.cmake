@@ -73,7 +73,8 @@ set(tty_wrappers
     tty_file_temp_write tty_file_temp_cleanup tty_file_stat_ex
     tty_file_canonical tty_file_is_dir tty_file_list_dir
     tty_file_config_dir tty_file_make_dir
-    tty_file_lock_acquire tty_file_lock_try_acquire tty_file_lock_release
+    tty_file_lock_acquire tty_file_lock_acquire_timeout
+    tty_file_lock_try_acquire tty_file_lock_release
     tty_file_expand_path
     tty_file_state_dir tty_file_make_dirs tty_file_write_atomic_private
     tty_file_read_limited tty_file_read_prefix tty_file_remove
@@ -99,6 +100,7 @@ set(wrap_tty_file_list_dir        "tty_file_io.c;tty_prompt.c;tty_recovery.c")
 set(wrap_tty_file_config_dir      "tty_file_io.c;tty_session.c")
 set(wrap_tty_file_make_dir        "tty_file_io.c;tty_session.c")
 set(wrap_tty_file_lock_acquire    "tty_file_io.c;tty_session.c")
+set(wrap_tty_file_lock_acquire_timeout "tty_file_io.c;tty_session.c")
 set(wrap_tty_file_lock_try_acquire "tty_file_io.c")
 set(wrap_tty_file_lock_release    "tty_file_io.c;tty_session.c;tty_recovery.c")
 set(wrap_tty_file_expand_path     "tty_file_io.c;tty_path_hist.c;tty_prompt.c")

@@ -92,7 +92,7 @@ static bool reap(pid_t pid, int64_t deadline)
     int status = 0;
     if (!tty_exec_wait(pid, deadline, &status)) {
         tty_exec_kill(pid);
-        (void)tty_exec_wait(pid, tty_exec_now_ms() + 1000, &status);
+        (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &status);
         return false;
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
@@ -130,6 +130,10 @@ static bool run_read_until(const char *const argv[], uint8_t **out,
     char scratch[4096];
     bool timed_out = false;
     for (;;) {
+        if (tty_signal_quit_pending() || tty_signal_stop_pending()) {
+            timed_out = true;
+            break;
+        }
         int64_t left = deadline - tty_exec_now_ms();
         if (left <= 0) {
             timed_out = true;
@@ -168,7 +172,8 @@ static bool run_read_until(const char *const argv[], uint8_t **out,
                 free(buf);
                 close(fds[0]);
                 tty_exec_kill(pid);
-                (void)reap(pid, tty_exec_now_ms() + 1000);
+                int rst = 0;
+                (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &rst);
                 return false;
             }
             buf = grown;
@@ -180,7 +185,8 @@ static bool run_read_until(const char *const argv[], uint8_t **out,
     close(fds[0]);
     if (timed_out) {
         tty_exec_kill(pid);
-        (void)reap(pid, tty_exec_now_ms() + 1000);
+        int rst = 0;
+        (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &rst);
         free(buf);
         if (out_timed_out) *out_timed_out = true;
         return false;
@@ -225,6 +231,10 @@ static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len
     size_t off = 0;
     bool timed_out = false;
     while (off < len) {
+        if (tty_signal_quit_pending() || tty_signal_stop_pending()) {
+            timed_out = true;
+            break;
+        }
         int64_t left = deadline - tty_exec_now_ms();
         if (left <= 0) {
             timed_out = true;
@@ -257,7 +267,8 @@ static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len
 
     if (timed_out) {
         tty_exec_kill(pid);
-        (void)reap(pid, tty_exec_now_ms() + 1000);
+        int rst = 0;
+        (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &rst);
         return false;
     }
     if (off != len)

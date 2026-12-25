@@ -774,6 +774,14 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     }
     case TTY_ELEV_RES_FAILED:
     default: {
+        if (out.err_no == (uint32_t)ETIMEDOUT) {
+            session_message_err(a, "elevated save timed out; nothing was saved");
+            break;
+        }
+        if (out.err_no == (uint32_t)EINTR) {
+            session_message(a, "elevated save cancelled");
+            break;
+        }
         const char *m = tty_elevate_pre_message(out.pre);
         if (out.pre != TTY_ELEV_PRE_OK && m)
             session_message(a, "%s", m);

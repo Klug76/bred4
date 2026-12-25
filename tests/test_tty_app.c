@@ -18,6 +18,7 @@
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_elevate.h"
+#include "platform/tty/tty_exec.h"
 #include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_print_exec.h"
@@ -9857,6 +9858,22 @@ UTEST(TtyApp, ChildResetSignalsRestoresDefaults)
     ASSERT_EQ(pid, waitpid(pid, &status, 0));
     ASSERT_TRUE(WIFEXITED(status));
     ASSERT_EQ(0, WEXITSTATUS(status));
+}
+
+UTEST(TtyApp, SyncExecWaitAbortsOnQuitFlag)
+{
+    pid_t pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        for (;;) pause();
+    }
+    tty_signal_debug_set_quit(true);
+    int st = 0;
+    bool got = tty_exec_wait(pid, tty_exec_now_ms() + 5000, &st);
+    tty_signal_debug_set_quit(false);
+    ASSERT_FALSE(got);
+    tty_exec_kill(pid);
+    ASSERT_TRUE(tty_exec_wait_reap(pid, tty_exec_now_ms() + 2000, &st));
 }
 
 UTEST(TtyApp, CloseOnZeroedApp)

@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #include "platform/tty/tty_file_io.h"
 
@@ -156,6 +157,9 @@ int tty_elevate_child_main(const char *socket_path);
 /* True when the connected Unix socket's peer runs with expected_uid
  * (SO_PEERCRED on Linux; false on other platforms). */
 bool tty_elevate_peer_matches(int fd, uint32_t expected_uid);
+
+/* Test seam: bounded reap with TERM/KILL escalation (Linux; false stub). */
+bool tty_elevate_debug_reap(pid_t pid, int wait_ms, int *out_status);
 
 /* Protocol wire codecs (little-endian, explicit field packing). */
 void tty_elevate_req_hdr_encode(const TtyElevReqHdr *h, uint8_t *out);

@@ -392,10 +392,16 @@ bool tty_app_resume(BrdTtyApp *a)
 
 /* ── the loop ───────────────────────────────────────────────────────── */
 
+static bool app_input_blocked(void)
+{
+    return tty_signal_quit_pending() || tty_signal_stop_pending();
+}
+
 static void drain_and_dispatch(BrdTtyApp *a)
 {
     uint8_t buf[4096];
     for (;;) {
+        if (app_input_blocked()) return;
         int n = a->ops.read_bytes(a->ops.ud, buf, (int)sizeof buf);
         if (n < 0) {
             a->failed = true;
@@ -407,7 +413,7 @@ static void drain_and_dispatch(BrdTtyApp *a)
         BrdTtyEvent ev;
         while (tty_decode_pop(&a->dec, &ev)) {
             tty_keys_event(a, &ev);
-            if (a->quit) return;
+            if (a->quit || app_input_blocked()) return;
         }
     }
 }
@@ -417,7 +423,7 @@ static void dispatch_popped(BrdTtyApp *a)
     BrdTtyEvent ev;
     while (tty_decode_pop(&a->dec, &ev)) {
         tty_keys_event(a, &ev);
-        if (a->quit) return;
+        if (a->quit || app_input_blocked()) return;
     }
 }
 
