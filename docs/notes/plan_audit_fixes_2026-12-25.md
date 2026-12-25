@@ -5,6 +5,54 @@
 самостоятелен, заканчивается тестом и гейтом, поэтому проход можно прервать
 после любого этапа.
 
+## v2 — поправки по аудиту плана
+
+Аудит — `docs/notes/audit_plan_audit_fixes_2026-12-25.md` (revise-first).
+Решения ниже заменяют текст этапов при расхождении; полные обоснования — в
+аудите.
+
+- **S1 (сделано):** новый статус `WIN_ELEVATE_INSTALLED_UNVERIFIED` только
+  для пост-проверки после установки; `VERIFY_FAILED` остаётся «не
+  установлено». Предикат `win_elevate_payload_matches` в `win_elevate.h`,
+  тесты с полным 64-hex манифестом.
+- **S2 (сделано):** `PostMessage` для `SCAN_DONE` **не вводится** (сломал бы
+  синхронный контракт `ScanMarkHoldBothPanes` и не нужен). Деталь:
+  `lex_prime` в ветке `!pending` тоже вызывает `lex_mark_complete`, иначе
+  вторая панель теряла метку завершения после детача. Детализация: детач в
+  open/startup/new/recovery, `doc_swap_policy` + selftest (4 кейса), тест
+  `DocSwapDetachesBeforeInstall`.
+- **S3:** backup-имя для `ReplaceFileW` **не вводится** (это путь сохранения
+  документов, а не exe). Вместо этого: после отказа обоих `ops` — если цель
+  отсутствует, temp не удалять; если temp уже нет, а цель есть — замена
+  состоялась, вернуть успех. `.old-*` удалять только под локом и при живой
+  цели (age-гейт для них — no-op: `MoveFileEx` сохраняет mtime); age 1 ч —
+  только для `.new-*`. Sweep разделить на `update_sweep_unlocked` (под
+  локом) и стартовую обёртку с одной неблокирующей попыткой. Новые коды:
+  `WIN_FILE_E_NOT_NEWER` (fail-closed и для цели без VERSIONINFO; проверка
+  после VERSIONINFO нового `.new-`), `WIN_UPDATE_E_ROLLBACK_KEPT`. Маппинг
+  `ERROR_BUSY`→`WIN_UPDATE_E_BUSY`, проверка `GetExitCodeProcess`.
+- **S4:** бэкап — форма `<path>.bak-<suffix>` (не под sweep), mtime = now,
+  снять READONLY, SD цели; restore — своим циклом `TRUNCATE_EXISTING` (не
+  `CopyFileW`), только если запись началась; на 3 из 5 in-place-триггеров
+  бэкап невозможен — писать как сейчас с WARN; hard-link инвариант
+  проверяется тестом; `win_file_write_verified` покрыть тем же; sweep при
+  open — в `doc_load_enc_err` после чтения; корни — только ослабить
+  условие `file_parent_dir` (`slash[1]=0` уже верно); `win_state_read_ex` со
+  статусами MISSING/OK/UNREADABLE/OVERSIZE (UNREADABLE — WARN и не писать,
+  OVERSIZE — quarantine + писать).
+- **S5:** cancel — `InterlockedExchange` для прогресса апдейтера; для трубы
+  — cancel-event, `CancelIoEx` + `GetOverlappedResult(TRUE)` до возврата;
+  при отмене закрыть трубу, затем ограниченный wait; `pipe_connect` и join
+  после модала — cancel-aware; в шаблоне резерв нижней полосы под кнопку,
+  `WS_TABSTOP`, `WM_SETFONT`, не глотать `IDCANCEL`, guard двойного
+  `EndDialog`; швы `win_elevate_debug_user_sid`, `win_elevate_debug_pipe_*`,
+  builder шаблона.
+- **S6:** перед `ShutdownBlockReasonCreate` — `Destroy` (повторный
+  `WM_QUERYENDSESSION`) или толерантность к отказу с WARN.
+- **S7:** без изменений; `win_find_debug_set_highlight_max_bytes` клампить.
+
+Статус: S1, S2 — сделано; S3–S7 — по v2.
+
 ## Принципы
 
 - P1 закрываются первыми и отдельными коммитами; P2 — следующими; P3 —
