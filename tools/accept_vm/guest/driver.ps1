@@ -4,7 +4,10 @@
 # S8 color emoji fitted into the 2-cell slot, S9 elevated save,
 # S10 periodic recovery (crash restore, undo-to-clean, Don't Save,
 # second instance), S11 word delete (Ctrl+Del after indentation,
-# Ctrl+Backspace after punctuation). S9/S10 run alone (-Scenarios S9|S10).
+# Ctrl+Backspace after punctuation), S12 find highlight overlay
+# (light/dark fills, combo text visibility across live theme switches,
+# counter, clearing on close).
+# S9/S10 run alone (-Scenarios S9|S10).
 # ASCII only: PowerShell 5.1 reads a BOM-less file as ANSI.
 param(
     [Parameter(Mandatory = $true)][string]$OutDir,
@@ -85,6 +88,107 @@ public static class Bred4Win {
     [DllImport("kernel32.dll")]
     public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Bred4ComboInfo {
+        public int cbSize; public Bred4Rect rcItem; public Bred4Rect rcButton;
+        public int stateButton; public IntPtr hwndCombo, hwndItem, hwndList;
+    }
+    [DllImport("user32.dll")]
+    public static extern bool GetComboBoxInfo(IntPtr h,
+        ref Bred4ComboInfo info);
+}
+'@
+}
+
+if (-not ('Bred4Pixel' -as [type])) {
+    Add-Type -ReferencedAssemblies 'System.Drawing' -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+public static class Bred4Pixel {
+    // Counts pixels within +-tol of RGB inside a screen-space rectangle.
+    public static int Count(string path, int x0, int y0, int x1, int y1,
+                            int r, int g, int b, int tol) {
+        using (var src = new Bitmap(path)) {
+            var all = new Rectangle(0, 0, src.Width, src.Height);
+            using (var bmp = src.Clone(all, PixelFormat.Format32bppArgb)) {
+                var data = bmp.LockBits(all, ImageLockMode.ReadOnly,
+                                        PixelFormat.Format32bppArgb);
+                try {
+                    int stride = data.Stride;
+                    byte[] buf = new byte[stride * data.Height];
+                    Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+                    int lx = Math.Max(0, x0);
+                    int hx = Math.Min(bmp.Width - 1, x1);
+                    int ly = Math.Max(0, y0);
+                    int hy = Math.Min(bmp.Height - 1, y1);
+                    int n = 0;
+                    for (int y = ly; y <= hy; y++) {
+                        int row = y * stride;
+                        for (int x = lx; x <= hx; x++) {
+                            int i = row + x * 4;
+                            if (Math.Abs(buf[i] - b) <= tol &&
+                                Math.Abs(buf[i + 1] - g) <= tol &&
+                                Math.Abs(buf[i + 2] - r) <= tol) n++;
+                        }
+                    }
+                    return n;
+                } finally {
+                    bmp.UnlockBits(data);
+                }
+            }
+        }
+    }
+
+    // Counts pixels that differ from the region's dominant luminance by more
+    // than delta: text ink against a flat control background.
+    public static int Contrast(string path, int x0, int y0, int x1, int y1,
+                               int delta) {
+        using (var src = new Bitmap(path)) {
+            var all = new Rectangle(0, 0, src.Width, src.Height);
+            using (var bmp = src.Clone(all, PixelFormat.Format32bppArgb)) {
+                var data = bmp.LockBits(all, ImageLockMode.ReadOnly,
+                                        PixelFormat.Format32bppArgb);
+                try {
+                    int stride = data.Stride;
+                    byte[] buf = new byte[stride * data.Height];
+                    Marshal.Copy(data.Scan0, buf, 0, buf.Length);
+                    int lx = Math.Max(0, x0);
+                    int hx = Math.Min(bmp.Width - 1, x1);
+                    int ly = Math.Max(0, y0);
+                    int hy = Math.Min(bmp.Height - 1, y1);
+                    int w = hx - lx + 1;
+                    int h = hy - ly + 1;
+                    if (w <= 0 || h <= 0) return 0;
+                    int[] lum = new int[w * h];
+                    int[] hist = new int[256];
+                    int k = 0;
+                    for (int y = ly; y <= hy; y++) {
+                        int row = y * stride;
+                        for (int x = lx; x <= hx; x++) {
+                            int i = row + x * 4;
+                            int L = (buf[i + 2] * 299 + buf[i + 1] * 587 +
+                                     buf[i] * 114) / 1000;
+                            lum[k++] = L;
+                            hist[L]++;
+                        }
+                    }
+                    int mode = 0;
+                    for (int i = 1; i < 256; i++) {
+                        if (hist[i] > hist[mode]) mode = i;
+                    }
+                    int n = 0;
+                    for (k = 0; k < lum.Length; k++) {
+                        if (Math.Abs(lum[k] - mode) > delta) n++;
+                    }
+                    return n;
+                } finally {
+                    bmp.UnlockBits(data);
+                }
+            }
+        }
+    }
 }
 '@
 }
@@ -2070,6 +2174,144 @@ function Invoke-S11 {
     }
 }
 
+# ---------------------------------------------------------------- S12
+function Get-PaneRect([IntPtr]$hwnd) {
+    $pane = Get-EditPane $hwnd
+    if (-not $pane) { return $null }
+    $r = New-Object Bred4Rect
+    if (-not [Bred4Win]::GetWindowRect($pane.hwnd, [ref]$r)) { return $null }
+    return $r
+}
+function Count-ShotColor([string]$name, [Bred4Rect]$r, [int]$rr, [int]$gg,
+                         [int]$bb) {
+    $p = Join-Path $OutDir ("{0}.png" -f $name)
+    return [Bred4Pixel]::Count($p, $r.Left, $r.Top, $r.Right, $r.Bottom,
+                               $rr, $gg, $bb, 2)
+}
+function Count-ShotContrast([string]$name, [Bred4Rect]$r) {
+    $p = Join-Path $OutDir ("{0}.png" -f $name)
+    return [Bred4Pixel]::Contrast($p, $r.Left, $r.Top, $r.Right, $r.Bottom, 90)
+}
+function Get-ComboItemRect([IntPtr]$combo) {
+    $ci = Get-ComboInfo $combo
+    if (-not $ci) { return $null }
+    $r = New-Object Bred4Rect
+    if (-not [Bred4Win]::GetWindowRect($ci.hwndItem, [ref]$r)) {
+        return $null
+    }
+    return $r
+}
+function Get-ComboInfo([IntPtr]$combo) {
+    if ($combo -eq [IntPtr]::Zero) { return $null }
+    $ci = New-Object 'Bred4Win+Bred4ComboInfo'
+    $ci.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf($ci)
+    if (-not [Bred4Win]::GetComboBoxInfo($combo, [ref]$ci)) { return $null }
+    return $ci
+}
+function Invoke-S12($app) {
+    $hwnd = $app.hwnd
+    $procId = $app.proc.Id
+    $roi = Get-PaneRect $hwnd
+    Step 's12-pane' ($roi -ne $null) ("pane rect found={0}" -f ($roi -ne $null))
+    if (-not $roi) { return }
+
+    Post-Cmd $hwnd 404 | Out-Null               # IDM_SEARCH_FIND
+    $popup = Wait-AppWindow $procId 'Bred4FindWnd' '' 6000
+    Step 's12-open' ($popup -ne [IntPtr]::Zero) `
+        ("popup=0x{0:X}" -f $popup.ToInt64())
+    if ($popup -eq [IntPtr]::Zero) { return }
+
+    $combo = Get-ChildById $popup 100
+    $counterCtl = Get-ChildById $popup 102
+    $okCtl = ($combo -ne [IntPtr]::Zero) -and ($counterCtl -ne [IntPtr]::Zero)
+    Step 's12-controls' $okCtl `
+        ("find=0x{0:X} counter=0x{1:X}" -f $combo.ToInt64(),
+         $counterCtl.ToInt64())
+    if (-not $okCtl) { return }
+
+    $typed = Set-CtlText $combo 'alpha'
+    [void][Bred4Win]::SendMessageW($popup, 0x0111,
+        [IntPtr]((5 -shl 16) -bor 100), $combo)
+    Start-Sleep -Milliseconds 150
+    Post-CtlCmd $popup 108 0 | Out-Null         # FC_NEXT
+    $script:methods += 's12: find next via WM_COMMAND 108'
+
+    $counter = ''
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        $counter = Get-CtlText $counterCtl
+        if ($counter -match '^\d+ of 20$') { break }
+    }
+    Step 's12-counter' ($typed -and $counter -match '^\d+ of 20$') `
+        ("counter='{0}'" -f $counter)
+    Start-Sleep -Milliseconds 400
+
+    Shot 's12-light'
+    $teal = Count-ShotColor 's12-light' $roi 0xD6 0xF5 0xF0
+    Step 's12-light-fill' ($teal -gt 200) ("teal px={0}" -f $teal)
+    $itemRect = Get-ComboItemRect $combo
+    $lightInk = -1
+    if ($itemRect) {
+        $lightInk = Count-ShotContrast 's12-light' $itemRect
+    }
+    Step 's12-light-text' ($lightInk -gt 10) ("text px={0}" -f $lightInk)
+
+    $amber = 0
+    $staleTeal = 0
+    $darkText = ''
+    $darkInk = -1
+    try {
+        Set-SystemTheme $true
+        Start-Sleep -Milliseconds 2000
+        Shot 's12-dark'
+        $amber = Count-ShotColor 's12-dark' $roi 0x4A 0x42 0x1F
+        $staleTeal = Count-ShotColor 's12-dark' $roi 0xD6 0xF5 0xF0
+        Step 's12-dark-fill' (($amber -gt 200) -and ($staleTeal -eq 0)) `
+            ("amber px={0} stale teal px={1}" -f $amber, $staleTeal)
+        $darkText = Get-CtlText $combo
+        if ($itemRect) {
+            $darkInk = Count-ShotContrast 's12-dark' $itemRect
+        }
+        Step 's12-dark-text' (($darkInk -gt 10) -and ($darkText -eq 'alpha')) `
+            ("text='{0}' text px={1}" -f $darkText, $darkInk)
+    } finally {
+        Set-SystemTheme $false
+        Start-Sleep -Milliseconds 2000
+    }
+
+    Shot 's12-light-again'
+    $tealAgain = Count-ShotColor 's12-light-again' $roi 0xD6 0xF5 0xF0
+    Step 's12-light-again' ($tealAgain -gt 200) `
+        ("teal px={0}" -f $tealAgain)
+    $lightText = Get-CtlText $combo
+    $lightInkAgain = -1
+    if ($itemRect) {
+        $lightInkAgain = Count-ShotContrast 's12-light-again' $itemRect
+    }
+    Step 's12-light-text-again' (($lightInkAgain -gt 10) -and
+        ($lightText -eq 'alpha')) `
+        ("text='{0}' text px={1}" -f $lightText, $lightInkAgain)
+
+    Post-CtlCmd $popup 113 0 | Out-Null         # FC_CLOSE
+    $closed = Wait-Gone $procId $popup 4000
+    Start-Sleep -Milliseconds 400
+    Shot 's12-closed'
+    $tealClosed = Count-ShotColor 's12-closed' $roi 0xD6 0xF5 0xF0
+    $amberClosed = Count-ShotColor 's12-closed' $roi 0x4A 0x42 0x1F
+    Step 's12-cleared' ($closed -and $tealClosed -eq 0 -and
+        $amberClosed -eq 0) `
+        ("closed={0} teal px={1} amber px={2}" -f $closed, $tealClosed,
+         $amberClosed)
+    $script:extra.s12 = @{
+        counter = $counter; teal = $teal; amber = $amber
+        stale_teal = $staleTeal; teal_again = $tealAgain
+        teal_closed = $tealClosed; amber_closed = $amberClosed
+        light_ink = $lightInk; dark_ink = $darkInk
+        light_ink_again = $lightInkAgain
+    }
+}
+
 # ---------------------------------------------------------------- main
 $app = $null
 try {
@@ -2128,6 +2370,7 @@ try {
     if (Want 'S7') { Invoke-S7 $app }
     if (Want 'S8') { $app = Invoke-S8 $app }
     if (Want 'S11') { Invoke-S11 }
+    if (Want 'S12') { Invoke-S12 $app }
 
     $code = Close-App $app
     Step 'close' ($code -eq 0) ("exit={0}" -f $code)

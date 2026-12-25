@@ -12,3 +12,13 @@
 
 **Осталось.** Ручная проверка HC-вида (hermetic запрещает `SystemParametersInfo`) и GUI-приёмка на VM — за автором; подсветка вхождений выделения и выравнивание mac/TTY — отдельные задачи по решению автора.
 
+## 2026-12-25 — GUI-приёмка подсветки поиска на VM (S12) и фикс combo-edit
+
+**Стенд.** Persistent-клон `bred4win32-20261219-153927-01` (golden win11-24h2, WinAppDriver), `DebugStatic`, `tools/accept_vm` в режиме smoke: S1,S2,S12,S5. Все действия — внутри гостя (WM_COMMAND, реальные клики, скриншоты `CopyFromScreen`), exe на хосте не запускался; клон оставлен для дневной серии.
+
+**S12 (новая).** Find через WM_COMMAND 404, паттерн `alpha` через WM_SETTEXT + CBN_EDITCHANGE, Next через WM_COMMAND 108. Ассерты: счётчик `1 of 20`; пиксели заливки по ROI панели — светлая тема teal `#D6F5F0` 842 px, живая смена на тёмную — amber `#4A421F` 842 px при нуле stale teal, возврат света — teal 910 px, после закрытия виджета — 0 teal/amber; текст поля поиска виден на всех трёх этапах (контраст к доминирующему фону 80 px + `GetWindowText` = `alpha`). Итог: PASS, 30 шагов, `flo exit: 0`, без `LEAK`.
+
+**Найденный дефект (pre-existing).** При живой смене системной темы edit внутри combo-поля поиска не перерисовывал текст: цвет оставался от прошлой темы (белым на белом), при этом текст в контроле был (`GetWindowText` = `alpha`, счётчик и оверлей живы) — страдала только отрисовка. Воспроизведено и в тёмной теме, и после возврата в светлую; принудительный `WM_SETTEXT` или прямой `InvalidateRect(hwndItem)` возвращали текст. Причина — `RedrawWindow(RDW_ALLCHILDREN)` из dmlib доходит до combo, но не до его внутреннего edit. Фикс: `win_find_apply_theme` после ретемы инвалидирует `COMBOBOXINFO.hwndItem` (`GetComboBoxInfo`), с комментарием; к поисковому оверлею отношения не имеет. После фикса S12 даёт 80 px текста в light/dark/light-again; `test.bat fast` 81/81.
+
+**Артефакты.** `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261225-200809\` (`result.json`, `screens\s12-*.png`, `bred4_dbg.log`); предыдущий прогон без фикса — `...\20261225-195952\` (там текст поля в dark/light-again невидим).
+

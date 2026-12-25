@@ -1518,6 +1518,15 @@ void win_find_apply_theme(void)
     if (!F.inited) return;
     win_chrome_theme_window(F.self);
     win_chrome_theme_window(F.tooltip);
+    /* The combo's edit child keeps its previous text colors on a live theme
+     * switch: the popup-wide redraw reaches the combo but not its edit. */
+    if (F.combo_find) {
+        COMBOBOXINFO ci;
+        memset(&ci, 0, sizeof ci);
+        ci.cbSize = sizeof ci;
+        if (GetComboBoxInfo(F.combo_find, &ci) && ci.hwndItem)
+            InvalidateRect(ci.hwndItem, NULL, TRUE);
+    }
     InvalidateRect(F.self, NULL, TRUE);
 }
 
