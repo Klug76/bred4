@@ -150,6 +150,15 @@ static void indent_policy_apply(void)
     }
 }
 
+/* A pane must never hold a document the session no longer owns: detach both
+ * before win_session_install_* frees the outgoing pair, then attach the new
+ * document once. */
+void panes_detach_doc(void)
+{
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i]) win_edit_set_doc(g_panes[i], NULL);
+}
+
 void panes_set_doc(BrdDoc *doc)
 {
     /* The policy may override the install-pass language; settle it before
@@ -666,6 +675,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
         win_log(WIN_LOG_INFO, "prof: read %.1f ms / doc+maxscan %.1f ms",
                 qpc_ms(t0, tscan), qpc_ms(tscan, t1));
 
+    panes_detach_doc();
     recovery_forget();
     win_session_install_file(&g_session, file, doc, path, file->encoding,
                              file->bom_len != 0,
@@ -1991,6 +2001,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             /* no file at startup: an empty NoName document */
             BrdDoc *nd = brd_doc_new(g_pool);
             if (nd) {
+                panes_detach_doc();
                 win_session_install_new(&g_session, nd);
                 panes_set_doc(g_session.doc);
                 doc_ui_refresh();

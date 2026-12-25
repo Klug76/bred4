@@ -55,6 +55,7 @@ void doc_new(void)
         return;
     }
 
+    panes_detach_doc();
     recovery_forget();
     win_session_install_new(&g_session, nd);
     win_elevate_seen_reset();

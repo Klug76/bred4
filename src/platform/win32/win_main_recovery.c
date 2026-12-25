@@ -143,6 +143,7 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
     }
 
     brd_cells_max_prime(doc);
+    panes_detach_doc();
     recovery_forget();
     win_session_install_recovery(&g_session, file, doc, &info);
     win_elevate_seen_reset();

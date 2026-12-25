@@ -10964,6 +10964,52 @@ UTEST(Edit, SurrogatePairsClearOrphans)
     ASSERT_TRUE(line_is(0, "\xF0\x9F\x98\x80"));
 }
 
+/* Production install order: detach both panes, free the outgoing pair inside
+ * the session, attach the new document. With the old freed BrdDoc still in a
+ * pane, the synchronous SCAN_DONE from the first attach dereferences it. */
+UTEST(Edit, DocSwapDetachesBeforeInstall)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("old line\n");
+
+    static const char text[] = "k0=1\n";
+    const size_t n = sizeof text - 1;
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(buf != NULL);
+    memcpy(buf, text, n);
+    buf[n] = 0;
+    buf[n + 1] = 0;
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = brd_file_from_mem(buf, (uint32_t)n);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *next = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(next != NULL);
+    ASSERT_TRUE(brd_lex_attach(next, BRD_LANG_INI));
+    brd_cells_recompute_max(next);
+    const uint32_t next_id = next->doc_id;
+
+    win_edit_set_doc(g_edit, NULL);
+    win_edit_set_doc(g_edit2, NULL);
+    doc_free();
+    win_edit_set_doc(g_edit, next);
+    win_edit_set_doc(g_edit2, next);
+
+    MSG msg;
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    ASSERT_EQ(next_id, win_edit_doc_id(g_edit));
+    ASSERT_EQ(next_id, win_edit_doc_id(g_edit2));
+    ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+    ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit2), 0.001f);
+
+    g_file = file;
+    g_pool = pool;
+    g_doc = next;
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

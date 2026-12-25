@@ -162,6 +162,7 @@ enum {
 };
 
 /* Functions used across the win_main TUs. */
+void panes_detach_doc(void);
 void panes_set_doc(BrdDoc *doc);
 void win_main_apply_language_policy(void);
 void recovery_forget(void);

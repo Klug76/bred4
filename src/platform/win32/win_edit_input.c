@@ -599,6 +599,10 @@ void lex_prime(EditState *st)
         (void)lex_target(st, &vtop, &vbot);
         brd_lex_pin_rows_for(doc, (uintptr_t)st->pane, vtop, vbot + 1);
         (void)lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
+        /* the scan was finished by the sibling pane before this one was
+         * attached; show the completed mark and wake the other pane */
+        if (!brd_lex_scan_failed(doc))
+            lex_mark_complete(st);
         return;
     }
 

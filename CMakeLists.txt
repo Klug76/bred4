@@ -1498,6 +1498,14 @@ add_test(NAME fs_policy
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
 set_tests_properties(fs_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
+# Document-swap policy: panes are detached before the session frees the
+# outgoing document, so no pane can draw or touch a freed BrdDoc.
+add_test(NAME doc_swap_policy
+         COMMAND ${CMAKE_COMMAND}
+                 -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_doc_swap_policy.cmake)
+set_tests_properties(doc_swap_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+
 # Core layer policy: a new upward include (foundation -> document/edit)
 # must be reviewed and added to the baseline in the script.
 add_test(NAME core_layers

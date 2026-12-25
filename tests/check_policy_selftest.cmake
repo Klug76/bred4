@@ -178,6 +178,45 @@ case_file("${fw}" "src/platform/win32/sub/win_session.c"
 run_case(fs_win_canonical_bad "${tests_dir}/check_fs_policy.cmake" "${fw}"
          FALSE "sub/win_session\\.c")
 
+# ── document-swap policy ─────────────────────────────────────────────
+
+set(ds "${root}/doc_swap_good")
+case_file("${ds}" "src/platform/win32/win_main.c"
+  [=[void f(void) { panes_detach_doc(); win_session_install_file(); }
+void g(void) { panes_detach_doc(); win_session_install_new(); }
+]=])
+case_file("${ds}" "src/platform/win32/win_main_save.c" "void h(void) {}\n")
+case_file("${ds}" "src/platform/win32/win_main_recovery.c" "void i(void) {}\n")
+run_case(doc_swap_good "${tests_dir}/check_doc_swap_policy.cmake" "${ds}" TRUE "")
+
+set(ds "${root}/doc_swap_missing")
+case_file("${ds}" "src/platform/win32/win_main.c"
+  [=[void f(void) { win_session_install_file(); }
+]=])
+case_file("${ds}" "src/platform/win32/win_main_save.c" "void h(void) {}\n")
+case_file("${ds}" "src/platform/win32/win_main_recovery.c" "void i(void) {}\n")
+run_case(doc_swap_missing "${tests_dir}/check_doc_swap_policy.cmake" "${ds}"
+         FALSE "not preceded by panes_detach_doc")
+
+set(ds "${root}/doc_swap_late")
+case_file("${ds}" "src/platform/win32/win_main.c"
+  [=[void f(void) { win_session_install_file(); panes_detach_doc(); }
+]=])
+case_file("${ds}" "src/platform/win32/win_main_save.c" "void h(void) {}\n")
+case_file("${ds}" "src/platform/win32/win_main_recovery.c" "void i(void) {}\n")
+run_case(doc_swap_late "${tests_dir}/check_doc_swap_policy.cmake" "${ds}"
+         FALSE "not preceded by panes_detach_doc")
+
+set(ds "${root}/doc_swap_second")
+case_file("${ds}" "src/platform/win32/win_main.c"
+  [=[void f(void) { panes_detach_doc(); win_session_install_file();
+win_session_install_new(); }
+]=])
+case_file("${ds}" "src/platform/win32/win_main_save.c" "void h(void) {}\n")
+case_file("${ds}" "src/platform/win32/win_main_recovery.c" "void i(void) {}\n")
+run_case(doc_swap_second "${tests_dir}/check_doc_swap_policy.cmake" "${ds}"
+         FALSE "not preceded by panes_detach_doc")
+
 # ── filesystem policy (mac) ─────────────────────────────────────────
 
 set(fm "${root}/fs_mac_owner")
