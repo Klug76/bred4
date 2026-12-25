@@ -583,6 +583,88 @@ static void session_saved_commit(BrdTtyApp *a, bool have_final,
     flo_squeeze(a->pool);
 }
 
+static void session_apply_options(BrdTtyApp *a, const char *path,
+                                  BrdEncoding enc, bool bom, BrdEol eol)
+{
+    TtySession *s = &a->sess;
+    s->has_path = path && path[0];
+    s->path[0] = 0;
+    if (s->has_path) snprintf(s->path, sizeof s->path, "%s", path);
+    s->encoding = enc;
+    s->bom = bom;
+    s->eol_policy = eol;
+}
+
+static void elev_set_pending(BrdTtyApp *a, const char *path, BrdEncoding enc,
+                             bool bom, BrdEol eol)
+{
+    snprintf(a->elev.pending_path, sizeof a->elev.pending_path, "%s", path);
+    a->elev.pending_enc = enc;
+    a->elev.pending_bom = bom;
+    a->elev.pending_eol = eol;
+}
+
+static bool session_serialize_write(BrdTtyApp *a, const char *path,
+                                    BrdEncoding enc, bool bom, BrdEol eol,
+                                    TtyFileWriteResult *out_res,
+                                    uint32_t *out_err)
+{
+    *out_res = TTY_FILE_WRITE_FAILED;
+    *out_err = 0;
+    BrdSaveOpts opts = { enc, eol, bom };
+    size_t len = 0;
+    BrdSaveStats stats;
+    uint8_t *bytes = brd_doc_serialize(a->sess.doc, &opts, &len, &stats);
+    if (!bytes) return false;
+    *out_res = tty_file_write_atomic_ex(path, bytes, len, out_err);
+    free(bytes);
+    return true;
+}
+
+static bool elev_request(BrdTtyApp *a, const char *path, uint32_t werr,
+                         BrdEncoding enc, bool bom, BrdEol eol)
+{
+    char canon[sizeof a->elev.canonical];
+    canon[0] = 0;
+    TtyElevPre pre = tty_elevate_preflight(path, canon, sizeof canon);
+    if (pre == TTY_ELEV_PRE_OK && canon[0]) {
+        snprintf(a->elev.requested, sizeof a->elev.requested, "%s", path);
+        snprintf(a->elev.canonical, sizeof a->elev.canonical, "%s", canon);
+        elev_set_pending(a, path, enc, bom, eol);
+        tty_app_msg_clear(a);
+        return true;
+    }
+    const char *m = tty_elevate_pre_message(pre);
+    if (m) session_message_err(a, "%s", m);
+    else session_set_error(a, "Cannot save file", path, werr, true);
+    return false;
+}
+
+static TtySaveResult session_handle_write(BrdTtyApp *a, const char *path,
+                                          BrdEncoding enc, bool bom,
+                                          BrdEol eol, TtyFileWriteResult wr,
+                                          uint32_t werr, bool apply_now)
+{
+    if (wr == TTY_FILE_WRITE_FAILED) {
+        if (werr == EACCES || werr == EPERM) {
+            if (elev_request(a, path, werr, enc, bom, eol))
+                return TTY_SAVE_NEED_ELEVATE;
+            return TTY_SAVE_FAILED;
+        }
+        session_set_error(a, "Cannot save file", path, werr, true);
+        return TTY_SAVE_FAILED;
+    }
+    if (apply_now) session_apply_options(a, path, enc, bom, eol);
+    if (wr == TTY_FILE_WRITE_NOT_DURABLE) {
+        session_disk_commit(a, false, NULL);
+        session_message(a, "Saved but directory sync failed; file may "
+                           "not be durable");
+        return TTY_SAVE_NOT_DURABLE;
+    }
+    session_saved_commit(a, false, NULL);
+    return TTY_SAVE_OK;
+}
+
 TtySaveResult tty_session_save(BrdTtyApp *a)
 {
     TtySession *s = &a->sess;
@@ -590,48 +672,31 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
         session_message_err(a, "save: no file name");
         return TTY_SAVE_FAILED;
     }
-    BrdSaveOpts opts = { s->encoding, s->eol_policy, s->bom };
-    size_t len = 0;
-    BrdSaveStats stats;
-    uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
-    if (!bytes) {
+    TtyFileWriteResult wr;
+    uint32_t werr = 0;
+    if (!session_serialize_write(a, s->path, s->encoding, s->bom,
+                                 s->eol_policy, &wr, &werr)) {
         session_message_err(a, "save: serialize failed");
         return TTY_SAVE_FAILED;
     }
-    uint32_t werr = 0;
-    TtyFileWriteResult wr = tty_file_write_atomic_ex(s->path, bytes, len,
-                                                     &werr);
-    free(bytes);
-    if (wr != TTY_FILE_WRITE_OK) {
-        if (wr == TTY_FILE_WRITE_FAILED
-            && (werr == EACCES || werr == EPERM)) {
-            char canon[sizeof a->elev.canonical];
-            canon[0] = 0;
-            TtyElevPre pre = tty_elevate_preflight(s->path, canon, sizeof canon);
-            if (pre == TTY_ELEV_PRE_OK && canon[0]) {
-                snprintf(a->elev.requested, sizeof a->elev.requested, "%s",
-                         s->path);
-                snprintf(a->elev.canonical, sizeof a->elev.canonical, "%s",
-                         canon);
-                tty_app_msg_clear(a);
-                return TTY_SAVE_NEED_ELEVATE;
-            }
-            const char *m = tty_elevate_pre_message(pre);
-            if (m) session_message_err(a, "%s", m);
-            else session_set_error(a, "Cannot save file", s->path, werr, true);
-            return TTY_SAVE_FAILED;
-        }
-        if (wr == TTY_FILE_WRITE_NOT_DURABLE) {
-            session_disk_commit(a, false, NULL);
-            session_message(a, "Saved but directory sync failed; file may "
-                               "not be durable");
-            return TTY_SAVE_NOT_DURABLE;
-        }
-        session_set_error(a, "Cannot save file", s->path, werr, true);
+    return session_handle_write(a, s->path, s->encoding, s->bom, s->eol_policy,
+                                wr, werr, false);
+}
+
+TtySaveResult tty_session_save_as(BrdTtyApp *a, const char *path,
+                                  BrdEncoding enc, bool bom, BrdEol eol)
+{
+    if (!path || !path[0]) {
+        session_message_err(a, "save: no file name");
         return TTY_SAVE_FAILED;
     }
-    session_saved_commit(a, false, NULL);
-    return TTY_SAVE_OK;
+    TtyFileWriteResult wr;
+    uint32_t werr = 0;
+    if (!session_serialize_write(a, path, enc, bom, eol, &wr, &werr)) {
+        session_message_err(a, "save: serialize failed");
+        return TTY_SAVE_FAILED;
+    }
+    return session_handle_write(a, path, enc, bom, eol, wr, werr, true);
 }
 
 bool tty_session_disk_changed(BrdTtyApp *a)
@@ -651,27 +716,9 @@ void tty_session_elevate_enter(BrdTtyApp *a, bool resume_confirm,
     a->elev.goal = a->confirm_goal;
     a->elev.resume_confirm = resume_confirm;
     a->elev.apply_language = apply_language;
-    a->elev.restore_save_as = false;
-    a->elev.old_path[0] = 0;
-    a->elev.old_has_path = false;
-    a->elev.old_enc = a->sess.encoding;
-    a->elev.old_bom = a->sess.bom;
-    a->elev.old_eol = a->sess.eol_policy;
     a->confirm_goal = TTY_CONFIRM_ELEVATE;
     a->mode = TTY_MODE_CONFIRM;
     a->needs_paint = true;
-}
-
-static void elevate_restore_save_as(BrdTtyApp *a)
-{
-    if (!a->elev.restore_save_as) return;
-    TtySession *s = &a->sess;
-    snprintf(s->path, sizeof s->path, "%s", a->elev.old_path);
-    s->has_path = a->elev.old_has_path;
-    s->encoding = a->elev.old_enc;
-    s->bom = a->elev.old_bom;
-    s->eol_policy = a->elev.old_eol;
-    a->elev.restore_save_as = false;
 }
 
 void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
@@ -681,21 +728,27 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     TtyConfirmGoal goal = a->elev.goal;
     bool apply_lang = a->elev.apply_language;
     bool resume_confirm = a->elev.resume_confirm;
+    char path[sizeof a->elev.pending_path];
+    snprintf(path, sizeof path, "%s",
+             a->elev.pending_path[0] ? a->elev.pending_path : s->path);
+    BrdEncoding penc = a->elev.pending_path[0] ? a->elev.pending_enc
+                                               : s->encoding;
+    bool pbom = a->elev.pending_path[0] ? a->elev.pending_bom : s->bom;
+    BrdEol peol = a->elev.pending_path[0] ? a->elev.pending_eol
+                                          : s->eol_policy;
     a->mode = TTY_MODE_NONE;
     if (!yes) {
-        elevate_restore_save_as(a);
         a->confirm_goal = goal;
         a->save_resume = false;
         a->elev.active = false;
         session_message(a, "Save cancelled");
         return;
     }
-    BrdSaveOpts opts = { s->encoding, s->eol_policy, s->bom };
+    BrdSaveOpts opts = { penc, peol, pbom };
     size_t len = 0;
     BrdSaveStats stats;
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
     if (!bytes) {
-        elevate_restore_save_as(a);
         a->confirm_goal = goal;
         a->save_resume = false;
         a->elev.active = false;
@@ -719,6 +772,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
                   || out.result == TTY_ELEV_RES_UNVERIFIED
                   || out.result == TTY_ELEV_RES_UNVERIFIED_NO_STAT;
     if (committed) {
+        session_apply_options(a, path, penc, pbom, peol);
         session_saved_commit(a, true, &out.final_ident);
         if (apply_lang) tty_session_apply_language(a);
         a->confirm_goal = goal;
@@ -735,11 +789,9 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         if (resume_confirm) tty_keys_confirm_resume(a);
         return;
     }
-    bool restore_sa = a->elev.restore_save_as
-                   && out.result != TTY_ELEV_RES_NOT_DURABLE
-                   && out.result != TTY_ELEV_RES_CONFLICT;
     switch (out.result) {
     case TTY_ELEV_RES_NOT_DURABLE:
+        session_apply_options(a, path, penc, pbom, peol);
         session_disk_commit(a, true, &out.final_ident);
         session_message(a, "Saved (elevated) but directory sync failed; "
                            "file may not be durable");
@@ -767,7 +819,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         const char *m = tty_elevate_pre_message(out.pre);
         if (m) session_message(a, "%s", m);
         else if (out.err_no)
-            session_set_error(a, "Cannot save file", s->path, out.err_no, true);
+            session_set_error(a, "Cannot save file", path, out.err_no, true);
         else
             session_message_err(a, "Cannot save elevated: refused");
         break;
@@ -786,13 +838,12 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         if (out.pre != TTY_ELEV_PRE_OK && m)
             session_message(a, "%s", m);
         else if (out.err_no)
-            session_set_error(a, "Cannot save file", s->path, out.err_no, true);
+            session_set_error(a, "Cannot save file", path, out.err_no, true);
         else
             session_message_err(a, "Cannot save file: elevated save failed");
         break;
     }
     }
-    if (restore_sa) elevate_restore_save_as(a);
     a->confirm_goal = goal;
     a->save_resume = false;
     a->elev.active = false;

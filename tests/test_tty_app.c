@@ -9620,7 +9620,7 @@ UTEST(TtyApp, ElevateNoticeSurvivesLongSudo)
     fe_uninstall();
 }
 
-UTEST(TtyApp, ElevateSaveAsRollsBackPathOnCancel)
+UTEST(TtyApp, ElevateSaveAsKeepsCommittedPathUntilConfirm)
 {
     FakeElev fe;
     fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
@@ -9628,14 +9628,20 @@ UTEST(TtyApp, ElevateSaveAsRollsBackPathOnCancel)
     fake_init(&f);
     TempDir src;
     TempDir ro;
+    TempDir rec;
     ASSERT_TRUE(td_make(&src));
     ASSERT_TRUE(td_make(&ro));
+    ASSERT_TRUE(td_make(&rec));
     ASSERT_TRUE(td_write(&src, "orig.txt", "start\n"));
     ASSERT_TRUE(td_write(&ro, "target.txt", "old\n"));
     ASSERT_EQ(0, chmod(ro.dir, 0555));
     char orig[300], target[300];
     td_path(&src, "orig.txt", orig, sizeof orig);
     td_path(&ro, "target.txt", target, sizeof target);
+    char *orig_want = realpath(orig, NULL); /* macOS: /var -> /private/var */
+    ASSERT_TRUE(orig_want != NULL);
+    RecEnv env;
+    rec_env_begin(&env, &rec);
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
@@ -9654,20 +9660,79 @@ UTEST(TtyApp, ElevateSaveAsRollsBackPathOnCancel)
     save_opts_accept(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
     ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
-    ASSERT_TRUE(a.elev.restore_save_as);
-    ASSERT_TRUE(strcmp(a.sess.path, target) == 0);
+    ASSERT_TRUE(a.elev.active);
+    ASSERT_EQ(0, strcmp(a.elev.pending_path, target));
+    ASSERT_EQ(0, strcmp(a.elev.requested, target));
+    ASSERT_EQ(0, strcmp(a.sess.path, orig_want));
+
+    ASSERT_TRUE(tty_recovery_flush(&a, TTY_REC_FLUSH_SIGNAL));
+    TtyRecoveryHeader h;
+    ASSERT_EQ(TTY_REC_OK, tty_recovery_peek(a.rec.path, &h));
+    ASSERT_TRUE(h.has_path);
+    ASSERT_EQ(0, strcmp(h.path, orig_want));
 
     app_feed(&a, "n");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_EQ(0, fe.run_calls);
-    char *orig_want = realpath(orig, NULL); /* macOS: /var -> /private/var */
-    ASSERT_TRUE(orig_want != NULL);
-    ASSERT_TRUE(strcmp(a.sess.path, orig_want) == 0);
-    free(orig_want);
+    ASSERT_EQ(0, strcmp(a.sess.path, orig_want));
     ASSERT_TRUE(tty_session_dirty(&a));
     ASSERT_TRUE(strstr(a.msg, "Save cancelled") != NULL);
     tty_app_close(&a);
+    rec_env_end(&env);
+    free(orig_want);
+    ASSERT_EQ(0, chmod(ro.dir, 0755));
+    fe_uninstall();
+}
+
+UTEST(TtyApp, ElevateSaveAsCommitsPendingPathOnConfirm)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    fe.final_ident.size = 6;
+    fe.final_ident.mtime_ns = 77;
+    fe.final_ident.mode = 0100644;
+    fe.final_ident.nlink = 1;
+    FakeOps f;
+    fake_init(&f);
+    TempDir src, ro, rec;
+    ASSERT_TRUE(td_make(&src));
+    ASSERT_TRUE(td_make(&ro));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&src, "orig.txt", "start\n"));
+    ASSERT_TRUE(td_write(&ro, "target.txt", "old\n"));
+    ASSERT_EQ(0, chmod(ro.dir, 0555));
+    char orig[300], target[300];
+    td_path(&src, "orig.txt", orig, sizeof orig);
+    td_path(&ro, "target.txt", target, sizeof target);
+    RecEnv env;
+    rec_env_begin(&env, &rec);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, orig));
+    app_step(&a);
+    app_feed(&a, "Z");
+    app_step(&a);
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, target);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.confirm_target);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(1, fe.run_calls);
+    ASSERT_EQ(0, strcmp(fe.requested, target));
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(0, strcmp(a.sess.path, target));
+    ASSERT_FALSE(tty_session_dirty(&a));
+    tty_app_close(&a);
+    rec_env_end(&env);
     ASSERT_EQ(0, chmod(ro.dir, 0755));
     fe_uninstall();
 }

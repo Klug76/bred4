@@ -199,14 +199,28 @@ static TtyRecStatus parse_header(const uint8_t *buf, size_t len,
 
 /* ── claim ──────────────────────────────────────────────────────────── */
 
+/* Serialises claim/cleanup/source-claim metadata changes in the store. The
+ * lock file is persistent; it never takes the recovery.lock name check. */
+static bool rec_dir_lock(const char *dir, TtyFileLock *lock)
+{
+    lock->fd = -1;
+    char path[1400];
+    int n = snprintf(path, sizeof path, "%s/recovery.lock", dir);
+    if (n <= 0 || (size_t)n >= sizeof path) return false;
+    return tty_file_lock_path(path, lock, true, true, NULL);
+}
+
 bool tty_recovery_claim(TtyRecoveryClaim *c, uint64_t now_unix)
 {
     memset(c, 0, sizeof *c);
     c->lock.fd = -1;
     if (!tty_file_state_dir(c->dir, sizeof c->dir)) return false;
     if (!tty_file_make_dirs(c->dir, 0700)) return false;
+    TtyFileLock dl;
+    if (!rec_dir_lock(c->dir, &dl)) return false;
 
     long pid = (long)getpid();
+    bool ok = false;
     for (int n = 1; n <= 100; n++) {
         int len;
         if (n == 1)
@@ -216,10 +230,10 @@ bool tty_recovery_claim(TtyRecoveryClaim *c, uint64_t now_unix)
             len = snprintf(c->path, sizeof c->path,
                            "%s/rec-%ld-%llu-%d.tcr", c->dir, pid,
                            (unsigned long long)now_unix, n);
-        if (len <= 0 || (size_t)len >= sizeof c->path) return false;
+        if (len <= 0 || (size_t)len >= sizeof c->path) break;
 
         TtyFileStat st;
-        if (!tty_file_stat_ex(c->path, &st)) return false;
+        if (!tty_file_stat_ex(c->path, &st)) break;
         if (st.exists) continue;   /* an older crash keeps its name */
 
         snprintf(c->lock_path, sizeof c->lock_path, "%s.lock", c->path);
@@ -228,21 +242,20 @@ bool tty_recovery_claim(TtyRecoveryClaim *c, uint64_t now_unix)
                                &exists)) {
             c->have_lock = true;
             c->session_start = now_unix;
-            return true;
+            ok = true;
+            break;
         }
-        if (!exists) return false;   /* not writable, or a broken path */
+        if (!exists) break;   /* not writable, or a broken path */
         /* the name is held by someone; try the next one */
     }
-    return false;
+    tty_file_lock_release(&dl);
+    return ok;
 }
 
 void tty_recovery_release(TtyRecoveryClaim *c)
 {
     if (!c) return;
-    if (c->have_lock) {
-        tty_file_lock_release(&c->lock);
-        tty_file_remove(c->lock_path);
-    }
+    if (c->have_lock) tty_file_lock_release(&c->lock);
     memset(c, 0, sizeof *c);
     c->lock.fd = -1;
 }
@@ -482,9 +495,14 @@ void tty_recovery_cleanup(uint64_t now_unix)
 {
     char dir[1024];
     if (!tty_file_state_dir(dir, sizeof dir)) return;
+    TtyFileLock dl;
+    if (!rec_dir_lock(dir, &dl)) return;
     char **names = NULL;
     int count = 0;
-    if (!tty_file_list_dir(dir, &names, &count)) return;
+    if (!tty_file_list_dir(dir, &names, &count)) {
+        tty_file_lock_release(&dl);
+        return;
+    }
 
     for (int i = 0; i < count; i++) {
         const char *name = names[i];
@@ -544,6 +562,7 @@ void tty_recovery_cleanup(uint64_t now_unix)
             tty_recovery_retire(path, "unsupported");
     }
     tty_file_list_free(names, count);
+    tty_file_lock_release(&dl);
 }
 
 bool tty_recovery_claim_source(const char *container, TtyFileLock *lock)
@@ -552,8 +571,22 @@ bool tty_recovery_claim_source(const char *container, TtyFileLock *lock)
     char lock_path[1400];
     int n = snprintf(lock_path, sizeof lock_path, "%s.lock", container);
     if (n <= 0 || (size_t)n >= sizeof lock_path) return false;
+    char dir[1400];
+    const char *slash = strrchr(container, '/');
+    if (!slash || slash == container) {
+        snprintf(dir, sizeof dir, ".");
+    } else {
+        size_t dlen = (size_t)(slash - container);
+        if (dlen >= sizeof dir) return false;
+        memcpy(dir, container, dlen);
+        dir[dlen] = 0;
+    }
+    TtyFileLock dl;
+    if (!rec_dir_lock(dir, &dl)) return false;
     lock->fd = -1;
-    return tty_file_lock_path(lock_path, lock, false, true, NULL);
+    bool ok = tty_file_lock_path(lock_path, lock, false, true, NULL);
+    tty_file_lock_release(&dl);
+    return ok;
 }
 
 /* ── app layer: scheduling, flush, drop ─────────────────────────────── */
@@ -851,15 +884,12 @@ static void rec_apply_language(BrdTtyApp *a, const TtyRecoveryHeader *h)
     tty_session_apply_policy(a);
 }
 
-/* A temporary claim on a foreign container: drop it (and its now orphan
- * lock file) once the load/delete decision is made. */
+/* A temporary claim on a foreign container; the lock file is left for
+ * cleanup to reap once the container is gone. */
 static void rec_source_release(const char *container, TtyFileLock *lock)
 {
+    (void)container;
     tty_file_lock_release(lock);
-    if (!container || !container[0]) return;
-    char lock_path[1400];
-    int n = snprintf(lock_path, sizeof lock_path, "%s.lock", container);
-    if (n > 0 && (size_t)n < sizeof lock_path) tty_file_remove(lock_path);
 }
 
 static bool rec_restore(BrdTtyApp *a, const char *container)

@@ -64,6 +64,12 @@ typedef enum {
  * path and pending.canonical/requested are ready for the dialog. */
 TtySaveResult tty_session_save(struct BrdTtyApp *a);
 
+/* Save As: write to `path` with the chosen options; the session adopts
+ * them only after the write succeeds (or is NOT_DURABLE). On NEED_ELEVATE
+ * the target/options live in a.elev.pending_* until the dialog answers. */
+TtySaveResult tty_session_save_as(struct BrdTtyApp *a, const char *path,
+                                  BrdEncoding encoding, bool bom, BrdEol eol);
+
 /* Enter the TTY_CONFIRM_ELEVATE dialog after NEED_ELEVATE. resume_confirm
  * runs tty_keys_confirm_resume after a committed save (restoring the
  * original confirm_goal); apply_language is the Save As step. */

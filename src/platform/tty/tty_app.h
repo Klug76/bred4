@@ -92,21 +92,19 @@ typedef enum {
     TTY_REC_PROMPT_SINGLE
 } TtyRecPromptKind;
 
-/* Pending elevated-save flow: the original confirm goal/save resume and the
- * Save As rollback snapshot while the user answers the elevation dialog. */
+/* Pending elevated-save flow: the target path/options and the original
+ * confirm goal while the user answers the elevation dialog. */
 typedef struct {
     bool          active;
     bool          resume_confirm;
     bool          apply_language;
-    bool          restore_save_as;
-    bool          old_has_path;
-    BrdEncoding   old_enc;
-    bool          old_bom;
-    BrdEol        old_eol;
     TtyConfirmGoal goal;
     char          requested[4096];
     char          canonical[4096];
-    char          old_path[4096];
+    char          pending_path[4096];
+    BrdEncoding   pending_enc;
+    bool          pending_bom;
+    BrdEol        pending_eol;
 } TtyElevPending;
 
 typedef struct {

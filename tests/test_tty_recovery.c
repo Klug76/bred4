@@ -473,6 +473,24 @@ UTEST(TtyRecovery, CleanupKeepsLiveLockWithoutContainer)
     flo_pool_destroy(pool);
 }
 
+UTEST(TtyRecovery, ReleaseLeavesLockForCleanup)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    use_dir(&td);
+    TtyRecoveryClaim claim;
+    ASSERT_TRUE(tty_recovery_claim(&claim, 1234));
+    char lock_path[1400];
+    snprintf(lock_path, sizeof lock_path, "%s", claim.lock_path);
+    tty_recovery_release(&claim);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(lock_path, &st));
+    ASSERT_TRUE(st.exists);
+    tty_recovery_cleanup(1234);
+    ASSERT_TRUE(tty_file_stat_ex(lock_path, &st));
+    ASSERT_FALSE(st.exists);
+}
+
 UTEST(TtyRecovery, LoadRejectsTruncatedBody)
 {
     TempDir td;
