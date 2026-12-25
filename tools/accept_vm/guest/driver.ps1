@@ -1527,10 +1527,15 @@ $f.Height = 120
              $waitTextOk) ("found={0} owner={1} text={2}" -f
              ($null -ne $waitWin), $waitOwnerOk, $waitTextOk)
         if ($waitWin) {
+            $wbtn = [Bred4Win]::GetDlgItem($waitWin.hwnd, 2)
+            $wbtnOk = ($wbtn -ne [IntPtr]::Zero) -and
+                      [Bred4Win]::IsWindowVisible($wbtn)
+            Step 's9-wait-cancel-button' $wbtnOk `
+                ("btn=0x{0:X}" -f $wbtn.ToInt64())
             [void][Bred4Win]::PostMessageW($waitWin.hwnd, 0x0010,
                                            [IntPtr]::Zero, [IntPtr]::Zero)
             [void][Bred4Win]::PostMessageW($waitWin.hwnd, 0x0111,
-                                           [IntPtr]2, [IntPtr]::Zero)
+                                           [IntPtr]1, [IntPtr]::Zero)
             [void][Bred4Win]::PostMessageW($waitWin.hwnd, 0x0112,
                                            [IntPtr]0xF060, [IntPtr]::Zero)
             Start-Sleep -Milliseconds 250
@@ -1590,6 +1595,65 @@ $f.Height = 120
         Shot 's9-after-cancel'
         if (-not ($goneC -and $childGoneC -and $sameC -and $dirtyC -and
                   $enabledC)) { return }
+
+        # A2: cancel from the parent wait dialog while the child dialog is up
+        Start-Sleep -Milliseconds 300
+        Post-Cmd $parentHwnd 202 | Out-Null
+        $firstA2 = Wait-AppDialog $parentPid 8000
+        Step 's9-a2-first-dialog' ($null -ne $firstA2) 'access denied dialog'
+        if ($firstA2) {
+            $mA2 = Click-TaskButton -dlg $firstA2.hwnd `
+                -label 'Save with administrator rights' -fallbackId 107
+            $goneA20 = Wait-WindowClosed $firstA2.hwnd 4000
+            $chA2 = Wait-SaveDialog $parentPid 15000
+            Step 's9-a2-child-dialog' ($goneA20 -and $chA2.kind -eq 'child') `
+                ("kind={0} method={1}" -f $chA2.kind, $mA2)
+            if ($chA2.kind -eq 'child') {
+                $waitA2 = $null
+                $wdl = (Get-Date).AddMilliseconds(4000)
+                do {
+                    $waitA2 = @(Get-AllTopWindows | Where-Object {
+                        $_.pid -eq $parentPid -and $_.cls -eq '#32770' -and
+                        $_.title -eq 'Bred4' -and $_.visible }) |
+                        Select-Object -First 1
+                    if ($waitA2) { break }
+                    Start-Sleep -Milliseconds 100
+                } while ((Get-Date) -lt $wdl)
+                Step 's9-a2-wait-dialog' ($null -ne $waitA2) 'wait dialog'
+                if ($waitA2) {
+                    $wbtnA2 = [Bred4Win]::GetDlgItem($waitA2.hwnd, 2)
+                    $wbtnA2Ok = ($wbtnA2 -ne [IntPtr]::Zero) -and
+                                [Bred4Win]::IsWindowVisible($wbtnA2)
+                    Step 's9-a2-wait-cancel-button' $wbtnA2Ok `
+                        ("btn=0x{0:X}" -f $wbtnA2.ToInt64())
+                    Shot 's9-a2-before-wait-cancel'
+                    [void][Bred4Win]::PostMessageW($waitA2.hwnd, 0x0111,
+                                                   [IntPtr]2, [IntPtr]::Zero)
+                    $waitGoneA2 = Wait-WindowClosed $waitA2.hwnd 5000
+                    $childGoneA2 = Wait-OnlyBred4Pid $parentPid 8000
+                    Start-Sleep -Milliseconds 400
+                    $bytesA2 = [IO.File]::ReadAllBytes($target)
+                    $sameA2 = Test-BytesEqual $bytesA2 $initial
+                    $dirtyA2 = (Get-MainTitle $parentPid).Contains('*')
+                    $enabledA2 = [Bred4Win]::IsWindowEnabled($parentHwnd)
+                    $fgA2 = [Bred4Win]::GetForegroundWindow()
+                    $focusA2 = Get-FocusOf $parentHwnd
+                    Shot 's9-after-wait-cancel'
+                    Step 's9-wait-cancel' ($waitGoneA2 -and $childGoneA2 -and
+                        $sameA2 -and $dirtyA2 -and $enabledA2) `
+                        ("waitGone={0} childGone={1} same={2} dirty={3} enabled={4}" `
+                         -f $waitGoneA2, $childGoneA2, $sameA2, $dirtyA2,
+                         $enabledA2)
+                    Step 's9-wait-cancel-fg-focus' (($fgA2 -eq $parentHwnd) -and
+                        ($focusA2 -eq $pane.hwnd)) `
+                        ("fg=0x{0:X} focus=0x{1:X} want=0x{2:X}" -f
+                         $fgA2.ToInt64(), $focusA2.ToInt64(),
+                         $pane.hwnd.ToInt64())
+                    if (-not ($waitGoneA2 -and $childGoneA2 -and $sameA2 -and
+                              $dirtyA2 -and $enabledA2)) { return }
+                }
+            }
+        }
 
         # B: first save, elevated-child Continue
         Start-Sleep -Milliseconds 300

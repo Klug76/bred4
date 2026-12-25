@@ -44,8 +44,11 @@
   кнопками `Save with administrator rights`/`Save As...`/`Cancel` (default
   Cancel), видимость и содержимое elevated-child TaskDialog (полный путь,
   размер, `replacing existing file`, default Cancel), parent-owned modal
-  wait-диалог (owner=main, текст, блокировка WM_CLOSE/IDOK/IDCANCEL/SC_CLOSE),
-  `HWND_TOPMOST` child и клик по main во время child-диалога, Cancel без
+  wait-диалог (owner=main, текст, кнопка Cancel видима, блокировка
+  WM_CLOSE/IDOK/SC_CLOSE), Cancel из wait-модала (фаза A2: wait и child
+  закрываются, файл и dirty не меняются, фокус возвращается, seen не
+  ставится), `HWND_TOPMOST` child и клик по main во время child-диалога,
+  Cancel без
   записи и без seen-флага, Continue с записью и `saved elevated ok … (tier 1)`,
   возврат foreground главному окну и фокуса edit-панели после
   Continue/Cancel/CHANGED (с фоновым WinForms-окном за Bred4), пропуск первого
