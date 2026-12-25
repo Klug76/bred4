@@ -246,3 +246,13 @@
 **Проверка.** Правки только в Markdown и release-skill, код не менялся: `test.bat fast` 81/81 (Debug, policy и hermetic включены). `gate.bat` не гонялся — собирать нечего.
 
 **Дальше.** По решению автора: остаток матрицы отказов (отмена на медленном канале, нехватка места, не-PE unit, отказы путей, второе окно) и/или релиз с апдейтером и E2E. До релиза — офлайн-бэкап PFX `%USERPROFILE%\.bred4\update-signing-key.pfx` и пароля.
+
+## 2026-12-25 — P3 аудита Win32: план, аудит плана, S1–S6
+
+**План и аудит.** `docs/notes/plan_p3_2026-12-25.md` (v3) и `audit_plan_p3_2026-12-25.md`: все 21 пункт P3 сверены с кодом 25.12 (часть находок уже была закрыта: multi-file DnD, close у cmdlist-таргета). Независимый аудит плана дал 3 P1 (арифметика temp-имени, маски sweep, правило сброса суррогатов), 18 P2 и 7 P3; план переписан. Замеры по ходу: `FILE_BASIC_INFO.ChangeTime` не меняется при перезаписи и `SetFileTime`, поэтому строгость stat держится на volume/index, а внутристрочная правка того же размера с восстановленным mtime — принятое ограничение; хеш-схема короткого temp-имени давала выигрыш в пару символов и заменена на детерминированное `.b4<leaf>.tmp` (path+7, до 252); `CreateDirectoryW` держит лимит `MAX_PATH-12` (248) — тестовые каталоги до 247.
+
+**S1–S6.** Файловый слой: temp-имена, sweep, volume/index в `WinFileStat`; настройки: per-field 3-way merge, `.bad` для битого `settings.ini`; legacy-фильтр: пара целиком; goto-резолвер; preview чистится на всех ошибках; D2D: guards `out == NULL`, mutex фабрики, HWND 0×0 = `S_OK`, PNG-дампы в wrap отказывают и клампятся 16384; печать: free dev-handles только при `SUCCEEDED`, PRINT без DC — лог и тост; суррогаты: high/low/прочее и сброс на keydown; DnD: тост о пропущенных длинных путях; recovery: валидатор claim, child-env 0/1/-1, `unclaim` на отказах spawn; старт: `app_shutdown` на ранних отказах, guard layout; `/guard:cf` в compile+link (CFG-таблица 221 функция, DebugAsan собирается).
+
+**Тесты.** `test.bat fast` 81/81 после каждого этапа; новые кейсы в `test_file_io_win32` (длинные пути 245/253, sweep, stat/identity), `test_session_win32` (подмена файла с теми же size/mtime), `test_prefs_win32` (merge, cap, `.bad`), `test_dlg_filters_win32` (пара-атомарность, goto), `test_edit_win32` (суррогаты через `win_edit_debug_char`), `test_render_win32` (PNG dims, `out == NULL`, HWND 0×0), `test_recovery_win32` (валидатор claim, child-env), `test_win_drop_win32` (текст о пропущенных). Документы: `ARCHITECTURE.md` (temp/sweep/stat, PNG), `win_file_io.h`, `win_recovery.h`.
+
+**Дальше.** Следующая задача по решению автора — подсветка всех совпадений; остаток приёмки апдейтера и релиз — отдельно.

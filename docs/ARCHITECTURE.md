@@ -218,6 +218,19 @@ find-хит, reload-анкоры и clipboard-движок через
    `check_fs_policy_mac.cmake` (`DocLoader`/`FileState`/`FileWriter`/
    `MacSession`/state stores).
 
+   **Windows save: temp names and stale cleanup (25.12).**
+   `win_file_write_atomic` пишет sibling-temp `<path>.<pid>.<tick>.<attempt>.tmp`;
+   у `MAX_PATH` — детерминированное `<dir>\.b4<leaf>.tmp` (длина `path + 7`,
+   влезает до пути 252), при коллизии — прямое сохранение с WARN. Перед
+   записью `win_file_cleanup_temps` удаляет только имена строгой формы этого
+   документа старше суток на fixed/ramdisk, один раз на документ за процесс.
+   Прямой `TRUNCATE_EXISTING` остаётся для hardlink/reparse, ACL-запрета на
+   sibling и когда не влезают оба имени (логируется). `WinFileStat` несёт
+   volume/file-index, снятые с хендла, и сравнивает их на fixed/ramdisk:
+   подмена файла с теми же size/mtime видна, внутристрочная правка того же
+   размера с восстановленным mtime — принятое ограничение (ChangeTime на
+   такой записи не меняется, замерено).
+
    **Windows elevated save (21.12).** `win_elevate.[ch]` — единственный
    владелец pipe-протокола: `ACCESS_DENIED` от обычного
    `win_file_write_atomic` при локальном fixed/ramdisk target, не-elevated
@@ -846,7 +859,8 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   сторож.
 - Рендер: numeric-кейсы (сетка, слоты, реальный шейпинг, edit-control, monkey) в ctest;
   PNG-дампы — env-gated/manual (`BRED4_PNG`, `BRED4_PNG_ASSET`, `BRED4_PNG_PT`,
-  `BRED4_PNG_ROW`), в ctest не входят. В дебаг-сборке рендер пишет лог-ассерты
+  `BRED4_PNG_ROW`), в ctest не входят; в wrap-режиме дамп отказывает, размеры
+  клампятся в 16384 px по стороне. В дебаг-сборке рендер пишет лог-ассерты
   (`DrawGlyphRun rejected`, `utf16 clusters != map`, `cluster sum != width`).
 - Стрессы: `sample_minified.js` (2.3 МБ одна строка) — слайсинг/скролл; emoji/CJK/RI-ассеты — кластеризация/сетка.
 - Визуальные: ASCII-таблицы и ASCII-art — выравнивание колонок = критерий моноширинности.
