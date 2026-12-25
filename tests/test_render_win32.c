@@ -4033,6 +4033,52 @@ UTEST(render, d3d_resize_failure_recreates_and_clamps)
     brd_d2d_factory_release(d2d);
 }
 
+UTEST(render, PngDimsClamp)
+{
+    uint32_t w = 0, h = 0;
+    ASSERT_FALSE(win_edit_png_dims_debug(0, 10, 20.0f, &w, &h));
+    ASSERT_FALSE(win_edit_png_dims_debug(100, 0, 20.0f, &w, &h));
+    ASSERT_FALSE(win_edit_png_dims_debug(100, 10, 0.0f, &w, &h));
+    ASSERT_FALSE(win_edit_png_dims_debug(16385, 10, 20.0f, &w, &h));
+    ASSERT_FALSE(win_edit_png_dims_debug(100, 1000, 20.0f, &w, &h));
+    ASSERT_FALSE(win_edit_png_dims_debug(100, 10, 20.0f, NULL, &h));
+    ASSERT_TRUE(win_edit_png_dims_debug(100, 10, 20.0f, &w, &h));
+    ASSERT_EQ(100u, w);
+    ASSERT_EQ(203u, h);
+}
+
+UTEST(render, NullOutParams)
+{
+    ASSERT_TRUE(brd_d2d_factory_create(NULL) == E_POINTER);
+    ASSERT_TRUE(brd_dw_factory_create(NULL) == E_POINTER);
+    ASSERT_TRUE(brd_d2d_cmdlist_target_create(NULL, NULL) == E_POINTER);
+    ASSERT_TRUE(brd_d2d_target_create_brush(NULL, (BrdColor){ 0 }, NULL)
+                == E_POINTER);
+    ASSERT_TRUE(brd_png_canvas_create(NULL, 1, 1, NULL) == E_POINTER);
+    ASSERT_TRUE(brd_dw_create_text_format(NULL, L"x", 12.0f, NULL)
+                == E_POINTER);
+    ASSERT_TRUE(brd_dw_create_text_layout(NULL, L"x", 1, NULL, 10.0f, 10.0f,
+                                          NULL) == E_POINTER);
+    brd_dw_measure_cell(NULL, NULL, NULL, NULL, NULL);
+    brd_dw_measure_ascent(NULL, NULL, NULL);
+    ASSERT_TRUE(brd_d2d_target_resize(NULL, 0, 0) == E_POINTER);
+}
+
+UTEST(render, HwndTargetResizeZero)
+{
+    if (!g_wnd && !ensure_renderer()) ASSERT_TRUE(0);
+    BrdD2DFactory *f = NULL;
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_factory_create(&f)));
+    BrdRenderTarget *rt = NULL;
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_create_hwnd_target(f, g_wnd, 64, 32, NULL,
+                                                     &rt)));
+    ASSERT_TRUE(rt != NULL);
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_target_resize(rt, 0, 0)));
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_target_resize(rt, 80, 40)));
+    brd_d2d_target_release(rt);
+    brd_d2d_factory_release(f);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

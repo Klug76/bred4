@@ -153,4 +153,11 @@ typedef struct {
 #endif
 } EditRendererVtbl;
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
+/* PNG dump size clamp used by the D2D backend (pure, no renderer). False
+ * when a side is outside [1, 16384] or the input is not a valid row range. */
+bool win_edit_png_dims_debug(uint32_t width, int rows, float line_h,
+                             uint32_t *out_w, uint32_t *out_h);
+#endif
+
 const EditRendererVtbl *win_edit_renderer_d2d(void);

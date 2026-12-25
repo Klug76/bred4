@@ -972,12 +972,16 @@ static int             s_d2d_factory_refs = 0;
 static IDWriteFactory *s_dw_factory       = NULL;
 static int             s_dw_factory_refs  = 0;
 /* The print machine may release its DWrite factory on a pool thread
- * (teardown), while the UI creates or drops the screen renderer. */
+ * (teardown), while the UI creates or drops the screen renderer. The D2D
+ * factory is UI-only today, but its refcount follows the same rule. */
 static std::mutex      s_dw_mutex;
+static std::mutex      s_d2d_mutex;
 
 HRESULT brd_d2d_factory_create(BrdD2DFactory **out)
 {
+    if (!out) return E_POINTER;
     *out = NULL;
+    std::lock_guard<std::mutex> g(s_d2d_mutex);
     if (!s_d2d_factory) {
         ID2D1Factory *f = NULL;
         HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &f);
@@ -992,6 +996,7 @@ HRESULT brd_d2d_factory_create(BrdD2DFactory **out)
 void brd_d2d_factory_release(BrdD2DFactory *f)
 {
     if (!f) return;
+    std::lock_guard<std::mutex> g(s_d2d_mutex);
     if (f != s_d2d_factory) { f->Release(); return; }
     if (s_d2d_factory_refs > 0 && --s_d2d_factory_refs == 0) {
         f->Release();
@@ -1001,6 +1006,7 @@ void brd_d2d_factory_release(BrdD2DFactory *f)
 
 HRESULT brd_dw_factory_create(BrdDWFactory **out)
 {
+    if (!out) return E_POINTER;
     *out = NULL;
     std::lock_guard<std::mutex> g(s_dw_mutex);
     if (!s_dw_factory) {
@@ -1067,6 +1073,9 @@ void brd_dw_render_params_release(BrdRenderParams *rp)
 HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
                                   float size_px, BrdTextFormat **out)
 {
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!f) return E_INVALIDARG;
     IDWriteTextFormat *fmt = NULL;
     HRESULT hr = f->CreateTextFormat(
         family, NULL,
@@ -1120,6 +1129,7 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
                          float *out_cell_w, float *out_line_h,
                          float *out_ascent)
 {
+    if (!f || !fmt || !out_cell_w || !out_line_h || !out_ascent) return;
     *out_cell_w = 0.0f;
     *out_line_h = 0.0f;
     *out_ascent = 0.0f;
@@ -1160,6 +1170,7 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
 void brd_dw_measure_ascent(BrdDWFactory *f, BrdTextFormat *fmt,
                            float *out_ascent)
 {
+    if (!f || !fmt || !out_ascent) return;
     *out_ascent = 0.0f;
     const WCHAR k_line[] = L"Mg";
     IDWriteTextLayout *tmp = NULL;
@@ -1181,7 +1192,9 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
                                   float max_w, float max_h,
                                   BrdTextLayout **out)
 {
+    if (!out) return E_POINTER;
     *out = NULL;
+    if (!f || !fmt) return E_INVALIDARG;
     IDWriteTextLayout *layout = NULL;
     HRESULT hr = f->CreateTextLayout(str, len, fmt,
                                             max_w, max_h, &layout);
@@ -1505,8 +1518,9 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
 HRESULT brd_d2d_cmdlist_target_create(BrdD2DDevice *dev,
                                       BrdRenderTarget **out)
 {
+    if (!out) return E_POINTER;
     *out = NULL;
-    if (!dev || !out) return E_POINTER;
+    if (!dev) return E_POINTER;
     ID2D1DeviceContext *ctx = NULL;
     HRESULT hr = dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
                                           &ctx);
@@ -1612,6 +1626,8 @@ HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)
     }
     if (rt->kind == TargetKind::Wic) return E_NOTIMPL;
     if (!rt->hwnd) return E_FAIL;
+    /* a minimized window keeps its buffers, like the D3D target */
+    if (!w || !h) return S_OK;
     return rt->hwnd->Resize(D2D1::SizeU(w, h));
 }
 
@@ -1669,6 +1685,8 @@ void brd_d2d_target_clear(BrdRenderTarget *rt, BrdColor color)
 HRESULT brd_d2d_target_create_brush(BrdRenderTarget *rt, BrdColor color,
                                     BrdBrush **out)
 {
+    if (!out) return E_POINTER;
+    *out = NULL;
     if (!rt || !rt->base) return E_POINTER;
     ID2D1SolidColorBrush *brush = NULL;
     HRESULT hr = rt->base->CreateSolidColorBrush(as_color(color), &brush);
@@ -1857,6 +1875,7 @@ static HRESULT ensure_wic(void)
 HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
                               BrdPNGCanvas **out)
 {
+    if (!out) return E_POINTER;
     *out = NULL;
     if (!d2d || !width || !height) return E_INVALIDARG;
     HRESULT hr = ensure_wic();

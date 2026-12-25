@@ -638,7 +638,13 @@ static void print_job_from_dialog(PrintSession *s, PRINTDLGEXW *pd)
 {
     HDC hdc = pd->hDC;
     pd->hDC = NULL;
-    if (!hdc) return;
+    if (!hdc) {
+        /* PD_RETURNDC promises a DC; a broken driver returning PRINT
+         * without one must not look like a successful job */
+        win_log(WIN_LOG_ERROR, "print: gdi: PRINT without a device context");
+        win_toast_show(L"Printing failed (see bred4_dbg.log).");
+        return;
+    }
     /* a replace while the dialog was up cannot happen on this thread;
      * the flag is the belt the plan asks for */
     if (s->closing || s->cancel) {
@@ -1027,8 +1033,12 @@ static bool measure_default(HWND owner, PrintSession *s, uint32_t tab)
                     (unsigned long)hr, pd->hDevMode ? 1 : 0,
                     pd->hDevNames ? 1 : 0);
         }
-        if (pd->hDevMode) GlobalFree(pd->hDevMode);
-        if (pd->hDevNames) GlobalFree(pd->hDevNames);
+        /* On failure PrintDlgExW leaves hDevMode/hDevNames undefined:
+         * freeing them would be free(garbage). */
+        if (SUCCEEDED(hr)) {
+            if (pd->hDevMode) GlobalFree(pd->hDevMode);
+            if (pd->hDevNames) GlobalFree(pd->hDevNames);
+        }
         free(pd);
         if (measured) return true;
 

@@ -2119,18 +2119,50 @@ static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
 }
 
 #ifdef BRED4_RENDER_DIAGNOSTICS
+#define PNG_DIM_MAX 16384u
+
+static bool png_dims(uint32_t width, int rows, float line_h,
+                     UINT32 *out_w, UINT32 *out_h)
+{
+    if (!out_w || !out_h || width == 0 || rows <= 0 || !(line_h > 0.0f))
+        return false;
+    const double h = (double)PAD_TOP_PX + (double)rows * (double)line_h + 2.0;
+    if ((double)width > (double)PNG_DIM_MAX || h > (double)PNG_DIM_MAX)
+        return false;
+    *out_w = width;
+    *out_h = (UINT32)h;
+    return true;
+}
+
+#ifdef BRED4_RENDER_DIAGNOSTICS
+bool win_edit_png_dims_debug(uint32_t width, int rows, float line_h,
+                             uint32_t *out_w, uint32_t *out_h)
+{
+    return png_dims(width, rows, line_h, out_w, out_h);
+}
+#endif
+
 static bool d2d_render_png(EditRenderer *r, const BrdView *view,
                            int first_row, int row_count, const WCHAR *path)
 {
     if (!r->rt && !create_device_resources(r)) return false;
     if (first_row < 0 || first_row >= view->doc->line_count) return false;
+    if (view_wrap(view)) {
+        win_log(WIN_LOG_WARN, "png: wrap mode is not supported");
+        return false;
+    }
     if (row_count <= 0
         || first_row + row_count > view->doc->line_count)
         row_count = view->doc->line_count - first_row;
 
-    UINT32 height = (UINT32)(PAD_TOP_PX + (float)row_count * r->line_h) + 2;
+    UINT32 width = 0, height = 0;
+    if (!png_dims(r->width, row_count, r->line_h, &width, &height)) {
+        win_log(WIN_LOG_WARN, "png: %d rows at %.2f px do not fit %u px",
+                row_count, (double)r->line_h, (unsigned)PNG_DIM_MAX);
+        return false;
+    }
     BrdPNGCanvas *png = NULL;
-    if (FAILED(brd_png_canvas_create(r->d2d, r->width, height, &png))) {
+    if (FAILED(brd_png_canvas_create(r->d2d, width, height, &png))) {
         win_log(WIN_LOG_ERROR, "png: canvas create failed");
         return false;
     }
