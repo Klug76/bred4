@@ -939,6 +939,14 @@ static void install_flow(HWND owner, const WinUpdateRelease *rel)
                              L"The update failed verification and was not "
                              L"installed.");
                 break;
+            case WIN_ELEVATE_INSTALLED_UNVERIFIED:
+                win_log(WIN_LOG_ERROR,
+                        "update: installed file failed the final hash check");
+                show_problem(owner,
+                             L"The update was installed but failed the final "
+                             L"check. Reinstall Bred4 to be sure the copy is "
+                             L"correct.");
+                break;
             case WIN_ELEVATE_WRITE_FAILED:
                 show_problem(owner,
                              L"The program file could not be replaced.");

@@ -40,6 +40,7 @@ typedef enum {
     WIN_ELEVATE_BAD_REQUEST,
     WIN_ELEVATE_NOT_ELEVATED,
     WIN_ELEVATE_VERIFY_FAILED,
+    WIN_ELEVATE_INSTALLED_UNVERIFIED,
     WIN_ELEVATE_NOT_NEWER,
     WIN_ELEVATE_PROTOCOL_ERROR,
     WIN_ELEVATE_LAUNCH_FAILED,
@@ -128,6 +129,13 @@ bool win_elevate_decode_update_request(
     WinElevateRequestHeader *out);
 
 bool win_elevate_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
+
+/* True when the payload bytes are exactly the ones the signed manifest
+ * describes (size and sha256). The elevated update child uses it before it
+ * offers to replace its own image. */
+bool win_elevate_payload_matches(const BrdUpdateManifest *m,
+                                 const uint8_t *exe, size_t exe_len);
+
 bool win_elevate_validate_target_path(const WCHAR *path,
                                       WCHAR norm[MAX_PATH]);
 bool win_elevate_display_path(const WCHAR *path, WCHAR *out, size_t cap);

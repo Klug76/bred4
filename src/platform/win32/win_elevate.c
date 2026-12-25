@@ -341,6 +341,15 @@ bool win_elevate_sha256(const uint8_t *data, size_t len, uint8_t out[32])
     return ok;
 }
 
+bool win_elevate_payload_matches(const BrdUpdateManifest *m,
+                                 const uint8_t *exe, size_t exe_len)
+{
+    if (!m || !exe || exe_len == 0 || m->size != exe_len) return false;
+    uint8_t digest[32];
+    return win_elevate_sha256(exe, exe_len, digest)
+        && memcmp(digest, m->sha256, sizeof digest) == 0;
+}
+
 static bool sha_file(const WCHAR *path, uint8_t out[32], uint64_t *out_size,
                      DWORD *out_err)
 {
@@ -1192,7 +1201,7 @@ static void execute_elevation(ElevJob *job)
             if (n == 0 || n >= ARRAYSIZE(self)
                 || !sha_file(self, got, NULL, NULL)
                 || memcmp(got, job->expected_sha, 32) != 0) {
-                job->result.status = WIN_ELEVATE_VERIFY_FAILED;
+                job->result.status = WIN_ELEVATE_INSTALLED_UNVERIFIED;
                 return;
             }
         }
@@ -1815,8 +1824,8 @@ static int child_update(ElevPipe *io, uint32_t version,
     if (!win_update_verify_manifest(man, man_len, sig, 64)
         || brd_update_manifest_parse((const char *)man, man_len, &m)
                != BRD_UPDATE_MANIFEST_OK
-        || m.size != exe_len
-        || !win_update_pe_is_x64(exe, exe_len)) {
+        || !win_update_pe_is_x64(exe, exe_len)
+        || !win_elevate_payload_matches(&m, exe, exe_len)) {
         return child_fail(io, version, req->nonce,
                           WIN_ELEVATE_PROTO_VERIFY_FAILED, ERROR_CRC,
                           req->payload_size, req->payload_sha256);

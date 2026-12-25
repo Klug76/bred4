@@ -439,6 +439,64 @@ UTEST(Elevate, ManifestSignatureRejected)
                                              strlen(manifest), sig, 63));
 }
 
+static bool manifest_for(const uint8_t *exe, size_t len,
+                         uint64_t declared_size, BrdUpdateManifest *out)
+{
+    uint8_t digest[32];
+    if (!win_update_sha256(exe, len, digest)) return false;
+    static const char hex_digits[] = "0123456789abcdef";
+    char hex[65];
+    for (int i = 0; i < 32; i++) {
+        hex[i * 2] = hex_digits[digest[i] >> 4];
+        hex[i * 2 + 1] = hex_digits[digest[i] & 0x0F];
+    }
+    hex[64] = 0;
+
+    char json[512];
+    int n = snprintf(json, sizeof json,
+                     "{\"schema\":1,\"product\":\"bred4\","
+                     "\"version\":\"0.3.4\",\"arch\":\"x64\","
+                     "\"asset\":\"bred4-0.3.4-windows-x64.exe\","
+                     "\"size\":%llu,\"sha256\":\"%s\"}",
+                     (unsigned long long)declared_size, hex);
+    if (n <= 0 || (size_t)n >= sizeof json) return false;
+    return brd_update_manifest_parse(json, (size_t)n, out)
+        == BRD_UPDATE_MANIFEST_OK;
+}
+
+UTEST(Elevate, PayloadBindingMatchesSignedPayload)
+{
+    static const uint8_t payload[] = "payload bytes for the signed update";
+    BrdUpdateManifest m;
+    ASSERT_TRUE(manifest_for(payload, sizeof payload - 1, sizeof payload - 1,
+                             &m));
+    ASSERT_TRUE(win_elevate_payload_matches(&m, payload, sizeof payload - 1));
+}
+
+UTEST(Elevate, PayloadBindingRejectsOtherBytes)
+{
+    static const uint8_t payload[] = "payload bytes for the signed update";
+    uint8_t other[sizeof payload - 1];
+    memcpy(other, payload, sizeof other);
+    BrdUpdateManifest m;
+    ASSERT_TRUE(manifest_for(payload, sizeof payload - 1, sizeof payload - 1,
+                             &m));
+    ASSERT_TRUE(win_elevate_payload_matches(&m, other, sizeof other));
+
+    other[0] ^= 0x40;
+    ASSERT_FALSE(win_elevate_payload_matches(&m, other, sizeof other));
+}
+
+UTEST(Elevate, PayloadBindingRejectsSizeMismatch)
+{
+    static const uint8_t payload[] = "payload bytes for the signed update";
+    BrdUpdateManifest m;
+    ASSERT_TRUE(manifest_for(payload, sizeof payload - 1, sizeof payload, &m));
+    ASSERT_FALSE(win_elevate_payload_matches(&m, payload, sizeof payload - 1));
+    ASSERT_FALSE(win_elevate_payload_matches(NULL, payload,
+                                             sizeof payload - 1));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
