@@ -5,7 +5,7 @@
 рендера доказан экспериментом `d2d_two_lines1`. Требования — `docs/REQUIREMENTS.md`,
 архитектура — `docs/ARCHITECTURE.md`.
 
-**Статус на 2026-12-18.** Аудит-этапы 1–6 закрыты: tty safety, recovery
+**Статус на 2026-12-25.** Аудит-этапы 1–6 закрыты: tty safety, recovery
 snapshot v2, тест-инфраструктура/Release mac, Win32, документация/провенанс
 (10.12) и гигиена/прунинг истории (11.12). Windows-прогон этапов 5–6
 зелёный (`test.bat fast` 70/70, `gate.bat` 73/73 + 4/4 perf,
@@ -36,7 +36,11 @@ backlog. Релиз 0.3.0 опубликован 18.12 (tag `v0.3.0`, ReleaseSta
 WSL 65/65, Windows/Linux-ассеты и macOS-артефакт проверены; прогон
 release-workflow — `50315816501`). CI core-workflow —
 только `workflow_dispatch` (push/PR выключены). Числа ctest — в
-«Стратегия тестов».
+«Стратегия тестов». Релизы 0.3.1–0.3.3 опубликованы 21–24.12 (pre-release,
+Windows/Linux-ассеты); 0.3.3 — auto-recovery, TTY elevated save и word
+classes. Апдейтер из меню (M10) реализован 24–25.12 и принят на HTTPS-стенде;
+документы закрыты 25.12, выпуск отложен решением автора — детали и остаток
+приёмки в M10.
 
 Принятые решения (2026-10-10):
 - Рендер v1 — **HwndRenderTarget** (Direct2D 1.0), минимальная платформа **Windows 7+**.
@@ -1054,6 +1058,42 @@ insets и текстовую область, пейнтер сдвигает т�
 — `docs/notes/{plan,audit_plan}_print_margins_mac_2026-12-15.md`;
 Debug 76/76 + strict perf 2/2. Осталось: живая GUI-приёмка (по
 разрешению автора); физический Win7 — у тестера.
+
+## M10 — Обновление из меню (Windows), 2026-12-24/25
+
+**Спека.** `docs/notes/app_update/bred4-update-plan.md` (v2.1; аудит v2 —
+`bred4-update-audit.md`), остаток работ — `plan_remaining_2026-12-25.md`.
+Пункт `Help → Check for Updates…`; фича включена только в Release/ReleaseStatic,
+в Debug — dev-гейт `BRED4_UPDATE_ENABLE`, в остальных конфигурациях пункта нет.
+
+**Реализовано (этапы 1–6).** Core `brd_update`: разбор версий и тегов, выбор
+кандидатов, разбор и проверка подписанного манифеста, санитайзер notes. Подпись
+ECDSA P-256: ключ — офлайн PFX (`tools/update_keygen.ps1`, публичный ключ в
+`win_update_key.h`), манифест — `tools/sign_release.ps1` после публикации ассета,
+с `gh attestation verify` по репозиторию, workflow, коммиту тега и ref
+(attestation-шаг в `release.yml`). WinHTTP-проверка релизов, URL ассетов — из
+ответа API. Диалог с версиями и notes, прогресс и отмена; скачивание exe в память
+с проверками размера/`sha256`/PE/`VERSIONINFO`. Установка без elevation:
+уникальные `.new`/`.old-*`, lock-файл по пути exe, гейт по версии на диске,
+проверка `VERSIONINFO` записанного `.new`, замена с откатом. Для `Program Files` —
+`win_elevate` v4: payload в пайпе, та же проверка и замена в дочернем процессе,
+UAC-консент или отмена. После установки — пункт `(restart required)` без похода в
+сеть; `.old-*` убирается после показа окна при следующем старте.
+
+**Приёмка.** HTTPS-стенд в одноразовом клоне Hyper-V (`tools/accept_vm/update_stand`,
+отчёт `docs/notes/acceptance_update_stand_2026-12-25.md`): happy path, UAC
+approve/cancel, битая подпись, битый хеш, `404`, даунгрейд, пункт меню после
+установки. Не закрыты: отмена на медленном канале, нехватка места, не-PE payload
+(unit), отказы путей, второе окно и гейт по версии на диске; credential-prompt —
+вручную.
+
+**Документы (25.12).** `PRIVACY.md` — единственный сетевой запрос и хосты;
+Т20 в `REQUIREMENTS.md`; release-skill — attestation, шаг подписи и маркер notes.
+
+**Осталось.** Релиз с апдейтером (версия — решение автора) и E2E по реальной
+цепочке attestation+подпись, затем остаток матрицы отказов. Ключ подписи —
+`%USERPROFILE%\.bred4\update-signing-key.pfx`; офлайн-бэкап PFX и пароля обязателен
+до релиза: потеря останавливает канал обновлений у установленных копий.
 
 ## Backlog (после v1)
 

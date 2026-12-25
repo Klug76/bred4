@@ -7,8 +7,17 @@ data.
 
 - No telemetry, analytics, advertising, or crash reporting.
 - No account or registration is required.
-- The application does not make network requests. URLs that appear in documents
-  (for example a JSON `$schema` value) are deliberately not fetched.
+- Nothing is sent or fetched automatically: there are no background, startup or
+  scheduled network requests. URLs that appear in documents (for example a JSON
+  `$schema` value) are deliberately not fetched.
+- On Windows, `Help -> Check for Updates` contacts GitHub, and only after the
+  user clicks it: one request to the GitHub Releases API (`api.github.com`),
+  then, if the user confirms the offered update, downloads of the signed
+  manifest and of the release executable from the release page (`github.com`,
+  `objects.githubusercontent.com`). The requests carry only what HTTPS itself
+  requires (IP address, user agent); no document content, identifiers or usage
+  data are sent. The download is verified against the public key embedded in
+  the application before anything is installed.
 
 ## Local data
 
@@ -32,4 +41,4 @@ Any changes to this policy will be published in this repository.
 
 Questions and reports: https://github.com/Klug76/bred4/issues
 
-Effective date: 2026-12-03
+Effective date: 2026-12-25
