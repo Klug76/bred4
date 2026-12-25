@@ -231,20 +231,38 @@ bool win_file_stat_worth_checking(const WCHAR *path);
 bool win_open_url(const WCHAR *url);
 
 /* Replaces the executable at `path` with `bytes`: writes a unique ".new"
- * sibling, flushes it, optionally checks its VERSIONINFO against `expected`,
- * then renames the old file to a unique ".old" and the new one into place,
- * rolling back when the second rename fails. A lock file in the same directory
- * serializes concurrent installs and stale ".old-*" siblings are deleted
- * first. The caller verifies the bytes before calling. */
+ * sibling, flushes it, checks its VERSIONINFO against `expected`, re-checks
+ * under the install lock that the target is older than `expected` (and has a
+ * readable version), then renames the old file to a unique ".old" and the new
+ * one into place, rolling back when the second rename fails. A lock file in
+ * the same directory serializes concurrent installs; stale ".old-*" and
+ * ".new-*" siblings are swept under that lock, only while the target exists.
+ * When the rollback fails the verified ".new-*" copy is kept. The caller
+ * verifies the bytes before calling. `out_err` may be WIN_FILE_E_NOT_NEWER
+ * or WIN_FILE_E_ROLLBACK_KEPT. */
 bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
                           const BrdUpdateVersion *expected, DWORD *out_err);
+
+/* Private error codes of the updater file operations. */
+#define WIN_FILE_E_NOT_NEWER     ((DWORD)0x20000010u)
+#define WIN_FILE_E_ROLLBACK_KEPT ((DWORD)0x20000011u)
 
 /* Numeric VERSIONINFO of a PE file; false when the file has none. */
 bool win_file_version(const WCHAR *path, BrdUpdateVersion *out);
 
-/* Deletes stale "<path>.old-*" siblings left by an earlier update. Failures
- * are ignored: a running image or a read-only folder simply keeps them. */
-void win_file_cleanup_old(const WCHAR *path);
+/* Sweeps "<path>.old-*" (mtime is the old image's, so no age gate) and
+ * "<path>.new-*" older than an hour, under the install lock; only while
+ * `path` exists. Startup entry: one non-blocking lock attempt, no wait.
+ * Failures are ignored: a running image or a read-only folder keeps them. */
+void win_file_cleanup_update_files(const WCHAR *path);
+
+/* Test seams for the updater replacement: override VERSIONINFO lookup (used
+ * by both the new-file and the target check) and the three renames. */
+typedef bool (*WinFileVersionHook)(const WCHAR *path, BrdUpdateVersion *out);
+void win_file_debug_set_version_hook(WinFileVersionHook hook);
+typedef BOOL (*WinFileMoveHook)(const WCHAR *from, const WCHAR *to,
+                                DWORD *err);
+void win_file_debug_set_move_hook(WinFileMoveHook hook);
 
 /* Deletes stale temp siblings left by a crashed save or print job: names of
  * the exact generated shape ("<path>.<digits>.<digits>.<digits>.tmp", or

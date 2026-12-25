@@ -1872,8 +1872,10 @@ static int child_update(ElevPipe *io, uint32_t version,
     DWORD werr = 0;
     if (!win_file_replace_exe(self, exe, exe_len, &m.version, &werr))
         return child_fail(io, version, req->nonce,
-                          WIN_ELEVATE_PROTO_WRITE_FAILED, werr,
-                          req->payload_size, req->payload_sha256);
+                          werr == WIN_FILE_E_NOT_NEWER
+                              ? WIN_ELEVATE_PROTO_NOT_NEWER
+                              : WIN_ELEVATE_PROTO_WRITE_FAILED,
+                          werr, req->payload_size, req->payload_sha256);
 
     uint8_t exe_sha[32];
     if (!win_update_sha256(exe, exe_len, exe_sha))

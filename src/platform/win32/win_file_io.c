@@ -41,9 +41,23 @@ static void replace_suffix(WCHAR *out, size_t cap)
                (unsigned)(GetCurrentProcessId() & 0xFFFFu));
 }
 
+static WinFileVersionHook s_version_hook;
+static WinFileMoveHook s_move_hook;
+
+void win_file_debug_set_version_hook(WinFileVersionHook hook)
+{
+    s_version_hook = hook;
+}
+
+void win_file_debug_set_move_hook(WinFileMoveHook hook)
+{
+    s_move_hook = hook;
+}
+
 bool win_file_version(const WCHAR *path, BrdUpdateVersion *out)
 {
     if (!path || !out) return false;
+    if (s_version_hook) return s_version_hook(path, out);
     DWORD size = GetFileVersionInfoSizeW(path, NULL);
     if (size == 0) return false;
     void *block = malloc(size);
@@ -65,24 +79,48 @@ bool win_file_version(const WCHAR *path, BrdUpdateVersion *out)
     return ok;
 }
 
-void win_file_cleanup_old(const WCHAR *path)
+static void update_move(const WCHAR *from, const WCHAR *to, bool *ok)
 {
-    if (!path) return;
+    if (s_move_hook) {
+        DWORD err = 0;
+        *ok = s_move_hook(from, to, &err) != FALSE;
+        if (!*ok) SetLastError(err ? err : ERROR_GEN_FAILURE);
+        return;
+    }
+    *ok = MoveFileExW(from, to, 0) != FALSE;
+}
+
+static bool target_present(const WCHAR *path)
+{
+    const DWORD attrs = GetFileAttributesW(path);
+    return attrs != INVALID_FILE_ATTRIBUTES
+        && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static void sweep_kind(const WCHAR *path, const WCHAR *kind, bool age_gate)
+{
+    if (!path || !target_present(path)) return;
     WCHAR pattern[MAX_PATH];
-    if (swprintf_s(pattern, ARRAYSIZE(pattern), L"%ls.old-*", path) < 0)
+    if (swprintf_s(pattern, ARRAYSIZE(pattern), L"%ls.%ls-*", path, kind) < 0)
         return;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     WCHAR dir[MAX_PATH];
-    if (wcscpy_s(dir, ARRAYSIZE(dir), path) != 0
-        || wcsrchr(dir, L'\\') == NULL) {
+    WCHAR *slash = wcsrchr(path, L'\\');
+    if (!slash || swprintf_s(dir, ARRAYSIZE(dir), L"%.*ls",
+                             (int)(slash - path), path) < 0) {
         FindClose(h);
         return;
     }
-    *wcsrchr(dir, L'\\') = L'\0';
+    FILETIME now_ft;
+    GetSystemTimeAsFileTime(&now_ft);
+    const uint64_t now = filetime_u64(&now_ft);
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (age_gate
+            && filetime_u64(&fd.ftLastWriteTime) + 36000000000ull > now)
+            continue;
         WCHAR full[MAX_PATH];
         if (swprintf_s(full, ARRAYSIZE(full), L"%ls\\%ls", dir, fd.cFileName)
             > 0)
@@ -91,12 +129,34 @@ void win_file_cleanup_old(const WCHAR *path)
     FindClose(h);
 }
 
+/* Caller holds "<path>.update.lock": no other install can be mid-swap. The
+ * target must still exist, or the sibling may be the only copy of the image. */
+static void update_sweep_unlocked(const WCHAR *path)
+{
+    sweep_kind(path, L"old", false);
+    sweep_kind(path, L"new", true);
+}
+
+void win_file_cleanup_update_files(const WCHAR *path)
+{
+    if (!path || !path[0]) return;
+    WCHAR lock_path[MAX_PATH];
+    if (swprintf_s(lock_path, ARRAYSIZE(lock_path), L"%ls.update.lock", path)
+        < 0)
+        return;
+    HANDLE lock = CreateFileW(lock_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                              FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+                              NULL);
+    if (lock == INVALID_HANDLE_VALUE) return;
+    update_sweep_unlocked(path);
+    CloseHandle(lock);
+}
+
 bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
                           const BrdUpdateVersion *expected, DWORD *out_err)
 {
     if (out_err) *out_err = 0;
     if (!path || (!bytes && len != 0)) return false;
-    win_file_cleanup_old(path);
 
     WCHAR lock_path[MAX_PATH];
     WCHAR new_path[MAX_PATH];
@@ -104,6 +164,7 @@ bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
     WCHAR suffix[16];
     HANDLE lock = INVALID_HANDLE_VALUE;
     bool new_written = false;
+    bool keep_new = false;
     DWORD err = ERROR_SUCCESS;
 
     if (swprintf_s(lock_path, ARRAYSIZE(lock_path), L"%ls.update.lock", path) < 0)
@@ -123,6 +184,7 @@ bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
         }
         Sleep(100);
     }
+    update_sweep_unlocked(path);
 
     replace_suffix(suffix, ARRAYSIZE(suffix));
     if (swprintf_s(new_path, ARRAYSIZE(new_path), L"%ls.new-%ls", path, suffix)
@@ -166,29 +228,58 @@ bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
             err = ERROR_INVALID_DATA;
             goto fail;
         }
+        /* another window may have installed a newer version while this one
+         * was downloading; re-check the target under the install lock */
+        if (target_present(path)) {
+            BrdUpdateVersion cur;
+            if (!win_file_version(path, &cur)
+                || brd_update_version_compare(*expected, cur) <= 0) {
+                win_log(WIN_LOG_WARN,
+                        "update: target is newer or has no readable version: "
+                        "%ls", path);
+                err = WIN_FILE_E_NOT_NEWER;
+                goto fail;
+            }
+        }
     }
 
     replace_suffix(suffix, ARRAYSIZE(suffix));
     if (swprintf_s(old_path, ARRAYSIZE(old_path), L"%ls.old-%ls", path, suffix)
         < 0)
         goto too_long;
-    if (!MoveFileExW(path, old_path, 0)) {
+    bool moved = false;
+    update_move(path, old_path, &moved);
+    if (!moved) {
         err = GetLastError();
         goto fail;
     }
-    if (!MoveFileExW(new_path, path, 0)) {
-        err = GetLastError();
-        MoveFileExW(old_path, path, 0);
+    update_move(new_path, path, &moved);
+    if (!moved) {
+        const DWORD move_err = GetLastError();
+        bool rolled_back = false;
+        update_move(old_path, path, &rolled_back);
+        if (!rolled_back) {
+            keep_new = true;
+            err = WIN_FILE_E_ROLLBACK_KEPT;
+            win_log(WIN_LOG_ERROR,
+                    "update: swap failed (move %lu) and rollback failed "
+                    "(%lu); verified copy kept: %ls",
+                    (unsigned long)move_err, (unsigned long)GetLastError(),
+                    new_path);
+            goto fail;
+        }
+        err = move_err;
         goto fail;
     }
     new_written = false;
+    DeleteFileW(old_path);   /* best effort: a running image keeps it locked */
     CloseHandle(lock);
     return true;
 
 too_long:
     err = ERROR_INSUFFICIENT_BUFFER;
 fail:
-    if (new_written) DeleteFileW(new_path);
+    if (new_written && !keep_new) DeleteFileW(new_path);
     if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
     if (out_err) *out_err = err;
     return false;
@@ -673,13 +764,28 @@ bool win_file_commit_temp(const WCHAR *tmp, const WCHAR *path,
             return true;
         }
         const DWORD move_err = GetLastError();
-        DeleteFileW(tmp);
-        file_err_set(out_err, prefer_replace_err && replace_err
-                                  ? replace_err
-                                  : (move_err ? move_err : replace_err));
-        win_log(WIN_LOG_ERROR,
-                "commit failed: %ls (replace %lu, move %lu)",
-                path, (unsigned long)replace_err, (unsigned long)move_err);
+        /* ERROR_UNABLE_TO_MOVE_REPLACEMENT without a backup name leaves the
+         * target gone and the replacement under its temp name. If both ops
+         * report failure, the temp may still be the only copy: keep it when
+         * the target is missing, and treat a vanished temp with a present
+         * target as a landed replacement. */
+        if (GetFileAttributesW(tmp) == INVALID_FILE_ATTRIBUTES
+            && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+            return true;
+        DWORD final_err = prefer_replace_err && replace_err
+            ? replace_err : (move_err ? move_err : replace_err);
+        if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+            win_log(WIN_LOG_ERROR,
+                    "commit: target is gone, temp kept: %ls (replace %lu, "
+                    "move %lu)", tmp, (unsigned long)replace_err,
+                    (unsigned long)move_err);
+        } else {
+            DeleteFileW(tmp);
+            win_log(WIN_LOG_ERROR,
+                    "commit failed: %ls (replace %lu, move %lu)",
+                    path, (unsigned long)replace_err, (unsigned long)move_err);
+        }
+        file_err_set(out_err, final_err);
         return false;
     }
     if (!ops->move(tmp, path, MOVEFILE_REPLACE_EXISTING

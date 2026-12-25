@@ -38,6 +38,8 @@ static bool g_skip;
 
 UTEST_F_SETUP(IoFixture)
 {
+    win_file_debug_set_version_hook(NULL);
+    win_file_debug_set_move_hook(NULL);
     WCHAR tmp[MAX_PATH];
     DWORD n = GetTempPathW(MAX_PATH, tmp);
     ASSERT_TRUE(n > 0 && n < MAX_PATH);
@@ -75,6 +77,8 @@ static void remove_tree(const WCHAR *dir)
 UTEST_F_TEARDOWN(IoFixture)
 {
     (void)utest_result;
+    win_file_debug_set_version_hook(NULL);
+    win_file_debug_set_move_hook(NULL);
     remove_tree(utest_fixture->dir);
 }
 
@@ -1121,6 +1125,283 @@ UTEST_F(IoFixture, ReadStatCarriesIdentity)
     soft.strict_ok = false;
     ASSERT_TRUE(win_file_stat_equal(&st, &soft));
     free(buf);
+}
+
+static const BrdUpdateVersion k_ver_010 = { 0, 1, 0, false };
+static const BrdUpdateVersion k_ver_020 = { 0, 2, 0, false };
+static const BrdUpdateVersion k_ver_030 = { 0, 3, 0, false };
+
+static int g_version_target;   /* 0 older, 1 newer, 2 no version */
+
+static bool update_version_hook(const WCHAR *path, BrdUpdateVersion *out)
+{
+    if (wcsstr(path, L".new-")) {
+        *out = k_ver_020;
+        return true;
+    }
+    if (g_version_target == 0) {
+        *out = k_ver_010;
+        return true;
+    }
+    if (g_version_target == 1) {
+        *out = k_ver_030;
+        return true;
+    }
+    return false;
+}
+
+static int g_move_calls;
+static int g_move_succeed;
+
+static BOOL update_move_hook(const WCHAR *from, const WCHAR *to, DWORD *err)
+{
+    g_move_calls++;
+    if (g_move_calls <= g_move_succeed) {
+        if (MoveFileExW(from, to, 0)) return TRUE;
+        *err = GetLastError();
+        return FALSE;
+    }
+    *err = ERROR_ACCESS_DENIED;
+    return FALSE;
+}
+
+static bool find_first_w(const WCHAR *dir, const WCHAR *spec,
+                         WCHAR out[MAX_PATH])
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\%ls", dir, spec) <= 0) return false;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    swprintf(out, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName);
+    FindClose(h);
+    return true;
+}
+
+static bool exists_w(const WCHAR *path)
+{
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+UTEST_F(IoFixture, ReplaceExeTargetNewerRefused)
+{
+    WCHAR target[MAX_PATH], stale[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.old-stale", stale));
+    ASSERT_TRUE(write_all(stale, "stale"));
+
+    g_version_target = 1;
+    win_file_debug_set_version_hook(update_version_hook);
+    BrdUpdateVersion expected = k_ver_020;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                      &expected, &err));
+    ASSERT_EQ(WIN_FILE_E_NOT_NEWER, err);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "old", 3) == 0);
+    ASSERT_FALSE(exists_w(stale));
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.new-*"));
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.old-*"));
+}
+
+UTEST_F(IoFixture, ReplaceExeTargetOlderAllowed)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+
+    g_version_target = 0;
+    win_file_debug_set_version_hook(update_version_hook);
+    BrdUpdateVersion expected = k_ver_020;
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                     &expected, &err));
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.new-*"));
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.old-*"));
+}
+
+UTEST_F(IoFixture, ReplaceExeUnversionedTargetRefused)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+
+    g_version_target = 2;
+    win_file_debug_set_version_hook(update_version_hook);
+    BrdUpdateVersion expected = k_ver_020;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                      &expected, &err));
+    ASSERT_EQ(WIN_FILE_E_NOT_NEWER, err);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_TRUE(memcmp(buf, "old", 3) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.new-*"));
+}
+
+UTEST_F(IoFixture, ReplaceExeRollbackFailureKeepsVerifiedCopy)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+
+    g_move_calls = 0;
+    g_move_succeed = 1;
+    win_file_debug_set_move_hook(update_move_hook);
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                      NULL, &err));
+    ASSERT_EQ(WIN_FILE_E_ROLLBACK_KEPT, err);
+    win_file_debug_set_move_hook(NULL);
+
+    ASSERT_FALSE(exists_w(target));
+    WCHAR nm[MAX_PATH];
+    ASSERT_TRUE(find_first_w(utest_fixture->dir, L"app.exe.new-*", nm));
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(nm, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_TRUE(find_first_w(utest_fixture->dir, L"app.exe.old-*", nm));
+    ASSERT_TRUE(read_all(nm, buf, sizeof buf, &len));
+    ASSERT_TRUE(memcmp(buf, "old", 3) == 0);
+}
+
+static BOOL commit_replace_loses_target(const WCHAR *target,
+                                        const WCHAR *temp, DWORD flags)
+{
+    (void)temp;
+    (void)flags;
+    DeleteFileW(target);
+    SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT);
+    return FALSE;
+}
+
+static BOOL commit_move_fails(const WCHAR *temp, const WCHAR *target,
+                              DWORD flags)
+{
+    (void)temp;
+    (void)target;
+    (void)flags;
+    SetLastError(ERROR_ACCESS_DENIED);
+    return FALSE;
+}
+
+static BOOL commit_replace_lands(const WCHAR *target, const WCHAR *temp,
+                                 DWORD flags)
+{
+    (void)flags;
+    (void)MoveFileExW(temp, target, MOVEFILE_REPLACE_EXISTING);
+    SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT);
+    return FALSE;
+}
+
+UTEST_F(IoFixture, CommitKeepsTempWhenTargetMissing)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    WinFileCommitOps ops = { commit_replace_loses_target, commit_move_fails };
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_commit_temp(t, p, &ops, true, &err));
+    ASSERT_EQ((DWORD)ERROR_UNABLE_TO_MOVE_REPLACEMENT, err);
+    ASSERT_FALSE(exists_w(p));
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(t, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+}
+
+UTEST_F(IoFixture, CommitDetectsLandedReplace)
+{
+    WCHAR p[MAX_PATH], t[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"temp.tmp", t));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(t, "new"));
+
+    WinFileCommitOps ops = { commit_replace_lands, commit_move_fails };
+    DWORD err = 1;
+    ASSERT_TRUE(win_file_commit_temp(t, p, &ops, true, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_FALSE(exists_w(t));
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+}
+
+UTEST_F(IoFixture, CleanupUpdateFilesSweepsOnlyWithTarget)
+{
+    WCHAR target[MAX_PATH], oldx[MAX_PATH], fresh[MAX_PATH], older[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.old-x", oldx));
+    ASSERT_TRUE(write_all(oldx, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.new-fresh", fresh));
+    ASSERT_TRUE(write_all(fresh, "new"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.new-old", older));
+    ASSERT_TRUE(write_all(older, "new2"));
+    FILETIME old_ft = mtime_days_ago(2);
+    ASSERT_TRUE(set_mtime(older, &old_ft));
+
+    win_file_cleanup_update_files(target);
+    ASSERT_FALSE(exists_w(oldx));
+    ASSERT_TRUE(exists_w(fresh));
+    ASSERT_FALSE(exists_w(older));
+
+    ASSERT_TRUE(DeleteFileW(target));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.old-y", oldx));
+    ASSERT_TRUE(write_all(oldx, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.new-old2", older));
+    ASSERT_TRUE(write_all(older, "new3"));
+    ASSERT_TRUE(set_mtime(older, &old_ft));
+    win_file_cleanup_update_files(target);
+    ASSERT_TRUE(exists_w(oldx));
+    ASSERT_TRUE(exists_w(older));
+    ASSERT_TRUE(exists_w(fresh));
+}
+
+UTEST_F(IoFixture, CleanupUpdateFilesSkipsWhenLockHeld)
+{
+    WCHAR target[MAX_PATH], oldx[MAX_PATH], lock_path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.old-x", oldx));
+    ASSERT_TRUE(write_all(oldx, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.update.lock",
+                        lock_path));
+
+    HANDLE lock = CreateFileW(lock_path, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(lock != INVALID_HANDLE_VALUE);
+    win_file_cleanup_update_files(target);
+    ASSERT_TRUE(exists_w(oldx));
+    CloseHandle(lock);
+    ASSERT_TRUE(DeleteFileW(lock_path));
+
+    win_file_cleanup_update_files(target);
+    ASSERT_FALSE(exists_w(oldx));
 }
 
 UTEST_STATE();

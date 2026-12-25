@@ -28,13 +28,13 @@
 #define WIN_UPDATE_TIMER 1
 #define WIN_UPDATE_BTN_RELEASE 101
 #define WIN_UPDATE_CANDIDATE_MAX 5u
-#define WIN_UPDATE_LOCK_WAIT_MS 5000u
 
 #define WIN_UPDATE_E_HTTP ((DWORD)0x20000001u)
 #define WIN_UPDATE_E_BUSY ((DWORD)0x20000002u)
 #define WIN_UPDATE_E_VERIFY ((DWORD)0x20000003u)
 #define WIN_UPDATE_E_ACCESS ((DWORD)0x20000004u)
 #define WIN_UPDATE_E_NOT_NEWER ((DWORD)0x20000005u)
+#define WIN_UPDATE_E_ROLLBACK_KEPT ((DWORD)0x20000006u)
 
 static const WCHAR k_releases_url[] =
     L"https://api.github.com/repos/Klug76/bred4/releases?per_page=20";
@@ -827,7 +827,14 @@ static unsigned __stdcall install_worker(void *arg)
     DWORD rerr = 0;
     if (!win_file_replace_exe(j->exe_path, (const uint8_t *)data, len,
                               &j->rel.manifest.version, &rerr)) {
-        if (rerr == ERROR_ACCESS_DENIED || rerr == ERROR_SHARING_VIOLATION) {
+        if (rerr == WIN_FILE_E_NOT_NEWER) {
+            j->error = WIN_UPDATE_E_NOT_NEWER;
+        } else if (rerr == WIN_FILE_E_ROLLBACK_KEPT) {
+            j->error = WIN_UPDATE_E_ROLLBACK_KEPT;
+        } else if (rerr == ERROR_BUSY) {
+            j->error = WIN_UPDATE_E_BUSY;
+        } else if (rerr == ERROR_ACCESS_DENIED
+                   || rerr == ERROR_SHARING_VIOLATION) {
             if (build_update_blob(j, (const uint8_t *)data, len))
                 j->needs_elevation = true;
         } else {
@@ -984,6 +991,12 @@ static void install_flow(HWND owner, const WinUpdateRelease *rel)
         win_log(WIN_LOG_ERROR, "update: install verification failed");
         show_problem(owner,
                      L"The update failed verification and was not installed.");
+    } else if (job.error == WIN_UPDATE_E_ROLLBACK_KEPT) {
+        win_log(WIN_LOG_ERROR,
+                "update: swap failed and rollback failed; verified copy kept");
+        show_problem(owner,
+                     L"The program file could not be updated safely. A "
+                     L"verified copy was kept next to it; see the log.");
     } else if (job.error == WIN_UPDATE_E_HTTP) {
         win_log(WIN_LOG_WARN, "update: HTTP %lu", (unsigned long)job.status);
         show_http_error(owner, job.status, 0);
@@ -1006,7 +1019,7 @@ void win_update_startup(HWND owner)
     WCHAR self[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, self, (DWORD)ARRAYSIZE(self));
     if (n == 0 || n >= ARRAYSIZE(self)) return;
-    win_file_cleanup_old(self);
+    win_file_cleanup_update_files(self);
     BrdUpdateVersion v;
     if (win_file_version(self, &v)) {
         win_log(WIN_LOG_INFO, "update: on disk %u.%u.%u", v.major, v.minor,
