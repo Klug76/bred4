@@ -105,3 +105,13 @@
 **Сборка.** По запросу автора `./build.sh Release` — чисто (`build/Release`, 178 шагов, предупреждений компиляции нет).
 
 **Тесты.** `ctest --test-dir build/Release -LE perf --output-on-failure` — **79/79 passed** (79.05 с); strict perf `ctest --test-dir build/Release -L perf --repeat until-pass:3 --output-on-failure` — **2/2 passed** (`test_perf_mac_strict` 2.25 с, `test_brd_doc_perf` 0.01 с).
+
+## 2026-12-26 — mac: после TTY-аудита — сборка, два тест-фикса, 81/81
+
+**Сборка.** По `handoff-2026-12-26-004505.md`: `./build.sh Debug` — чисто (ядерные заголовки изменились, сброшено 1086 Swift-объектов); собрались новые `tty_diag.{c,h}`/`tty_signal.{c,h}`, `#if __APPLE__` ветка `copy_xattrs_best_effort` и `test_brd_update`.
+
+**Первое падение — T8-тесты путей (2 шт.).** `TtyApp.SaveAsNotDurableKeepsNewPath` и `TtyApp.ElevateSaveAsCommitsPendingPathOnConfirm` падали на `strcmp(a.sess.path, target)`: на mac `TMPDIR` лежит под `/var`, а сессия канонизирует путь (`realpath` → `/private/var`). Это тестовая портируемость: в старых тестах уже используется `tty_file_canonical`/`realpath`; оба ожидания переведены на `tty_file_canonical(target, …)`.
+
+**Второе падение — `test_tty_scan`.** `DiagnosticsPublishedAndCounted`/`DiagnosticsWarningColorAndGutter` не находили `err`/`warn` в статусной строке: `main` изолировал только `XDG_CONFIG_HOME`, а `tty_app_init` на этой машине не смог создать recovery-каталог в `~/.local/state` (каталог принадлежит root) и после T7 поставил notice «recovery disabled…», который занимает всю статусную строку. В `main` добавлено `mkdtemp` + `BRED4_RECOVERY_DIR`, как в `test_tty_app`.
+
+**Итог.** `ctest --test-dir build -LE perf --output-on-failure` — **81/81 passed** (80.78 с), включая `test_brd_update`, `test_tty_app` 258/258, tty 13/13, `test_hermetic`/`fs_policy*`. Release/ASan/GUI и live pty-проверки (`poll`/termios на mac) не запускались.

@@ -391,5 +391,7 @@ int main(int argc, const char *const argv[])
 {
     static char dir[] = "/tmp/bred4-test-cfg-XXXXXX";
     if (mkdtemp(dir)) setenv("XDG_CONFIG_HOME", dir, 1);
+    static char rec_dir[] = "/tmp/bred4-test-rec-XXXXXX";
+    if (mkdtemp(rec_dir)) setenv("BRED4_RECOVERY_DIR", rec_dir, 1);
     return utest_main(argc, argv);
 }

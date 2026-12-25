@@ -3520,7 +3520,10 @@ UTEST(TtyApp, SaveAsNotDurableKeepsNewPath)
     tty_file_debug_set_dir_sync_fail(0);
     ASSERT_TRUE(tty_session_dirty(&a));
     ASSERT_TRUE(a.sess.has_path);
-    ASSERT_EQ(0, strcmp(a.sess.path, target));
+    char target_canon[300];
+    ASSERT_TRUE(tty_file_canonical(target, target_canon,
+                                   sizeof target_canon));
+    ASSERT_EQ(0, strcmp(a.sess.path, target_canon));
     ASSERT_TRUE(strstr(a.msg, "directory sync failed") != NULL);
     char got[64];
     ASSERT_TRUE(td_read(&td, "saved.txt", got, sizeof got));
@@ -9737,7 +9740,10 @@ UTEST(TtyApp, ElevateSaveAsCommitsPendingPathOnConfirm)
     ASSERT_EQ(1, fe.run_calls);
     ASSERT_EQ(0, strcmp(fe.requested, target));
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
-    ASSERT_EQ(0, strcmp(a.sess.path, target));
+    char target_canon[300];
+    ASSERT_TRUE(tty_file_canonical(target, target_canon,
+                                   sizeof target_canon));
+    ASSERT_EQ(0, strcmp(a.sess.path, target_canon));
     ASSERT_FALSE(tty_session_dirty(&a));
     tty_app_close(&a);
     rec_env_end(&env);
