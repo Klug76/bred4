@@ -89,6 +89,10 @@ if (WIN32)
 endif()
 if (MSVC)
   add_compile_options(/W4 /utf-8)
+  # Control Flow Guard: the compiler emits the check calls and the linker
+  # builds the guard table, so both sides carry the flag.
+  add_compile_options(/guard:cf)
+  add_link_options(/guard:cf)
   # MSVC keeps the C11 atomics in <stdatomic.h> behind this switch in
   # C17 mode; the core uses them for the doc-id counter and lex
   # counters shared with the print worker thread.
