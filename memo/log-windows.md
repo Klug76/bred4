@@ -237,3 +237,13 @@ ctest 85/85 (no skipped), perf 6/6.
 **Документы.** `docs/notes/app_update/bred4-update-plan.md` §3 и раздел
 тестов; `plan_audit_fixes_2026-12-25.md` — статус и решение A. Открытых
 пунктов аудита не осталось.
+
+## 2026-12-25 — План фиксов по аудиту TTY (`br4`)
+
+**Постановка.** Запрос «составь план фиксов по аудиту, если есть открытые вопросы — обсудим». Источник — `docs/notes/audit_tty_2026-12-25.md` (4 P1, 14 P2, 16 P3; все E2). Код не менялся; написан только план.
+
+**План.** `docs/notes/plan_tty_audit_fixes_2026-12-25.md`: 11 срезов T1–T11, карта «находка → срез», порядок и зависимости, гейт WSL Debug/ASan (`ctest -L tty`, `fs_policy_tty`), тесты/швы, риски и оценки. P1 разбиты на отдельные коммиты: T1 — root-ребёнок больше не чистит сокет + проверка socket/peer (`SO_PEERCRED` uid==getuid), parent-cleanup через `O_NOFOLLOW`/`unlinkat`; T2 — `fsync_parent_dir` → `bool`, новый `TTY_FILE_WRITE_NOT_DURABLE`/`TTY_SAVE_NOT_DURABLE` (документ остаётся dirty + recovery, `.tcr` — false); T3 — один байтовый санитайзер `tty_diag` (C0/DEL/C1/UTF-8 C1 → `\xNN`) для всех не-TUI `fprintf` (main/cli/print/recovery/elevate/app); T4 — `tty_decode_flush` только для одиночного ESC, `app_idle_ms` 16 мс только для bare ESC, `csi_drop` для длинной CSI и насыщение параметров. P2/P3 — тематические срезы: T5 терминал/сигналы (общий `tty_signal`, isatty+SIGPIPE, HUP во время кадра, POLLHUP/POLLIN, termios-верификация, partial enter), T6 bounded waits (`elevate` poll/reap/таймаут 10 мин, bounded `flock`, отмена синхронных детей, ppoll в child), T7 чтение/запись/recovery-файлы (FIFO O_NONBLOCK, short read EIO, `created`-флаг mkstemp, метаданные, drop-retry, приватный каталог/имена `rec-…`), T8 Save As без мутации сессии до записи + recovery dir-lock/без retire живого, T9 xattr по обновлённому списку temp, T10 C1/DCS/APC/PM/SOS, CRLF, NUL, строгий UTF-8 в CONFIRM, T11 кап OSC 52 (256 KiB), привязка paste_pending к поверхности, idle-финализация незакрытой paste, `text_out` cp_safe.
+
+**Открытые вопросы (решения по умолчанию в плане).** (1) NOT_DURABLE документа: обновить путь/`disk`, не помечать saved, оставить dirty+recovery; (2) пауза >16 мс сразу после первого ESC всё ещё даёт ESC-клавишу (split-тест исключает эту позицию); (3) кап OSC 52 256 KiB сырого выделения, выше — только exec-бэкенд/notice; (4) незакрытая paste: idle 1 с → финализировать накопленное; (5) метаданные atomic save: owner+xattr best-effort, hardlink-разрыв документируется; (6) recovery-каталог: не симлинк, владелец euid, 0700 (иначе chmod/выкл.), имена строго `rec-<pid>-<unix>[-n].tcr*`; (7) общий дедлайн elevated-ожидания 10 мин + отмена по SIGTERM/SIGHUP.
+
+**Не проверено.** Реализация не начата; WSL/mac-прогоны не выполнялись (план).
