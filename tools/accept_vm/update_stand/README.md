@@ -66,6 +66,24 @@ Prerequisites in `-Work`: `cert\stand.pfx|cer` (from `make_cert.ps1`),
 and a `ReleaseStatic` build with the version bumped to the served one).
 The stand key lives outside the repository; the real key is not needed.
 
+## Scenario matrix
+
+`stand_matrix.ps1 -Vm <clone> [-Only name,...]` deploys the stand once and runs:
+
+- `uac-approve` - client in `C:\Program Files\Bred4`, the host approves the UAC
+  prompt with `Alt+Y` through `Msvm_Keyboard`; expects an elevated install.
+- `uac-cancel` - same, the host sends `Esc`; expects a cancellation and no
+  change on disk.
+- `badhash` - the served exe is flipped after signing; expects a verification
+  error.
+- `missing-exe` - the served exe is renamed away; expects HTTP 404.
+- `downgrade` - the release list carries only an older tag; expects
+  "up to date".
+
+Per scenario it prints the on-disk `VERSIONINFO`, `.old-*` siblings and the
+`update:` log lines. The clone clock is aligned with the host before TLS starts;
+readiness is checked on the listening port, not through HTTPS.
+
 ## Notes
 
 - The certificate is valid for `localhost` only; do not use an IP address.

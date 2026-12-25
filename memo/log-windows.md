@@ -224,3 +224,13 @@
 **Артефакты.** Отчёт `docs/notes/acceptance_update_stand_2026-12-25.md`; харнесс `tools/accept_vm/update_stand` (`run_stand.ps1`, `stand_driver.ps1`, `send_seq.ps1`); снимки, логи и сборки — `C:\HyperV\WinRT\projects\updatestand`.
 
 **Дальше.** Program Files + UAC (одобрение через WMI-клавиши и отмена), остальные отказы из §15.2, визуальная проверка `(restart required)`.
+
+## 2026-12-25 — матрица UAC и отказов апдейтера
+
+**Результаты.** `uac-approve` (Program Files): `installed v0.3.4 (elevated)` + `restart required`, `.old-*` создан. `uac-cancel`: `elevated install cancelled`, версия 0.3.3. `badhash` (байт exe испорчен после подписи): `install verification failed`. `missing-exe`: `HTTP 404`. `downgrade` (в списке только v0.3.2): `up to date`. Меню после установки — `Check for Updates... (restart required)`, снято скриншотом.
+
+**Грабли.** Сервер ищет `root\releases.json`, а не `root\good\`; readiness через TLS ломался рассинхроном часов клона — синхронизация `Set-Date` и проверка слушающего порта вместо HTTPS; UAC-подтверждение и подтверждение elevated-ребёнка требуют разных кнопок (`Alt+Y` на secure desktop, `Yes` в TaskDialog).
+
+**Артефакты.** Отчёт `docs/notes/acceptance_update_stand_2026-12-25.md` дополнен матрицей; `tools/accept_vm/update_stand/stand_matrix.ps1` в харнессе; снимки — `C:\HyperV\WinRT\projects\updatestand\run-uac\shots`.
+
+**Дальше.** Из приёмки остались: отмена во время скачивания (медленный канал), нехватка места, не-PE payload (unit-тест), credential-prompt UAC. Реальная цепочка attestation+ключ — на релизе 0.3.4 → 0.3.5.
