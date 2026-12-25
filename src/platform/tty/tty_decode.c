@@ -350,6 +350,9 @@ void tty_decode_reset_input(BrdTtyDecode *d)
     d->osc_skip = false;
     d->osc_skip_esc = false;
     d->csi_drop = false;
+    d->str_skip = false;
+    d->str_skip_esc = false;
+    d->prev_cr = false;
     d->x10_left = 0;
     d->paste_hold_len = 0;
     d->in_paste = false;
@@ -486,6 +489,39 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
 
 /* ── feed ───────────────────────────────────────────────────────────── */
 
+static void c1_start(BrdTtyDecode *d, uint8_t c)
+{
+    switch (c) {
+    case 0x9B:   /* CSI */
+        seq_reset(d);
+        d->seq[0] = 0x1B;
+        d->seq[1] = '[';
+        d->seq_len = 2;
+        d->seq_csi = true;
+        break;
+    case 0x9D:   /* OSC */
+        seq_reset(d);
+        d->seq[0] = 0x1B;
+        d->seq[1] = ']';
+        d->seq_len = 2;
+        d->seq_osc = true;
+        d->osc_len = 0;
+        (void)osc_byte(d, 0x1B);
+        (void)osc_byte(d, ']');
+        break;
+    case 0x90:   /* DCS */
+    case 0x98:   /* SOS */
+    case 0x9E:   /* PM */
+    case 0x9F:   /* APC */
+        seq_reset(d);
+        d->str_skip = true;
+        d->str_skip_esc = false;
+        break;
+    default:     /* other C1 controls are swallowed */
+        break;
+    }
+}
+
 void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
 {
     uint32_t i = 0;
@@ -498,23 +534,43 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                && (data[i] & 0xC0) == 0x80)
             d->utf8_hold[d->utf8_hold_len++] = data[i++];
         if (d->utf8_hold_len < want && i >= len) return;   /* still split */
-        /* complete, or the next byte is not a continuation: a broken
-         * lead is handed up as text rather than swallowed */
-        ev_text_inline(d, d->utf8_hold, d->utf8_hold_len, 0);
+        if (d->utf8_hold_len == 2 && lead == 0xC2
+            && d->utf8_hold[1] >= 0x80 && d->utf8_hold[1] <= 0x9F) {
+            c1_start(d, d->utf8_hold[1]);
+        } else {
+            /* complete, or the next byte is not a continuation: a broken
+             * lead is handed up as text rather than swallowed */
+            ev_text_inline(d, d->utf8_hold, d->utf8_hold_len, 0);
+        }
         d->utf8_hold_len = 0;
     }
 
     while (i < len) {
         uint8_t c = data[i];
+        bool had_cr = d->prev_cr;
+        d->prev_cr = false;
 
         /* 0a. an oversized OSC payload is dropped through its terminator;
          * its base64 tail must never reach the document as text */
         if (d->osc_skip) {
-            if (c == 0x07 || (d->osc_skip_esc && c == '\\')) {
+            if (c == 0x07 || c == 0x9C
+                || (d->osc_skip_esc && c == '\\')) {
                 d->osc_skip = false;
                 d->osc_skip_esc = false;
             } else {
                 d->osc_skip_esc = c == 0x1B;
+            }
+            i++;
+            continue;
+        }
+
+        /* 0aa. DCS/APC/PM/SOS payload: drop through ST */
+        if (d->str_skip) {
+            if (c == 0x9C || (d->str_skip_esc && c == '\\')) {
+                d->str_skip = false;
+                d->str_skip_esc = false;
+            } else {
+                d->str_skip_esc = c == 0x1B;
             }
             i++;
             continue;
@@ -573,6 +629,12 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                     d->osc_len = 0;
                     osc_byte(d, 0x1B);
                     osc_byte(d, ']');
+                } else if (c == 'P' || c == 'X' || c == '^' || c == '_') {
+                    seq_reset(d);
+                    d->str_skip = true;
+                    d->str_skip_esc = false;
+                } else if (c == '\\') {
+                    seq_reset(d);
                 } else {
                     ev_text_cp(d, c, BRD_TTY_MOD_ALT);
                     seq_reset(d);
@@ -581,6 +643,14 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 continue;
             }
             if (d->seq_osc) {
+                if (c == 0x9C) {
+                    (void)osc_byte(d, 0x1B);
+                    (void)osc_byte(d, '\\');
+                    osc_emit(d);
+                    seq_reset(d);
+                    i++;
+                    continue;
+                }
                 if (!osc_byte(d, c)) {
                     /* oversized or OOM: drop the rest of the run, up to
                      * its BEL/ST terminator */
@@ -651,7 +721,12 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
         /* 4. C0 */
         if (c == '\t') { ev_key(d, BRD_TTY_KEY_TAB, 0); i++; continue; }
         if (c == '\r' || c == '\n') {
+            if (c == '\n' && had_cr) {
+                i++;
+                continue;
+            }
             ev_key(d, BRD_TTY_KEY_ENTER, 0);
+            if (c == '\r') d->prev_cr = true;
             i++;
             continue;
         }
@@ -668,8 +743,8 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
         if (c < 0x20) {
             /* C0 control letter → ctrl+letter normalization */
             static const char tail[4] = { '\\', ']', '^', '_' };
-            uint8_t ch = c <= 0x1A ? (uint8_t)('a' + (c - 1))
-                       : c == 0x00 ? (uint8_t)' '
+            uint8_t ch = c == 0x00 ? (uint8_t)' '
+                       : c <= 0x1A ? (uint8_t)('a' + (c - 1))
                                    : (uint8_t)tail[c - 0x1C];
             ev_text_cp(d, ch, BRD_TTY_MOD_CTRL);
             i++;
@@ -683,6 +758,19 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 n++;
             ev_text_slice(d, data + i, n, 0);
             i += n;
+            continue;
+        }
+
+        /* 5b. C1 controls (raw or their UTF-8 C2 xx form) */
+        if (c >= 0x80u && c <= 0x9Fu) {
+            c1_start(d, c);
+            i++;
+            continue;
+        }
+        if (c == 0xC2u && i + 1 < len && data[i + 1] >= 0x80u
+            && data[i + 1] <= 0x9Fu) {
+            c1_start(d, data[i + 1]);
+            i += 2;
             continue;
         }
 

@@ -250,12 +250,12 @@ UTEST(TtyDecode, EnterTabBackspace)
     RecStream s;
     rec_run(&s, "\r\n\t" ESC "[Z\x7f\x08", false, false);
     ASSERT_EQ(0, s.fail);
-    ASSERT_EQ(6, s.n);
+    ASSERT_EQ(5, s.n);
     rec_expect_key(&s, 0, BRD_TTY_KEY_ENTER, 0);
-    rec_expect_key(&s, 1, BRD_TTY_KEY_ENTER, 0);
-    rec_expect_key(&s, 2, BRD_TTY_KEY_TAB, 0);
-    rec_expect_key(&s, 3, BRD_TTY_KEY_TAB, BRD_TTY_MOD_SHIFT);
-    rec_expect_key(&s, 4, BRD_TTY_KEY_BACKSPACE, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_TAB, 0);
+    rec_expect_key(&s, 2, BRD_TTY_KEY_TAB, BRD_TTY_MOD_SHIFT);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_BACKSPACE, 0);
+    rec_expect_key(&s, 4, BRD_TTY_KEY_BACKSPACE, BRD_TTY_MOD_CTRL);
 }
 
 UTEST(TtyDecode, AltPrefixAndBareEscape)
@@ -879,6 +879,148 @@ UTEST(TtyDecode, CsiParamSaturates)
     events = 0;
     while (tty_decode_pop(&d, &ev)) events++;
     ASSERT_EQ(0, events);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, C1CsiOscAndDcsConsumed)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    const uint8_t up[] = { 0x9B, 'A' };
+    tty_decode_feed(&d, up, sizeof up);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_KEY, (int)ev.kind);
+    ASSERT_EQ((int)BRD_TTY_KEY_UP, (int)ev.key);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    const uint8_t osc[] = { 0x9D, '5', '2', ';', 'c', ';', 'Q', 'Q', '=',
+                            '=', 0x9C };
+    tty_decode_feed(&d, osc, sizeof osc);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_OSC52, (int)ev.kind);
+    ASSERT_EQ(13u, ev.len);
+    free((void *)ev.bytes);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    const uint8_t dcs[] = { 0x90, '1', '$', 'r', 0x9C, 'a' };
+    tty_decode_feed(&d, dcs, sizeof dcs);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ(1u, ev.len);
+    ASSERT_EQ('a', ev.bytes[0]);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_close(&d);
+
+    const char *seven[] = {
+        ESC "P1$r" "x" ESC "\\" "b",
+        ESC "_payload" ESC "\\" "c",
+        ESC "^pm" ESC "\\" "d",
+        ESC "Xsos" ESC "\\" "e",
+    };
+    const char expect[] = "bcde";
+    for (size_t i = 0; i < sizeof seven / sizeof seven[0]; i++) {
+        tty_decode_init(&d);
+        tty_decode_feed(&d, (const uint8_t *)seven[i],
+                        (uint32_t)strlen(seven[i]));
+        ASSERT_TRUE(tty_decode_pop(&d, &ev));
+        ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+        ASSERT_EQ(1u, ev.len);
+        ASSERT_EQ(expect[i], ev.bytes[0]);
+        ASSERT_FALSE(tty_decode_pop(&d, &ev));
+        tty_decode_close(&d);
+    }
+}
+
+UTEST(TtyDecode, Utf8C1ControlsConsumed)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    const uint8_t csi[] = { 0xC2, 0x9B, 'A' };
+    tty_decode_feed(&d, csi, sizeof csi);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_KEY, (int)ev.kind);
+    ASSERT_EQ((int)BRD_TTY_KEY_UP, (int)ev.key);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\xc2", 1);
+    tty_decode_flush(&d);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    const uint8_t rest[] = { 0x9B, 'B' };
+    tty_decode_feed(&d, rest, sizeof rest);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_KEY, (int)ev.kind);
+    ASSERT_EQ((int)BRD_TTY_KEY_DOWN, (int)ev.key);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, CrLfSingleEnter)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\r\n", 2);
+    int enters = 0;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind == BRD_TTY_EV_KEY && ev.key == BRD_TTY_KEY_ENTER)
+            enters++;
+    }
+    ASSERT_EQ(1, enters);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\r\n\r\n", 4);
+    enters = 0;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind == BRD_TTY_EV_KEY && ev.key == BRD_TTY_KEY_ENTER)
+            enters++;
+    }
+    ASSERT_EQ(2, enters);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\r", 1);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_KEY_ENTER, (int)ev.key);
+    tty_decode_feed(&d, (const uint8_t *)"\n", 1);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\rX", 2);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_KEY_ENTER, (int)ev.key);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ('X', ev.bytes[0]);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, NulIsCtrlSpace)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    const uint8_t in[] = { 'a', 0x00, 'b' };
+    tty_decode_feed(&d, in, sizeof in);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ(1u, ev.len);
+    ASSERT_EQ('a', ev.bytes[0]);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ((uint32_t)BRD_TTY_MOD_CTRL, ev.mods);
+    ASSERT_EQ(1u, ev.utf8_len);
+    ASSERT_EQ(' ', ev.utf8[0]);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ(1u, ev.len);
+    ASSERT_EQ('b', ev.bytes[0]);
     tty_decode_close(&d);
 }
 

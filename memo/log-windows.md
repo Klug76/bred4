@@ -311,3 +311,9 @@ ctest 85/85 (no skipped), perf 6/6.
 **Правка.** `tty_file_io.c`: после удаления лишних xattr с temp `elev_copy_xattrs` перечитывает список имён через `xattr_list_alloc` и сверяет наборы/значения уже по обновлённому `tnames` (старый список освобождается); добавлен публичный `tty_file_elev_copy_xattrs(base_fd, temp_fd, &err)` (Linux; стаб ENOSYS), policy-списки обновлены.
 
 **Тесты.** `test_tty_elevate.c`: `XattrCopyRefreshesTempList` — base `user.base=v`, temp `user.base=v` + лишний `user.extra=x`; helper возвращает true, `user.extra` удалён, `user.base` совпадает. WSL Debug: `test_tty_elevate`, `fs_policy_tty` passed.
+
+## 2026-12-26 — T10: C1/DCS/APC/PM/SOS, CRLF, NUL, строгий UTF-8 в CONFIRM
+
+**Правка.** `tty_decode.{c,h}`: распознаются C1-контролы (raw `0x80..0x9F` и UTF-8 `C2 80..9F`, включая разрез между feed): `0x9B` CSI, `0x9D` OSC (канонизируется в `ESC]…ST`, `0x9C` завершает), `0x90/0x98/0x9E/0x9F` — DCS/SOS/PM/APC; 7-битные `ESC P/X/^/_` входят в `str_skip` (проглатывание до `ST`/`ESC \`), `ESC \` вне последовательности игнорируется; `osc_skip`/`str_skip`/`csi_drop` чистятся `reset_input`; CRLF: флаг `prev_cr` подавляет LF после CR (один ENTER, в т.ч. через границу feed); NUL (`0x00`) проверяется раньше `c <= 0x1A` и даёт задуманный `TEXT ' ' + CTRL`, а не Ctrl+`` ` ``. `tty_keys.c`: `tty_ev_first_cp` — строгий UTF-8 (continuation, overlong, суррогаты, диапазон; мусор → 0, CONFIRM его не принимает).
+
+**Тесты.** `test_tty_decode.c`: `C1CsiOscAndDcsConsumed` (raw CSI/OSC, DCS 8-бит и 7-бит, APC/PM/SOS), `Utf8C1ControlsConsumed` (включая разрез `C2`/`9B`), `CrLfSingleEnter`, `NulIsCtrlSpace`; обновлён `EnterTabBackspace` под один ENTER на CRLF. `test_tty_app.c`: `ConfirmRejectsOverlongUtf8` (overlong `y`/`9` не подтверждают quit). WSL Debug: `ctest -L tty` 13/13, `fs_policy_tty`/`test_hermetic` passed.

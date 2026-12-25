@@ -10002,6 +10002,31 @@ UTEST(TtyApp, NonPrivateRecoveryDirDisablesRecovery)
     ASSERT_EQ(0, chmod(bad.dir, 0700));
 }
 
+UTEST(TtyApp, ConfirmRejectsOverlongUtf8)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x11");   /* Ctrl+Q: dirty quit confirmation */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+
+    app_feed(&a, "\xc1\xb9");   /* overlong 'y' */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+    app_feed(&a, "\xc0\xb9");   /* NUL-starting overlong '9' */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, CloseOnZeroedApp)
 {
     BrdTtyApp a;

@@ -134,16 +134,31 @@ uint32_t tty_ev_first_cp(const BrdTtyEvent *ev)
     if (!p || !n) return 0;
     uint8_t c = p[0];
     if (c < 0x80) return c;
-    if ((c & 0xE0) == 0xC0 && n >= 2)
-        return ((uint32_t)(c & 0x1Fu) << 6) | (p[1] & 0x3Fu);
-    if ((c & 0xF0) == 0xE0 && n >= 3)
-        return ((uint32_t)(c & 0x0Fu) << 12)
-             | ((uint32_t)(p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
-    if ((c & 0xF8) == 0xF0 && n >= 4)
-        return ((uint32_t)(c & 0x07u) << 18)
-             | ((uint32_t)(p[1] & 0x3Fu) << 12)
-             | ((uint32_t)(p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
-    return c;
+    uint32_t need, v, min;
+    if (c >= 0xC2 && c <= 0xDF) {
+        need = 1;
+        v = c & 0x1Fu;
+        min = 0x80u;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+        need = 2;
+        v = c & 0x0Fu;
+        min = 0x800u;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+        need = 3;
+        v = c & 0x07u;
+        min = 0x10000u;
+    } else {
+        return 0;
+    }
+    if (n < need + 1) return 0;
+    for (uint32_t k = 1; k <= need; k++) {
+        uint8_t b = p[k];
+        if ((b & 0xC0u) != 0x80u) return 0;
+        v = (v << 6) | (uint32_t)(b & 0x3Fu);
+    }
+    if (v < min || v > 0x10FFFFu || (v >= 0xD800u && v <= 0xDFFFu))
+        return 0;
+    return v;
 }
 
 uint32_t tty_key_qwerty_letter(uint32_t cp)
