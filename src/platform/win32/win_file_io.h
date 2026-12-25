@@ -12,11 +12,16 @@
  *
  * Document saves go through win_file_write_atomic(): the bytes land in
  * "<path>.tmp" beside the target, are flushed, and ReplaceFileW swaps the
- * file object in. A failed save leaves the original intact, and everything
- * the old object carried — NTFS ADS (Mark-of-the-Web), ACLs, creation
- * time — is merged onto the new contents. A target with several hard links
- * or a reparse point is written in place instead: replacing it would break
- * the other names.
+ * file object in. The temp carries the target's DACL from creation, and
+ * ReplaceFileW merges the remaining attributes, streams and timestamps
+ * (on Windows 7 SACL/SACL resource attributes are not merged). A failed save
+ * leaves the original intact. A target with several hard links, a reparse
+ * point, no room for a temp name or a directory that denies siblings is
+ * written in place instead: replacing it would break the other names or is
+ * impossible. An in-place write first copies the target to "<path>.bk<8hex>"
+ * and restores it when the write fails; when no safety copy can be created
+ * (no room for a name or the directory denies it) the write proceeds and
+ * logs a warning.
  */
 
 /* Stat snapshot for "file changed on disk". The first three fields are the
@@ -263,6 +268,9 @@ void win_file_debug_set_version_hook(WinFileVersionHook hook);
 typedef BOOL (*WinFileMoveHook)(const WCHAR *from, const WCHAR *to,
                                 DWORD *err);
 void win_file_debug_set_move_hook(WinFileMoveHook hook);
+
+/* Test seam: the Nth WriteFile of a direct write fails (-1 = never). */
+void win_file_debug_set_write_fail_after(int writes);
 
 /* Deletes stale temp siblings left by a crashed save or print job: names of
  * the exact generated shape ("<path>.<digits>.<digits>.<digits>.tmp", or

@@ -1374,6 +1374,53 @@ UTEST_F(PrefsFixture, CorruptFileKeptAside)
     ASSERT_EQ(17, win_prefs_get()->font_pt);
 }
 
+UTEST_F(PrefsFixture, UnreadableFileIsNotReset)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    v.font_pt = 16;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_EQ(16, (int)win_prefs_get()->font_pt);
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    HANDLE hold = CreateFileW(file, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
+
+    WinSettings v2 = *win_prefs_get();
+    v2.font_pt = 20;
+    ASSERT_FALSE(win_prefs_set(&v2));
+    CloseHandle(hold);
+
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(16, (int)win_prefs_get()->font_pt);
+}
+
+UTEST_F(PrefsFixture, OversizedFileIsQuarantinedAndReplaced)
+{
+    WCHAR file[MAX_PATH], bad[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    swprintf(bad, MAX_PATH, L"%ls.bad", file);
+
+    size_t n = 70 * 1024;
+    char *text = (char *)malloc(n + 1);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', n);
+    text[n] = 0;
+    ASSERT_TRUE(write_text_file(file, text));
+    free(text);
+
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    v.font_pt = 17;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(GetFileAttributesW(bad) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(17, (int)win_prefs_get()->font_pt);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

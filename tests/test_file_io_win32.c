@@ -7,6 +7,8 @@
  */
 
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include "utest.h"
 #include "platform/win32/win_file_io.h"
 #include "platform/win32/win_log.h"
@@ -40,6 +42,7 @@ UTEST_F_SETUP(IoFixture)
 {
     win_file_debug_set_version_hook(NULL);
     win_file_debug_set_move_hook(NULL);
+    win_file_debug_set_write_fail_after(-1);
     WCHAR tmp[MAX_PATH];
     DWORD n = GetTempPathW(MAX_PATH, tmp);
     ASSERT_TRUE(n > 0 && n < MAX_PATH);
@@ -79,6 +82,7 @@ UTEST_F_TEARDOWN(IoFixture)
     (void)utest_result;
     win_file_debug_set_version_hook(NULL);
     win_file_debug_set_move_hook(NULL);
+    win_file_debug_set_write_fail_after(-1);
     remove_tree(utest_fixture->dir);
 }
 
@@ -1402,6 +1406,129 @@ UTEST_F(IoFixture, CleanupUpdateFilesSkipsWhenLockHeld)
 
     win_file_cleanup_update_files(target);
     ASSERT_FALSE(exists_w(oldx));
+}
+
+static bool dacl_sddl(const WCHAR *path, WCHAR *out, size_t cap)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (GetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT,
+                              DACL_SECURITY_INFORMATION, NULL, NULL, NULL,
+                              NULL, &sd) != ERROR_SUCCESS || !sd)
+        return false;
+    LPWSTR s = NULL;
+    bool ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                  sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &s, NULL)
+           && s && wcslen(s) + 1 <= cap;
+    if (ok) wcscpy(out, s);
+    if (s) LocalFree(s);
+    LocalFree(sd);
+    return ok;
+}
+
+UTEST_F(IoFixture, InPlaceSaveRestoresAfterWriteFailure)
+{
+    WCHAR p[MAX_PATH], link[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"linked.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"linked-other.txt", link));
+    ASSERT_TRUE(write_all(p, "old content"));
+    DeleteFileW(link);
+    if (!CreateHardLinkW(link, p, NULL)) {
+        g_skip = true;
+        UTEST_SKIP("volume has no hard links");
+    }
+
+    win_file_debug_set_write_fail_after(0);
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_write_atomic(p, (const uint8_t *)"new content", 11,
+                                       &err));
+    win_file_debug_set_write_fail_after(-1);
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(11u, len);
+    ASSERT_TRUE(memcmp(buf, "old content", 11) == 0);
+    ASSERT_TRUE(read_all(link, buf, sizeof buf, &len));
+    ASSERT_EQ(11u, len);
+    ASSERT_TRUE(memcmp(buf, "old content", 11) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.bk????????"));
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
+UTEST_F(IoFixture, InPlaceSaveDropsBackupOnSuccess)
+{
+    WCHAR p[MAX_PATH], link[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"linked.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"linked-other.txt", link));
+    ASSERT_TRUE(write_all(p, "old"));
+    DeleteFileW(link);
+    if (!CreateHardLinkW(link, p, NULL)) {
+        g_skip = true;
+        UTEST_SKIP("volume has no hard links");
+    }
+
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_TRUE(read_all(link, buf, sizeof buf, &len));
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.bk????????"));
+}
+
+UTEST_F(IoFixture, AtomicSaveKeepsTargetDacl)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"dacl.txt", p));
+    ASSERT_TRUE(write_all(p, "old"));
+
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;FA;;;WD)", SDDL_REVISION_1, &sd, NULL)) {
+        g_skip = true;
+        UTEST_SKIP("no SDDL support");
+    }
+    BOOL present = FALSE;
+    BOOL defaulted = FALSE;
+    PACL dacl = NULL;
+    if (!GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted)
+        || !present) {
+        LocalFree(sd);
+        g_skip = true;
+        UTEST_SKIP("no DACL in fixture");
+    }
+    DWORD serr = SetNamedSecurityInfoW(p, SE_FILE_OBJECT,
+                                       DACL_SECURITY_INFORMATION, NULL, NULL,
+                                       dacl, NULL);
+    LocalFree(sd);
+    if (serr != ERROR_SUCCESS) {
+        g_skip = true;
+        UTEST_SKIP("volume does not allow setting a DACL");
+    }
+
+    WCHAR before[512], after[512];
+    ASSERT_TRUE(dacl_sddl(p, before, ARRAYSIZE(before)));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
+    ASSERT_TRUE(dacl_sddl(p, after, ARRAYSIZE(after)));
+    ASSERT_TRUE(wcscmp(before, after) == 0);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+}
+
+UTEST(FileIo, TempNameInDriveRoot)
+{
+    WCHAR name[MAX_PATH];
+    bool fixed = false;
+    ASSERT_TRUE(win_file_temp_name_debug(L"C:\\a.txt", 0, name, &fixed));
+    ASSERT_TRUE(wcsncmp(name, L"C:\\", 3) == 0);
+    ASSERT_TRUE(wcslen(name) < MAX_PATH - 1);
 }
 
 UTEST_STATE();

@@ -22,8 +22,17 @@ typedef struct {
     HANDLE       mutex;
 } WinState;
 
+typedef enum {
+    WIN_STATE_READ_OK = 0,
+    WIN_STATE_READ_MISSING,     /* no file, or empty */
+    WIN_STATE_READ_UNREADABLE,  /* I/O or memory failure: content unknown */
+    WIN_STATE_READ_OVERSIZE,    /* larger than WIN_STATE_MAX_BYTES */
+} WinStateReadStatus;
+
 bool win_state_paths(const WinState *st, WCHAR file[MAX_PATH],
                      WCHAR tmp[MAX_PATH]);
+WinStateReadStatus win_state_read_ex(const WCHAR *file, char **out,
+                                     size_t *out_len);
 bool win_state_read(const WCHAR *file, char **out, size_t *out_len);
 bool win_state_lock(WinState *st, bool *held);
 void win_state_unlock(WinState *st, bool held);

@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_file_io.h"
 #include "win_log.h"
+#include <aclapi.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <string.h>
@@ -471,10 +472,10 @@ static bool file_parent_dir(const WCHAR *path, WCHAR out[MAX_PATH])
     if (!slash) return false;
     const size_t root = file_path_root_len(out);
     const size_t cut = (size_t)(slash - out);
-    if (cut < root) return false;
     if (cut + 1 == root) {
-        if (cut == 0) return false;
-        slash[1] = 0;
+        out[root] = 0;
+    } else if (cut < root) {
+        return false;
     } else {
         *slash = 0;
     }
@@ -607,6 +608,9 @@ static void temp_sweep_mask(const WCHAR *pattern, const WCHAR *dir,
                 deleted, dir);
 }
 
+static void backup_sweep_mask(const WCHAR *pattern, const WCHAR *dir,
+                              const WCHAR *leaf, uint64_t now);
+
 void win_file_cleanup_temps(const WCHAR *path)
 {
     if (!path || !path[0]) return;
@@ -639,6 +643,251 @@ void win_file_cleanup_temps(const WCHAR *path)
     if (k > 0 && k < MAX_PATH
         && join_dir_name(pattern, MAX_PATH, dir, fixed_name) > 0)
         temp_sweep_mask(pattern, dir, leaf, TEMP_NAME_FIXED, now);
+
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) {
+        k = swprintf(pattern, MAX_PATH, L"%ls.bk????????", path);
+        if (k > 0 && k < MAX_PATH)
+            backup_sweep_mask(pattern, dir, leaf, now);
+    }
+}
+
+/* ── in-place save safety copy ─────────────────────────────────────── */
+
+#define BACKUP_AGE_100NS (36000000000ull)
+
+/* A self-relative copy of the target's DACL for the replacement object. */
+static PSECURITY_DESCRIPTOR target_dacl_sa(const WCHAR *path,
+                                           SECURITY_ATTRIBUTES *sa)
+{
+    if (!path || !sa) return NULL;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    if (GetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT,
+                              DACL_SECURITY_INFORMATION, NULL, NULL, NULL,
+                              NULL, &sd) != ERROR_SUCCESS || !sd)
+        return NULL;
+    sa->nLength = sizeof *sa;
+    sa->lpSecurityDescriptor = sd;
+    sa->bInheritHandle = FALSE;
+    return sd;
+}
+
+static bool copy_handle_contents(HANDLE src, HANDLE dst, DWORD *out_err)
+{
+    uint8_t buf[65536];
+    for (;;) {
+        DWORD rd = 0;
+        if (!ReadFile(src, buf, (DWORD)sizeof buf, &rd, NULL)
+            || rd > sizeof buf) {
+            if (out_err) *out_err = GetLastError() ? GetLastError()
+                                                   : ERROR_READ_FAULT;
+            return false;
+        }
+        if (rd == 0) return true;
+        DWORD off = 0;
+        while (off < rd) {
+            DWORD wr = 0;
+            if (!WriteFile(dst, buf + off, rd - off, &wr, NULL) || wr == 0) {
+                if (out_err)
+                    *out_err = GetLastError() ? GetLastError()
+                                              : ERROR_WRITE_FAULT;
+                return false;
+            }
+            off += wr;
+        }
+    }
+}
+
+static bool backup_path_for(const WCHAR *path, unsigned attempt,
+                            WCHAR out[MAX_PATH])
+{
+    static const WCHAR hex[] = L"0123456789abcdef";
+    ULONGLONG t = GetTickCount64()
+                ^ ((ULONGLONG)GetCurrentProcessId() << 24) ^ attempt;
+    for (int i = 0; i < 8; i++)
+        t = t * 6364136223846793005ull + 1442695040888963407ull;
+    WCHAR suffix[9];
+    ULONGLONG v = t;
+    for (int i = 0; i < 8; i++) {
+        suffix[i] = hex[v & 0xF];
+        v >>= 4;
+    }
+    suffix[8] = 0;
+    int k = swprintf(out, MAX_PATH, L"%ls.bk%ls", path, suffix);
+    return k > 0 && k < MAX_PATH;
+}
+
+static bool backup_name_is(const WCHAR *name, const WCHAR *leaf)
+{
+    const size_t ll = wcslen(leaf);
+    if (!ll || _wcsnicmp(name, leaf, ll) != 0) return false;
+    const WCHAR *p = name + ll;
+    if (_wcsnicmp(p, L".bk", 3) != 0) return false;
+    p += 3;
+    if (wcslen(p) != 8) return false;
+    for (int i = 0; i < 8; i++)
+        if (!((p[i] >= L'0' && p[i] <= L'9')
+              || (p[i] >= L'a' && p[i] <= L'f')))
+            return false;
+    return true;
+}
+
+static void backup_sweep_mask(const WCHAR *pattern, const WCHAR *dir,
+                              const WCHAR *leaf, uint64_t now)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    unsigned seen = 0;
+    unsigned deleted = 0;
+    do {
+        if (++seen > TEMP_SWEEP_MAX_MATCHES) break;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (!backup_name_is(fd.cFileName, leaf)) continue;
+        if (filetime_u64(&fd.ftLastWriteTime) + BACKUP_AGE_100NS > now)
+            continue;
+        WCHAR full[MAX_PATH];
+        if (join_dir_name(full, MAX_PATH, dir, fd.cFileName) > 0
+            && DeleteFileW(full))
+            deleted++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (deleted)
+        win_log(WIN_LOG_INFO,
+                "save: removed %u stale safety copy(ies) in %ls", deleted,
+                dir);
+}
+
+typedef struct {
+    bool     created;
+    WCHAR    path[MAX_PATH];
+    FILETIME mtime;
+    FILETIME ctime;
+} InPlaceBackup;
+
+static bool backup_capture(const WCHAR *path, InPlaceBackup *bk)
+{
+    memset(bk, 0, sizeof *bk);
+    HANDLE src = CreateFileW(path, GENERIC_READ,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE
+                             | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL, NULL);
+    if (src == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION fi;
+    if (GetFileInformationByHandle(src, &fi)) {
+        bk->mtime = fi.ftLastWriteTime;
+        bk->ctime = fi.ftCreationTime;
+    }
+
+    HANDLE dst = INVALID_HANDLE_VALUE;
+    for (unsigned attempt = 0; attempt < 8 && dst == INVALID_HANDLE_VALUE;
+         attempt++) {
+        WCHAR cand[MAX_PATH];
+        if (!backup_path_for(path, attempt, cand)) break;
+        SECURITY_ATTRIBUTES sa;
+        PSECURITY_DESCRIPTOR sd = target_dacl_sa(path, &sa);
+        dst = CreateFileW(cand, GENERIC_WRITE, 0, sd ? &sa : NULL, CREATE_NEW,
+                          FILE_ATTRIBUTE_NORMAL, NULL);
+        if (sd) LocalFree(sd);
+        if (dst != INVALID_HANDLE_VALUE)
+            wcscpy_s(bk->path, ARRAYSIZE(bk->path), cand);
+    }
+    if (dst == INVALID_HANDLE_VALUE) {
+        CloseHandle(src);
+        return false;
+    }
+
+    DWORD err = 0;
+    bool ok = copy_handle_contents(src, dst, &err);
+    if (ok && !FlushFileBuffers(dst)) ok = false;
+    CloseHandle(dst);
+    CloseHandle(src);
+    if (!ok) {
+        DeleteFileW(bk->path);
+        bk->path[0] = 0;
+        return false;
+    }
+    bk->created = true;
+    return true;
+}
+
+static bool backup_restore(const WCHAR *path, InPlaceBackup *bk,
+                           DWORD *out_err)
+{
+    if (out_err) *out_err = 0;
+    HANDLE src = CreateFileW(bk->path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (src == INVALID_HANDLE_VALUE) {
+        if (out_err) *out_err = GetLastError();
+        return false;
+    }
+    HANDLE dst = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                             OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (dst == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        CloseHandle(src);
+        if (out_err) *out_err = err;
+        return false;
+    }
+    DWORD err = 0;
+    bool ok = copy_handle_contents(src, dst, &err);
+    if (ok && !SetEndOfFile(dst)) {
+        err = GetLastError();
+        ok = false;
+    }
+    if (ok && !FlushFileBuffers(dst)) {
+        err = GetLastError();
+        ok = false;
+    }
+    CloseHandle(dst);
+    CloseHandle(src);
+    if (ok) {
+        HANDLE ah = CreateFileW(path, FILE_WRITE_ATTRIBUTES,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE
+                                | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, NULL);
+        if (ah != INVALID_HANDLE_VALUE) {
+            SetFileTime(ah, &bk->ctime, NULL, &bk->mtime);
+            CloseHandle(ah);
+        }
+    }
+    if (!ok) {
+        if (out_err) *out_err = err ? err : ERROR_WRITE_FAULT;
+        return false;
+    }
+    return true;
+}
+
+static void inplace_backup_begin(const WCHAR *path, InPlaceBackup *bk)
+{
+    memset(bk, 0, sizeof *bk);
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+    if (!backup_capture(path, bk))
+        win_log(WIN_LOG_WARN,
+                "write: no safety copy for in-place save: %ls", path);
+}
+
+static void inplace_backup_finish(const WCHAR *path, InPlaceBackup *bk,
+                                  bool ok)
+{
+    if (!bk->created) return;
+    if (ok) {
+        DeleteFileW(bk->path);
+        return;
+    }
+    DWORD rerr = 0;
+    if (backup_restore(path, bk, &rerr))
+        DeleteFileW(bk->path);
+    else
+        win_log(WIN_LOG_ERROR,
+                "write: restore failed (err %lu), safety copy kept: %ls",
+                (unsigned long)rerr, bk->path);
+}
+
+static int s_write_fail_after = -1;
+
+void win_file_debug_set_write_fail_after(int writes)
+{
+    s_write_fail_after = writes;
 }
 
 static bool write_parts_handle(HANDLE f, const WCHAR *path,
@@ -659,20 +908,31 @@ static bool write_parts_handle(HANDLE f, const WCHAR *path,
         }
         while (ok && left) {
             DWORD chunk = left > 0x40000000u ? 0x40000000u : (DWORD)left;
-            DWORD written = 0;
-            ok = WriteFile(f, p, chunk, &written, NULL);
-            if (ok && written != chunk) {
+            if (s_write_fail_after == 0) {
                 ok = FALSE;
                 err = ERROR_WRITE_FAULT;
                 win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
                         path, (unsigned long)err);
-            } else if (!ok) {
+                break;
+            }
+            DWORD written = 0;
+            ok = WriteFile(f, p, chunk, &written, NULL);
+            if (!ok) {
                 err = GetLastError();
                 win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
                         path, (unsigned long)err);
+                break;
             }
-            p += chunk;
-            left -= chunk;
+            if (written == 0) {
+                ok = FALSE;
+                err = ERROR_WRITE_FAULT;
+                win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
+                        path, (unsigned long)err);
+                break;
+            }
+            if (s_write_fail_after > 0) s_write_fail_after--;
+            p += written;
+            left -= written;
         }
     }
     if (ok && !FlushFileBuffers(f)) {
@@ -699,6 +959,9 @@ bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
         return false;
     }
 
+    InPlaceBackup bk;
+    inplace_backup_begin(path, &bk);
+
     /* TRUNCATE_EXISTING keeps the file object, so NTFS streams/MOTW of an
      * existing file survive; a NEW name has nothing to truncate — create it */
     HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
@@ -711,10 +974,12 @@ bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
         file_err_set(out_err, err);
         win_log(WIN_LOG_ERROR, "write open failed: %ls (err %lu)",
                 path, (unsigned long)err);
+        if (bk.created) DeleteFileW(bk.path);
         return false;
     }
     bool ok = write_parts_handle(f, path, parts, count, out_err);
     CloseHandle(f);
+    inplace_backup_finish(path, &bk, ok);
     return ok;
 }
 
@@ -800,6 +1065,18 @@ bool win_file_commit_temp(const WCHAR *tmp, const WCHAR *path,
     return true;
 }
 
+static HANDLE create_temp_with_target_sd(const WCHAR *tmp, const WCHAR *path,
+                                         DWORD *err)
+{
+    SECURITY_ATTRIBUTES sa;
+    PSECURITY_DESCRIPTOR sd = target_dacl_sa(path, &sa);
+    HANDLE f = CreateFileW(tmp, GENERIC_WRITE, 0, sd ? &sa : NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (err) *err = f == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    if (sd) LocalFree(sd);
+    return f;
+}
+
 bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
                            size_t len, DWORD *out_err)
 {
@@ -850,10 +1127,8 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
                     path);
             return win_file_write_bytes_direct(path, bytes, len, out_err);
         }
-        f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
-                        FILE_ATTRIBUTE_NORMAL, NULL);
+        f = create_temp_with_target_sd(tmp, path, &tmp_err);
         if (f != INVALID_HANDLE_VALUE) break;
-        tmp_err = GetLastError();
         if (tmp_err != ERROR_FILE_EXISTS && tmp_err != ERROR_ALREADY_EXISTS)
             break;
         if (fixed_name) {
@@ -1440,10 +1715,14 @@ static bool verified_write_all(HANDLE h, const uint8_t *bytes, size_t len,
                           ? 0x40000000u
                           : (DWORD)(len - off);
         DWORD wr = 0;
-        if (!WriteFile(h, bytes + off, chunk, &wr, NULL) || wr != chunk) {
+        if (!WriteFile(h, bytes + off, chunk, &wr, NULL)) {
             if (out_err)
                 *out_err = GetLastError() ? GetLastError()
                                           : ERROR_WRITE_FAULT;
+            return false;
+        }
+        if (wr == 0) {
+            if (out_err) *out_err = ERROR_WRITE_FAULT;
             return false;
         }
         off += wr;
@@ -1580,6 +1859,8 @@ WinFileVerifiedWriteResult win_file_write_verified(
     bool in_place = fi.nNumberOfLinks > 1 || path_reparse;
 
     if (in_place) {
+        InPlaceBackup bk;
+        inplace_backup_begin(path, &bk);
         LARGE_INTEGER zero;
         zero.QuadPart = 0;
         DWORD err = 0;
@@ -1597,6 +1878,7 @@ WinFileVerifiedWriteResult win_file_write_verified(
             ok = false;
         }
         CloseHandle(h);
+        inplace_backup_finish(path, &bk, ok);
         if (!ok) {
             if (out_err) *out_err = err ? err : ERROR_WRITE_FAULT;
             return WIN_FILE_WRITE_FAILED;

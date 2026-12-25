@@ -45,9 +45,10 @@ bool win_state_paths(const WinState *st, WCHAR file[MAX_PATH],
     return k > 0 && k < MAX_PATH;
 }
 
-bool win_state_read(const WCHAR *file, char **out, size_t *out_len)
+WinStateReadStatus win_state_read_ex(const WCHAR *file, char **out,
+                                     size_t *out_len)
 {
-    if (!file || !out || !out_len) return false;
+    if (!file || !out || !out_len) return WIN_STATE_READ_UNREADABLE;
     *out = NULL;
     *out_len = 0;
 
@@ -55,20 +56,31 @@ bool win_state_read(const WCHAR *file, char **out, size_t *out_len)
                            FILE_SHARE_READ | FILE_SHARE_WRITE
                            | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    if (h == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        return (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)
+            ? WIN_STATE_READ_MISSING : WIN_STATE_READ_UNREADABLE;
+    }
 
     LARGE_INTEGER sz = { 0 };
-    if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0
-        || (unsigned long long)sz.QuadPart > WIN_STATE_MAX_BYTES) {
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0) {
         CloseHandle(h);
-        return false;
+        return WIN_STATE_READ_UNREADABLE;
+    }
+    if (sz.QuadPart == 0) {
+        CloseHandle(h);
+        return WIN_STATE_READ_MISSING;
+    }
+    if ((unsigned long long)sz.QuadPart > WIN_STATE_MAX_BYTES) {
+        CloseHandle(h);
+        return WIN_STATE_READ_OVERSIZE;
     }
 
     size_t len = (size_t)sz.QuadPart;
     char *buf = (char *)malloc(len + 1);
     if (!buf) {
         CloseHandle(h);
-        return false;
+        return WIN_STATE_READ_UNREADABLE;
     }
 
     size_t off = 0;
@@ -86,12 +98,17 @@ bool win_state_read(const WCHAR *file, char **out, size_t *out_len)
     CloseHandle(h);
     if (!ok) {
         free(buf);
-        return false;
+        return WIN_STATE_READ_UNREADABLE;
     }
     buf[len] = 0;
     *out = buf;
     *out_len = len;
-    return true;
+    return WIN_STATE_READ_OK;
+}
+
+bool win_state_read(const WCHAR *file, char **out, size_t *out_len)
+{
+    return win_state_read_ex(file, out, out_len) == WIN_STATE_READ_OK;
 }
 
 bool win_state_lock(WinState *st, bool *held)

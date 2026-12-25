@@ -1087,7 +1087,8 @@ static bool save_mask(uint32_t mask)
     WinSettings disk = prefs_defaults();
     char *text = NULL;
     size_t len = 0;
-    if (win_state_read(file, &text, &len)) {
+    WinStateReadStatus rs = win_state_read_ex(file, &text, &len);
+    if (rs == WIN_STATE_READ_OK) {
         WinSettings parsed;
         if (parse_settings(&parsed, text, len)) {
             disk = parsed;
@@ -1098,6 +1099,18 @@ static bool save_mask(uint32_t mask)
                 win_log(WIN_LOG_WARN, "prefs: rejected file kept as %ls", bad);
         }
         free(text);
+    } else if (rs == WIN_STATE_READ_OVERSIZE) {
+        /* the file is beyond the cap: its content cannot be parsed, keep it
+         * aside for the user and write from defaults plus the changed keys */
+        WCHAR bad[MAX_PATH];
+        if (win_state_quarantine(file, bad))
+            win_log(WIN_LOG_WARN, "prefs: oversized file kept as %ls", bad);
+    } else if (rs == WIN_STATE_READ_UNREADABLE) {
+        /* a read failure is not an empty file: writing defaults would reset
+         * every preference that is not in this mask */
+        win_log(WIN_LOG_WARN, "prefs: settings unreadable, save skipped");
+        win_state_unlock(&g_state, held);
+        return false;
     }
     if (mask & PREF_RELOAD)
         disk.reload_on_activate = g_current.reload_on_activate;

@@ -669,6 +669,11 @@ bred4_warnings_as_errors(bred4_glyphs_test)
 
 if (WIN32)
 
+# The Win32 file layer clones the target DACL onto the save temp and the
+# in-place safety copy (GetNamedSecurityInfoW); every Win32 target that links
+# win_file_io.c needs advapi32.
+link_libraries(advapi32)
+
 set(BRED4_EDIT_SOURCES
   src/platform/win32/win_edit_view.c
   src/platform/win32/win_edit_edit.c

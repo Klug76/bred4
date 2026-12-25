@@ -617,6 +617,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
         win_toast_show(msg);
         return false;
     }
+    win_file_cleanup_temps(path);
 
     /* The new document gets its own pool: the old document must stay
      * intact if the file turns out to be unloadable. The old pool is
