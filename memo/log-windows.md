@@ -22,3 +22,19 @@
 
 **Артефакты.** `C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261219-153927-01\20261225-200809\` (`result.json`, `screens\s12-*.png`, `bred4_dbg.log`); предыдущий прогон без фикса — `...\20261225-195952\` (там текст поля в dark/light-again невидим).
 
+
+## 2026-12-25 — Аудит Win32-слоя: update/UAC, установка документа, save/recovery
+
+**Постановка и метод.** Запрос «проведи аудит проекта»; read-only проход по skill `win32-audit`. Пять срезов: update/elevation, save/recovery, find-подсветка/рендерер, UI-lifecycle/clipboard/печать, плюс диалоги/prefs/CLI/DnD/MRU/state/GDI-canvas/log. Каждая находка перепроверена по коду вручную, неподтверждённые кандидаты вынесены в «Отброшено». Код не менялся.
+
+**База.** `build.bat Debug` чисто, `test.bat fast` 81/81 за 37.71 с; `dumpbin`: CFG, DYNAMICBASE, NX, HIGHENTROPY_VA, /GS=288.
+
+**P1 (2, оба CONFIRMED).** (1) Повышенный ребёнок апдейтера (`win_elevate.c:1791-1871`) проверяет подпись манифеста, `m.size == exe_len` и x64, но не сверяет `m.sha256` с байтами exe — при подделанном родителе и согласии на UAC произвольный exe с поддельным VERSIONINFO ставится в каталог установки с правами администратора; пост-сверка родителя идёт уже после подмены и рапортует «не установлено». (2) `win_main.c:670-677` (и те же порядки в `win_main_save.c:59-63`, `win_main_recovery.c:147-151`): `session_release` освобождает старый `BrdDoc` до `panes_set_doc`, `lex_prime` первой панели синхронно шлёт `BRED4WM_SCAN_DONE`, и вторая панель читает `doc->lex` на висячем указателе — UAF-read; латентный долг из `audit_2026-11-04.md:186` стал реальным после синхронного SCAN_DONE.
+
+**P2 (7: 5 CONFIRMED, 2 LIKELY).** Гонка понижения версии (цель не перечитывается под локом); sweep `.old-*` до лока + проглоченный откат + невыметаемые `.new-*` могут оставить каталог без exe; неинициализированный `sid[128]` в `create_pipe` (UB, отключает elevation «в безопасную сторону»); некрываемый wait-модал до 15 мин без Cancel и проглоченный `DialogBoxParamW(-1)` с `INFINITE`-ожиданием; in-place сохранение усекает оригинал и теряет его при сбое записи (hardlink/симлинк/MAX_PATH/ACL-каталог) — контракт «failed save leaves the original intact» неверен; LIKELY: `REPLACEFILE_IGNORE_MERGE_ERRORS` может расширить DACL до каталогового, block reason создаётся после forced-снимка в `WM_QUERYENDSESSION`.
+
+**P3 (12).** CoInitializeEx без CoUninitialize в WinRT-direct (CLI); неполный self-guard в `d2d_set_find_matches`; capped-collect без flags/query sync (лишний полный пересчёт); find-destroy не чистит оверлей; остатки упавшего temp не выметаются при open; `file_parent_dir` отвергает корни; `win_state_read` схлопывает missing/unreadable/oversized → сброс prefs; ReplaceFileW без backup [SUSPECT]; ReleaseCapture из WM_CAPTURECHANGED; preview WM_PAINT без BeginPaint при `g_sess == NULL` [SUSPECT]; двойной delete box при отказе CreateWindowEx [SUSPECT]; гигиена update/elevation (утечки на недостижимом отказе энкодера, мёртвые E_ACCESS/E_BUSY, ребёнок до `win_log_init`, pipe-путь без префикса, непроверенный exit code, суффиксные манифесты, TLS-пол не навязывается).
+
+**Закрыто и повторно не заявляется.** Все P1/P2 аудита 2026-12-14 (GDI-handoff, startup-recovery loop, toolbar, Settings-save, Save As name, quarantine, end-session TRUE, fallback ReplaceFileW, dead `.claim`, D3D resize, pane 0, UNC stat, wrap-capture, Alt+F4 find, поколения print, clipboard cap) — проверены на месте; «Отброшено» фиксирует два кандидата с ложной арифметикой буфера и short-write-контрактом.
+
+**Отчёт.** `docs/notes/audit_2026-12-25.md`: 2 P1, 7 P2, 12 P3, таблица severity×confidence, ТОП-3 и пять тестов/инструментов (fault-injection записи, подписанный blob с чужим payload, ASan на install→panes, VM-сценарий конкурентного апдейта).
