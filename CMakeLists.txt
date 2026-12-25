@@ -365,6 +365,7 @@ if (NOT WIN32)
       src/platform/tty/tty_file_io.c
       src/platform/tty/tty_file_error.c
       src/platform/tty/tty_diag.c
+      src/platform/tty/tty_signal.c
       src/platform/tty/tty_sha256.c
       src/platform/tty/tty_elevate.c
       src/platform/tty/tty_path_hist.c

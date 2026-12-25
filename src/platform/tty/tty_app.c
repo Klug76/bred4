@@ -11,6 +11,7 @@
 #include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
+#include "platform/tty/tty_signal.h"
 #include "platform/tty/tty_vmem.h"
 
 /*
@@ -30,39 +31,6 @@ static void app_oom_report(const char *source, const char *site,
 {
     tty_diag_eprintf("br4: out of memory (%s %s %zu bytes%s%s)\n", source,
                      site, bytes, detail ? ": " : "", detail ? detail : "");
-}
-
-/* Terminal death and ^C land here: one volatile store, the loop exits
- * through the normal leave path (raw mode, alt-screen restored). */
-static volatile sig_atomic_t g_sig_quit;
-
-static void sig_quit_handler(int sig)
-{
-    (void)sig;
-    g_sig_quit = 1;
-}
-
-/* The stop itself happens at the loop boundary: the handler only records
- * the request, so no terminal state is touched asynchronously. */
-static volatile sig_atomic_t g_sig_stop;
-
-static void sig_tstp_handler(int sig)
-{
-    (void)sig;
-    g_sig_stop = 1;
-}
-
-static void app_install_signals(void)
-{
-    signal(SIGINT, sig_quit_handler);
-    signal(SIGTERM, sig_quit_handler);
-    signal(SIGHUP, sig_quit_handler);
-    signal(SIGTSTP, sig_tstp_handler);
-}
-
-static bool app_signal_quit(void)
-{
-    return g_sig_quit != 0;
 }
 
 /* ── BrdEditEnv seams ───────────────────────────────────────────────── */
@@ -154,7 +122,10 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     a->settings_print_landscape = false;
     a->settings_print_margin_x_mm = 20;
     a->settings_print_margin_y_mm = 15;
-    app_install_signals();
+    if (!tty_signal_install_app()) {
+        tty_app_msg_err(a, "terminal: signal setup failed");
+        return false;
+    }
     (void)tty_recovery_begin(a);
     tty_session_install_new(a);
     tty_session_load_settings(a);
@@ -163,6 +134,7 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
 
 void tty_app_close(BrdTtyApp *a)
 {
+    tty_signal_restore_app();
     tty_recovery_list_free(a);
     tty_recovery_end(a);
     tty_minibuf_close(a);
@@ -351,14 +323,17 @@ bool tty_app_enter_screen(BrdTtyApp *a)
     static const uint8_t alt[]  = "\x1b[?1049h\x1b[H\x1b[2J";
     static const uint8_t bp[]   = "\x1b[?2004h";
     static const uint8_t mouse[] = "\x1b[?1000;1002;1006h";
-    if (!a->ops.write_out(a->ops.ud, alt, (int)(sizeof alt - 1))
-        || !a->ops.write_out(a->ops.ud, bp, (int)(sizeof bp - 1))
-        || !a->ops.write_out(a->ops.ud, mouse, (int)(sizeof mouse - 1))) {
+    if (!a->ops.write_out(a->ops.ud, alt, (int)(sizeof alt - 1))) {
         a->failed = true;
         return false;
     }
     a->bracketed = true;
     a->dec.paste_bracketed = true;
+    if (!a->ops.write_out(a->ops.ud, bp, (int)(sizeof bp - 1))
+        || !a->ops.write_out(a->ops.ud, mouse, (int)(sizeof mouse - 1))) {
+        a->failed = true;
+        return false;
+    }
     tty_app_on_resize(a);
     a->needs_paint = true;
     return true;
@@ -422,7 +397,12 @@ static void drain_and_dispatch(BrdTtyApp *a)
     uint8_t buf[4096];
     for (;;) {
         int n = a->ops.read_bytes(a->ops.ud, buf, (int)sizeof buf);
-        if (n <= 0) return;
+        if (n < 0) {
+            a->failed = true;
+            a->quit = true;
+            return;
+        }
+        if (n == 0) return;
         tty_decode_feed(&a->dec, buf, (uint32_t)n);
         BrdTtyEvent ev;
         while (tty_decode_pop(&a->dec, &ev)) {
@@ -548,6 +528,15 @@ void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark)
                           "applied.");
 }
 
+static void app_abort_flush(BrdTtyApp *a)
+{
+    if (!tty_session_dirty(a)) return;
+    bool sig = tty_signal_quit_pending();
+    (void)tty_recovery_flush(a, sig ? TTY_REC_FLUSH_SIGNAL
+                                     : TTY_REC_FLUSH_EOF);
+    if (sig) tty_signal_clear_quit();
+}
+
 void tty_app_iterate(BrdTtyApp *a)
 {
     if (a->quit) return;
@@ -555,29 +544,30 @@ void tty_app_iterate(BrdTtyApp *a)
     if (a->msg[0] && a->msg_hold_us && a->now_us >= a->msg_hold_us)
         tty_app_msg_clear(a);
 
-    if (app_signal_quit()) {
+    if (tty_signal_quit_pending()) {
         /* terminal death: a synchronous snapshot without any prompt, then
          * the normal leave path; the failure is reported by main after the
          * alt screen is gone */
         (void)tty_recovery_flush(a, TTY_REC_FLUSH_SIGNAL);
-        g_sig_quit = 0;
+        tty_signal_clear_quit();
         a->quit = true;
         return;
     }
-    if (g_sig_stop) {
-        g_sig_stop = 0;
+    if (tty_signal_stop_pending()) {
+        tty_signal_clear_stop();
         (void)tty_recovery_flush(a, TTY_REC_FLUSH_SUSPEND);
         tty_app_suspend(a);
-        signal(SIGTSTP, SIG_DFL);
-        raise(SIGTSTP);
-        signal(SIGTSTP, sig_tstp_handler);
+        tty_signal_stop_self();
         if (!tty_app_resume(a)) return;
     }
     if (a->ops.winch_pop(a->ops.ud)) tty_app_on_resize(a);
     if (a->quit) return;
 
     drain_and_dispatch(a);
-    if (a->quit) return;
+    if (a->quit) {
+        if (a->failed || tty_signal_quit_pending()) app_abort_flush(a);
+        return;
+    }
     app_layout_check(a);
 
     brd_edit_tick(&a->edit[0], a->now_us);
@@ -596,7 +586,10 @@ void tty_app_iterate(BrdTtyApp *a)
     tty_recovery_tick(a);
 
     if (a->needs_paint) tty_render_paint(a);
-    if (a->quit || a->failed) return;
+    if (a->quit || a->failed) {
+        app_abort_flush(a);
+        return;
+    }
 
     int rc = a->ops.wait_ms ? a->ops.wait_ms(a->ops.ud, app_idle_ms(a)) : 0;
     if (rc < 0) {

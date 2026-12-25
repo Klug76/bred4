@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_cli.h"
@@ -38,6 +39,10 @@ int main(int argc, char **argv)
     if (argc > 2) {
         tty_diag_eprintf("usage: br4 [file]\n");
         return 2;
+    }
+    if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+        tty_diag_eprintf("br4: stdin and stdout must be a terminal\n");
+        return 1;
     }
 
     BrdTtyApp app;

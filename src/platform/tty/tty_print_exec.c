@@ -7,6 +7,7 @@
 
 #include "platform/tty/tty_exec.h"
 #include "platform/tty/tty_print_exec.h"
+#include "platform/tty/tty_signal.h"
 
 static bool (*g_backend)(const char *const argv[], char *out, size_t out_cap,
                          int *exit_code);
@@ -24,6 +25,7 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
         return false;
     }
     if (pid == 0) {
+        tty_signal_reset_child();
         setpgid(0, 0);
         close(STDIN_FILENO);   /* lp/lpstat never read the editor's tty */
         dup2(fds[1], STDOUT_FILENO);

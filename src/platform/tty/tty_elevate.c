@@ -4,6 +4,7 @@
 #include "tty_elevate.h"
 #include "tty_diag.h"
 #include "tty_sha256.h"
+#include "tty_signal.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -877,11 +878,7 @@ static void real_run(const char *canonical, const char *requested,
         return;
     }
     if (pid == 0) {
-        signal(SIGINT, SIG_DFL);
-        signal(SIGQUIT, SIG_DFL);
-        signal(SIGTSTP, SIG_DFL);
-        signal(SIGPIPE, SIG_DFL);
-        signal(SIGCHLD, SIG_DFL);
+        tty_signal_reset_child();
         close(lfd);
         char *argv[6];
         argv[0] = sudo_path;

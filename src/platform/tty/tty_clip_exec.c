@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "platform/tty/tty_exec.h"
+#include "platform/tty/tty_signal.h"
 
 /*
  * Tool probes run once and cache: macOS ships pbpaste/pbcopy; Linux
@@ -66,6 +67,7 @@ static pid_t spawn(const char *const argv[], int child_fd, int parent_fd,
     if (pid < 0)
         return -1;
     if (pid == 0) {
+        tty_signal_reset_child();
         setpgid(0, 0);
         if (child_reads) {
             dup2(child_fd, STDIN_FILENO);

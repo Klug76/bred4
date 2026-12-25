@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "core/brd_doc.h"
@@ -22,6 +23,7 @@
 #include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
+#include "platform/tty/tty_signal.h"
 
 /*
  * br4 against a fake ops seam: scripted input chunks, a virtual clock
@@ -46,6 +48,9 @@ typedef struct {
     int      last_wait_ms;
     uint64_t now;
     int      enters, leaves, waits;
+    int      write_calls, write_fail_call;
+    bool     hup_on_write, hup_raised;
+    bool     read_fail;
 } FakeOps;
 
 static bool fo_enter(void *ud)
@@ -62,6 +67,7 @@ static void fo_leave(void *ud)
 static int fo_read(void *ud, uint8_t *buf, int cap)
 {
     FakeOps *f = (FakeOps *)ud;
+    if (f->read_fail) return -1;
     if (f->chunk_pos >= f->chunk_count) return 0;
     const char *c = f->chunk[f->chunk_pos++];
     int n = (int)strlen(c);
@@ -90,7 +96,14 @@ static bool fo_winch(void *ud)
 static bool fo_write(void *ud, const uint8_t *bytes, int len)
 {
     FakeOps *f = (FakeOps *)ud;
-    if (!f->write_ok || len <= 0) return f->write_ok;
+    f->write_calls++;
+    if (f->hup_on_write && !f->hup_raised) {
+        f->hup_raised = true;
+        raise(SIGHUP);
+        return false;
+    }
+    if (!f->write_ok || f->write_fail_call == f->write_calls) return false;
+    if (len <= 0) return true;
     if (f->out_len + (size_t)len > f->out_cap) {
         size_t cap = f->out_cap ? f->out_cap : 1024;
         while (cap < f->out_len + (size_t)len) cap *= 2;
@@ -205,6 +218,26 @@ static bool td_read(TempDir *td, const char *name, char *buf, size_t cap)
     }
     free(bytes);
     return ok;
+}
+
+typedef struct {
+    bool had;
+    char keep[512];
+} RecEnv;
+
+static void rec_env_begin(RecEnv *e, TempDir *td)
+{
+    const char *old = getenv("BRED4_RECOVERY_DIR");
+    e->had = old != NULL;
+    e->keep[0] = 0;
+    if (old) snprintf(e->keep, sizeof e->keep, "%s", old);
+    setenv("BRED4_RECOVERY_DIR", td->dir, 1);
+}
+
+static void rec_env_end(RecEnv *e)
+{
+    if (e->had) setenv("BRED4_RECOVERY_DIR", e->keep, 1);
+    else unsetenv("BRED4_RECOVERY_DIR");
 }
 
 /* ── cell helpers ───────────────────────────────────────────────────── */
@@ -2123,6 +2156,10 @@ UTEST(TtyApp, WriteFailureStopsTheLoop)
 {
     FakeOps f;
     fake_init(&f);
+    TempDir rec;
+    ASSERT_TRUE(td_make(&rec));
+    RecEnv env;
+    rec_env_begin(&env, &rec);
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
@@ -2132,7 +2169,11 @@ UTEST(TtyApp, WriteFailureStopsTheLoop)
     app_step(&a);
     ASSERT_TRUE(a.failed);
     ASSERT_TRUE(a.quit);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
     tty_app_close(&a);
+    rec_env_end(&env);
 }
 
 
@@ -9628,6 +9669,194 @@ UTEST(TtyApp, ElevateSaveAsRollsBackPathOnCancel)
     tty_app_close(&a);
     ASSERT_EQ(0, chmod(ro.dir, 0755));
     fe_uninstall();
+}
+
+UTEST(TtyApp, PartialEnterLeavesBracketedOff)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    f.write_fail_call = 2;   /* alt-screen written, bracketed paste fails */
+    ASSERT_FALSE(tty_app_enter_screen(&a));
+    ASSERT_TRUE(a.failed);
+    ASSERT_TRUE(a.alt_entered);
+    ASSERT_TRUE(a.bracketed);
+    tty_app_leave_screen(&a);
+    ASSERT_TRUE(out_has(&a, "\x1b[?2004l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1000;1002;1006l"));
+    tty_app_close(&a);
+
+    fake_init(&f);
+    ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    f.write_fail_call = 3;   /* mouse enable fails after bracketed paste */
+    ASSERT_FALSE(tty_app_enter_screen(&a));
+    ASSERT_TRUE(a.failed);
+    tty_app_leave_screen(&a);
+    ASSERT_TRUE(out_has(&a, "\x1b[?2004l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049l"));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, HupDuringPaintFlushesRecovery)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    RecEnv env;
+    rec_env_begin(&env, &rec);
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    app_feed(&a, "X");
+    f.hup_on_write = true;
+    app_step(&a);
+    ASSERT_TRUE(a.failed);
+    ASSERT_TRUE(a.quit);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_FALSE(tty_signal_quit_pending());
+    tty_app_close(&a);
+    rec_env_end(&env);
+}
+
+UTEST(TtyApp, WriteEpipeFlushesRecovery)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    RecEnv env;
+    rec_env_begin(&env, &rec);
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    app_feed(&a, "Y");
+    f.write_ok = false;
+    app_step(&a);
+    ASSERT_TRUE(a.failed);
+    ASSERT_TRUE(a.quit);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+    rec_env_end(&env);
+}
+
+UTEST(TtyApp, ReadErrorFlushesRecovery)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    RecEnv env;
+    rec_env_begin(&env, &rec);
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    app_feed(&a, "Z");
+    app_step(&a);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    f.read_fail = true;
+    app_step(&a);
+    ASSERT_TRUE(a.failed);
+    ASSERT_TRUE(a.quit);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+    rec_env_end(&env);
+}
+
+UTEST(TtyApp, SigquitFlushesAndQuits)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    RecEnv env;
+    rec_env_begin(&env, &rec);
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    app_feed(&a, "Q");
+    app_step(&a);
+    ASSERT_EQ(0, raise(SIGQUIT));
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+    tty_app_close(&a);
+    rec_env_end(&env);
+}
+
+UTEST(TtyApp, SigpipeIgnoredAfterInit)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    ASSERT_EQ(0, sigaction(SIGPIPE, NULL, &sa));
+    ASSERT_EQ((int)(intptr_t)SIG_IGN, (int)(intptr_t)sa.sa_handler);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ChildResetSignalsRestoresDefaults)
+{
+    pid_t pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        signal(SIGPIPE, SIG_IGN);
+        signal(SIGINT, SIG_IGN);
+        tty_signal_reset_child();
+        struct sigaction sa;
+        bool ok = sigaction(SIGPIPE, NULL, &sa) == 0
+               && sa.sa_handler == SIG_DFL
+               && sigaction(SIGINT, NULL, &sa) == 0
+               && sa.sa_handler == SIG_DFL
+               && sigaction(SIGTERM, NULL, &sa) == 0
+               && sa.sa_handler == SIG_DFL;
+        _exit(ok ? 0 : 1);
+    }
+    int status = 0;
+    ASSERT_EQ(pid, waitpid(pid, &status, 0));
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(0, WEXITSTATUS(status));
 }
 
 UTEST(TtyApp, CloseOnZeroedApp)

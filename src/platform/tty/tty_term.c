@@ -4,19 +4,37 @@
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "platform/tty/tty_diag.h"
+
 static volatile sig_atomic_t g_winch;
 static struct termios g_saved;
+static bool g_saved_valid;
 static bool g_raw;
+static struct sigaction g_winch_old;
+static bool g_winch_saved;
 
 static void winch_handler(int sig)
 {
     (void)sig;
     g_winch = 1;   /* async-signal-safe: a single volatile store */
+}
+
+static bool termios_is_raw(const struct termios *t)
+{
+    if (t->c_lflag & (ECHO | ECHONL | ICANON | ISIG | IEXTEN)) return false;
+    if (t->c_iflag & (IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR
+                      | ICRNL | IXON))
+        return false;
+    if (t->c_oflag & OPOST) return false;
+    if ((t->c_cflag & CSIZE) != CS8 || (t->c_cflag & PARENB)) return false;
+    if (t->c_cc[VMIN] != 0 || t->c_cc[VTIME] != 0) return false;
+    return true;
 }
 
 static bool term_raw_enter(void *ud)
@@ -25,12 +43,36 @@ static bool term_raw_enter(void *ud)
     if (g_raw) return true;
     struct termios t;
     if (tcgetattr(0, &t) != 0) return false;
-    g_saved = t;
-    cfmakeraw(&t);
-    t.c_cc[VMIN]  = 0;   /* read() returns immediately */
-    t.c_cc[VTIME] = 0;
-    if (tcsetattr(0, TCSANOW, &t) != 0) return false;
-    signal(SIGWINCH, winch_handler);
+    if (!g_saved_valid) {
+        g_saved = t;
+        g_saved_valid = true;
+    }
+    struct termios raw = t;
+    cfmakeraw(&raw);
+    raw.c_cc[VMIN]  = 0;   /* read() returns immediately */
+    raw.c_cc[VTIME] = 0;
+    if (tcsetattr(0, TCSANOW, &raw) != 0) return false;
+    struct termios got;
+    if (tcgetattr(0, &got) != 0 || !termios_is_raw(&got)) {
+        (void)tcsetattr(0, TCSANOW, &g_saved);
+        return false;
+    }
+    if (!g_winch_saved) {
+        if (sigaction(SIGWINCH, NULL, &g_winch_old) != 0) {
+            (void)tcsetattr(0, TCSANOW, &g_saved);
+            return false;
+        }
+        g_winch_saved = true;
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = winch_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    if (sigaction(SIGWINCH, &sa, NULL) != 0) {
+        (void)tcsetattr(0, TCSANOW, &g_saved);
+        return false;
+    }
     g_raw = true;
     return true;
 }
@@ -39,8 +81,15 @@ static void term_raw_leave(void *ud)
 {
     (void)ud;
     if (!g_raw) return;
-    tcsetattr(0, TCSANOW, &g_saved);
-    signal(SIGWINCH, SIG_DFL);
+    int rc = tcsetattr(0, TCSANOW, &g_saved);
+    if (rc != 0) rc = tcsetattr(0, TCSADRAIN, &g_saved);
+    if (rc != 0)
+        tty_diag_eprintf("br4: cannot restore terminal attributes "
+                         "(errno %u)\n", (unsigned)errno);
+    if (g_winch_saved) {
+        (void)sigaction(SIGWINCH, &g_winch_old, NULL);
+        g_winch_saved = false;
+    }
     g_raw = false;
 }
 
@@ -50,7 +99,9 @@ static int term_read_bytes(void *ud, uint8_t *buf, int cap)
     if (cap <= 0) return 0;
     ssize_t n = read(0, buf, (size_t)cap);
     if (n > 0) return (int)n;
-    return 0;   /* VMIN=0: 0 = nothing; EAGAIN and errors = nothing */
+    if (n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
+        return -1;
+    return 0;   /* VMIN=0: 0 = nothing yet */
 }
 
 static bool term_get_size(void *ud, int32_t *rows, int32_t *cols)
@@ -98,7 +149,8 @@ static int term_wait_ms(void *ud, int timeout_ms)
     int rc = poll(&pfd, 1, timeout_ms);
     if (rc < 0) return errno == EINTR ? 1 : -1;
     if (rc == 0) return 0;
-    if (pfd.revents & POLLHUP) return -1;   /* stdin closed */
+    if (pfd.revents & POLLIN) return 1;   /* drain readable bytes first */
+    if (pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) return -1;
     return 1;
 }
 
