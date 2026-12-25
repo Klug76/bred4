@@ -157,7 +157,9 @@ static bool csi_param(const uint8_t *p, uint32_t len, int k, uint32_t *out)
             if (idx == k) { *out = v; return have; }
         } else if (c >= '0' && c <= '9') {
             if (idx == k) {
-                v = v * 10u + (uint32_t)(c - '0');
+                uint32_t d = (uint32_t)(c - '0');
+                if (v > (0xFFFFFFFFu - d) / 10u) v = 0xFFFFFFFFu;
+                else v = v * 10u + d;
                 have = true;
             }
         }
@@ -255,7 +257,8 @@ static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
         uint32_t kind = 0, rows = 0, cols = 0;
         if (csi_param(p, len, 1, &kind) && kind == 8
             && csi_param(p, len, 2, &rows) && csi_param(p, len, 3, &cols)
-            && rows > 0 && cols > 0) {
+            && rows > 0 && cols > 0 && rows <= 0x7FFFFFFFu
+            && cols <= 0x7FFFFFFFu) {
             BrdTtyEvent ev = { .kind = BRD_TTY_EV_RESIZE,
                                .rows = (int32_t)rows,
                                .cols = (int32_t)cols };
@@ -346,6 +349,7 @@ void tty_decode_reset_input(BrdTtyDecode *d)
     d->osc_len = 0;
     d->osc_skip = false;
     d->osc_skip_esc = false;
+    d->csi_drop = false;
     d->x10_left = 0;
     d->paste_hold_len = 0;
     d->in_paste = false;
@@ -517,6 +521,13 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
             continue;
         }
 
+        /* 0c. an oversized CSI run: swallow through its final byte */
+        if (d->csi_drop) {
+            if (c >= 0x40u && c <= 0x7Eu) d->csi_drop = false;
+            i++;
+            continue;
+        }
+
         /* 1. sequence assembly (held from a previous feed) */
         if (d->seq_len > 0) {
             if (d->seq_esc) {
@@ -605,7 +616,13 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 i++;
                 continue;
             }
-            seq_reset(d);   /* oversized junk — drop */
+            if (d->seq_csi && c >= 0x40u && c <= 0x7Eu) {
+                seq_reset(d);   /* oversized CSI ends on this byte */
+                i++;
+                continue;
+            }
+            if (d->seq_csi) d->csi_drop = true;
+            seq_reset(d);
             i++;
             continue;
         }
@@ -685,9 +702,10 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
 
 void tty_decode_flush(BrdTtyDecode *d)
 {
-    if (d->seq_len == 1 && d->seq_esc && d->seq[0] == 0x1B)
+    if (d->seq_len == 1 && d->seq_esc && d->seq[0] == 0x1B) {
         ev_key(d, BRD_TTY_KEY_ESC, 0);
-    seq_reset(d);
+        seq_reset(d);
+    }
 }
 
 bool tty_decode_pop(BrdTtyDecode *d, BrdTtyEvent *out)

@@ -721,4 +721,165 @@ UTEST(TtyDecode, DensePrefixKeepsPasteSequence)
     tty_decode_close(&d);
 }
 
+static void rec_run_paused(RecStream *s, const char *bytes, size_t cut,
+                           bool bracket)
+{
+    memset(s, 0, sizeof *s);
+    BrdTtyDecode dec;
+    tty_decode_init(&dec);
+    dec.paste_bracketed = bracket;
+    size_t n = strlen(bytes);
+    if (cut > n) cut = n;
+    tty_decode_feed(&dec, (const uint8_t *)bytes, (uint32_t)cut);
+    tty_decode_flush(&dec);
+    tty_decode_feed(&dec, (const uint8_t *)bytes + cut, (uint32_t)(n - cut));
+    tty_decode_flush(&dec);
+    BrdTtyEvent ev;
+    while (tty_decode_pop(&dec, &ev)) {
+        rec_add(s, &ev);
+        if (ev.owned) free((void *)ev.bytes);
+    }
+    tty_decode_close(&dec);
+    rec_normalize(s);
+}
+
+static bool rec_same(const RecStream *a, const RecStream *b)
+{
+    if (a->fail || b->fail || a->n != b->n) return false;
+    for (int i = 0; i < a->n; i++) {
+        const RecEvent *x = &a->v[i], *y = &b->v[i];
+        if (x->kind != y->kind || x->key != y->key || x->mods != y->mods
+            || x->rows != y->rows || x->cols != y->cols
+            || x->text_len != y->text_len)
+            return false;
+        if (x->text_len && memcmp(x->text, y->text, x->text_len) != 0)
+            return false;
+    }
+    return true;
+}
+
+UTEST(TtyDecode, FlushKeepsPartialSequence)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)ESC "[", 2);
+    tty_decode_flush(&d);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed(&d, (const uint8_t *)"A", 1);
+    tty_decode_flush(&d);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_KEY, (int)ev.kind);
+    ASSERT_EQ((int)BRD_TTY_KEY_UP, (int)ev.key);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)ESC "]52;c;", 7);
+    tty_decode_flush(&d);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed(&d, (const uint8_t *)"QQ==" ESC "\\", 6);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_OSC52, (int)ev.kind);
+    free((void *)ev.bytes);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)ESC "O", 2);
+    tty_decode_flush(&d);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed(&d, (const uint8_t *)"A", 1);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_KEY, (int)ev.kind);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)ESC "\xd1", 2);
+    tty_decode_flush(&d);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed(&d, (const uint8_t *)"\x8f", 1);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ((uint32_t)BRD_TTY_MOD_ALT, ev.mods);
+    ASSERT_EQ(2u, ev.utf8_len);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, SplitWithPauseInvariant)
+{
+    static const char *fixtures[] = {
+        "abc", ESC "[A" ESC "[1;5B" ESC "OP" ESC "[3~" ESC "[Z",
+        "\r\t\x7f\x08\x01\x1a",
+        ESC "[97;5u" ESC "[13u", ESC "[27;5;99~", ESC "[8;24;80t",
+        ESC "[200~hello\nworld" ESC "[201~done",
+        "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82",
+        ESC "]52;c;QQ==" ESC "\\", ESC "c" ESC, "ok" ESC "[?25l" "go",
+        ESC "\xd1\x8f" "x",
+    };
+    for (size_t f = 0; f < sizeof(fixtures) / sizeof(fixtures[0]); f++) {
+        bool bracket = strstr(fixtures[f], "[200~") != NULL;
+        RecStream whole;
+        rec_run(&whole, fixtures[f], false, bracket);
+        ASSERT_EQ(0, whole.fail);
+        size_t n = strlen(fixtures[f]);
+        for (size_t cut = 1; cut < n; cut++) {
+            if ((unsigned char)fixtures[f][cut - 1] == 0x1B) continue;
+            RecStream paused;
+            rec_run_paused(&paused, fixtures[f], cut, bracket);
+            ASSERT_EQ(0, paused.fail);
+            ASSERT_TRUE(rec_same(&whole, &paused));
+        }
+    }
+}
+
+UTEST(TtyDecode, LongCsiTailIsDropped)
+{
+    uint8_t in[128];
+    size_t n = 0;
+    in[n++] = 0x1B;
+    in[n++] = '[';
+    for (int i = 0; i < 70; i++) in[n++] = '1';
+    in[n++] = '~';
+    in[n++] = 'a';
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, in, (uint32_t)n);
+    BrdTtyEvent ev;
+    int texts = 0;
+    bool saw_a = false, saw_digit = false;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind != BRD_TTY_EV_TEXT) continue;
+        texts++;
+        if ((ev.utf8_len == 1 && ev.utf8[0] == 'a')
+            || (ev.len == 1 && ev.bytes[0] == 'a'))
+            saw_a = true;
+        if ((ev.utf8_len == 1 && ev.utf8[0] == '1')
+            || (ev.len && ev.bytes[0] == '1'))
+            saw_digit = true;
+    }
+    ASSERT_EQ(1, texts);
+    ASSERT_TRUE(saw_a);
+    ASSERT_FALSE(saw_digit);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, CsiParamSaturates)
+{
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    d.paste_bracketed = true;
+    tty_decode_feed(&d, (const uint8_t *)ESC "[4294967496~", 13);
+    BrdTtyEvent ev;
+    int events = 0;
+    while (tty_decode_pop(&d, &ev)) events++;
+    ASSERT_EQ(0, events);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)ESC "[8;2147483648;80t", 18);
+    events = 0;
+    while (tty_decode_pop(&d, &ev)) events++;
+    ASSERT_EQ(0, events);
+    tty_decode_close(&d);
+}
+
 UTEST_MAIN()

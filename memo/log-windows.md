@@ -273,3 +273,11 @@ ctest 85/85 (no skipped), perf 6/6.
 **Правка.** Новый модуль `tty_diag.{c,h}` (в `BRED4_TTY_SOURCES`): `tty_diag_sanitize` (C0 кроме LF, DEL, сырые C1, UTF-8 C1 `C2 80..9F`, битый/overlong UTF-8 → `\xNN`; валидный UTF-8 > U+009F сохраняется), `tty_diag_printf`/`_eprintf` (форматирование → санитайзер → поток) и тестовый шов `tty_diag_set_streams`. Переведены на него `fprintf` в `tty_main.c` (включая сообщение при отказе `tty_app_enter_screen` — P3-7), `tty_cli.c`, `tty_recovery.c` (signal error), `tty_elevate.c` (статические ошибки), `tty_app.c` (OOM-репорт).
 
 **Тесты.** `test_print_tty.c`: `TtyDiag.SanitizeControlsAndBrokenUtf8`, `CliErrorAndSuccessAreSanitized` (ошибка с ESC-путём и `--out` с ESC-именем), `LpOutputIsSanitized` (fake `lp` с ESC/UTF-8 C1). WSL Debug: `ctest -L tty` 13/13, `fs_policy_tty`/`test_hermetic` passed; `bred4_tty` собран. ASan — на конец P1-блока.
+
+## 2026-12-26 — T4: idle-flush только одиночного ESC; split-invariance; длинная CSI
+
+**Правка.** `tty_decode.c`: `tty_decode_flush` резолвит только `seq_len==1 && seq_esc` (одиночный ESC) и сбрасывает состояние; частичные CSI/OSC/SS3/Alt-UTF-8 и `utf8_hold` держатся до следующих байтов. Переполнение `seq[64]`: для CSI хвост проглатывается до финального байта `0x40..0x7E` новым состоянием `csi_drop` (не парсится как текст); `csi_param` насыщает значение (`0xFFFFFFFF`), а `CSI 8;rows;cols t` отвергает значения > `INT32_MAX` (нет отрицательного resize). `tty_decode_reset_input` чистит `csi_drop`. `tty_app.c` `app_idle_ms`: 16 мс только для одиночного ESC (`seq_len==1 && seq_esc`), не для любого `seq_len>0`.
+
+**Тесты.** `test_tty_decode.c`: `FlushKeepsPartialSequence` (CSI/OSC/SS3/Alt-UTF-8 держатся через flush), `SplitWithPauseInvariant` (все разрезы всех фикстур, кроме позиции сразу после ESC, совпадают с целым feed), `LongCsiTailIsDropped`, `CsiParamSaturates` (4294967496~ не открывает paste; огромный `t` не даёт RESIZE). `test_tty_app.c`: `IdleFlushHoldsPartialCsi` (пауза с flush между `ESC[`, `200~`, телом и `201~` даёт нормальную вставку).
+
+**Гейт P1.** WSL Debug (`/home/admin/b4-tty`): `ctest -L tty` 13/13, `fs_policy_tty`/`test_hermetic` passed. WSL ASan (`/home/admin/b4-tty-asan`, `-DBRED4_ASAN=ON`): `ctest -L tty` 13/13. P1-блок T1–T4 закрыт.

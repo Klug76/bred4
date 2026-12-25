@@ -89,6 +89,8 @@ typedef struct {
     /* an oversized OSC run: swallow through BEL/ST instead of reparsing
      * the payload as typed input */
     bool         osc_skip, osc_skip_esc;
+    /* an oversized CSI run: swallow through its final byte */
+    bool         csi_drop;
     /* the payload bytes still to drop after an X10 mouse report (CSI M) */
     uint8_t      x10_left;
     /* bracketed paste: a held terminator prefix copied out of the feed

@@ -652,6 +652,36 @@ UTEST(TtyApp, ClipboardRoundTrip)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, IdleFlushHoldsPartialCsi)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+
+    app_feed(&a, "\x1b[");
+    app_step(&a);
+    ASSERT_EQ(2u, a.dec.seq_len);
+
+    app_feed(&a, "200~");
+    app_step(&a);
+    ASSERT_TRUE(a.paste_on);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(0u, lb.len);
+
+    app_feed(&a, "hi\x1b[201~");
+    app_step(&a);
+    ASSERT_FALSE(a.paste_on);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(2u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "hi", 2));
+    ASSERT_EQ(1u, (size_t)a.sess.doc->line_count);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, BracketedPasteIsOneUndoStep)
 {
     FakeOps f;

@@ -452,7 +452,8 @@ static int app_idle_ms(BrdTtyApp *a)
                    ? (int)left_ms
                    : TTY_IDLE_SLOW_MS;
     }
-    if (a->dec.seq_len > 0 || a->paste_pending || a->paste_on
+    bool bare_esc = a->dec.seq_len == 1 && a->dec.seq_esc;
+    if (bare_esc || a->paste_pending || a->paste_on
         || a->find_hl_pending || tty_scan_pending(a))
         return TTY_IDLE_MS;
     return TTY_IDLE_SLOW_MS;
