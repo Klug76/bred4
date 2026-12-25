@@ -235,6 +235,11 @@ typedef enum {
     TTY_ELEV_WRITE_NOT_DURABLE
 } TtyElevWriteResult;
 
+/* Copy base_fd's exact xattr set onto temp_fd, remove extras and verify
+ * the refreshed sets and values (Linux; stub elsewhere). */
+bool tty_file_elev_copy_xattrs(int base_fd, int temp_fd,
+                               uint32_t *out_errno);
+
 /* Write `bytes` to a temp file beside the baseline inode, copy metadata
  * (uid/gid from baseline, mode & 0777, exact xattr set), verify the temp
  * SHA, revalidate the target, renameat and fsync the directory. On every

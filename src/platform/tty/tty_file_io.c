@@ -1695,6 +1695,19 @@ static bool elev_copy_xattrs(int base_fd, int temp_fd, uint32_t *out_errno)
         }
         pos += sl + 1;
     }
+    free(tnames);
+    tnames = NULL;
+    tlen = 0;
+    if (!xattr_list_alloc(temp_fd, &tnames, &tlen, &tsup, out_errno)) {
+        free(bnames);
+        return false;
+    }
+    if (!tsup) {
+        free(tnames);
+        free(bnames);
+        if (out_errno) *out_errno = (uint32_t)EOPNOTSUPP;
+        return false;
+    }
     /* verify the exact sets and values */
     if (!xattr_names_equal_sets(bnames, blen, tnames, tlen)) {
         free(tnames);
@@ -1725,6 +1738,11 @@ static bool elev_copy_xattrs(int base_fd, int temp_fd, uint32_t *out_errno)
     free(tnames);
     free(bnames);
     return true;
+}
+
+bool tty_file_elev_copy_xattrs(int base_fd, int temp_fd, uint32_t *out_errno)
+{
+    return elev_copy_xattrs(base_fd, temp_fd, out_errno);
 }
 
 TtyElevWriteResult tty_file_elev_write(int dir_fd, int base_fd,
@@ -2215,6 +2233,13 @@ TtyElevWriteResult tty_file_elev_write(int dir_fd, int base_fd,
     (void)len; (void)sha; (void)out_final; (void)out_sha;
     if (out_errno) *out_errno = (uint32_t)ENOSYS;
     return TTY_ELEV_WRITE_FAILED;
+}
+
+bool tty_file_elev_copy_xattrs(int base_fd, int temp_fd, uint32_t *out_errno)
+{
+    (void)base_fd; (void)temp_fd;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
 }
 
 TtyElevReadback tty_file_elev_readback(const char *canon,

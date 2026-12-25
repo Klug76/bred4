@@ -472,6 +472,40 @@ UTEST(TtyElevate, XattrCopyWhenSupported)
     elev_tmp_clean(&t);
 }
 
+UTEST(TtyElevate, XattrCopyRefreshesTempList)
+{
+    ElevTmp t;
+    ASSERT_TRUE(elev_tmp_make(&t, "abc", 3, 0644));
+    if (setxattr(t.path, "user.base", "v", 1, 0) != 0) {
+        elev_tmp_clean(&t);
+        return;
+    }
+    char temp[320];
+    snprintf(temp, sizeof temp, "%s/temp", t.dir);
+    int tfd = open(temp, O_RDWR | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    ASSERT_TRUE(tfd >= 0);
+    if (fsetxattr(tfd, "user.base", "v", 1, 0) != 0
+        || fsetxattr(tfd, "user.extra", "x", 1, 0) != 0) {
+        close(tfd);
+        unlink(temp);
+        elev_tmp_clean(&t);
+        return;
+    }
+    int bfd = open(t.path, O_RDONLY | O_CLOEXEC);
+    ASSERT_TRUE(bfd >= 0);
+    uint32_t err = 0;
+    ASSERT_TRUE(tty_file_elev_copy_xattrs(bfd, tfd, &err));
+    char val[8];
+    ASSERT_TRUE(fgetxattr(tfd, "user.extra", val, sizeof val) < 0);
+    ssize_t n = fgetxattr(tfd, "user.base", val, sizeof val);
+    ASSERT_EQ(1, (int)n);
+    ASSERT_EQ(0, memcmp(val, "v", 1));
+    close(bfd);
+    close(tfd);
+    unlink(temp);
+    elev_tmp_clean(&t);
+}
+
 UTEST(TtyElevate, PreflightRejectsUntrustedAndMissing)
 {
     ElevTmp t;
