@@ -56,3 +56,67 @@
 **Сделано.** `.agents/skills/tty-audit/SKILL.md`: read-only проход по `src/platform/tty/**`; реестр файлов из CMake (`BRED4_TTY_SOURCES`/`BRED4_TTY_APP_SOURCES`/`tty_main.c`, не глоб); 10 инвариантов (режимы, signal safety, read/write, ресинхронизация парсера, единый санитизирующий выход, fd/дети, правда save/recovery, ограниченные ожидания, доверие sudo-UDS) и порядок проходов I10→I8→I1→I6→I5→I3/I4→I2→I7→I9 + остаточный тайм-бокс; опровержение кандидатов; отчёт с findings/needs-live-check/suspected/referrals/coverage ledger и запись в `memo/log-<os>.md`. В «реалиях» — POSIX-only сборка, Linux-API на macOS (`SO_PEERCRED`/`accept4`/`SOCK_CLOEXEC`/`SYS_pidfd_open`), `poll` на tty в macOS, `SIGKILL`-raw как не-находка, герметичность и швы. Severity — одна ось с таблицей опасностей; улики E1/E2/E3/Suspected; границы core/TTY и контракт процесса для детей; приёмка skill (recall/precision/repeatability/shape) и минимальная версия I1+I6+I8+I10. Проверено по коду: `tty_term.c` действительно ждёт stdin через `poll`, elevated save использует `SO_PEERCRED`/`accept4`/`pidfd`, тесты tty помечены `fast;core;tty`. Skill подхватился сессией по description.
 
 **Не сделано.** Сам аудит по новому skill не запускался (это отдельный проход); приёмочный прогон на коммите 2026-11-23 — за следующим аудитом tty.
+
+## 2026-12-25 — Аудит-фиксы Win32: S1–S4, S6 и часть S5/S7
+
+**Состав.** По `plan_audit_fixes_2026-12-25.md` v2 (после аудита
+`audit_plan_audit_fixes_2026-12-25.md`) сделаны этапы S1–S4, S6 и почти весь
+S7; S5 частично. Каждый этап — отдельный коммит, `test.bat fast` зелёный.
+
+**S1 (P1).** `win_elevate_payload_matches` (size + sha256) в
+`win_elevate.c/.h`; `child_update` вызывает предикат после подписи/парсинга/PE
+до диалога; пост-проверка родителя — новый статус
+`WIN_ELEVATE_INSTALLED_UNVERIFIED` с честным текстом; тесты
+`PayloadBinding*` в `test_elevate_win32` (15/15).
+
+**S2 (P1).** `panes_detach_doc()` до `win_session_install_*` в open/startup/
+new/recovery; `lex_prime` в ветке `!pending` зовёт `lex_mark_complete`, иначе
+вторая панель теряла метку; `PostMessage` для SCAN_DONE не вводился (сломал
+бы `ScanMarkHoldBothPanes`). Новый `doc_swap_policy` (+4 кейса selftest, 86-й
+тест набора), тест `Edit.DocSwapDetachesBeforeInstall`, `test_edit_win32`
+363/363.
+
+**S3 (P2).** `win_file_replace_exe`: перепроверка версии цели под локом
+(fail-closed для цели без VERSIONINFO, `WIN_FILE_E_NOT_NEWER`, после проверки
+`.new-`), sweep под локом (`old-*` без age, `new-*` 1 ч, только при живой
+цели), стартовый `win_file_cleanup_update_files` с одной неблокирующей
+попыткой, сохранение `.new-*` при отказе отката (`WIN_FILE_E_ROLLBACK_KEPT`),
+best-effort удаление `.old-*` после успеха; `win_file_commit_temp` не удаляет
+temp при пропавшей цели и распознаёт состоявшуюся замену; маппинг в
+`win_update.c`/`win_elevate.c`; seam-ы version/move hook; 7 новых тестов
+`test_file_io_win32` (47).
+
+**S4 (P2/P3).** In-place сохранение: копия-бэкап `<path>.bk<8hex>` с DACL
+цели, restore своим циклом (mtime/ctime назад) при отказе записи, sweep
+`.bk` старше 1 ч при живой цели; short-write циклы; DACL цели на temp
+(`GetNamedSecurityInfoW`); `verified`-путь тоже с бэкапом; sweep при open;
+`file_parent_dir` для корней; `win_state_read_ex` (MISSING/UNREADABLE/
+OVERSIZE) + prefs: unreadable → не писать, oversize → quarantine; советующее
+`link_libraries(advapi32)` для Win32-целей; тесты
+`InPlaceSaveRestoresAfterWriteFailure`, `InPlaceSaveDropsBackupOnSuccess`,
+`AtomicSaveKeepsTargetDacl`, `TempNameInDriveRoot` (50), prefs 50/50.
+
+**S6 (P2).** `WM_QUERYENDSESSION`: `ShutdownBlockReasonDestroy`→`Create("saving
+a recovery copy…")` до forced-записи, замена причины на ошибку при отказе.
+
+**S5 частично (P2/P3).** Убран `!out[0]` в `current_user_sid`; проверка
+`GetExitCodeProcess`; таймаут подтверждения обновления у ребёнка
+(`WIN_ELEVATE_CONFIRM_TIMEOUT_MS` через `TDF_CALLBACK_TIMER`); при
+`DialogBoxParamW == -1` — cancel + ограниченный wait (`wait_progress_dialog`).
+Осталось: кнопка Cancel в wait-модале + cancel-event во всех pipe-wait
+(connect/read/write/join) — требует VM-прогона UAC.
+
+**S7 (P3).** `CoGuard` в WinRT-direct; self-guard в `d2d_set_find_matches`
+(+тест `find_matches_self_clear`); `find_query_sync`/`find_flags_sync` в
+capped-collect; очистка оверлея в `win_find_destroy`/`WM_NCDESTROY`; кламп
+`win_find_debug_set_highlight_max_bytes(0)`; `--elevated-save` требует
+`\\.\pipe\` (+`WIN_CLI_ISSUE_BAD_ELEVATED`, тест); `GetCapture()==g_main`
+перед `ReleaseCapture`; preview `WM_PAINT` всегда балансирует
+`BeginPaint/EndPaint`; `win_log_init/shutdown` вокруг `child_main`; TLS-опция
+`WinHttpSetOption` проверяется с fallback на TLS1.2. Не сделано: `WinRT box`
+в `WM_NCDESTROY` (SUSPECT), решение по суффиксным манифестам.
+
+**Гейт.** `test.bat fast` 82/82; `gate.bat` — ctest 85/85 (slow 3, policy 11,
+no skipped), perf 6/6; в самом первом прогоне `gate.bat` после S3 был зелёный,
+в прогоне после S6/S7 `test_edit_win32_perf` один раз упал (5.38 с), повтор
+— 3.42 с и 6/6 (флейк тайминга, не регрессия). ASan/Release/VM не гонялись.
