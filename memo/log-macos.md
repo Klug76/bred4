@@ -115,3 +115,13 @@
 **Второе падение — `test_tty_scan`.** `DiagnosticsPublishedAndCounted`/`DiagnosticsWarningColorAndGutter` не находили `err`/`warn` в статусной строке: `main` изолировал только `XDG_CONFIG_HOME`, а `tty_app_init` на этой машине не смог создать recovery-каталог в `~/.local/state` (каталог принадлежит root) и после T7 поставил notice «recovery disabled…», который занимает всю статусную строку. В `main` добавлено `mkdtemp` + `BRED4_RECOVERY_DIR`, как в `test_tty_app`.
 
 **Итог.** `ctest --test-dir build -LE perf --output-on-failure` — **81/81 passed** (80.78 с), включая `test_brd_update`, `test_tty_app` 258/258, tty 13/13, `test_hermetic`/`fs_policy*`. Release/ASan/GUI и live pty-проверки (`poll`/termios на mac) не запускались.
+
+## 2026-12-26 — mac: Release, DebugAsan, live pty (фикс raw mode на macOS)
+
+**Release.** `./build.sh Release` — чисто; `ctest --test-dir build/Release -LE perf --output-on-failure` — **81/81 passed** (68.48 с); strict perf — **2/2 passed** (`test_perf_mac_strict` 2.25 с, `test_brd_doc_perf` 0.01 с).
+
+**DebugAsan.** `./build.sh DebugAsan` — чисто (Swift-таргеты не создаются); `ctest --test-dir build/DebugAsan -LE perf --output-on-failure` — **69/69 passed** (92.40 с), ASan-репортов нет.
+
+**Live pty (`br4` на mac).** Временный Python-харнесс (`/tmp/bred4_pty_smoke.py`, не в repo): `br4` в реальном pty 24×80, `TERM=xterm-256color`, изолированные `XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`BRED4_RECOVERY_DIR` (0700), файл `hello\nworld\n`; ввод `X`, Ctrl+S, Ctrl+Q. Первый запуск поймал реальный mac-баг T5: `cfmakeraw` на macOS оставляет `IGNBRK` в `c_iflag`, и `termios_is_raw` отвергал raw-режим — `br4: terminal: raw mode failed`. Исправлено в `src/platform/tty/tty_term.c`: после `cfmakeraw` явно сбрасываются/выставляются все флаги raw-маски (независимо от libc). Добавлен регресс `TtyTerm.RawModeOnPty` (`tests/test_tty_term.c`, fork+`posix_openpt`: raw-флаги + восстановление termios, `PENDIN` маскируется). Повторный смоук Debug и Release: exit 0, alt-screen вход/выход, termios восстановлен, файл сохранён (`Xhello\nworld\n`), утечек нет (`flo exit` в Debug; Release молчит без утечек). Замечание харнесса: recovery-каталог в env должен отсутствовать или быть 0700 (T7), иначе ожидаемый notice.
+
+**Итог.** Debug 81/81, Release 81/81 + strict perf 2/2, DebugAsan 69/69, live pty Debug/Release ok. WSL-перепрогон нового `RawModeOnPty` не выполнялся.

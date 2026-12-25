@@ -1,7 +1,16 @@
 #include "utest.h"
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include "platform/tty/tty_term.h"
+
+#ifndef PENDIN
+#define PENDIN 0
+#endif
 
 /*
  * The terminal seam: the contract is driven through a fake ops struct
@@ -163,6 +172,51 @@ UTEST(TtyTerm, EnterFailureStillLeaves)
     ASSERT_FALSE(ops.raw_enter(ops.ud));
     ops.raw_leave(ops.ud);
     ASSERT_EQ(1, f.leaves);
+}
+
+UTEST(TtyTerm, RawModeOnPty)
+{
+    pid_t pid = fork();
+    ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        int m = posix_openpt(O_RDWR | O_NOCTTY);
+        if (m < 0) _exit(2);
+        if (grantpt(m) != 0 || unlockpt(m) != 0) _exit(3);
+        char *name = ptsname(m);
+        if (!name) _exit(4);
+        int s = open(name, O_RDWR | O_NOCTTY);
+        if (s < 0) _exit(5);
+        if (dup2(s, 0) < 0 || dup2(s, 1) < 0) _exit(6);
+        struct termios orig;
+        if (tcgetattr(0, &orig) != 0) _exit(7);
+        const BrdTtyOps *ops = tty_term_ops();
+        if (!ops->raw_enter(NULL)) _exit(8);
+        struct termios raw;
+        if (tcgetattr(0, &raw) != 0) _exit(9);
+        if (raw.c_lflag & (ECHO | ECHONL | ICANON | ISIG | IEXTEN))
+            _exit(10);
+        if (raw.c_iflag & (IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR
+                           | IGNCR | ICRNL | IXON))
+            _exit(11);
+        if (raw.c_oflag & OPOST) _exit(12);
+        if ((raw.c_cflag & CSIZE) != CS8 || (raw.c_cflag & PARENB))
+            _exit(13);
+        if (raw.c_cc[VMIN] != 0 || raw.c_cc[VTIME] != 0) _exit(14);
+        ops->raw_leave(NULL);
+        struct termios back;
+        if (tcgetattr(0, &back) != 0) _exit(15);
+        if (back.c_iflag != orig.c_iflag || back.c_oflag != orig.c_oflag
+            || back.c_cflag != orig.c_cflag)
+            _exit(16);
+        if ((back.c_lflag & ~(tcflag_t)PENDIN)
+            != (orig.c_lflag & ~(tcflag_t)PENDIN))
+            _exit(17);
+        _exit(0);
+    }
+    int status = 0;
+    ASSERT_TRUE(waitpid(pid, &status, 0) == pid);
+    ASSERT_TRUE(WIFEXITED(status));
+    ASSERT_EQ(0, WEXITSTATUS(status));
 }
 
 UTEST_MAIN()

@@ -49,6 +49,14 @@ static bool term_raw_enter(void *ud)
     }
     struct termios raw = t;
     cfmakeraw(&raw);
+    /* macOS cfmakeraw leaves IGNBRK set; enforce the raw contract checked
+     * below instead of relying on the libc implementation. */
+    raw.c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR
+                     | ICRNL | IXON);
+    raw.c_oflag &= ~OPOST;
+    raw.c_lflag &= ~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
+    raw.c_cflag &= ~(CSIZE | PARENB);
+    raw.c_cflag |= CS8;
     raw.c_cc[VMIN]  = 0;   /* read() returns immediately */
     raw.c_cc[VTIME] = 0;
     if (tcsetattr(0, TCSANOW, &raw) != 0) return false;
