@@ -18,6 +18,7 @@ New-Item -ItemType Directory -Path $ShotsDir -Force | Out-Null
 
 Add-Type -Namespace Stand -Name Win -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+[DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
 public delegate bool EnumProc(IntPtr h, IntPtr l);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder s, int n);
@@ -46,6 +47,19 @@ function Get-ChildButtonText([IntPtr]$dlg, [int]$id)
     $c = [Stand.Win]::GetDlgItem($dlg, $id)
     if ($c -eq [IntPtr]::Zero) { return '' }
     return (Get-Text $c)
+}
+
+function Get-ChildTexts([IntPtr]$dlg)
+{
+    $texts = New-Object System.Collections.ArrayList
+    $cb = [Stand.Win+EnumProc]{
+        param($h, $l)
+        $t = Get-Text $h
+        if ($t) { [void]$texts.Add($t) }
+        return $true
+    }
+    [void][Stand.Win]::EnumChildWindows($dlg, $cb, [IntPtr]::Zero)
+    return $texts
 }
 
 function Get-ProcessWindows([uint32]$pid_)
@@ -131,16 +145,26 @@ while ((Get-Date) -lt $deadline) {
         $shot_seq++
         Save-Shot (('{0:d2}-{1}.png' -f $shot_seq, ($w.Class -replace '[^A-Za-z0-9]', '_')))
         $result.shots += $shot_seq
-        $updateBtn = Get-ChildButtonText $w.Hwnd 1
-        if ($updateBtn -eq 'Update') {
+        $texts = Get-ChildTexts $w.Hwnd
+        if (($texts -contains 'Update') -or ((Get-ChildButtonText $w.Hwnd 1) -eq 'Update')) {
             [void][Stand.Win]::PostMessageW($w.Hwnd, 0x0111, [IntPtr]1, [IntPtr]::Zero)
             $result.windows += 'clicked-update'
+        } elseif ($texts -contains 'Yes') {
+            [void][Stand.Win]::PostMessageW($w.Hwnd, (0x0400 + 102), [IntPtr]6, [IntPtr]::Zero)
+            $result.windows += 'clicked-yes'
         } else {
             [void][Stand.Win]::PostMessageW($w.Hwnd, (0x0400 + 102), [IntPtr]2, [IntPtr]::Zero)
             $result.windows += 'clicked-taskdialog-close'
         }
     }
     Start-Sleep -Milliseconds 400
+}
+
+if ($main -ne [IntPtr]::Zero) {
+    [void][Stand.Win]::PostMessageW($main, 0x0112, [IntPtr]0xF100, [IntPtr]0x48)
+    Start-Sleep -Milliseconds 800
+    Save-Shot '99-help-menu.png'
+    [void][Stand.Win]::PostMessageW($main, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero)
 }
 
 try { $proc.Refresh(); if (-not $proc.HasExited) { [void][Stand.Win]::PostMessageW($main, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) } } catch { }
