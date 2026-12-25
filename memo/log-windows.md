@@ -38,3 +38,13 @@
 **Закрыто и повторно не заявляется.** Все P1/P2 аудита 2026-12-14 (GDI-handoff, startup-recovery loop, toolbar, Settings-save, Save As name, quarantine, end-session TRUE, fallback ReplaceFileW, dead `.claim`, D3D resize, pane 0, UNC stat, wrap-capture, Alt+F4 find, поколения print, clipboard cap) — проверены на месте; «Отброшено» фиксирует два кандидата с ложной арифметикой буфера и short-write-контрактом.
 
 **Отчёт.** `docs/notes/audit_2026-12-25.md`: 2 P1, 7 P2, 12 P3, таблица severity×confidence, ТОП-3 и пять тестов/инструментов (fault-injection записи, подписанный blob с чужим payload, ASan на install→panes, VM-сценарий конкурентного апдейта).
+
+## 2026-12-25 — План фиксов по аудиту Win32
+
+**Состав.** Источник — `docs/notes/audit_2026-12-25.md` (2 P1, 7 P2, 12 P3). План — `docs/notes/plan_audit_fixes_2026-12-25.md`, этапы S1–S7 с картой «находка → этап», изменениями, тестами, гейтом, рисками и оценкой; код не менялся.
+
+**Решения.** S1 — ребёнок апдейтера сверяет sha256 payload с подписанным манифестом до диалога/записи, предикат вынесен под test seam; S2 — инвариант «панель не держит документ вне сессии»: `panes_detach_doc()` до всех `win_session_install_*`, `SCAN_DONE` через `PostMessage`, новый `doc_swap_policy` с fake-tree selftest и ASan-интеграционный тест производственной последовательности; S3 — перечитать версию цели под локом установки, sweep `.old-*`/`.new-*` только под локом и при существующей цели, не удалять `.new-` при неудачном откате, backup-имя для ReplaceFileW; S4 — in-place сохранение с копией-бэкапом и восстановлением, цикл на short write, DACL цели на temp, sweep при open, корни в `file_parent_dir`, tri-state `win_state_read`; S5 — убран неинициализированный sid, Cancel у wait-модала через cancel-event в pipe-wait, дедлайн подтверждения в ребёнке, проверка `DialogBoxParamW == -1` и `GetExitCodeProcess`; S6 — block reason до forced-снимка; S7 — сводный проход P3 (CoUninitialize, self-guard find-массива, flags sync, очистка оверлея, capture, preview paint, WinRT box, гигиена CLI/update).
+
+**Тесты и гейт.** Каждый этап: `build.bat Debug` + `test.bat fast`; ASan на S2/S4; `gate.bat` после S3–S7 и итоговый; VM-сценарии отмены elevation, end-session и конкурентного апдейта. Открытые вопросы по умолчанию: двойная запись на in-place путях, DACL-клон с WARN при отказе, sweep при open синхронно, пре-релизные манифесты отдельно.
+
+**Статус.** Следующий шаг по практике проекта — независимый аудит плана (как `audit_plan_p3_2026-12-25.md`), затем S1.
