@@ -815,6 +815,8 @@ bool win_edit_find_collect_capped(HWND hwnd, const uint8_t *pattern,
     uint8_t *pat = find_pattern(pattern, len, &plen);
     if (!pat) return false;
 
+    find_query_sync(st, pat, plen);
+    find_flags_sync(st, flags);
     BrdFindQuery q = { flags, pat, plen };
     if (range) q.range = *range;
     bool ok = brd_edit_find_collect(&st->core, &q, cap, out_matches, out_count,

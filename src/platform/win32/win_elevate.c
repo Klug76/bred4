@@ -434,7 +434,7 @@ static bool process_creation_time(HANDLE proc, uint64_t *out)
 
 static bool current_user_sid(WCHAR out[128])
 {
-    if (!out || !out[0]) return false;
+    if (!out) return false;
     HANDLE tok = NULL;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok))
         return false;
@@ -1173,13 +1173,20 @@ static void execute_elevation(ElevJob *job)
 
     DWORD wait = WaitForSingleObject(pi.hProcess, WIN_ELEVATE_PROCESS_WAIT_MS);
     DWORD exit_code = 0;
-    if (wait == WAIT_OBJECT_0) GetExitCodeProcess(pi.hProcess, &exit_code);
+    BOOL got_exit = wait == WAIT_OBJECT_0
+        ? GetExitCodeProcess(pi.hProcess, &exit_code) : FALSE;
+    DWORD exit_err = got_exit ? 0 : GetLastError();
     CloseHandle(pi.hProcess);
     CloseHandle(ev);
     CloseHandle(pipe);
     if (wait != WAIT_OBJECT_0) {
         job->result.status = WIN_ELEVATE_PROTOCOL_ERROR;
         job->result.winerr = ERROR_TIMEOUT;
+        return;
+    }
+    if (!got_exit) {
+        job->result.status = WIN_ELEVATE_PROTOCOL_ERROR;
+        job->result.winerr = exit_err ? exit_err : ERROR_INVALID_DATA;
         return;
     }
     WinElevateProtoStatus ps;
@@ -1771,8 +1778,9 @@ static HRESULT show_task_dialog(const TASKDIALOGCONFIG *cfg, int *button)
 }
 
 typedef struct {
-    HANDLE parent_proc;
-    HANDLE pipe;
+    HANDLE    parent_proc;
+    HANDLE    pipe;
+    ULONGLONG deadline_ms;
 } UpdateConfirmCtx;
 
 static HRESULT CALLBACK update_confirm_cb(HWND hwnd, UINT msg, WPARAM wp,
@@ -1787,6 +1795,8 @@ static HRESULT CALLBACK update_confirm_cb(HWND hwnd, UINT msg, WPARAM wp,
             && WaitForSingleObject(ctx->parent_proc, 0) == WAIT_OBJECT_0)
             dead = true;
         if (ctx->pipe && !pipe_alive(ctx->pipe)) dead = true;
+        if (ctx->deadline_ms && GetTickCount64() >= ctx->deadline_ms)
+            dead = true;
         if (dead) {
             PostMessageW(hwnd, TDM_CLICK_BUTTON, IDCANCEL, 0);
         }
@@ -1859,7 +1869,8 @@ static int child_update(ElevPipe *io, uint32_t version,
     cfg.pszContent = content;
     cfg.dwCommonButtons = TDCBF_YES_BUTTON | TDCBF_NO_BUTTON;
     cfg.nDefaultButton = IDNO;
-    UpdateConfirmCtx ctx = { parent_proc, io->pipe };
+    UpdateConfirmCtx ctx = { parent_proc, io->pipe,
+                             GetTickCount64() + WIN_ELEVATE_CONFIRM_TIMEOUT_MS };
     cfg.pfCallback = update_confirm_cb;
     cfg.lpCallbackData = (LONG_PTR)&ctx;
     int button = IDNO;

@@ -238,6 +238,8 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
                 const WCHAR *v = NULL;
                 if (!take_value(argc, argv, &i, &v))
                     push_issue(out, WIN_CLI_ISSUE_MISSING_VALUE, tok);
+                else if (wcsncmp(v, L"\\\\.\\pipe\\", 9) != 0)
+                    push_issue(out, WIN_CLI_ISSUE_BAD_ELEVATED, v);
                 else
                     copy_path(out->opts.elevated_pipe, v, out);
             } else if (flag_is(tok, L"--margin-x-mm")

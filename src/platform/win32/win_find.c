@@ -1302,6 +1302,7 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         HWND parent = F.parent;
         cancel_live_timer();
         cancel_hl_timer();
+        clear_highlight();
         win_edit_set_find_open(find_pane(0), false);
         win_edit_set_find_open(find_pane(1), false);
         if (F.font) DeleteObject(F.font);
@@ -1499,6 +1500,7 @@ void win_find_destroy(void)
     cancel_hl_timer();
     if (F.typed) remember_find();
     prefs_save();
+    clear_highlight();
     if (F.self) DestroyWindow(F.self);
     if (F.font) DeleteObject(F.font);
     memset(&F, 0, sizeof F);
@@ -1896,7 +1898,7 @@ void win_find_debug_set_highlight_cap(int32_t cap)
 
 void win_find_debug_set_highlight_max_bytes(unsigned long long bytes)
 {
-    F.hl_max_bytes = (size_t)bytes;
+    F.hl_max_bytes = bytes ? (size_t)bytes : (size_t)FIND_HL_MAX_BYTES;
 }
 
 bool win_find_debug_rect(RECT *out)

@@ -195,7 +195,13 @@ static LRESULT CALLBACK preview_proc(HWND hwnd, UINT msg, WPARAM wp,
 {
     switch (msg) {
     case WM_PAINT:
-        if (g_sess) paint_preview(g_sess, hwnd);
+        if (g_sess) {
+            paint_preview(g_sess, hwnd);
+        } else {
+            PAINTSTRUCT ps;
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+        }
         return 0;
     case WM_ERASEBKGND:
         return 1;

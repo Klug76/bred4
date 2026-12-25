@@ -4170,6 +4170,34 @@ UTEST(render, find_matches_paint)
     free_doc_bundle(doc, pool);
 }
 
+UTEST(render, find_matches_self_clear)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aaaa", 5, &pool);
+    ASSERT_TRUE(doc != NULL);
+    EditRenderer *ren = fresh_renderer(doc, 5);
+    ASSERT_TRUE(ren != NULL);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(2, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0] = find_match(0, 0, 2);
+    m[1] = find_match(1, 0, 2);
+    g_vt->set_find_matches(ren, m, 2, &m[0]);
+    /* the same pointer handed back with count 0: the renderer owns it */
+    g_vt->set_find_matches(ren, m, 0, NULL);
+
+    BrdView view = { .doc = doc };
+    BrdFillRect *fills = (BrdFillRect *)calloc(64, sizeof *fills);
+    ASSERT_TRUE(fills != NULL);
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 64);
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT));
+    free(fills);
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
 UTEST(render, find_matches_multiline)
 {
     ASSERT_TRUE(ensure_renderer());

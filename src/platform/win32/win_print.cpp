@@ -2239,8 +2239,7 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
 {
     if (!doc || !params || !printer || !printer[0]) return false;
     /* the flyout path gets its apartment from the runtime gate; the
-     * direct path never goes through it, so ensure STA here (never
-     * uninitialized — matching the other COM consumers) */
+     * direct path never goes through it, so ensure STA here */
     HRESULT co = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED
                                         | COINIT_DISABLE_OLE1DDE);
     if (FAILED(co) && co != RPC_E_CHANGED_MODE) {
@@ -2248,6 +2247,10 @@ static bool win_print_winrt_direct_impl(BrdDoc *doc, const WCHAR *doc_name,
                 (unsigned long)co);
         return false;
     }
+    struct CoGuard {
+        bool on;
+        ~CoGuard() { if (on) CoUninitialize(); }
+    } co_guard{ SUCCEEDED(co) };
     BrdPrintMachine *machine = brd_print_machine_create();
     std::unique_ptr<BrdPrintMachine, void (*)(BrdPrintMachine *)> machine_owner(
         machine, brd_print_machine_destroy);

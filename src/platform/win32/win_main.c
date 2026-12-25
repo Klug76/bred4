@@ -418,6 +418,9 @@ static void cli_log_issue(const WinCliIssue *issue)
     case WIN_CLI_ISSUE_ELEVATED_MIXED:
         win_log(WIN_LOG_ERROR, "cli: invalid elevated save arguments");
         break;
+    case WIN_CLI_ISSUE_BAD_ELEVATED:
+        win_log(WIN_LOG_ERROR, "cli: elevated save expects a named pipe path");
+        break;
     }
 }
 
@@ -1090,7 +1093,7 @@ static void split_drag_finish(bool relayout)
 {
     if (!win_main_split_dragging()) return;
     bool moved = win_main_split_drag_end(relayout);
-    ReleaseCapture();
+    if (GetCapture() == g_main) ReleaseCapture();
     if (moved) split_ratio_save();
 }
 
@@ -1389,13 +1392,27 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         win_log(WIN_LOG_INFO, "endsession: query lParam=0x%08lx",
                 (unsigned long)lp);
         mru_capture_view();
-        if (!recovery_write_if_dirty()) {
-            if (g_main && !ShutdownBlockReasonCreate(g_main,
-                    L"Bred4 could not save a recovery copy. Save your "
-                    L"changes before shutting down."))
+        if (g_main) {
+            /* declare the operation before it can take long; a repeated
+             * query replaces the previous reason instead of failing on an
+             * existing one */
+            ShutdownBlockReasonDestroy(g_main);
+            if (!ShutdownBlockReasonCreate(g_main,
+                    L"Bred4 is saving a recovery copy before shutdown."))
                 win_log(WIN_LOG_WARN,
-                        "endsession: block reason failed (err %lu)",
+                        "endsession: block reason create failed (err %lu)",
                         GetLastError());
+        }
+        if (!recovery_write_if_dirty()) {
+            if (g_main) {
+                ShutdownBlockReasonDestroy(g_main);
+                if (!ShutdownBlockReasonCreate(g_main,
+                        L"Bred4 could not save a recovery copy. Save your "
+                        L"changes before shutting down."))
+                    win_log(WIN_LOG_WARN,
+                            "endsession: block reason failed (err %lu)",
+                            GetLastError());
+            }
             win_log(WIN_LOG_INFO,
                     "endsession: blocked (recovery write failed)");
             return FALSE;
@@ -1764,8 +1781,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     WinCliParse early;
     if (cli_parse_raw(&early) && early.elevated_seen) {
-        if (win_cli_mode(&early) == WIN_CLI_MODE_ELEVATED_SAVE)
-            return win_elevate_child_main(early.opts.elevated_pipe);
+        if (win_cli_mode(&early) == WIN_CLI_MODE_ELEVATED_SAVE) {
+            win_log_init();
+            int rc = win_elevate_child_main(early.opts.elevated_pipe);
+            win_log_shutdown();
+            return rc;
+        }
         return 1;
     }
 

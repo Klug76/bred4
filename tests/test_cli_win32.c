@@ -519,6 +519,15 @@ UTEST(Cli, ElevatedSave)
         ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_MISSING_VALUE));
     }
     {
+        WCHAR *argv[] = { L"bred4", L"--elevated-save",
+                          L"C:\\Windows\\Temp\\not-a-pipe" };
+        WinCliParse p = parse_args(argv, 3);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(p.fatal);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_BAD_ELEVATED));
+        ASSERT_TRUE(p.opts.elevated_pipe[0] == 0);
+    }
+    {
         WCHAR *argv[] = { L"bred4", L"--elevated-save", L"\\\\.\\pipe\\x",
                           L"file.txt" };
         WinCliParse p = parse_args(argv, 4);

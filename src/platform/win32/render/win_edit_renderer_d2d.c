@@ -2985,12 +2985,15 @@ static void d2d_set_find_matches(EditRenderer *r, BrdFindMatch *matches,
                                  int32_t count, const BrdFindMatch *current)
 {
     if (!r) { free(matches); return; }
+    bool mine = matches == r->find_matches;
     if (matches && count <= 0) {
+        if (mine) r->find_matches = NULL;
         free(matches);
         matches = NULL;
+        mine = false;
         count = 0;
     }
-    if (matches != r->find_matches) {
+    if (!mine) {
         free(r->find_matches);
         r->find_matches = matches;
     }

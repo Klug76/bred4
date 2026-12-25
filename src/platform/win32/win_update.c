@@ -88,6 +88,26 @@ static bool cancel_requested(volatile LONG *flag)
     return flag && InterlockedCompareExchange(flag, 0, 0) != 0;
 }
 
+/* A failed progress dialog (DialogBoxParamW == -1) leaves no Cancel button;
+ * signal the worker and wait for it instead of blocking with no UI. */
+static void wait_progress_dialog(int dlg_rc, volatile LONG *cancel,
+                                 uintptr_t thread)
+{
+    HANDLE h = (HANDLE)thread;
+    if (dlg_rc == -1) {
+        win_log(WIN_LOG_WARN,
+                "update: progress dialog failed, cancelling the worker");
+        InterlockedExchange(cancel, 1);
+        if (WaitForSingleObject(h, 15000) != WAIT_OBJECT_0) {
+            win_log(WIN_LOG_WARN,
+                    "update: worker still running after cancel, waiting");
+            WaitForSingleObject(h, INFINITE);
+        }
+        return;
+    }
+    WaitForSingleObject(h, INFINITE);
+}
+
 static DWORD http_get(const WCHAR *url, size_t max_bytes, size_t deadline_ms,
                       char **out, size_t *out_len, DWORD *status,
                       volatile LONG *cancel, volatile LONG *progress_kb)
@@ -159,8 +179,20 @@ static DWORD http_get(const WCHAR *url, size_t max_bytes, size_t deadline_ms,
 #ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
         protocols |= WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
 #endif
-        WinHttpSetOption(req, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols,
-                         sizeof(protocols));
+        if (!WinHttpSetOption(req, WINHTTP_OPTION_SECURE_PROTOCOLS,
+                              &protocols, sizeof(protocols))) {
+            DWORD e = GetLastError();
+            protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+            if (!WinHttpSetOption(req, WINHTTP_OPTION_SECURE_PROTOCOLS,
+                                  &protocols, sizeof(protocols)))
+                win_log(WIN_LOG_WARN,
+                        "update: TLS floor option failed (err %lu, %lu)",
+                        (unsigned long)e, (unsigned long)GetLastError());
+            else
+                win_log(WIN_LOG_WARN,
+                        "update: TLS 1.3 unavailable (err %lu), TLS 1.2 only",
+                        (unsigned long)e);
+        }
     }
     WinHttpAddRequestHeaders(
         req, L"Accept: application/vnd.github+json", (DWORD)-1L,
@@ -654,9 +686,10 @@ void win_update_check_flow(HWND owner)
     memset(&wait, 0, sizeof(wait));
     wait.done = job.done;
     wait.cancel = &job.cancel;
-    DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_UPDATE_PROGRESS), owner,
-                    progress_proc, (LPARAM)&wait);
-    WaitForSingleObject((HANDLE)thread, INFINITE);
+    INT_PTR dlg_rc = DialogBoxParamW(g_inst,
+                                     MAKEINTRESOURCEW(IDD_UPDATE_PROGRESS),
+                                     owner, progress_proc, (LPARAM)&wait);
+    wait_progress_dialog((int)dlg_rc, &job.cancel, thread);
     CloseHandle((HANDLE)thread);
     CloseHandle(job.done);
 
@@ -912,9 +945,10 @@ static void install_flow(HWND owner, const WinUpdateRelease *rel)
     wait.cancel = &job.cancel;
     wait.progress_kb = &job.progress_kb;
     wait.total = (size_t)job.rel.manifest.size;
-    DialogBoxParamW(g_inst, MAKEINTRESOURCEW(IDD_UPDATE_PROGRESS), owner,
-                    progress_proc, (LPARAM)&wait);
-    WaitForSingleObject((HANDLE)thread, INFINITE);
+    INT_PTR dlg_rc = DialogBoxParamW(g_inst,
+                                     MAKEINTRESOURCEW(IDD_UPDATE_PROGRESS),
+                                     owner, progress_proc, (LPARAM)&wait);
+    wait_progress_dialog((int)dlg_rc, &job.cancel, thread);
     CloseHandle((HANDLE)thread);
     CloseHandle(job.done);
 
