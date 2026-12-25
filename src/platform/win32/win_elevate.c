@@ -673,14 +673,42 @@ bool win_elevate_seen_matches(const WCHAR *path,
 typedef struct {
     HANDLE pipe;
     HANDLE event;
+    HANDLE cancel;   /* optional manual-reset event: NULL on the child side */
 } ElevPipe;
+
+/* CancelIoEx leaves an IRP pending for a moment; drain its completion before
+ * the stack OVERLAPPED goes away. */
+static void pipe_abort_pending(ElevPipe *io, OVERLAPPED *ov)
+{
+    CancelIoEx(io->pipe, ov);
+    DWORD bytes = 0;
+    (void)GetOverlappedResult(io->pipe, ov, &bytes, TRUE);
+}
+
+static bool pipe_cancelled(ElevPipe *io)
+{
+    return io->cancel
+        && WaitForSingleObject(io->cancel, 0) == WAIT_OBJECT_0;
+}
 
 static bool pipe_wait(ElevPipe *io, OVERLAPPED *ov, DWORD timeout_ms,
                       DWORD *got, DWORD *out_err)
 {
-    DWORD w = WaitForSingleObject(io->event, timeout_ms);
+    if (pipe_cancelled(io)) {
+        pipe_abort_pending(io, ov);
+        if (out_err) *out_err = ERROR_CANCELLED;
+        return false;
+    }
+    HANDLE waits[2] = { io->event, io->cancel };
+    DWORD w = WaitForMultipleObjects(io->cancel ? 2 : 1, waits, FALSE,
+                                     timeout_ms);
+    if (w == WAIT_OBJECT_0 + 1) {
+        pipe_abort_pending(io, ov);
+        if (out_err) *out_err = ERROR_CANCELLED;
+        return false;
+    }
     if (w != WAIT_OBJECT_0) {
-        CancelIoEx(io->pipe, ov);
+        pipe_abort_pending(io, ov);
         if (out_err) *out_err = ERROR_TIMEOUT;
         return false;
     }
@@ -699,6 +727,10 @@ static bool pipe_write_all(ElevPipe *io, const void *data, size_t len,
     const uint8_t *p = (const uint8_t *)data;
     size_t off = 0;
     while (off < len) {
+        if (pipe_cancelled(io)) {
+            if (out_err) *out_err = ERROR_CANCELLED;
+            return false;
+        }
         DWORD chunk = len - off > 65536u ? 65536u : (DWORD)(len - off);
         OVERLAPPED ov;
         memset(&ov, 0, sizeof ov);
@@ -734,6 +766,10 @@ static bool pipe_read_all(ElevPipe *io, void *data, size_t len,
     uint8_t *p = (uint8_t *)data;
     size_t off = 0;
     while (off < len) {
+        if (pipe_cancelled(io)) {
+            if (out_err) *out_err = ERROR_CANCELLED;
+            return false;
+        }
         DWORD chunk = len - off > 65536u ? 65536u : (DWORD)(len - off);
         OVERLAPPED ov;
         memset(&ov, 0, sizeof ov);
@@ -763,9 +799,13 @@ static bool pipe_read_all(ElevPipe *io, void *data, size_t len,
     return true;
 }
 
-static bool pipe_connect(HANDLE pipe, HANDLE ev, DWORD timeout_ms,
-                         DWORD *out_err)
+static bool pipe_connect(HANDLE pipe, HANDLE ev, HANDLE cancel,
+                         DWORD timeout_ms, DWORD *out_err)
 {
+    if (cancel && WaitForSingleObject(cancel, 0) == WAIT_OBJECT_0) {
+        if (out_err) *out_err = ERROR_CANCELLED;
+        return false;
+    }
     OVERLAPPED ov;
     memset(&ov, 0, sizeof ov);
     ResetEvent(ev);
@@ -777,10 +817,15 @@ static bool pipe_connect(HANDLE pipe, HANDLE ev, DWORD timeout_ms,
         if (out_err) *out_err = e;
         return false;
     }
-    DWORD w = WaitForSingleObject(ev, timeout_ms);
+    HANDLE waits[2] = { ev, cancel };
+    DWORD w = WaitForMultipleObjects(cancel ? 2 : 1, waits, FALSE, timeout_ms);
     if (w != WAIT_OBJECT_0) {
         CancelIoEx(pipe, &ov);
-        if (out_err) *out_err = ERROR_TIMEOUT;
+        DWORD bytes = 0;
+        (void)GetOverlappedResult(pipe, &ov, &bytes, TRUE);
+        if (out_err)
+            *out_err = w == WAIT_OBJECT_0 + 1 ? ERROR_CANCELLED
+                                              : ERROR_TIMEOUT;
         return false;
     }
     DWORD bytes = 0;
@@ -879,6 +924,7 @@ typedef struct {
     DWORD             child_pid;
     WinElevateResult  result;
     HANDLE            done;
+    HANDLE            cancel;   /* manual-reset: user pressed Cancel */
     uint32_t          kind;
     uint8_t           expected_sha[32];
     bool              verify_expected;
@@ -1026,6 +1072,12 @@ static void execute_elevation(ElevJob *job)
         job->result.winerr = ERROR_NOT_ENOUGH_MEMORY;
         return;
     }
+    if (job->cancel
+        && WaitForSingleObject(job->cancel, 0) == WAIT_OBJECT_0) {
+        job->result.status = WIN_ELEVATE_CANCELLED_UAC;
+        job->result.winerr = ERROR_CANCELLED;
+        return;
+    }
 
     WCHAR pipe_name[256];
     uint8_t nonce[16];
@@ -1043,6 +1095,14 @@ static void execute_elevation(ElevJob *job)
     }
     PROCESS_INFORMATION pi;
     memset(&pi, 0, sizeof pi);
+    if (job->cancel
+        && WaitForSingleObject(job->cancel, 0) == WAIT_OBJECT_0) {
+        job->result.status = WIN_ELEVATE_CANCELLED_UAC;
+        job->result.winerr = ERROR_CANCELLED;
+        CloseHandle(ev);
+        CloseHandle(pipe);
+        return;
+    }
     if (!launch_elevated_child(pipe_name, job->wait_hwnd, &pi, &err)) {
         if (err == ERROR_CANCELLED)
             job->result.status = WIN_ELEVATE_CANCELLED_UAC;
@@ -1067,11 +1127,12 @@ static void execute_elevation(ElevJob *job)
 
     ULONGLONG deadline = GetTickCount64() + WIN_ELEVATE_CONNECT_TIMEOUT_MS;
     bool connected = false;
+    DWORD ce = 0;
     while (GetTickCount64() < deadline) {
         DWORD left = (DWORD)(deadline - GetTickCount64());
         if (left == 0) break;
-        DWORD ce = 0;
-        if (!pipe_connect(pipe, ev, left, &ce)) break;
+        ce = 0;
+        if (!pipe_connect(pipe, ev, job->cancel, left, &ce)) break;
         ULONG cpid = 0;
         BOOL gp = GetNamedPipeClientProcessId(pipe, &cpid);
         if (gp && (DWORD)cpid == child_pid) {
@@ -1081,8 +1142,10 @@ static void execute_elevation(ElevJob *job)
         DisconnectNamedPipe(pipe);
     }
     if (!connected) {
-        job->result.status = WIN_ELEVATE_PROTOCOL_ERROR;
-        job->result.winerr = ERROR_TIMEOUT;
+        job->result.status = ce == ERROR_CANCELLED
+            ? WIN_ELEVATE_CANCELLED_UAC : WIN_ELEVATE_PROTOCOL_ERROR;
+        job->result.winerr = ce == ERROR_CANCELLED ? ERROR_CANCELLED
+                                                   : ERROR_TIMEOUT;
         WaitForSingleObject(pi.hProcess, 1000);
         CloseHandle(pi.hProcess);
         CloseHandle(ev);
@@ -1138,7 +1201,7 @@ static void execute_elevation(ElevJob *job)
         }
         hdr_len = WIN_ELEVATE_REQ_FIXED;
     }
-    ElevPipe io = { pipe, ev };
+    ElevPipe io = { pipe, ev, job->cancel };
     DWORD io_err = 0;
     bool sent = pipe_write_all(&io, hdr, hdr_len,
                                WIN_ELEVATE_IO_TIMEOUT_MS, &io_err);
@@ -1149,8 +1212,11 @@ static void execute_elevation(ElevJob *job)
         sent = pipe_write_all(&io, job->bytes, job->len,
                               WIN_ELEVATE_IO_TIMEOUT_MS, &io_err);
     if (!sent) {
-        job->result.status = WIN_ELEVATE_PROTOCOL_ERROR;
+        const bool cancelled = io_err == ERROR_CANCELLED;
+        job->result.status = cancelled ? WIN_ELEVATE_CANCELLED_UAC
+                                       : WIN_ELEVATE_PROTOCOL_ERROR;
         job->result.winerr = io_err;
+        if (cancelled) DisconnectNamedPipe(pipe);
         WaitForSingleObject(pi.hProcess, 3000);
         CloseHandle(pi.hProcess);
         CloseHandle(ev);
@@ -1163,6 +1229,17 @@ static void execute_elevation(ElevJob *job)
     DWORD res_err = 0;
     bool got_res = pipe_read_all(&io, res_buf, sizeof res_buf,
                                  WIN_ELEVATE_RESULT_TIMEOUT_MS, &res_err);
+    if (!got_res && res_err == ERROR_CANCELLED) {
+        /* the child sees the dead pipe and dismisses its confirmation */
+        DisconnectNamedPipe(pipe);
+        WaitForSingleObject(pi.hProcess, 3000);
+        CloseHandle(pi.hProcess);
+        CloseHandle(ev);
+        CloseHandle(pipe);
+        job->result.status = WIN_ELEVATE_CANCELLED_UAC;
+        job->result.winerr = ERROR_CANCELLED;
+        return;
+    }
     WinElevateResponseHeader resp;
     memset(&resp, 0, sizeof resp);
     bool response_valid = false;
@@ -1239,6 +1316,8 @@ typedef struct {
     bool      started;
     bool      thread_failed;
     bool      was_foreground;
+    bool      cancelled;
+    bool      ended;
     HFONT     font;
 } WaitDlgCtx;
 
@@ -1272,18 +1351,18 @@ static uint8_t *dlg_align4(uint8_t *p, uint8_t *base)
 }
 
 static bool build_wait_dialog_template(uint8_t *buf, size_t cap,
-                                       const WCHAR *text)
+                                       const WCHAR *text, size_t *out_len)
 {
-    if (!buf || !text || cap < 256) return false;
+    if (!buf || !text || cap < 320) return false;
     uint8_t *p = buf;
     p = dlg_put32(p, (uint32_t)(WS_POPUP | WS_CAPTION | WS_VISIBLE
                                 | DS_MODALFRAME));
     p = dlg_put32(p, (uint32_t)WS_EX_TOOLWINDOW);
-    p = dlg_put16(p, 1);
+    p = dlg_put16(p, 2);
     p = dlg_put16(p, 0);
     p = dlg_put16(p, 0);
     p = dlg_put16(p, 200);
-    p = dlg_put16(p, 40);
+    p = dlg_put16(p, 56);
     p = dlg_put16(p, 0);
     p = dlg_put16(p, 0);
     p = dlg_put_wstr(p, L"Bred4");
@@ -1300,7 +1379,41 @@ static bool build_wait_dialog_template(uint8_t *buf, size_t cap,
     p = dlg_put16(p, 0x0082);
     p = dlg_put_wstr(p, text);
     p = dlg_put16(p, 0);
-    return (size_t)(p - buf) <= cap;
+    p = dlg_align4(p, buf);
+    p = dlg_put32(p, (uint32_t)(WS_CHILD | WS_VISIBLE | WS_TABSTOP));
+    p = dlg_put32(p, 0);
+    p = dlg_put16(p, 10);
+    p = dlg_put16(p, 32);
+    p = dlg_put16(p, 60);
+    p = dlg_put16(p, 16);
+    p = dlg_put16(p, IDCANCEL);
+    p = dlg_put16(p, 0xFFFF);
+    p = dlg_put16(p, 0x0080);
+    p = dlg_put_wstr(p, L"Cancel");
+    p = dlg_put16(p, 0);
+    size_t used = (size_t)(p - buf);
+    if (used > cap) return false;
+    if (out_len) *out_len = used;
+    return true;
+}
+
+bool win_elevate_debug_wait_template(uint8_t *buf, size_t cap,
+                                     const WCHAR *text, size_t *out_len)
+{
+    return build_wait_dialog_template(buf, cap, text, out_len);
+}
+
+DWORD win_elevate_debug_pipe_read(HANDLE pipe, HANDLE cancel, DWORD timeout_ms,
+                                  uint8_t *out, size_t len)
+{
+    if (!pipe || !out || len == 0) return ERROR_INVALID_PARAMETER;
+    HANDLE ev = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!ev) return GetLastError();
+    ElevPipe io = { pipe, ev, cancel };
+    DWORD err = 0;
+    bool ok = pipe_read_all(&io, out, len, timeout_ms, &err);
+    CloseHandle(ev);
+    return ok ? 0 : (err ? err : ERROR_GEN_FAILURE);
 }
 
 static UINT window_dpi(HWND hwnd)
@@ -1362,9 +1475,14 @@ static void wait_dlg_layout(HWND dlg, WaitDlgCtx *ctx)
     }
     int pad_x = MulDiv(20, (int)dpi, 96);
     int pad_y = MulDiv(14, (int)dpi, 96);
+    int btn_h = MulDiv(23, (int)dpi, 96);
+    int btn_w = MulDiv(80, (int)dpi, 96);
+    int gap = MulDiv(10, (int)dpi, 96);
+    int st_h = sz.cy;
     int client_w = sz.cx + pad_x * 2;
-    int client_h = sz.cy + pad_y * 2;
+    int client_h = st_h + pad_y * 2 + btn_h + gap;
     int min_w = MulDiv(200, (int)dpi, 96);
+    if (min_w < btn_w + pad_x * 2) min_w = btn_w + pad_x * 2;
     if (client_w < min_w) client_w = min_w;
     RECT wr = { 0, 0, client_w, client_h };
     DWORD style = (DWORD)GetWindowLongPtrW(dlg, GWL_STYLE);
@@ -1404,8 +1522,13 @@ static void wait_dlg_layout(HWND dlg, WaitDlgCtx *ctx)
     RECT cr;
     GetClientRect(dlg, &cr);
     if (cr.right > cr.left && cr.bottom > cr.top) {
-        MoveWindow(st, pad_x, pad_y, cr.right - pad_x * 2,
-                   cr.bottom - pad_y * 2, TRUE);
+        MoveWindow(st, pad_x, pad_y, cr.right - pad_x * 2, st_h, TRUE);
+        HWND btn = GetDlgItem(dlg, IDCANCEL);
+        if (btn) {
+            SendMessageW(btn, WM_SETFONT, (WPARAM)use_font, FALSE);
+            MoveWindow(btn, cr.right - pad_x - btn_w,
+                       cr.bottom - pad_y - btn_h, btn_w, btn_h, TRUE);
+        }
     }
     if (s_theme_hook) s_theme_hook(dlg);
 }
@@ -1444,7 +1567,7 @@ static INT_PTR CALLBACK wait_dlg_proc(HWND dlg, UINT msg, WPARAM wp,
         SetTimer(dlg, WAIT_DLG_TIMER, 100, NULL);
         return TRUE;
     case WM_TIMER:
-        if (wp == WAIT_DLG_TIMER && ctx && ctx->job) {
+        if (wp == WAIT_DLG_TIMER && ctx && ctx->job && !ctx->ended) {
             if (WaitForSingleObject(ctx->job->done, 0) == WAIT_OBJECT_0) {
                 HWND fg = GetForegroundWindow();
                 DWORD fpid = 0;
@@ -1454,13 +1577,24 @@ static INT_PTR CALLBACK wait_dlg_proc(HWND dlg, UINT msg, WPARAM wp,
                         "elevate: wait done fg=%p pid=%lu self=%p was=%d",
                         (void *)fg, (unsigned long)fpid, (void *)dlg,
                         (int)ctx->was_foreground);
+                ctx->ended = true;
                 KillTimer(dlg, WAIT_DLG_TIMER);
                 EndDialog(dlg, 1);
             }
         }
         return TRUE;
     case WM_COMMAND:
-        if (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL) return TRUE;
+        if (LOWORD(wp) == IDCANCEL || LOWORD(wp) == IDCLOSE) {
+            if (ctx && ctx->job && !ctx->ended) {
+                ctx->ended = true;
+                ctx->cancelled = true;
+                if (ctx->job->cancel) SetEvent(ctx->job->cancel);
+                KillTimer(dlg, WAIT_DLG_TIMER);
+                EndDialog(dlg, 2);
+            }
+            return TRUE;
+        }
+        if (LOWORD(wp) == IDOK) return TRUE;
         return FALSE;
     case WM_CLOSE:
         return TRUE;
@@ -1512,8 +1646,9 @@ static bool run_job_modal(HWND owner, ElevJob *job, WinElevateResult *out)
     static const WCHAR k_text[] =
         L"Waiting for administrator confirmation...";
     uint8_t tpl[512];
-    if (!build_wait_dialog_template(tpl, sizeof tpl, k_text)) {
+    if (!build_wait_dialog_template(tpl, sizeof tpl, k_text, NULL)) {
         CloseHandle(job->done);
+        if (job->cancel) CloseHandle(job->cancel);
         return false;
     }
     HWND prev_fg = owner ? GetForegroundWindow() : NULL;
@@ -1527,12 +1662,19 @@ static bool run_job_modal(HWND owner, ElevJob *job, WinElevateResult *out)
         (LPARAM)&ctx);
     if (ctx.font) DeleteObject(ctx.font);
     if (ctx.thread) {
+        if (ctx.cancelled || dret != 1) SetEvent(job->cancel);
         WaitForSingleObject((HANDLE)ctx.thread, INFINITE);
         CloseHandle((HANDLE)ctx.thread);
     }
     if (dret == -1 || ctx.thread_failed) {
         CloseHandle(job->done);
+        if (job->cancel) CloseHandle(job->cancel);
         return false;
+    }
+    if (ctx.cancelled
+        && job->result.status == WIN_ELEVATE_PROTOCOL_ERROR) {
+        job->result.status = WIN_ELEVATE_CANCELLED_UAC;
+        job->result.winerr = ERROR_CANCELLED;
     }
     if (owner) {
         HWND fg = GetForegroundWindow();
@@ -1570,6 +1712,7 @@ static bool run_job_modal(HWND owner, ElevJob *job, WinElevateResult *out)
         }
     }
     CloseHandle(job->done);
+    if (job->cancel) CloseHandle(job->cancel);
     *out = job->result;
     return true;
 }
@@ -1591,6 +1734,11 @@ bool win_elevate_run_modal(HWND owner, const WCHAR *path,
     job.target_existed = target_existed;
     job.done = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!job.done) return false;
+    job.cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!job.cancel) {
+        CloseHandle(job.done);
+        return false;
+    }
     if (owner) {
         RECT pr;
         if (!IsIconic(owner) && GetWindowRect(owner, &pr)
@@ -1619,6 +1767,11 @@ bool win_elevate_run_update_modal(HWND owner, const uint8_t *blob, size_t len,
     job.verify_expected = true;
     job.done = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!job.done) return false;
+    job.cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!job.cancel) {
+        CloseHandle(job.done);
+        return false;
+    }
     if (owner) {
         RECT pr;
         if (!IsIconic(owner) && GetWindowRect(owner, &pr)
@@ -1879,6 +2032,10 @@ static int child_update(ElevPipe *io, uint32_t version,
         return child_fail(io, version, req->nonce,
                           WIN_ELEVATE_PROTO_CANCELLED, ERROR_CANCELLED,
                           req->payload_size, req->payload_sha256);
+    if (!pipe_alive(io->pipe))
+        return child_fail(io, version, req->nonce,
+                          WIN_ELEVATE_PROTO_CANCELLED, ERROR_CANCELLED,
+                          req->payload_size, req->payload_sha256);
 
     DWORD werr = 0;
     if (!win_file_replace_exe(self, exe, exe_len, &m.version, &werr))
@@ -1940,7 +2097,7 @@ int win_elevate_child_main(const WCHAR *pipe_name)
         CloseHandle(pipe);
         return 13;
     }
-    ElevPipe io = { pipe, ev };
+    ElevPipe io = { pipe, ev, NULL };
     uint8_t head[12];
     DWORD io_err = 0;
     if (!pipe_read_all(&io, head, sizeof head, 30000, &io_err)) {

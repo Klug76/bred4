@@ -497,6 +497,107 @@ UTEST(Elevate, PayloadBindingRejectsSizeMismatch)
                                              sizeof payload - 1));
 }
 
+static bool pipe_pair(HANDLE *server, HANDLE *client)
+{
+    WCHAR name[128];
+    static unsigned seq;
+    swprintf(name, ARRAYSIZE(name), L"\\\\.\\pipe\\bred4-elev-test-%lu-%u",
+             (unsigned long)GetCurrentProcessId(), ++seq);
+    *server = CreateNamedPipeW(name,
+                               PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                               PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                               1, 4096, 4096, 0, NULL);
+    if (*server == INVALID_HANDLE_VALUE) return false;
+    *client = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                          OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (*client == INVALID_HANDLE_VALUE) {
+        CloseHandle(*server);
+        return false;
+    }
+    if (!ConnectNamedPipe(*server, NULL)
+        && GetLastError() != ERROR_PIPE_CONNECTED) {
+        CloseHandle(*client);
+        CloseHandle(*server);
+        return false;
+    }
+    return true;
+}
+
+static void CALLBACK cancel_later_cb(PVOID ctx, BOOLEAN fired)
+{
+    (void)fired;
+    SetEvent((HANDLE)ctx);
+}
+
+UTEST(Elevate, PipeReadCancelAborts)
+{
+    HANDLE srv = NULL, cli = NULL;
+    ASSERT_TRUE(pipe_pair(&srv, &cli));
+    HANDLE cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ASSERT_TRUE(cancel != NULL);
+    HANDLE tq = NULL;
+    ASSERT_TRUE(CreateTimerQueueTimer(&tq, NULL, cancel_later_cb, cancel, 50,
+                                      0, WT_EXECUTEONLYONCE));
+
+    uint8_t b = 0;
+    DWORD rc = win_elevate_debug_pipe_read(srv, cancel, 5000, &b, 1);
+    ASSERT_TRUE(DeleteTimerQueueTimer(NULL, tq, INVALID_HANDLE_VALUE));
+    ASSERT_EQ((DWORD)ERROR_CANCELLED, rc);
+
+    CloseHandle(cancel);
+    CloseHandle(cli);
+    CloseHandle(srv);
+}
+
+UTEST(Elevate, PipeReadCancelBeforeStart)
+{
+    HANDLE srv = NULL, cli = NULL;
+    ASSERT_TRUE(pipe_pair(&srv, &cli));
+    HANDLE cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ASSERT_TRUE(cancel != NULL);
+    ASSERT_TRUE(SetEvent(cancel));
+
+    uint8_t b = 0;
+    DWORD rc = win_elevate_debug_pipe_read(srv, cancel, 5000, &b, 1);
+    ASSERT_EQ((DWORD)ERROR_CANCELLED, rc);
+
+    CloseHandle(cancel);
+    CloseHandle(cli);
+    CloseHandle(srv);
+}
+
+UTEST(Elevate, PipeReadTimesOut)
+{
+    HANDLE srv = NULL, cli = NULL;
+    ASSERT_TRUE(pipe_pair(&srv, &cli));
+    uint8_t b = 0;
+    DWORD rc = win_elevate_debug_pipe_read(srv, NULL, 30, &b, 1);
+    ASSERT_EQ((DWORD)ERROR_TIMEOUT, rc);
+    CloseHandle(cli);
+    CloseHandle(srv);
+}
+
+UTEST(Elevate, WaitTemplateHasCancelButton)
+{
+    uint8_t tpl[512];
+    size_t len = 0;
+    ASSERT_TRUE(win_elevate_debug_wait_template(
+        tpl, sizeof tpl, L"Waiting for administrator confirmation...", &len));
+    ASSERT_TRUE(len > 32 && len <= sizeof tpl);
+    ASSERT_EQ(2, (int)(tpl[8] | (tpl[9] << 8)));   /* DLGTEMPLATE.cdit */
+
+    static const uint8_t cancel_w[] = { 'C', 0, 'a', 0, 'n', 0, 'c', 0,
+                                        'e', 0, 'l', 0, 0, 0 };
+    bool found = false;
+    for (size_t i = 0; i + sizeof cancel_w <= len; i++) {
+        if (memcmp(tpl + i, cancel_w, sizeof cancel_w) == 0) {
+            found = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(found);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

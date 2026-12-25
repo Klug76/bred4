@@ -130,6 +130,13 @@ bool win_elevate_decode_update_request(
 
 bool win_elevate_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
 
+/* Test seams: parent-side pipe read with an optional cancel event, and the
+ * hand-built wait dialog template. */
+DWORD win_elevate_debug_pipe_read(HANDLE pipe, HANDLE cancel, DWORD timeout_ms,
+                                  uint8_t *out, size_t len);
+bool win_elevate_debug_wait_template(uint8_t *buf, size_t cap,
+                                     const WCHAR *text, size_t *out_len);
+
 /* True when the payload bytes are exactly the ones the signed manifest
  * describes (size and sha256). The elevated update child uses it before it
  * offers to replace its own image. */
