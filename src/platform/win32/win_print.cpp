@@ -1860,8 +1860,13 @@ static LRESULT CALLBACK print_ctl_wndproc_impl(HWND wnd, UINT msg, WPARAM wp,
     switch (msg) {
     case WM_NCCREATE: {
         auto create = (LPCREATESTRUCTW)lp;
-        SetWindowLongPtrW(wnd, GWLP_USERDATA,
-                          (LONG_PTR)create->lpCreateParams);
+        const auto *src =
+            (const std::shared_ptr<PrintJobContext> *)create->lpCreateParams;
+        if (!src) return FALSE;
+        auto *adopted =
+            new (std::nothrow) std::shared_ptr<PrintJobContext>(*src);
+        if (!adopted) return FALSE;
+        SetWindowLongPtrW(wnd, GWLP_USERDATA, (LONG_PTR)adopted);
         return TRUE;
     }
     case kPrintDispatch:
@@ -1886,11 +1891,13 @@ static LRESULT CALLBACK print_ctl_wndproc_impl(HWND wnd, UINT msg, WPARAM wp,
         return 0;
     }
     case WM_DESTROY:
+        if (box && *box && s_sess == *box) {
+            std::shared_ptr<PrintJobContext> sess = *box;
+            print_session_teardown(sess, "window destroyed", true);
+        }
+        return 0;
+    case WM_NCDESTROY:
         if (box) {
-            if (*box && s_sess == *box) {
-                std::shared_ptr<PrintJobContext> sess = *box;
-                print_session_teardown(sess, "window destroyed", true);
-            }
             delete box;
             SetWindowLongPtrW(wnd, GWLP_USERDATA, 0);
         }
@@ -2067,24 +2074,17 @@ static bool win_print_winrt_show_impl(HWND owner, BrdDoc *doc,
         win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
-    auto box = new (std::nothrow) std::shared_ptr<PrintJobContext>(ctx);
-    if (!box) {
-        win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
-        return false;
-    }
+    /* WM_NCCREATE copies ctx into the window's own box and owns it from then
+     * on, including a late CreateWindowExW failure that reaches WM_NCDESTROY. */
     HWND wnd = CreateWindowExW(
         0, L"Bred4PrintCtl", L"", WS_CHILD, 0, 0, 0, 0, owner, NULL,
-        (HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE), box);
+        (HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE), (LPVOID)&ctx);
     if (!wnd) {
-        delete box;
         win_log(WIN_LOG_ERROR, "print: ctl window failed (err %lu)",
                 GetLastError());
         win_toast_show(L"Printing failed to start (see bred4_dbg.log).");
         return false;
     }
-    /* WM_NCCREATE adopted the box; keep the local copy from being the
-     * window's only owner of nothing — box owns one ref that survives
-     * until WM_DESTROY frees it. */
     ctx->msg_wnd.store(wnd);
 
     ctx->source = Microsoft::WRL::Make<PrintDocumentSource>(
