@@ -54,9 +54,12 @@
 Статус: S1–S7 — сделано. S5 закрыт и на VM: S9 PASS 45/45 шагов, включая
 фазу A2 «Cancel из wait-модала» (`s9-wait-cancel`,
 `s9-wait-cancel-fg-focus`, кнопка Cancel видима; `flo exit: 0`, без `LEAK`).
-S7: `WinRT box` перенесён в `WM_NCDESTROY` (владение с `WM_NCCREATE`);
-открытым остаётся только решение по суффиксным/пре-релизным манифестам.
-`gate.bat`: ctest 85/85, perf 6/6.
+S7: `WinRT box` перенесён в `WM_NCDESTROY` (владение с `WM_NCCREATE`).
+Решение по суффиксам 25.12: **вариант A — суффиксы не поддерживаются**:
+`brd_update_releases_select` отбрасывает суффиксные теги,
+`brd_update_manifest_installable` не даёт принять суффиксный манифест
+(релиз пропускается, как без подписи), установка по-прежнему отвергает
+`expected->suffix`. `gate.bat`: ctest 85/85, perf 6/6.
 
 ## Принципы
 

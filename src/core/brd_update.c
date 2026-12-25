@@ -181,6 +181,7 @@ bool brd_update_releases_select(const char *json, size_t len,
             if (tag_len == 0 || tag_len >= BRD_UPDATE_TAG_MAX) continue;
             BrdUpdateVersion v;
             if (!parse_tag(tag, tag_len, &v)) continue;
+            if (v.suffix) continue;   /* strict X.Y.Z releases only */
             if (brd_update_version_compare(v, cur) <= 0) continue;
             insert_candidate(out, tag, tag_len, v);
         }
@@ -562,4 +563,9 @@ BrdUpdateManifestStatus brd_update_manifest_parse(const char *json, size_t len,
     brd_json_dom_free(dom);
     if (rc == BRD_UPDATE_MANIFEST_OK) *out = m;
     return rc;
+}
+
+bool brd_update_manifest_installable(const BrdUpdateManifest *m)
+{
+    return m && !m->version.suffix;
 }

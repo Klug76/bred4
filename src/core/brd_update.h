@@ -14,8 +14,9 @@
 #define BRD_UPDATE_NOTES_MAX 4096
 #define BRD_UPDATE_MAX_CANDIDATES 8
 
-/* Numeric X.Y.Z. A pre-release suffix (X.Y.Z-suffix) is accepted and compares
- * older than the bare triple. */
+/* Numeric X.Y.Z. A pre-release suffix (X.Y.Z-suffix) is parsed so such tags
+ * and manifests can be recognized and rejected; only strict X.Y.Z releases
+ * are offered for update and installed. */
 typedef struct {
     uint32_t major;
     uint32_t minor;
@@ -38,8 +39,9 @@ typedef struct {
 } BrdUpdateCandidates;
 
 /* Parses the /releases array and keeps non-draft entries whose tag is
- * strictly newer than `current_version`, newest first. Returns false on
- * malformed JSON or an unparsable current version. */
+ * strictly newer than `current_version`, newest first. Tags with a
+ * pre-release suffix are skipped. Returns false on malformed JSON or an
+ * unparsable current version. */
 bool brd_update_releases_select(const char *json, size_t len,
                                 const char *current_version,
                                 BrdUpdateCandidates *out);
@@ -89,3 +91,7 @@ typedef struct {
  * hex string. Signature verification is done by the platform. */
 BrdUpdateManifestStatus brd_update_manifest_parse(const char *json, size_t len,
                                                   BrdUpdateManifest *out);
+
+/* True when the parsed manifest describes an installable release: its
+ * version is strict X.Y.Z without a pre-release suffix. */
+bool brd_update_manifest_installable(const BrdUpdateManifest *m);

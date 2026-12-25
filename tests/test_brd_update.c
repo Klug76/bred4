@@ -109,20 +109,30 @@ UTEST(BrdUpdateSelect, DraftAndGarbageSkipped)
         "]";
     BrdUpdateCandidates c;
     ASSERT_TRUE(brd_update_releases_select(json, strlen(json), "0.3.3", &c));
-    ASSERT_EQ(2, (int)c.count);
+    ASSERT_EQ(1, (int)c.count);
     ASSERT_STREQ("v0.8.0", c.items[0].tag);
-    ASSERT_STREQ("v0.7.0-beta.1", c.items[1].tag);
 }
 
-UTEST(BrdUpdateSelect, SuffixSortsOlder)
+UTEST(BrdUpdateSelect, SuffixTagsSkipped)
 {
     BrdUpdateCandidates c;
     ASSERT_TRUE(brd_update_releases_select(k_releases_suffix,
                                            strlen(k_releases_suffix), "0.3.3",
                                            &c));
-    ASSERT_EQ(2, (int)c.count);
+    ASSERT_EQ(1, (int)c.count);
     ASSERT_STREQ("v0.4.0", c.items[0].tag);
-    ASSERT_STREQ("v0.4.0-beta.2", c.items[1].tag);
+}
+
+UTEST(BrdUpdateSelect, SuffixOnlyReleasesYieldNothing)
+{
+    static const char json[] =
+        "["
+        "{\"tag_name\":\"v0.9.0-beta.1\",\"draft\":false},"
+        "{\"tag_name\":\"v0.8.0-rc.1\",\"draft\":false}"
+        "]";
+    BrdUpdateCandidates c;
+    ASSERT_TRUE(brd_update_releases_select(json, strlen(json), "0.3.3", &c));
+    ASSERT_EQ(0, (int)c.count);
 }
 
 UTEST(BrdUpdateSelect, LimitsAndDuplicates)
@@ -246,6 +256,26 @@ UTEST(BrdUpdateManifest, Valid)
     ASSERT_EQ(0x01, (int)m.sha256[0]);
     ASSERT_EQ(0x23, (int)m.sha256[1]);
     ASSERT_EQ(0xef, (int)m.sha256[31]);
+}
+
+UTEST(BrdUpdateManifest, InstallableRejectsSuffix)
+{
+    static const char beta[] =
+        "{\"schema\":1,\"product\":\"bred4\",\"version\":\"0.4.0-beta.1\","
+        "\"arch\":\"x64\",\"asset\":\"bred4-0.4.0-beta.1-windows-x64.exe\","
+        "\"size\":1,"
+        "\"sha256\":\"0123456789abcdef0123456789abcdef"
+        "0123456789abcdef0123456789abcdef\"}";
+    BrdUpdateManifest m;
+    ASSERT_EQ(BRD_UPDATE_MANIFEST_OK,
+              brd_update_manifest_parse(beta, strlen(beta), &m));
+    ASSERT_TRUE(m.version.suffix);
+    ASSERT_FALSE(brd_update_manifest_installable(&m));
+
+    ASSERT_EQ(BRD_UPDATE_MANIFEST_OK,
+              brd_update_manifest_parse(k_manifest, strlen(k_manifest), &m));
+    ASSERT_TRUE(brd_update_manifest_installable(&m));
+    ASSERT_FALSE(brd_update_manifest_installable(NULL));
 }
 
 UTEST(BrdUpdateManifest, Unsupported)

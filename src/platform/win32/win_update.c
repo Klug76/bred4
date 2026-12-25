@@ -586,6 +586,12 @@ static int fetch_manifest(WinUpdateCheck *job, const char *tag,
         strncpy_s(job->bad_tag, sizeof(job->bad_tag), tag, _TRUNCATE);
         goto done;
     }
+    if (!brd_update_manifest_installable(&out->manifest)) {
+        win_log(WIN_LOG_WARN,
+                "update: %s: pre-release version rejected", tag);
+        rc = 0;
+        goto done;
+    }
     if (!brd_update_asset_url(job->json, job->json_len, tag,
                               out->manifest.asset, out->exe_url,
                               sizeof(out->exe_url))) {
