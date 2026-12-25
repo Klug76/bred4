@@ -70,10 +70,12 @@ void win_drop_begin(HDROP hdrop)
     }
     p->paths = paths;
 
+    unsigned skipped = 0;
     for (UINT i = 0; i < total; i++) {
         UINT need = DragQueryFileW(hdrop, i, NULL, 0);
         if (need == 0 || need >= MAX_PATH) {
             win_log(WIN_LOG_WARN, "drop: path skipped (len %u)", need);
+            if (need >= MAX_PATH) skipped++;
             continue;
         }
         WCHAR *path = malloc(((size_t)need + 1) * sizeof(WCHAR));
@@ -91,6 +93,11 @@ void win_drop_begin(HDROP hdrop)
         payload_free(p);
         win_toast_show(L"No files to open.");
         return;
+    }
+    if (skipped) {
+        WCHAR text[96];
+        win_drop_skip_notice(skipped, text, ARRAYSIZE(text));
+        win_toast_show(text);
     }
 
     g_pending = p;

@@ -49,3 +49,7 @@ void win_drop_default_checked(const WinDropItem *items, int count,
 /* First checked file index, or -1. */
 int win_drop_first_checked(const WinDropItem *items, int count,
                            const bool *checked);
+
+/* Toast text for dropped items whose path does not fit MAX_PATH; empty when
+ * nothing was skipped. */
+void win_drop_skip_notice(unsigned skipped, WCHAR *out, size_t cap);

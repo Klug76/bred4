@@ -1,4 +1,5 @@
 #include "win_drop_policy.h"
+#include <wchar.h>
 
 bool win_drop_path_eq(const WCHAR *a, const WCHAR *b)
 {
@@ -67,4 +68,15 @@ int win_drop_first_checked(const WinDropItem *items, int count,
     for (int i = 0; i < count; i++)
         if (checked[i] && !items[i].is_dir) return i;
     return -1;
+}
+
+void win_drop_skip_notice(unsigned skipped, WCHAR *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (skipped == 0) return;
+    if (skipped == 1)
+        swprintf(out, cap, L"1 path is too long to open.");
+    else
+        swprintf(out, cap, L"%u paths are too long to open.", skipped);
 }

@@ -105,4 +105,15 @@ UTEST(DropPolicy, FirstCheckedSkipsFolders)
     ASSERT_EQ(-1, win_drop_first_checked(NULL, 0, mask));
 }
 
+UTEST(DropPolicy, SkipNotice)
+{
+    WCHAR text[96];
+    win_drop_skip_notice(0, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, (int)text[0]);
+    win_drop_skip_notice(1, text, ARRAYSIZE(text));
+    ASSERT_TRUE(wcsstr(text, L"1 path") != NULL);
+    win_drop_skip_notice(3, text, ARRAYSIZE(text));
+    ASSERT_TRUE(wcsstr(text, L"3 paths") != NULL);
+}
+
 UTEST_MAIN();

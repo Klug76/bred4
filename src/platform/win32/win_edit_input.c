@@ -903,6 +903,27 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
     if (!st->core.view.doc) return false;
     BrdEditViewport vp = win_edit_viewport(st);
     uint64_t mark = brd_oom_mark();
+    if (ch >= 0xD800u && ch <= 0xDBFFu) {
+        st->pending_high = ch;
+        return true;
+    }
+    if (ch >= 0xDC00u && ch <= 0xDFFFu) {
+        if (st->pending_high) {
+            uint32_t cp = 0x10000u
+                + ((uint32_t)(st->pending_high - 0xD800u) << 10)
+                + (uint32_t)(ch - 0xDC00u);
+            st->pending_high = 0;
+            brd_edit_codepoint(&st->core, cp, win_edit_now_us(st), &vp);
+            win_edit_note_failure(st, mark);
+        } else if (!st->headless) {
+            win_log(WIN_LOG_DEBUG, "key: lone low surrogate");
+        }
+        return true;
+    }
+    if (st->pending_high) {
+        if (!st->headless) win_log(WIN_LOG_DEBUG, "key: orphan high surrogate");
+        st->pending_high = 0;
+    }
     if (ch == 0x0D) {
         brd_edit_enter(&st->core, win_edit_now_us(st), &vp);
         win_edit_note_failure(st, mark);
@@ -925,22 +946,6 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
         return true;
     }
     if (ch == 0x08 || ch == 0x1B || ch == 0x7F || ch < 0x20) return true;
-    if (ch >= 0xD800u && ch <= 0xDBFFu) {
-        st->pending_high = ch;
-        return true;
-    }
-    if (ch >= 0xDC00u && ch <= 0xDFFFu) {
-        if (st->pending_high) {
-            uint32_t cp = 0x10000u
-                + ((uint32_t)(st->pending_high - 0xD800u) << 10)
-                + (uint32_t)(ch - 0xDC00u);
-            st->pending_high = 0;
-            brd_edit_codepoint(&st->core, cp, win_edit_now_us(st), &vp);
-            win_edit_note_failure(st, mark);
-        }
-        return true;
-    }
-    st->pending_high = 0;
     brd_edit_codepoint(&st->core, (uint32_t)ch, win_edit_now_us(st), &vp);
     win_edit_note_failure(st, mark);
     return true;
@@ -1382,6 +1387,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         if (!st->core.view.doc) break;
+        st->pending_high = 0;
         win_edit_tip_hide(st);
         lex_quiet_touch();
         UINT vk = (UINT)wp;

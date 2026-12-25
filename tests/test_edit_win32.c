@@ -10837,6 +10837,40 @@ UTEST(Edit, ClipPasteSizeGuard)
     ASSERT_FALSE(win_clip_paste_size_ok(10, 3));
 }
 
+UTEST(Edit, SurrogatePairsClearOrphans)
+{
+    ASSERT_TRUE(env_ensure());
+    /* WM_CHAR with a lone surrogate is not delivered by USER32: drive the
+     * real handler through the headless seam instead. */
+    open_text_forced("", BRD_ENC_UTF8);
+    win_edit_debug_char(g_edit, 0xD83D, false);
+    win_edit_debug_char(g_edit, 0xDE00, false);
+    ASSERT_TRUE(line_is(0, "\xF0\x9F\x98\x80"));
+
+    /* a key press between the halves must drop the orphan, not join it */
+    open_text_forced("", BRD_ENC_UTF8);
+    win_edit_debug_char(g_edit, 0xD83D, false);
+    SendMessageW(g_edit, WM_KEYDOWN, VK_LEFT, 0);
+    win_edit_debug_char(g_edit, 0xDE00, false);
+    win_edit_debug_char(g_edit, L'A', false);
+    ASSERT_TRUE(line_is(0, "A"));
+
+    /* Enter also clears it */
+    open_text_forced("", BRD_ENC_UTF8);
+    win_edit_debug_char(g_edit, 0xD83D, false);
+    win_edit_debug_char(g_edit, L'\r', false);
+    win_edit_debug_char(g_edit, L'B', false);
+    ASSERT_TRUE(line_is(0, ""));
+    ASSERT_TRUE(line_is(1, "B"));
+
+    /* a second high surrogate replaces the first */
+    open_text_forced("", BRD_ENC_UTF8);
+    win_edit_debug_char(g_edit, 0xD83D, false);
+    win_edit_debug_char(g_edit, 0xD83D, false);
+    win_edit_debug_char(g_edit, 0xDE00, false);
+    ASSERT_TRUE(line_is(0, "\xF0\x9F\x98\x80"));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
