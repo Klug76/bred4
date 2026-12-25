@@ -120,3 +120,44 @@ capped-collect; очистка оверлея в `win_find_destroy`/`WM_NCDESTRO
 no skipped), perf 6/6; в самом первом прогоне `gate.bat` после S3 был зелёный,
 в прогоне после S6/S7 `test_edit_win32_perf` один раз упал (5.38 с), повтор
 — 3.42 с и 6/6 (флейк тайминга, не регрессия). ASan/Release/VM не гонялись.
+
+## 2026-12-25 — S5 завершён: Cancel в wait-модале и отмена pipe-IO
+
+**Что сделано.** `ElevJob` получил manual-reset `cancel` (создаётся в
+`win_elevate_run_modal`/`run_update_modal`, закрывается в `run_job_modal` на
+всех выходах); `ElevPipe` — необязательный `cancel` (у ребёнка NULL).
+`pipe_wait` ждёт `WaitForMultipleObjects` {pipe event, cancel}, при отмене и
+таймауте делает `CancelIoEx` + `GetOverlappedResult(..., TRUE)` (IRP
+завершён до ухода со стека `OVERLAPPED`); `pipe_read_all`/`pipe_write_all`
+проверяют cancel на каждом чанке; `pipe_connect` принимает cancel и
+дренирует отменённый connect. В `execute_elevation` — проверки cancel до
+спавна и в каждом ожидании; при отмене статус `WIN_ELEVATE_CANCELLED_UAC`
+(в UI — «cancelled, nothing changed»), труба отключается
+(`DisconnectNamedPipe`) и процесс ребёнка ждётся ограниченно (1–3 с), чтобы
+его confirm-callback увидел мёртвую трубу и закрыл диалог; перед записью
+ребёнок дополнительно проверяет `pipe_alive` (окно гонки «cancel во время
+уже начатой записи» сжато до минимума).
+
+**Wait-модал.** В рукописный шаблон добавлена кнопка `IDCANCEL` «Cancel»
+(`WS_TABSTOP`, `BS_PUSHBUTTON`, class BUTTON 0x0080, `cdit=2`), layout
+резервирует нижнюю полосу, кнопка получает `WM_SETFONT` и позиционируется
+справа; Esc/клик идут в `WM_COMMAND IDCANCEL` → `SetEvent(job->cancel)` +
+`EndDialog(2)` с guard `ctx->ended`; `IDOK` проглатывается (Enter ничего не
+делает). `run_job_modal` при `dret != 1 || ctx->cancelled` сигналит cancel и
+ждёт worker; если worker уже успел завершиться со своим статусом, он
+сохраняется, иначе пустой `PROTOCOL_ERROR` превращается в
+`CANCELLED_UAC` до логики восстановления фокуса.
+
+**Тесты.** `test_elevate_win32` 19/19: `PipeReadCancelAborts` (таймер-очередь
+сигналит cancel, чтение возвращает `ERROR_CANCELLED`),
+`PipeReadCancelBeforeStart` (cancel уже взведён), `PipeReadTimesOut`
+(`ERROR_TIMEOUT` с NULL cancel), `WaitTemplateHasCancelButton` (builder
+отдаёт длину, `cdit=2`, в шаблоне кнопка «Cancel»). Нарушение
+`test_hermetic` (`GetTickCount` в тесте) поймано и убрано — без wall-clock
+ассертов; `test.bat fast` 82/82; `gate.bat` — ctest 85/85 (no skipped),
+perf 6/6.
+
+**Не сделано.** VM-прогон UAC-отмены (по правилу GUI-приёмки — отдельный
+запуск через `vm-ui-test`): сценарий «Cancel в wait-модале elevated save/update
+→ ребёнок завершается без записи, `WIN_ELEVATE_CANCELLED_UAC`». Остаток P3:
+`WinRT box` в `WM_NCDESTROY` и решение по суффиксным/пре-релизным манифестам.

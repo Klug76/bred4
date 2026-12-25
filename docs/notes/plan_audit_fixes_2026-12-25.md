@@ -51,13 +51,11 @@
   `WM_QUERYENDSESSION`) или толерантность к отказу с WARN.
 - **S7:** без изменений; `win_find_debug_set_highlight_max_bytes` клампить.
 
-Статус: S1, S2, S3, S4, S6 — сделано. S5 — частично (sid,
-`GetExitCodeProcess`, таймаут подтверждения у ребёнка, отказ
-`DialogBoxParamW`); осталось: кнопка Cancel в wait-модале + cancel-event в
-pipe-wait/connect/join. S7 — сделано, кроме `WinRT box` (SUSPECT) и решения
-по суффиксным/пре-релизным манифестам. `gate.bat` после S6/S7: ctest 85/85,
-perf 6/6 (в первом прогоне `test_edit_win32_perf` один раз упал, повтор
-зелёный).
+Статус: S1–S6 — сделано (S5 — включая кнопку Cancel в wait-модале и
+cancel-event во всех pipe-wait/connect/join). S7 — сделано, кроме
+`WinRT box` (SUSPECT) и решения по суффиксным/пре-релизным манифестам.
+VM-приёмка отмены UAC-сценария не выполнялась (нужен отдельный прогон по
+skill `vm-ui-test`). `gate.bat`: ctest 85/85, perf 6/6.
 
 ## Принципы
 
