@@ -19,11 +19,21 @@
  * the other names.
  */
 
-/* Stat snapshot for "file changed on disk". */
+/* Stat snapshot for "file changed on disk". The first three fields are the
+ * persisted baseline; volume/index are captured from a handle on fixed or
+ * ramdisk media and compared only when both sides know them, so a recovery
+ * baseline read from a container stays on the soft path. An in-place rewrite
+ * of the same size with a restored mtime is indistinguishable without
+ * reading the file; FILE_BASIC_INFO.ChangeTime was measured not to change on
+ * such a write and is not used. */
 typedef struct {
     bool        exists;
     size_t      size;
     FILETIME    mtime;
+    uint32_t    volume;     /* volume serial number */
+    uint64_t    index;      /* file index */
+    bool        identity;   /* volume/index captured from a handle */
+    bool        strict_ok;  /* captured on fixed/ramdisk media */
 } WinFileStat;
 
 /* Handle-derived identity used by the elevated-save handoff. */
@@ -73,7 +83,10 @@ bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
 /* Atomic replace of `path`. On any failure the original file is untouched
  * and the temp file is removed. Targets that cannot be replaced (hard
  * links, reparse points) and directories that refuse a temp file fall back
- * to a direct write: the save still happens, atomicity does not.
+ * to a direct write: the save still happens, atomicity does not. The direct
+ * fallback is also used when neither the long nor the compact temp name fits
+ * under MAX_PATH, and when the directory denies creating a sibling (ACL).
+ * The write is flushed before the temp is installed.
  * out_err (may be NULL) receives the Win32 error that prevented the
  * operation; 0 on success. A failed direct fallback reports its own error,
  * not the temp-stage error that triggered the fallback. */
@@ -232,3 +245,17 @@ bool win_file_version(const WCHAR *path, BrdUpdateVersion *out);
 /* Deletes stale "<path>.old-*" siblings left by an earlier update. Failures
  * are ignored: a running image or a read-only folder simply keeps them. */
 void win_file_cleanup_old(const WCHAR *path);
+
+/* Deletes stale temp siblings left by a crashed save or print job: names of
+ * the exact generated shape ("<path>.<digits>.<digits>.<digits>.tmp", or
+ * "<dir>\\.b4<leaf>.tmp" for this path) older than a day, on fixed or ramdisk
+ * media only. User files that merely end in ".tmp" are not matched; failures
+ * are ignored. Runs at most once per document per process, from the UI
+ * thread. */
+void win_file_cleanup_temps(const WCHAR *path);
+
+/* Test seam: the temp name chosen for `path` on `attempt`. *out_fixed is true
+ * when the deterministic compact sibling name was used; false when neither
+ * form fits under MAX_PATH. */
+bool win_file_temp_name_debug(const WCHAR *path, unsigned attempt,
+                              WCHAR out[MAX_PATH], bool *out_fixed);

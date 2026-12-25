@@ -26,6 +26,14 @@ bool win_open_url(const WCHAR *url)
     return true;
 }
 
+static uint64_t filetime_u64(const FILETIME *ft)
+{
+    ULARGE_INTEGER u;
+    u.LowPart  = ft->dwLowDateTime;
+    u.HighPart = ft->dwHighDateTime;
+    return u.QuadPart;
+}
+
 static void replace_suffix(WCHAR *out, size_t cap)
 {
     ULONGLONG t = GetTickCount64();
@@ -235,9 +243,16 @@ bool win_file_read_bytes_capped(const WCHAR *path, size_t max_len,
     if (out_stat) {
         BY_HANDLE_FILE_INFORMATION fi;
         if (GetFileInformationByHandle(f, &fi)) {
-            out_stat->exists = true;
-            out_stat->size   = (size_t)sz.QuadPart;
-            out_stat->mtime  = fi.ftLastWriteTime;
+            out_stat->exists   = true;
+            out_stat->size     = (size_t)sz.QuadPart;
+            out_stat->mtime    = fi.ftLastWriteTime;
+            out_stat->volume   = fi.dwVolumeSerialNumber;
+            out_stat->index    = ((uint64_t)fi.nFileIndexHigh << 32)
+                               | (uint64_t)fi.nFileIndexLow;
+            out_stat->identity = true;
+            const WinPathMedia media = win_path_media_class(path);
+            out_stat->strict_ok = media == WIN_PATH_MEDIA_FIXED
+                               || media == WIN_PATH_MEDIA_RAMDISK;
         }
     }
     CloseHandle(f);
@@ -339,6 +354,200 @@ static void file_err_set(DWORD *out_err, DWORD err)
 {
     if (out_err && *out_err == 0)
         *out_err = err ? err : ERROR_GEN_FAILURE;
+}
+
+/* ── temp names and the stale-temp sweep ───────────────────────────── */
+
+static int join_dir_name(WCHAR *out, size_t cap, const WCHAR *dir,
+                         const WCHAR *name)
+{
+    const size_t n = wcslen(dir);
+    const WCHAR *sep = (n && (dir[n - 1] == L'\\' || dir[n - 1] == L'/'))
+                     ? L"" : L"\\";
+    /* swprintf_s would trip the invalid-parameter handler on truncation */
+    return swprintf(out, cap, L"%ls%ls%ls", dir, sep, name);
+}
+
+static bool file_parent_dir(const WCHAR *path, WCHAR out[MAX_PATH])
+{
+    if (!path || !path[0]) return false;
+    const size_t len = wcslen(path);
+    if (len >= MAX_PATH) return false;
+    memcpy(out, path, (len + 1) * sizeof(WCHAR));
+    WCHAR *slash = NULL;
+    for (WCHAR *p = out; *p; p++)
+        if (*p == L'\\' || *p == L'/') slash = p;
+    if (!slash) return false;
+    const size_t root = file_path_root_len(out);
+    const size_t cut = (size_t)(slash - out);
+    if (cut < root) return false;
+    if (cut + 1 == root) {
+        if (cut == 0) return false;
+        slash[1] = 0;
+    } else {
+        *slash = 0;
+    }
+    return out[0] != 0;
+}
+
+static const WCHAR *file_leaf(const WCHAR *path)
+{
+    const WCHAR *leaf = path;
+    for (const WCHAR *p = path; *p; p++)
+        if (*p == L'\\' || *p == L'/') leaf = p + 1;
+    return leaf;
+}
+
+/* "<path>.<pid>.<tick>.<attempt>.tmp" is unique per attempt; near MAX_PATH a
+ * deterministic "<dir>\\.b4<leaf>.tmp" sibling keeps the save atomic (it fits
+ * while the target path stays within MAX_PATH - 7). False when neither fits:
+ * the caller then writes in place (document save) or refuses (print/verified
+ * save). */
+static bool temp_name_build(const WCHAR *path, unsigned attempt,
+                            WCHAR out[MAX_PATH], bool *out_fixed)
+{
+    if (out_fixed) *out_fixed = false;
+    const DWORD pid = GetCurrentProcessId();
+    const ULONGLONG tick = GetTickCount64();
+    int k = swprintf(out, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
+                     (unsigned long)pid, tick, attempt);
+    if (k > 0 && k < MAX_PATH)
+        return true;
+
+    WCHAR dir[MAX_PATH];
+    if (!file_parent_dir(path, dir)) return false;
+    const WCHAR *leaf = file_leaf(path);
+    if (!leaf[0]) return false;
+    WCHAR name[MAX_PATH];
+    k = swprintf(name, MAX_PATH, L".b4%ls.tmp", leaf);
+    if (k <= 0 || k >= MAX_PATH) return false;
+    k = join_dir_name(out, MAX_PATH, dir, name);
+    if (k <= 0 || k >= MAX_PATH) return false;
+    if (out_fixed) *out_fixed = true;
+    return true;
+}
+
+bool win_file_temp_name_debug(const WCHAR *path, unsigned attempt,
+                              WCHAR out[MAX_PATH], bool *out_fixed)
+{
+    if (!path || !out) return false;
+    out[0] = 0;
+    return temp_name_build(path, attempt, out, out_fixed);
+}
+
+#define TEMP_AGE_100NS (24ull * 60ull * 60ull * 10ull * 1000000ull)
+#define TEMP_SWEEP_MAX_MATCHES 128u
+#define TEMP_SWEEP_CACHE 8u
+
+/* Called from the UI thread only: the memo keeps repeated saves of the same
+ * document from rescanning its directory. A full cache stops remembering. */
+static WCHAR g_temp_swept[TEMP_SWEEP_CACHE][MAX_PATH];
+static size_t g_temp_swept_count;
+
+static bool temp_sweep_first_time(const WCHAR *path)
+{
+    for (size_t i = 0; i < g_temp_swept_count; i++)
+        if (_wcsicmp(g_temp_swept[i], path) == 0) return false;
+    if (g_temp_swept_count < TEMP_SWEEP_CACHE) {
+        wcscpy_s(g_temp_swept[g_temp_swept_count], MAX_PATH, path);
+        g_temp_swept_count++;
+    }
+    return true;
+}
+
+static bool temp_name_digits(const WCHAR **p, size_t minn, size_t maxn)
+{
+    const WCHAR *s = *p;
+    size_t n = 0;
+    while (s[n] >= L'0' && s[n] <= L'9') n++;
+    if (n < minn || n > maxn) return false;
+    *p = s + n;
+    return true;
+}
+
+/* The generated long name: <leaf>.<digits>.<digits>.<digits>.tmp */
+static bool temp_name_is_long(const WCHAR *name, const WCHAR *leaf)
+{
+    const size_t leaf_len = wcslen(leaf);
+    if (!leaf_len || _wcsnicmp(name, leaf, leaf_len) != 0) return false;
+    const WCHAR *p = name + leaf_len;
+    if (*p != L'.') return false;
+    p++;
+    if (!temp_name_digits(&p, 1, 10) || *p++ != L'.') return false;
+    if (!temp_name_digits(&p, 1, 20) || *p++ != L'.') return false;
+    if (!temp_name_digits(&p, 1, 2)) return false;
+    return _wcsicmp(p, L".tmp") == 0;
+}
+
+static bool temp_name_is_fixed(const WCHAR *name, const WCHAR *leaf)
+{
+    WCHAR want[MAX_PATH];
+    int k = swprintf(want, MAX_PATH, L".b4%ls.tmp", leaf);
+    if (k <= 0 || k >= MAX_PATH) return false;
+    return _wcsicmp(name, want) == 0;
+}
+
+enum { TEMP_NAME_LONG = 0, TEMP_NAME_FIXED = 1 };
+
+static void temp_sweep_mask(const WCHAR *pattern, const WCHAR *dir,
+                            const WCHAR *leaf, int kind, uint64_t now)
+{
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    unsigned seen = 0;
+    unsigned deleted = 0;
+    do {
+        if (++seen > TEMP_SWEEP_MAX_MATCHES) break;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const bool known = kind == TEMP_NAME_LONG
+            ? temp_name_is_long(fd.cFileName, leaf)
+            : temp_name_is_fixed(fd.cFileName, leaf);
+        if (!known) continue;
+        if (filetime_u64(&fd.ftLastWriteTime) + TEMP_AGE_100NS > now) continue;
+        WCHAR full[MAX_PATH];
+        if (join_dir_name(full, MAX_PATH, dir, fd.cFileName) > 0
+            && DeleteFileW(full))
+            deleted++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    if (deleted)
+        win_log(WIN_LOG_INFO, "save: removed %u stale temp file(s) in %ls",
+                deleted, dir);
+}
+
+void win_file_cleanup_temps(const WCHAR *path)
+{
+    if (!path || !path[0]) return;
+    const WinPathMedia media = win_path_media_class(path);
+    if (media != WIN_PATH_MEDIA_FIXED && media != WIN_PATH_MEDIA_RAMDISK)
+        return;
+
+    WCHAR dir[MAX_PATH];
+    if (!file_parent_dir(path, dir)) return;
+    const DWORD attrs = GetFileAttributesW(dir);
+    if (attrs == INVALID_FILE_ATTRIBUTES
+        || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0
+        || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        return;
+
+    const WCHAR *leaf = file_leaf(path);
+    if (!leaf[0]) return;
+    if (!temp_sweep_first_time(path)) return;
+
+    FILETIME now_ft;
+    GetSystemTimeAsFileTime(&now_ft);
+    const uint64_t now = filetime_u64(&now_ft);
+
+    WCHAR pattern[MAX_PATH];
+    int k = swprintf(pattern, MAX_PATH, L"%ls.*.tmp", path);
+    if (k > 0 && k < MAX_PATH)
+        temp_sweep_mask(pattern, dir, leaf, TEMP_NAME_LONG, now);
+    WCHAR fixed_name[MAX_PATH];
+    k = swprintf(fixed_name, MAX_PATH, L".b4%ls.tmp", leaf);
+    if (k > 0 && k < MAX_PATH
+        && join_dir_name(pattern, MAX_PATH, dir, fixed_name) > 0)
+        temp_sweep_mask(pattern, dir, leaf, TEMP_NAME_FIXED, now);
 }
 
 static bool write_parts_handle(HANDLE f, const WCHAR *path,
@@ -493,6 +702,7 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
         file_err_set(out_err, ERROR_INVALID_PARAMETER);
         return false;
     }
+    win_file_cleanup_temps(path);
 
     DWORD attrs = GetFileAttributesW(path);
     bool exists = attrs != INVALID_FILE_ATTRIBUTES;
@@ -523,16 +733,13 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
     WCHAR tmp[MAX_PATH];
     DWORD tmp_err = 0;
     HANDLE f = INVALID_HANDLE_VALUE;
-    DWORD pid = GetCurrentProcessId();
-    ULONGLONG tick = GetTickCount64();
+    bool fixed_name = false;
     /* A predictable "<path>.tmp" can be a real user file: CREATE_ALWAYS
-     * would truncate it and the replace/move would consume it. The name
-     * is unique per process/attempt and CREATE_NEW never touches an
-     * existing file. */
+     * would truncate it and the replace/move would consume it. The long name
+     * is unique per attempt and CREATE_NEW never touches an existing file;
+     * near MAX_PATH the deterministic compact name keeps the save atomic. */
     for (unsigned attempt = 0; attempt < 16; attempt++) {
-        int k = swprintf(tmp, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
-                         (unsigned long)pid, tick, attempt);
-        if (k <= 0 || k >= MAX_PATH) {
+        if (!temp_name_build(path, attempt, tmp, &fixed_name)) {
             win_log(WIN_LOG_WARN, "save: no room for a temp name, in place: %ls",
                     path);
             return win_file_write_bytes_direct(path, bytes, len, out_err);
@@ -543,6 +750,12 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
         tmp_err = GetLastError();
         if (tmp_err != ERROR_FILE_EXISTS && tmp_err != ERROR_ALREADY_EXISTS)
             break;
+        if (fixed_name) {
+            /* a stale or concurrently written compact temp: keep saving */
+            win_log(WIN_LOG_WARN,
+                    "save: compact temp busy, writing in place: %ls", tmp);
+            return win_file_write_bytes_direct(path, bytes, len, out_err);
+        }
     }
     if (f == INVALID_HANDLE_VALUE) {
         /* directory ACLs may forbid a sibling while the file itself is
@@ -579,12 +792,10 @@ bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
         file_err_set(out_err, ERROR_INVALID_PARAMETER);
         return false;
     }
-    const DWORD pid = GetCurrentProcessId();
-    const ULONGLONG tick = GetTickCount64();
+    win_file_cleanup_temps(path);
     for (unsigned attempt = 0; attempt < 16; attempt++) {
-        int k = swprintf(out, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
-                         (unsigned long)pid, tick, attempt);
-        if (k <= 0 || k >= MAX_PATH) {
+        bool fixed_name = false;
+        if (!temp_name_build(path, attempt, out, &fixed_name)) {
             file_err_set(out_err, ERROR_FILENAME_EXCED_RANGE);
             return false;
         }
@@ -596,6 +807,10 @@ bool win_file_temp_reserve(const WCHAR *path, WCHAR out[MAX_PATH],
         }
         DWORD err = GetLastError();
         if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) {
+            file_err_set(out_err, err);
+            return false;
+        }
+        if (fixed_name) {
             file_err_set(out_err, err);
             return false;
         }
@@ -783,6 +998,17 @@ bool win_file_stat_ex(const WCHAR *path, WinFileStat *out)
         s.exists = true;
         s.size = (size_t)sz.QuadPart;
         ok = true;
+        BY_HANDLE_FILE_INFORMATION fi;
+        if (GetFileInformationByHandle(f, &fi)) {
+            s.volume   = fi.dwVolumeSerialNumber;
+            s.index    = ((uint64_t)fi.nFileIndexHigh << 32)
+                       | (uint64_t)fi.nFileIndexLow;
+            s.identity = true;
+        }
+        s.identity = true;
+        const WinPathMedia media = win_path_media_class(path);
+        s.strict_ok = media == WIN_PATH_MEDIA_FIXED
+                   || media == WIN_PATH_MEDIA_RAMDISK;
     }
     CloseHandle(f);
     *out = s;
@@ -798,9 +1024,18 @@ WinFileStat win_file_stat(const WCHAR *path)
 
 bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b)
 {
-    return a->exists == b->exists && a->size == b->size
-        && a->mtime.dwLowDateTime == b->mtime.dwLowDateTime
-        && a->mtime.dwHighDateTime == b->mtime.dwHighDateTime;
+    if (a->exists != b->exists || a->size != b->size
+        || a->mtime.dwLowDateTime != b->mtime.dwLowDateTime
+        || a->mtime.dwHighDateTime != b->mtime.dwHighDateTime)
+        return false;
+    /* The persisted baseline (recovery container) only carries size+mtime:
+     * the file identity compares only when both sides were captured on local
+     * media and both report one. */
+    if (!a->exists || !a->strict_ok || !b->strict_ok) return true;
+    if (a->identity && b->identity && a->index && b->index
+        && (a->volume != b->volume || a->index != b->index))
+        return false;
+    return true;
 }
 
 bool win_path_is_directory(const WCHAR *path)
@@ -1158,6 +1393,7 @@ WinFileVerifiedWriteResult win_file_write_verified(
         if (out_err) *out_err = ERROR_INVALID_PARAMETER;
         return WIN_FILE_WRITE_FAILED;
     }
+    win_file_cleanup_temps(path);
 
     if (!target_existed) {
         HANDLE h = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
@@ -1281,18 +1517,16 @@ WinFileVerifiedWriteResult win_file_write_verified(
     WCHAR tmp[MAX_PATH];
     DWORD tmp_err = 0;
     HANDLE tf = INVALID_HANDLE_VALUE;
-    DWORD pid = GetCurrentProcessId();
-    ULONGLONG tick = GetTickCount64();
+    bool fixed_name = false;
     for (unsigned attempt = 0; attempt < 16; attempt++) {
-        int k = swprintf(tmp, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
-                         (unsigned long)pid, tick, attempt);
-        if (k <= 0 || k >= MAX_PATH) break;
+        if (!temp_name_build(path, attempt, tmp, &fixed_name)) break;
         tf = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                          FILE_ATTRIBUTE_NORMAL, NULL);
         if (tf != INVALID_HANDLE_VALUE) break;
         tmp_err = GetLastError();
         if (tmp_err != ERROR_FILE_EXISTS && tmp_err != ERROR_ALREADY_EXISTS)
             break;
+        if (fixed_name) break;
     }
     if (tf == INVALID_HANDLE_VALUE) {
         CloseHandle(hd);

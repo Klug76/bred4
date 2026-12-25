@@ -874,6 +874,255 @@ UTEST_F(IoFixture, ReplaceExeChecksVersion)
     ASSERT_EQ(0, memcmp(got, "new", 3));
 }
 
+static FILETIME mtime_days_ago(unsigned days)
+{
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER u;
+    u.LowPart  = now.dwLowDateTime;
+    u.HighPart = now.dwHighDateTime;
+    u.QuadPart -= (ULONGLONG)days * 24ull * 60ull * 60ull * 10000000ull;
+    FILETIME ft;
+    ft.dwLowDateTime  = u.LowPart;
+    ft.dwHighDateTime = u.HighPart;
+    return ft;
+}
+
+static bool set_mtime(const WCHAR *path, const FILETIME *ft)
+{
+    HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    BOOL ok = SetFileTime(h, NULL, NULL, ft);
+    CloseHandle(h);
+    return ok != FALSE;
+}
+
+static bool file_index(const WCHAR *path, uint32_t *vol, uint64_t *idx)
+{
+    HANDLE h = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION fi;
+    BOOL ok = GetFileInformationByHandle(h, &fi);
+    CloseHandle(h);
+    if (!ok) return false;
+    *vol = fi.dwVolumeSerialNumber;
+    *idx = ((uint64_t)fi.nFileIndexHigh << 32) | (uint64_t)fi.nFileIndexLow;
+    return true;
+}
+
+/* A subdirectory whose full path has the requested length; false when the
+ * fixture path is already too long. */
+static bool make_long_dir(const WCHAR *base, size_t target_path_len,
+                          const WCHAR *leaf, WCHAR out[MAX_PATH])
+{
+    const size_t base_len = wcslen(base);
+    const size_t leaf_len = wcslen(leaf);
+    if (target_path_len <= base_len + leaf_len + 2) return false;
+    const size_t dir_len = target_path_len - leaf_len - 1;
+    const size_t seg_len = dir_len - base_len - 1;
+    if (seg_len < 4 || seg_len > 240 || dir_len >= MAX_PATH) return false;
+    WCHAR seg[248];
+    for (size_t i = 0; i < seg_len; i++) seg[i] = L'd';
+    seg[seg_len] = 0;
+    if (swprintf_s(out, MAX_PATH, L"%ls\\%ls", base, seg) <= 0) return false;
+    /* CreateDirectoryW keeps a MAX_PATH-12 limit for 8.3 names, so the
+     * requested directory must stay at 248 characters or less. */
+    if (!CreateDirectoryW(out, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+        return false;
+    return true;
+}
+
+UTEST_F(IoFixture, TempNameFallsBackToFixedName)
+{
+    WCHAR p[MAX_PATH], name[MAX_PATH];
+    bool fixed = true;
+
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"a.txt", p));
+    ASSERT_TRUE(win_file_temp_name_debug(p, 0, name, &fixed));
+    ASSERT_FALSE(fixed);
+    ASSERT_TRUE(wcslen(name) > wcslen(p));
+    ASSERT_EQ(0, _wcsicmp(name + wcslen(name) - 4, L".tmp"));
+
+    WCHAR sub[MAX_PATH];
+    if (!make_long_dir(utest_fixture->dir, 245, L"a.txt", sub)) {
+        g_skip = true;
+        return;
+    }
+    ASSERT_TRUE(path_in(sub, L"a.txt", p));
+    ASSERT_TRUE(win_file_temp_name_debug(p, 0, name, &fixed));
+    ASSERT_TRUE(fixed);
+    WCHAR want[MAX_PATH];
+    ASSERT_TRUE(swprintf(want, MAX_PATH, L"%ls\\.b4a.txt.tmp", sub) > 0);
+    ASSERT_EQ(0, _wcsicmp(name, want));
+
+    WCHAR sub2[MAX_PATH];
+    if (make_long_dir(utest_fixture->dir, 253, L"a.txt", sub2)) {
+        ASSERT_TRUE(path_in(sub2, L"a.txt", p));
+        fixed = true;
+        ASSERT_FALSE(win_file_temp_name_debug(p, 0, name, &fixed));
+        ASSERT_TRUE(RemoveDirectoryW(sub2) != FALSE);
+    }
+    ASSERT_TRUE(RemoveDirectoryW(sub) != FALSE);
+}
+
+UTEST_F(IoFixture, AtomicSaveNearMaxPath)
+{
+    WCHAR sub[MAX_PATH];
+    if (!make_long_dir(utest_fixture->dir, 245, L"a.txt", sub)) {
+        g_skip = true;
+        return;
+    }
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(sub, L"a.txt", p));
+    ASSERT_TRUE(write_all(p, "one"));
+
+    DWORD err = 1;
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"two", 3, &err));
+    ASSERT_EQ(0u, err);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "two", 3) == 0);
+    ASSERT_EQ(0u, count_spec(sub, L"*.tmp"));
+
+    ASSERT_TRUE(DeleteFileW(p) != FALSE);
+    ASSERT_TRUE(RemoveDirectoryW(sub) != FALSE);
+}
+
+UTEST_F(IoFixture, AtomicSaveBeyondTempNameWritesInPlace)
+{
+    WCHAR sub[MAX_PATH];
+    /* 253 is the longest target whose parent still fits CreateDirectoryW's
+     * MAX_PATH-12 limit; both temp names need seven more characters. */
+    if (!make_long_dir(utest_fixture->dir, 253, L"a.txt", sub)) {
+        g_skip = true;
+        return;
+    }
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(sub, L"a.txt", p));
+    ASSERT_TRUE(write_all(p, "one"));
+
+    uint32_t v1 = 0, v2 = 0;
+    uint64_t i1 = 0, i2 = 0;
+    ASSERT_TRUE(file_index(p, &v1, &i1));
+
+    DWORD err = 1;
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"two", 3, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_TRUE(file_index(p, &v2, &i2));
+    ASSERT_TRUE(v1 == v2 && i1 == i2);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "two", 3) == 0);
+
+    ASSERT_TRUE(DeleteFileW(p) != FALSE);
+    ASSERT_TRUE(RemoveDirectoryW(sub) != FALSE);
+}
+
+UTEST_F(IoFixture, SweepRemovesOnlyGeneratedStaleTemps)
+{
+    WCHAR p[MAX_PATH], stale[MAX_PATH], fresh[MAX_PATH];
+    WCHAR fixed_here[MAX_PATH], fixed_other[MAX_PATH], user_file[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.txt", p));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(swprintf(stale, MAX_PATH, L"%ls.111.222.0.tmp", p) > 0);
+    ASSERT_TRUE(swprintf(fresh, MAX_PATH, L"%ls.111.222.1.tmp", p) > 0);
+    ASSERT_TRUE(swprintf(fixed_here, MAX_PATH, L"%ls\\.b4doc.txt.tmp",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(fixed_other, MAX_PATH, L"%ls\\.b4other.txt.tmp",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(user_file, MAX_PATH, L"%ls\\doc.txt.backup.tmp",
+                         utest_fixture->dir) > 0);
+
+    ASSERT_TRUE(write_all(stale, "x"));
+    ASSERT_TRUE(write_all(fresh, "x"));
+    ASSERT_TRUE(write_all(fixed_here, "x"));
+    ASSERT_TRUE(write_all(fixed_other, "x"));
+    ASSERT_TRUE(write_all(user_file, "x"));
+    const FILETIME old = mtime_days_ago(2);
+    ASSERT_TRUE(set_mtime(stale, &old));
+    ASSERT_TRUE(set_mtime(fixed_here, &old));
+    ASSERT_TRUE(set_mtime(fixed_other, &old));
+    ASSERT_TRUE(set_mtime(user_file, &old));
+
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, &err));
+
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(stale));
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(fixed_here));
+    ASSERT_TRUE(GetFileAttributesW(fresh) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(GetFileAttributesW(fixed_other) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(GetFileAttributesW(user_file) != INVALID_FILE_ATTRIBUTES);
+}
+
+UTEST_F(IoFixture, StatInPlaceRestoredMtimeIsAccepted)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"stat.txt", p));
+    ASSERT_TRUE(write_all(p, "12345678"));
+    WinFileStat s1 = win_file_stat(p);
+    ASSERT_TRUE(s1.exists && s1.strict_ok && s1.identity);
+
+    ASSERT_TRUE(write_all(p, "87654321"));
+    ASSERT_TRUE(set_mtime(p, &s1.mtime));
+    WinFileStat s2 = win_file_stat(p);
+    ASSERT_EQ(s1.size, s2.size);
+    ASSERT_TRUE(s1.mtime.dwLowDateTime == s2.mtime.dwLowDateTime
+                && s1.mtime.dwHighDateTime == s2.mtime.dwHighDateTime);
+    /* Accepted limitation: an in-place rewrite of the same size with a
+     * restored mtime keeps the file identity and is not detected. */
+    ASSERT_TRUE(win_file_stat_equal(&s1, &s2));
+}
+
+UTEST_F(IoFixture, StatSeesReplacedFileWithSameStat)
+{
+    WCHAR p[MAX_PATH], tmp[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"repl.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"repl.tmp", tmp));
+    ASSERT_TRUE(write_all(p, "abcdefgh"));
+    WinFileStat s1 = win_file_stat(p);
+
+    ASSERT_TRUE(write_all(tmp, "ABCDEFGH"));
+    ASSERT_TRUE(set_mtime(tmp, &s1.mtime));
+    ASSERT_TRUE(MoveFileExW(tmp, p, MOVEFILE_REPLACE_EXISTING) != FALSE);
+
+    WinFileStat s2 = win_file_stat(p);
+    ASSERT_EQ(s1.size, s2.size);
+    ASSERT_TRUE(s1.mtime.dwLowDateTime == s2.mtime.dwLowDateTime
+                && s1.mtime.dwHighDateTime == s2.mtime.dwHighDateTime);
+    ASSERT_FALSE(win_file_stat_equal(&s1, &s2));
+}
+
+UTEST_F(IoFixture, ReadStatCarriesIdentity)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"read.txt", p));
+    ASSERT_TRUE(write_all(p, "abc"));
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    WinFileStat st;
+    DWORD err = 1;
+    ASSERT_TRUE(win_file_read_bytes(p, &buf, &len, &st, &err));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(st.strict_ok && st.identity);
+
+    WinFileStat soft = st;
+    soft.strict_ok = false;
+    ASSERT_TRUE(win_file_stat_equal(&st, &soft));
+    free(buf);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

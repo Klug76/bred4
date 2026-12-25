@@ -1249,6 +1249,43 @@ UTEST_F(SessionFixture, SaveConflictClassifies)
         &utest_fixture->s, &gone));
 }
 
+UTEST_F(SessionFixture, SaveConflictSeesReplacedFile)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"disk.txt", path));
+    ASSERT_TRUE(write_all(path, "12345678"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "12345678", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+
+    const WinFileStat base = utest_fixture->s.meta.disk;
+    ASSERT_TRUE(base.identity && base.strict_ok);
+
+    /* an atomic save by another editor: same size, same mtime, new file */
+    WCHAR tmp[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"swap.tmp", tmp));
+    ASSERT_TRUE(write_all(tmp, "87654321"));
+    HANDLE h = CreateFileW(tmp, FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
+    ASSERT_TRUE(SetFileTime(h, NULL, NULL, &base.mtime) != FALSE);
+    CloseHandle(h);
+    ASSERT_TRUE(MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING) != FALSE);
+
+    WinFileStat cur = win_file_stat(path);
+    ASSERT_EQ(base.size, cur.size);
+    ASSERT_TRUE(base.mtime.dwLowDateTime == cur.mtime.dwLowDateTime
+                && base.mtime.dwHighDateTime == cur.mtime.dwHighDateTime);
+    ASSERT_TRUE(win_session_save_conflict(&utest_fixture->s, &cur)
+                == WIN_SAVE_CHANGED);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
