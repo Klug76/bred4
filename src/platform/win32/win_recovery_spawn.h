@@ -27,8 +27,10 @@ typedef bool (*WinRecoverySpawnFn)(const WCHAR *claim);
  * re-claim the same file forever. Returns the number of children started. */
 int win_recovery_spawn_all(WinRecoverySpawnFn spawn);
 
-/* Reads and clears BRED4_RECOVER_FILE. */
-bool win_recovery_child_file(WCHAR out[MAX_PATH]);
+/* Reads and clears BRED4_RECOVER_FILE: 1 with a valid claim, 0 when the
+ * variable is absent, -1 when it names something else (the caller exits
+ * instead of opening a stray window). */
+int win_recovery_child_file(WCHAR out[MAX_PATH]);
 
 /* Reads and clears BRED4_RECOVER_PARENT; 0 when absent. */
 DWORD win_recovery_child_parent(void);

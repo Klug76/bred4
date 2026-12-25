@@ -771,14 +771,22 @@ UTEST_F(RecFixture, PathCanonical)
 
 UTEST_F(RecFixture, ChildFileEnv)
 {
-    (void)utest_fixture;
     WCHAR out[MAX_PATH];
-    ASSERT_FALSE(win_recovery_child_file(out));
+    ASSERT_EQ(0, win_recovery_child_file(out));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_TRUE(swprintf(claim, MAX_PATH, L"%ls\\x.brd.1.claim",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_ENV, claim));
+    ASSERT_EQ(1, win_recovery_child_file(out));
+    ASSERT_EQ(0, wcscmp(out, claim));
+    WCHAR check[8];
+    ASSERT_EQ(0u, GetEnvironmentVariableW(BRED4_RECOVERY_ENV, check, 8));
+
+    /* a path outside the recovery directory is rejected and cleared */
     ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_ENV,
                                         L"C:\\rec\\x.claim"));
-    ASSERT_TRUE(win_recovery_child_file(out));
-    ASSERT_EQ(0, wcscmp(out, L"C:\\rec\\x.claim"));
-    WCHAR check[8];
+    ASSERT_EQ(-1, win_recovery_child_file(out));
     ASSERT_EQ(0u, GetEnvironmentVariableW(BRED4_RECOVERY_ENV, check, 8));
 
     ASSERT_EQ(0u, win_recovery_child_parent());
@@ -1245,6 +1253,34 @@ static int recovery_hold_child(const char *sig_arg, const char *stop_arg)
     close_doc(doc);
     flo_pool_destroy(pool);
     return wrote ? 0 : 1;
+}
+
+UTEST_F(RecFixture, ClaimPathValidator)
+{
+    WCHAR claim[MAX_PATH];
+    ASSERT_TRUE(swprintf(claim, MAX_PATH, L"%ls\\rec-1-2-0.brd.123.claim",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(win_recovery_claim_path_valid(claim));
+
+    WCHAR bad[MAX_PATH];
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls\\sub\\rec-1-2-0.brd.123.claim",
+                         utest_fixture->dir) > 0);
+    ASSERT_FALSE(win_recovery_claim_path_valid(bad));
+
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls\\rec-1-2-0.brd.123.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_FALSE(win_recovery_claim_path_valid(bad));
+
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls\\rec-1-2-0.brd.claim.123.claim",
+                         utest_fixture->dir) > 0);
+    ASSERT_FALSE(win_recovery_claim_path_valid(bad));
+
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls\\..\\rec-1-2-0.brd.123.claim",
+                         utest_fixture->dir) > 0);
+    ASSERT_FALSE(win_recovery_claim_path_valid(bad));
+
+    ASSERT_FALSE(win_recovery_claim_path_valid(L"rec-1-2-0.brd.123.claim"));
+    ASSERT_FALSE(win_recovery_claim_path_valid(NULL));
 }
 
 UTEST_STATE();

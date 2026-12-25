@@ -1087,10 +1087,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_SIZE:
+        /* the first WM_SIZE arrives inside CreateWindowExW, before g_main */
+        if (!g_main || wnd != g_main) break;
         win_main_layout();
         return 0;
 
     case WM_MOVE:
+        if (!g_main || wnd != g_main) break;
         win_main_toast_relayout();
         win_find_layout(g_main);
         return 0;
@@ -1816,22 +1819,29 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     if (!register_main_class(inst)) {
         win_log(WIN_LOG_ERROR, "startup: window classes failed");
+        app_shutdown();
         return 1;
     }
     if (!win_edit_register(inst)) {
         win_log(WIN_LOG_ERROR, "startup: edit control class failed");
+        app_shutdown();
         return 1;
     }
     PROF_TMARK("classes");
 
     g_pool = flo_pool_create(512, win_vmem_ops());
-    if (!g_pool) return 1;
+    if (!g_pool) {
+        win_log(WIN_LOG_ERROR, "startup: document pool failed");
+        app_shutdown();
+        return 1;
+    }
 
     g_main = CreateWindowExW(0, MAIN_WND_CLASS, L"NoName - Bred4 " APP_VERSION,
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700,
         NULL, NULL, inst, NULL);
     if (!g_main) {
-        flo_pool_destroy(g_pool);
+        win_log(WIN_LOG_ERROR, "startup: main window failed");
+        app_shutdown();
         return 1;
     }
     g_inst = inst;
@@ -1907,7 +1917,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     const WCHAR *cli_path = cli.opts.open_path;
 
-    bool child_mode = false;
     bool drop_child = false;
     int restored = 0;
     bool primary_restored = false;
@@ -1919,7 +1928,14 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     }
 
     WCHAR child_claim[MAX_PATH];
-    child_mode = win_recovery_child_file(child_claim);
+    const int child_state = win_recovery_child_file(child_claim);
+    if (child_state < 0) {
+        win_log(WIN_LOG_ERROR,
+                "recovery: invalid claim in the environment, exiting");
+        app_shutdown();
+        return 0;
+    }
+    const bool child_mode = child_state > 0;
     drop_child = win_drop_child_mode();
     if (drop_child) win_log(WIN_LOG_INFO, "drop: child process");
     if (!child_mode && !drop_child) win_recovery_cleanup();

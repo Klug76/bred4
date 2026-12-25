@@ -68,6 +68,10 @@ bool win_recovery_peek(const WCHAR *file, RecoveryInfo *info);
 /* Renames a claim back to its .brd name and returns that path. */
 bool win_recovery_unclaim(const WCHAR *claim, WCHAR out_file[MAX_PATH]);
 
+/* True for a claim this application could have created:
+ * "<name>.brd.<pid>.claim" directly inside the recovery directory. */
+bool win_recovery_claim_path_valid(const WCHAR *path);
+
 /* Loads a claimed recovery into a document + its backing BrdFile. */
 BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
                           RecoveryInfo *info, BrdFile **out_file);

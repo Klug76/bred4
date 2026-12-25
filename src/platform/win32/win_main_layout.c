@@ -9,7 +9,8 @@ void win_main_toast_relayout(void);
 
 void win_main_layout(void)
 {
-    RECT rc;
+    if (!g_main || !g_toolbar || !g_status) return;
+    RECT rc = { 0 };
     GetClientRect(g_main, &rc);
     int w = rc.right;
     int h = rc.bottom;

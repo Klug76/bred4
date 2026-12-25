@@ -197,6 +197,29 @@ static bool claim_base(const WCHAR *claim, WCHAR out[MAX_PATH], DWORD *out_pid)
     return true;
 }
 
+bool win_recovery_claim_path_valid(const WCHAR *path)
+{
+    if (!path || !path[0]) return false;
+    if (!win_path_is_absolute_lexical(path)) return false;
+    WCHAR norm[MAX_PATH];
+    if (!win_path_lexical(path, norm)) return false;
+
+    WCHAR base[MAX_PATH];
+    if (!claim_base(norm, base, NULL)) return false;
+    const size_t blen = wcslen(base);
+    if (blen < 5 || _wcsicmp(base + blen - 4, L".brd") != 0) return false;
+
+    WCHAR dir[MAX_PATH];
+    if (!recovery_dir(dir)) return false;
+    size_t dlen = wcslen(dir);
+    while (dlen > 1 && (dir[dlen - 1] == L'\\' || dir[dlen - 1] == L'/')) dlen--;
+    if (dlen == 0 || _wcsnicmp(norm, dir, dlen) != 0) return false;
+    if (norm[dlen] != L'\\' && norm[dlen] != L'/') return false;
+
+    const WCHAR *leaf = norm + dlen + 1;
+    return leaf[0] != 0 && !wcschr(leaf, L'\\') && !wcschr(leaf, L'/');
+}
+
 static uint64_t lock_hash(const WCHAR *s)
 {
     uint64_t h = 1469598103934665603ull;

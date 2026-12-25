@@ -4,19 +4,23 @@
 #include <string.h>
 #include <wchar.h>
 
-bool win_recovery_child_file(WCHAR out[MAX_PATH])
+int win_recovery_child_file(WCHAR out[MAX_PATH])
 {
-    if (!out) return false;
+    if (!out) return -1;
     out[0] = 0;
     DWORD n = GetEnvironmentVariableW(BRED4_RECOVERY_ENV, out, MAX_PATH);
-    if (n == 0) return false;
+    if (n == 0) return 0;
+    SetEnvironmentVariableW(BRED4_RECOVERY_ENV, NULL);
     if (n >= MAX_PATH) {
         out[0] = 0;
-        SetEnvironmentVariableW(BRED4_RECOVERY_ENV, NULL);
-        return false;
+        return -1;
     }
-    SetEnvironmentVariableW(BRED4_RECOVERY_ENV, NULL);
-    return true;
+    if (!win_recovery_claim_path_valid(out)) {
+        win_log(WIN_LOG_WARN, "recovery: rejected claim path: %ls", out);
+        out[0] = 0;
+        return -1;
+    }
+    return 1;
 }
 
 DWORD win_recovery_child_parent(void)
@@ -42,11 +46,16 @@ bool win_recovery_spawn(const WCHAR *claim)
 
     WCHAR exe[MAX_PATH];
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return false;
-
     WCHAR cmd[MAX_PATH + 3];
-    int k = swprintf(cmd, MAX_PATH + 3, L"\"%ls\"", exe);
-    if (k <= 0) return false;
+    int k = (n > 0 && n < MAX_PATH)
+          ? swprintf_s(cmd, ARRAYSIZE(cmd), L"\"%ls\"", exe) : -1;
+    if (k <= 0) {
+        win_log(WIN_LOG_ERROR, "recovery: no exe path (err %lu)",
+                GetLastError());
+        WCHAR back[MAX_PATH];
+        win_recovery_unclaim(claim, back);
+        return false;
+    }
 
     if (!SetEnvironmentVariableW(BRED4_RECOVERY_ENV, claim)) {
         win_log(WIN_LOG_ERROR, "recovery: env failed (err %lu)",
