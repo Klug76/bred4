@@ -1,4 +1,5 @@
 #include "tty_recovery.h"
+#include "tty_diag.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -720,10 +721,10 @@ void tty_recovery_print_signal_error(BrdTtyApp *a)
     const char *text = tty_file_error_text(
         tty_file_error_kind(a->rec_signal_errno, true));
     if (text)
-        fprintf(stderr, "recovery: write failed (%s)\n", text);
+        tty_diag_eprintf("recovery: write failed (%s)\n", text);
     else
-        fprintf(stderr, "recovery: write failed (system error %u)\n",
-                (unsigned)a->rec_signal_errno);
+        tty_diag_eprintf("recovery: write failed (system error %u)\n",
+                         (unsigned)a->rec_signal_errno);
     a->rec_signal_failed = false;
 }
 

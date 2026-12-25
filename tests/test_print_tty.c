@@ -8,6 +8,7 @@
 #include "core/flo_pool.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_cli.h"
+#include "platform/tty/tty_diag.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_print_font.h"
@@ -1019,6 +1020,141 @@ UTEST(TtyCli, RunPrinterMedia)
     ASSERT_EQ(8, g_argc);
     ASSERT_EQ(0, strcmp(g_argv[6], "media=Legal"));
     ASSERT_TRUE(g_spool_pdf_ok);
+    unlink(doc);
+}
+
+static size_t tmp_read(FILE *f, char *buf, size_t cap)
+{
+    fflush(f);
+    rewind(f);
+    size_t n = fread(buf, 1, cap - 1, f);
+    buf[n] = 0;
+    return n;
+}
+
+static bool raw_controls(const char *s)
+{
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '\n') continue;
+        if (*p < 0x20u || *p == 0x7Fu) return true;
+        if (*p >= 0x80u && *p <= 0x9Fu) return true;
+    }
+    return false;
+}
+
+UTEST(TtyDiag, SanitizeControlsAndBrokenUtf8)
+{
+    const uint8_t in[] = {
+        'a', 0x1B, ']', '5', '2', 0x07, 0x7F, 0xC2, 0x9B,
+        'b', '\n', 0xD0, 0xAF, 0x9B, 0x00, 'c'
+    };
+    uint8_t out[256];
+    size_t n = tty_diag_sanitize(in, sizeof in, out, sizeof out);
+    ASSERT_TRUE(n < sizeof out);
+    out[n] = 0;
+    ASSERT_TRUE(strstr((char *)out, "\\x1b") != NULL);
+    ASSERT_TRUE(strstr((char *)out, "\\xc2\\x9b") != NULL);
+    ASSERT_TRUE(strstr((char *)out, "\\x7f") != NULL);
+    char keep[8] = { (char)0xD0, (char)0xAF, 0 };
+    ASSERT_TRUE(strstr((char *)out, keep) != NULL);
+    ASSERT_TRUE(strchr((char *)out, '\n') != NULL);
+    ASSERT_FALSE(raw_controls((char *)out));
+}
+
+UTEST(TtyDiag, CliErrorAndSuccessAreSanitized)
+{
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    char doc[512], pdf[512];
+    snprintf(doc, sizeof doc, "%s/br4_diag_doc_%ld.txt", base,
+             (long)getpid());
+    snprintf(pdf, sizeof pdf, "%s/br4_diag_\x1b[2J_%ld.pdf", base,
+             (long)getpid());
+    FILE *f = fopen(doc, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("hello\n", f);
+    fclose(f);
+
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    ASSERT_TRUE(out != NULL && err != NULL);
+    tty_diag_set_streams(out, err);
+
+    char bad[256];
+    snprintf(bad, sizeof bad, "%s/absent-\x1b]52;c;eA==\x1b\\", base);
+    TtyCliPrint cl;
+    memset(&cl, 0, sizeof cl);
+    cl.file = bad;
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    ASSERT_EQ(1, tty_cli_run(&cl));
+
+    memset(&cl, 0, sizeof cl);
+    cl.file = doc;
+    cl.out = pdf;
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    ASSERT_EQ(0, tty_cli_run(&cl));
+
+    char errbuf[2048], outbuf[2048];
+    tmp_read(err, errbuf, sizeof errbuf);
+    tmp_read(out, outbuf, sizeof outbuf);
+    tty_diag_set_streams(NULL, NULL);
+    fclose(out);
+    fclose(err);
+
+    ASSERT_TRUE(strstr(errbuf, "cannot open") != NULL);
+    ASSERT_TRUE(strstr(errbuf, "\\x1b") != NULL);
+    ASSERT_FALSE(raw_controls(errbuf));
+    ASSERT_TRUE(strstr(outbuf, "Print: saved") != NULL);
+    ASSERT_TRUE(strstr(outbuf, "\\x1b") != NULL);
+    ASSERT_FALSE(raw_controls(outbuf));
+
+    unlink(pdf);
+    unlink(doc);
+}
+
+UTEST(TtyDiag, LpOutputIsSanitized)
+{
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    char doc[512];
+    snprintf(doc, sizeof doc, "%s/br4_diag_lp_%ld.txt", base,
+             (long)getpid());
+    FILE *f = fopen(doc, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("hello\n", f);
+    fclose(f);
+
+    fake_reset();
+    tty_print_exec_set_backend(fake_exec);
+    g_fake_exit = 1;
+    snprintf(g_fake_out, sizeof g_fake_out,
+             "lp: bad \x1b[31m\xc2\x9b\x9b\ndetail\n");
+
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    ASSERT_TRUE(out != NULL && err != NULL);
+    tty_diag_set_streams(out, err);
+    TtyCliPrint cl;
+    memset(&cl, 0, sizeof cl);
+    cl.file = doc;
+    cl.printer = "Office";
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    int rc = tty_cli_run(&cl);
+    char errbuf[2048];
+    tmp_read(err, errbuf, sizeof errbuf);
+    tty_diag_set_streams(NULL, NULL);
+    tty_print_exec_set_backend(NULL);
+    fclose(out);
+    fclose(err);
+
+    ASSERT_EQ(1, rc);
+    ASSERT_TRUE(strstr(errbuf, "print:") != NULL);
+    ASSERT_TRUE(strstr(errbuf, "\\x1b") != NULL);
+    ASSERT_TRUE(strstr(errbuf, "\\xc2\\x9b") != NULL);
+    ASSERT_FALSE(raw_controls(errbuf));
     unlink(doc);
 }
 

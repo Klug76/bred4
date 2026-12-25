@@ -3,6 +3,7 @@
 
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_cli.h"
+#include "platform/tty/tty_diag.h"
 #include "platform/tty/tty_elevate.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
@@ -20,7 +21,7 @@ int main(int argc, char **argv)
 {
     if (argc > 1 && strcmp(argv[1], "--elevated-save") == 0) {
         if (argc != 3) {
-            fprintf(stderr, "usage: br4 --elevated-save <socket>\n");
+            tty_diag_eprintf("usage: br4 --elevated-save <socket>\n");
             return TTY_ELEV_EXIT_BAD_REQUEST;
         }
         return tty_elevate_child_main(argv[2]);
@@ -29,19 +30,19 @@ int main(int argc, char **argv)
         TtyCliPrint cl;
         char err[256];
         if (!tty_cli_parse(argc, argv, &cl, err, sizeof err)) {
-            fprintf(stderr, "br4: %s\n", err);
+            tty_diag_eprintf("br4: %s\n", err);
             return 1;
         }
         return tty_cli_run(&cl);
     }
     if (argc > 2) {
-        fprintf(stderr, "usage: br4 [file]\n");
+        tty_diag_eprintf("usage: br4 [file]\n");
         return 2;
     }
 
     BrdTtyApp app;
     if (!tty_app_init(&app, tty_term_ops())) {
-        if (app.msg[0]) fprintf(stderr, "br4: %s\n", app.msg);
+        if (app.msg[0]) tty_diag_eprintf("br4: %s\n", app.msg);
         tty_app_close(&app);
         return 1;
     }
@@ -52,11 +53,12 @@ int main(int argc, char **argv)
         tty_recovery_startup_prepare(&app, argc > 1 ? argv[1] : NULL);
     if (startup == TTY_REC_START_NONE && argv[1]
         && !tty_app_load(&app, argv[1])) {
-        fprintf(stderr, "br4: %s\n", app.msg);
+        tty_diag_eprintf("br4: %s\n", app.msg);
         tty_app_close(&app);
         return 1;
     }
     if (!tty_app_enter_screen(&app)) {
+        if (app.msg[0]) tty_diag_eprintf("br4: %s\n", app.msg);
         tty_app_leave_screen(&app);
         tty_app_close(&app);
         return 1;

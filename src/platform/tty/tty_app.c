@@ -7,6 +7,7 @@
 
 #include "core/brd_oom.h"
 #include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_diag.h"
 #include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
@@ -27,8 +28,8 @@
 static void app_oom_report(const char *source, const char *site,
                            size_t bytes, const char *detail)
 {
-    fprintf(stderr, "br4: out of memory (%s %s %zu bytes%s%s)\n", source,
-            site, bytes, detail ? ": " : "", detail ? detail : "");
+    tty_diag_eprintf("br4: out of memory (%s %s %zu bytes%s%s)\n", source,
+                     site, bytes, detail ? ": " : "", detail ? detail : "");
 }
 
 /* Terminal death and ^C land here: one volatile store, the loop exits

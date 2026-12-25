@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tty_elevate.h"
+#include "tty_diag.h"
 #include "tty_sha256.h"
 
 #include <errno.h>
@@ -1307,18 +1308,18 @@ static void child_install_signals(void)
 int tty_elevate_child_main(const char *socket_path)
 {
     if (geteuid() != 0) {
-        fprintf(stderr, "br4: elevated save requires root\n");
+        tty_diag_eprintf("br4: elevated save requires root\n");
         return TTY_ELEV_EXIT_NOT_ROOT;
     }
     if (!socket_path || socket_path[0] != '/'
         || strlen(socket_path) > TTY_ELEV_SUN_PATH_MAX) {
-        fprintf(stderr, "br4: bad elevated-save socket path\n");
+        tty_diag_eprintf("br4: bad elevated-save socket path\n");
         return TTY_ELEV_EXIT_BAD_REQUEST;
     }
     uint32_t sock_owner = 0;
     uint32_t sock_err = 0;
     if (!tty_file_elev_socket_verify(socket_path, &sock_owner, &sock_err)) {
-        fprintf(stderr, "br4: bad elevated-save socket path\n");
+        tty_diag_eprintf("br4: bad elevated-save socket path\n");
         return TTY_ELEV_EXIT_BAD_REQUEST;
     }
     int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -1556,7 +1557,7 @@ void tty_elevate_run(const char *canonical, const char *requested,
 int tty_elevate_child_main(const char *socket_path)
 {
     (void)socket_path;
-    fprintf(stderr, "br4: elevated save is not supported on this platform\n");
+    tty_diag_eprintf("br4: elevated save is not supported on this platform\n");
     return TTY_ELEV_EXIT_BAD_REQUEST;
 }
 

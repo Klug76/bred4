@@ -9,6 +9,7 @@
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_cli.h"
+#include "platform/tty/tty_diag.h"
 #include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_vmem.h"
@@ -181,15 +182,15 @@ int tty_cli_run(const TtyCliPrint *cl)
 {
     FloPool *pool = flo_pool_create(CLI_POOL_MB, tty_vmem_ops());
     if (!pool) {
-        fprintf(stderr, "br4: print: out of memory\n");
+        tty_diag_eprintf("br4: print: out of memory\n");
         return 1;
     }
     uint8_t *raw = NULL;
     size_t raw_len = 0;
     uint32_t rerr = 0;
     if (!tty_file_read_bytes(cl->file, &raw, &raw_len, NULL, &rerr)) {
-        fprintf(stderr, "br4: print: cannot open %s (errno %u)\n", cl->file,
-                rerr);
+        tty_diag_eprintf("br4: print: cannot open %s (errno %u)\n", cl->file,
+                         rerr);
         flo_pool_destroy(pool);
         return 1;
     }
@@ -203,14 +204,14 @@ int tty_cli_run(const TtyCliPrint *cl)
         file = brd_file_from_mem_force(raw, raw_len, (BrdEncoding)cl->encoding);
     }
     if (!file) {
-        fprintf(stderr, "br4: print: cannot decode %s\n", cl->file);
+        tty_diag_eprintf("br4: print: cannot decode %s\n", cl->file);
         flo_pool_destroy(pool);
         return 1;
     }
     BrdDoc *doc = brd_doc_from_file(file, pool);
     if (!doc) {
         brd_file_close(file);
-        fprintf(stderr, "br4: print: document does not fit the pool\n");
+        tty_diag_eprintf("br4: print: document does not fit the pool\n");
         flo_pool_destroy(pool);
         return 1;
     }
@@ -233,10 +234,10 @@ int tty_cli_run(const TtyCliPrint *cl)
     if (cl->out) {
         if (tty_print_to_file(doc, &cl->options, cl->out, msg,
                               sizeof msg) != TTY_PRINT_OK) {
-            fprintf(stderr, "br4: %s\n", msg);
+            tty_diag_eprintf("br4: %s\n", msg);
             rc = 1;
         } else {
-            fprintf(stdout, "%s\n", msg);
+            tty_diag_printf("%s\n", msg);
         }
     }
     if (rc == 0 && (cl->printer || !cl->out)) {
@@ -244,10 +245,10 @@ int tty_cli_run(const TtyCliPrint *cl)
         job_title(cl->file, title, sizeof title);
         if (tty_print_to_printer(doc, &cl->options, cl->printer, title, msg,
                                  sizeof msg) != TTY_PRINT_OK) {
-            fprintf(stderr, "br4: %s\n", msg);
+            tty_diag_eprintf("br4: %s\n", msg);
             rc = 1;
         } else {
-            fprintf(stdout, "%s\n", msg);
+            tty_diag_printf("%s\n", msg);
         }
     }
 
