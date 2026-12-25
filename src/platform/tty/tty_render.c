@@ -706,10 +706,12 @@ int32_t tty_render_text_out(struct BrdTtyApp *a, int32_t row, int32_t col,
                             const char *text, uint32_t fg, uint8_t flags)
 {
     int32_t n = 0;
-    for (const char *p = text; *p; p++, n++)
-        cell_put(a, row, col + n,
-                 (uint8_t)*p < 0x80u ? (uint32_t)(uint8_t)*p : '?',
-                 fg, flags, 1, NULL, 0);
+    for (const char *p = text; *p; p++, n++) {
+        uint8_t b = (uint8_t)*p;
+        uint32_t cp = b < 0x80u ? (uint32_t)b : '?';
+        if (!tty_paint_cp_safe(cp)) cp = '?';
+        cell_put(a, row, col + n, cp, fg, flags, 1, NULL, 0);
+    }
     return n;
 }
 

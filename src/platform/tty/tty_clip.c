@@ -133,6 +133,7 @@ bool tty_clip_osc52_decode(const uint8_t *seq, size_t len, uint8_t **out,
     *out = NULL;
     *out_len = 0;
     if (len < 9) return false;              /* ESC]52;c;?ST minimum */
+
     if (seq[0] != 0x1B || seq[1] != ']' || seq[2] != '5' || seq[3] != '2'
         || seq[4] != ';')
         return false;
@@ -196,4 +197,17 @@ bool tty_clip_set(void *ud, const uint8_t *bytes, uint32_t len, bool column)
         c->len = len;
     }
     return true;
+}
+
+static size_t g_osc52_max;
+
+bool tty_clip_osc52_publish_ok(size_t len)
+{
+    size_t lim = g_osc52_max ? g_osc52_max : TTY_CLIP_OSC52_MAX_BYTES;
+    return len <= lim;
+}
+
+void tty_clip_debug_set_osc52_max(size_t max)
+{
+    g_osc52_max = max;
 }

@@ -258,4 +258,14 @@ UTEST_F(TtyClipProbe, ProbeHangingToolsIsBounded)
     free(bytes);
 }
 
+UTEST(TtyClip, Osc52PublishLimit)
+{
+    ASSERT_TRUE(tty_clip_osc52_publish_ok(TTY_CLIP_OSC52_MAX_BYTES));
+    ASSERT_FALSE(tty_clip_osc52_publish_ok(TTY_CLIP_OSC52_MAX_BYTES + 1));
+    tty_clip_debug_set_osc52_max(8);
+    ASSERT_TRUE(tty_clip_osc52_publish_ok(8));
+    ASSERT_FALSE(tty_clip_osc52_publish_ok(9));
+    tty_clip_debug_set_osc52_max(0);
+}
+
 UTEST_MAIN()

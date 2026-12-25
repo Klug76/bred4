@@ -101,6 +101,7 @@ void tty_minibuf_begin(BrdTtyApp *a, TtyMinibufKind kind,
                        const char *prefill)
 {
     TtyMinibuf *mb = &a->mb;
+    a->mb_gen++;
     mb_clear_candidates(mb);
     memset(mb, 0, sizeof *mb);
     mb->kind = kind;
@@ -115,6 +116,9 @@ void tty_minibuf_begin(BrdTtyApp *a, TtyMinibufKind kind,
 
 void tty_minibuf_close(BrdTtyApp *a)
 {
+    a->mb_gen++;
+    if (a->paste_pending && a->paste_target_mode == TTY_MODE_PROMPT)
+        a->paste_pending = false;
     mb_clear_candidates(&a->mb);
     memset(&a->mb, 0, sizeof a->mb);
     a->confirm_save_as = false;

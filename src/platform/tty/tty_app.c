@@ -23,6 +23,7 @@
 
 #define TTY_IDLE_MS        16    /* input/scan work pending */
 #define TTY_IDLE_SLOW_MS   120   /* nothing pending: battery-friendly */
+#define TTY_PASTE_IDLE_US  2000000ull /* an unterminated paste expires */
 #define TTY_SCAN_BUDGET_MS 2   /* win SCAN_BUDGET_MS */
 #define TTY_POOL_MB        512 /* win_main.c parity */
 
@@ -64,13 +65,18 @@ static bool env_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
  * is what actually reaches the system clipboard there. */
 static void clip_publish(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
 {
-    size_t n = 0;
-    uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false, &n);
-    if (seq) {
-        a->ops.write_out(a->ops.ud, seq, (int)n);
-        free(seq);
+    bool osc = tty_clip_osc52_publish_ok(len);
+    if (osc) {
+        size_t n = 0;
+        uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false, &n);
+        if (seq) {
+            a->ops.write_out(a->ops.ud, seq, (int)n);
+            free(seq);
+        }
     }
-    (void)tty_clip_exec_write(bytes, len);
+    bool exec = tty_clip_exec_write(bytes, len);
+    if (!osc && !exec)
+        tty_app_notice(a, "clipboard: selection too large for the terminal");
 }
 
 static bool env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
@@ -439,8 +445,18 @@ static int app_idle_ms(BrdTtyApp *a)
                    : TTY_IDLE_SLOW_MS;
     }
     bool bare_esc = a->dec.seq_len == 1 && a->dec.seq_esc;
-    if (bare_esc || a->paste_pending || a->paste_on
-        || a->find_hl_pending || tty_scan_pending(a))
+    if (bare_esc) return TTY_IDLE_MS;
+    if (a->dec.in_paste || a->paste_on) {
+        uint64_t elapsed = a->now_us >= a->paste_last_us
+                               ? a->now_us - a->paste_last_us : 0;
+        uint64_t left_us = elapsed >= TTY_PASTE_IDLE_US
+                               ? 0 : TTY_PASTE_IDLE_US - elapsed;
+        uint64_t left_ms = left_us / 1000u + 1u;
+        if (left_ms < 1) left_ms = 1;
+        if (left_ms > TTY_IDLE_SLOW_MS) left_ms = TTY_IDLE_SLOW_MS;
+        return (int)left_ms;
+    }
+    if (a->paste_pending || a->find_hl_pending || tty_scan_pending(a))
         return TTY_IDLE_MS;
     return TTY_IDLE_SLOW_MS;
 }
@@ -534,6 +550,19 @@ void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark)
                           "applied.");
 }
 
+bool tty_app_paste_target_alive(const BrdTtyApp *a)
+{
+    if (!a) return false;
+    if (a->mode != a->paste_target_mode
+        || a->pane != a->paste_target_pane)
+        return false;
+    uint32_t did = a->sess.doc ? a->sess.doc->doc_id : 0;
+    if (did != a->paste_target_doc_id) return false;
+    if (a->mode == TTY_MODE_PROMPT && a->mb_gen != a->paste_target_gen)
+        return false;
+    return true;
+}
+
 static void app_abort_flush(BrdTtyApp *a)
 {
     if (!tty_session_dirty(a)) return;
@@ -576,6 +605,16 @@ void tty_app_iterate(BrdTtyApp *a)
     }
     app_layout_check(a);
 
+    if (a->dec.in_paste) {
+        uint64_t elapsed = a->now_us >= a->paste_last_us
+                               ? a->now_us - a->paste_last_us : 0;
+        if (elapsed >= TTY_PASTE_IDLE_US) {
+            tty_decode_paste_expire(&a->dec);
+            dispatch_popped(a);
+            if (a->quit) return;
+        }
+    }
+
     brd_edit_tick(&a->edit[0], a->now_us);
     brd_edit_tick(&a->edit[1], a->now_us);
 
@@ -584,7 +623,8 @@ void tty_app_iterate(BrdTtyApp *a)
          * exec tools and remember it for the next paste */
         a->paste_pending = false;
         a->osc52_blocked = true;
-        tty_keys_paste_via_exec(a, a->paste_plain);
+        if (tty_app_paste_target_alive(a))
+            tty_keys_paste_via_exec(a, a->paste_plain);
     }
 
     tty_scan_tick(a);

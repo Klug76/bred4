@@ -802,6 +802,18 @@ void tty_decode_flush(BrdTtyDecode *d)
     }
 }
 
+void tty_decode_paste_expire(BrdTtyDecode *d)
+{
+    if (!d->in_paste) return;
+    if (d->paste_hold_len) {
+        ev_paste_slice(d, d->paste_hold, d->paste_hold_len);
+        d->paste_hold_len = 0;
+    }
+    d->in_paste = false;
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
+    ev_push(d, &ev);
+}
+
 bool tty_decode_pop(BrdTtyDecode *d, BrdTtyEvent *out)
 {
     if (d->ev_count == 0) return false;

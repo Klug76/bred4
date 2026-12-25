@@ -43,3 +43,7 @@ uint8_t *tty_clip_osc52_encode(const uint8_t *text, size_t len, char sel,
  * malloc'd, caller frees. */
 bool tty_clip_osc52_decode(const uint8_t *seq, size_t len, uint8_t **out,
                            size_t *out_len, char *out_sel);
+
+#define TTY_CLIP_OSC52_MAX_BYTES (256u * 1024u)
+bool tty_clip_osc52_publish_ok(size_t len);
+void tty_clip_debug_set_osc52_max(size_t max);

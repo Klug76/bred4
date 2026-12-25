@@ -263,6 +263,10 @@ static void start_paste(BrdTtyApp *a, bool plain)
     a->paste_pending    = true;
     a->paste_plain      = plain;
     a->paste_deadline_us = a->now_us + 300000;   /* 300 ms */
+    a->paste_target_mode = a->mode;
+    a->paste_target_pane = a->pane;
+    a->paste_target_gen = a->mb_gen;
+    a->paste_target_doc_id = a->sess.doc ? a->sess.doc->doc_id : 0;
 }
 
 void tty_keys_paste_flow(BrdTtyApp *a, bool plain)
@@ -1143,6 +1147,7 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
 {
 #define TTY_PASTE_CAP (256u * 1024u * 1024u)
+    if (!a->paste_on) return;
     uint64_t need = (uint64_t)a->paste_len + len;
     if (need > TTY_PASTE_CAP) {
         tty_app_msg(a, "paste: too large");
@@ -1231,9 +1236,11 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
     case BRD_TTY_EV_PASTE_BEGIN:
         a->paste_on = true;
         a->paste_len = 0;
+        a->paste_last_us = a->now_us;
         break;
     case BRD_TTY_EV_PASTE:
         paste_chunk(a, ev->bytes, ev->len);
+        a->paste_last_us = a->now_us;
         break;
     case BRD_TTY_EV_PASTE_END:
         paste_end(a);
@@ -1255,10 +1262,11 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         free((void *)ev->bytes);
         if (ok) {
             bool answer_pending = a->paste_pending;
+            bool target_ok = answer_pending && tty_app_paste_target_alive(a);
             a->osc52_blocked = false;
             a->paste_pending = false;
             tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
-            if (answer_pending && text_len && paste_allowed(a)) {
+            if (target_ok && text_len && paste_allowed(a)) {
                 if (a->mode == TTY_MODE_PROMPT) {
                     tty_minibuf_paste(a, text, (uint32_t)text_len);
                 } else {

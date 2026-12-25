@@ -2190,13 +2190,21 @@ static bool stub_exec_read(uint8_t **out, size_t *out_len)
 }
 
 static int exec_writes;
+static size_t exec_last_len;
 
 static bool stub_exec_write(const uint8_t *bytes, size_t len)
 {
     (void)bytes;
-    (void)len;
+    exec_last_len = len;
     exec_writes++;
     return true;
+}
+
+static bool stub_exec_write_fail(const uint8_t *bytes, size_t len)
+{
+    (void)bytes;
+    (void)len;
+    return false;
 }
 
 static void exec_stub_install(void)
@@ -10024,6 +10032,170 @@ UTEST(TtyApp, ConfirmRejectsOverlongUtf8)
     app_feed(&a, "\xc0\xb9");   /* NUL-starting overlong '9' */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, LargeCopySkipsOsc52)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "abcdefghij");
+    app_step(&a);
+    app_feed(&a, "\x01");   /* select all */
+    app_step(&a);
+
+    tty_clip_debug_set_osc52_max(4);
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
+    exec_writes = 0;
+    exec_last_len = 0;
+    out_reset(&a);
+    app_feed(&a, "\x03");
+    app_step(&a);
+    ASSERT_FALSE(out_has(&a, "\x1b]52;c;"));
+    ASSERT_EQ(1, exec_writes);
+    ASSERT_EQ(10u, exec_last_len);
+
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write_fail);
+    a.msg[0] = 0;
+    app_feed(&a, "\x03");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "too large") != NULL);
+    tty_clip_debug_set_osc52_max(0);
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PastePendingDroppedAfterPromptCloses)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+
+    tty_minibuf_begin(&a, TTY_MB_OPEN, "");
+    app_feed(&a, "\x16");   /* Ctrl+V in the prompt: OSC 52 query */
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    app_feed(&a, "\x1b");   /* Esc closes the prompt */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.paste_pending);
+
+    app_feed(&a, "\x1b]52;c;aGk=\x1b\\");
+    app_step(&a);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(2u, a.clip.len);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(0u, lb.len);
+
+    /* pending doc paste must not land in a prompt opened before the yield */
+    app_feed(&a, "abc");
+    app_step(&a);
+    tty_clip_store_close(&a.clip);
+    tty_clip_store_init(&a.clip);
+    app_feed(&a, "\x16");   /* empty store: query pending for the doc */
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    tty_minibuf_begin(&a, TTY_MB_FIND, "");
+    app_feed(&a, "\x1b]52;c;eHl6\x1b\\");
+    app_step(&a);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(3u, a.clip.len);
+    ASSERT_EQ(0u, a.mb.len);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(3u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "abc", 3));
+    tty_minibuf_close(&a);
+
+    /* switching to a new document also invalidates the pending target */
+    tty_clip_store_close(&a.clip);
+    tty_clip_store_init(&a.clip);
+    app_feed(&a, "\x16");
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    tty_session_install_new(&a);
+    app_feed(&a, "\x1b]52;c;bmV3\x1b\\");
+    app_step(&a);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(0u, lb.len);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, UnterminatedPasteFinalizesOnIdle)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+
+    app_feed(&a, "\x1b[200~abcdef");
+    app_step(&a);
+    ASSERT_TRUE(a.dec.in_paste);
+    ASSERT_TRUE(a.paste_on);
+    ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
+
+    f.now = 1000000;
+    app_step(&a);
+    ASSERT_TRUE(a.dec.in_paste);
+    ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
+
+    f.now = 2500000;
+    app_step(&a);
+    ASSERT_FALSE(a.dec.in_paste);
+    ASSERT_FALSE(a.paste_on);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(6u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "abcdef", 6));
+
+    app_feed(&a, "X");
+    app_step(&a);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(7u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "abcdefX", 7));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PasteChunkAfterCapIgnored)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    a.paste_on = false;
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE,
+                       .bytes = (const uint8_t *)"abc", .len = 3 };
+    tty_keys_event(&a, &ev);
+    ASSERT_EQ(0u, a.paste_len);
+    ASSERT_TRUE(a.paste_buf == NULL);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, RenderTextOutRejectsControls)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    tty_render_text_out(&a, 1, 0, "a\x01\x7f" "b", BRD_TTY_COLOR_DEFAULT, 0);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'a'));
+    ASSERT_TRUE(cell_is(&a, 1, 1, '?'));
+    ASSERT_TRUE(cell_is(&a, 1, 2, '?'));
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'b'));
     tty_app_close(&a);
 }
 

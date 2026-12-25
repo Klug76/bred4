@@ -218,6 +218,7 @@ typedef struct BrdTtyApp {
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */
     uint32_t   paste_len, paste_cap;
     bool       paste_on;
+    uint64_t   paste_last_us;         /* last paste activity (idle timeout) */
     BrdTtyTheme theme;
     /* scan driver state (tty_scan.c) */
     uint64_t    quiet_until_us, lex_mark_t0, evict_t0;
@@ -226,6 +227,11 @@ typedef struct BrdTtyApp {
     /* clipboard paste flow (T3.2): OSC 52 query with an exec fallback */
     bool       paste_pending, paste_plain, osc52_blocked;
     uint64_t   paste_deadline_us;
+    TtyMode    paste_target_mode;
+    int        paste_target_pane;
+    uint32_t   paste_target_gen;
+    uint32_t   paste_target_doc_id;
+    uint32_t   mb_gen;              /* minibuffer surface generation */
     char       msg[160];              /* transient statusline message */
     uint64_t   msg_hold_us;           /* 0 = clear on the next input */
     bool       msg_error;             /* paint the status message as an error */
@@ -256,6 +262,10 @@ void tty_app_msg_clear(BrdTtyApp *a);
 int32_t tty_app_badge_cells(int32_t cols);
 /* Show the earliest unrecovered OOM report since mark, if any. */
 void tty_app_note_edit_failure(BrdTtyApp *a, uint64_t mark);
+
+/* True while the surface captured by start_paste is still the active
+ * target (mode, pane, prompt generation, document). */
+bool tty_app_paste_target_alive(const BrdTtyApp *a);
 
 /* Open path into the session (false = a.msg carries the reason). */
 bool tty_app_load(BrdTtyApp *a, const char *path);
