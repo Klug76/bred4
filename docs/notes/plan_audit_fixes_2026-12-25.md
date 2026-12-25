@@ -51,11 +51,12 @@
   `WM_QUERYENDSESSION`) или толерантность к отказу с WARN.
 - **S7:** без изменений; `win_find_debug_set_highlight_max_bytes` клампить.
 
-Статус: S1–S6 — сделано (S5 — включая кнопку Cancel в wait-модале и
-cancel-event во всех pipe-wait/connect/join). S7 — сделано, кроме
-`WinRT box` (SUSPECT) и решения по суффиксным/пре-релизным манифестам.
-VM-приёмка отмены UAC-сценария не выполнялась (нужен отдельный прогон по
-skill `vm-ui-test`). `gate.bat`: ctest 85/85, perf 6/6.
+Статус: S1–S7 — сделано. S5 закрыт и на VM: S9 PASS 45/45 шагов, включая
+фазу A2 «Cancel из wait-модала» (`s9-wait-cancel`,
+`s9-wait-cancel-fg-focus`, кнопка Cancel видима; `flo exit: 0`, без `LEAK`).
+S7: `WinRT box` перенесён в `WM_NCDESTROY` (владение с `WM_NCCREATE`);
+открытым остаётся только решение по суффиксным/пре-релизным манифестам.
+`gate.bat`: ctest 85/85, perf 6/6.
 
 ## Принципы
 

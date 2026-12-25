@@ -173,3 +173,37 @@ perf 6/6.
 **Что чисто.** Рендер-санитайзер (`tty_paint_cp_safe`, UTF-8-примитив, erase-REVERSE), elevated save: валидация заголовка/путей/UTF-8, `openat`-обход с `O_NOFOLLOW`, baseline до/после промпта, `renameat`+fsync, `SO_PEERCRED` родителя, `execve` с явным env; дети без shell, `_exit(127)`, группы, bounded reap; атомарное сохранение mode/0600/symlink; recovery header CRC/bounds; path_hist/scan/theme/cli-парсеры; закрытые классы 2026-11-23 держатся.
 
 **Артефакты.** `docs/notes/audit_tty_2026-12-25.md` (findings, Needs live check, Suspected, referral'ы, Coverage ledger по 29 файлам CMake, сводка, ТОП-3, тесты/инструменты).
+
+## 2026-12-25 — S9 VM: отмена из wait-модала; WinRT box в WM_NCDESTROY
+
+**S9 VM (UAC-отмена).** Свежий клон `bred4win32-20261225-215651-01` (golden
+`win11-24h2` Off, differencing), `DebugStatic` пересобран после S5;
+`run-acceptance.ps1 -Mode smoke -Scenarios S9 -TimeoutSec 600` → **PASS
+45/45 шагов**, артефакты
+`C:\HyperV\WinRT\projects\bred4win32\results\bred4win32-20261225-215651-01\20261225-215733`.
+Сценарий S9 в `tools/accept_vm/guest/driver.ps1` обновлён: `s9-wait-close-blocked`
+теперь проверяет блокировку WM_CLOSE/IDOK(1)/SC_CLOSE (IDCANCEL больше не
+блокируется — это отмена), добавлен `s9-wait-cancel-button` (кнопка Cancel
+видима в wait-окне), и новая фаза A2: в wait-окне + открытом child-диалоге
+Cancel-кнопка проверяется и посылается WM_COMMAND IDCANCEL → `s9-wait-cancel`
+(waitGone, childGone — остался только parent pid, байты файла = исходным,
+dirty сохранён, главное окно enabled), `s9-wait-cancel-fg-focus` (foreground
+вернулся главному, фокус — edit-панели). Дальше штатные фазы B–E продолжают
+работать: `s9-log` — `elevated_ok=2, readonly=True, flo=True, leak=False`.
+В `bred4_dbg.log` отмена видна как `modal closed … cancelled_uac=1`,
+`restore setfg=1 … cancelled_uac=1`, `saved elevated cancelled`. Клон удалён
+(`-CleanupVm`, освобождено 2.13 ГБ), состояние `temp/accept_vm` очищено.
+README S9 обновлён под новую семантику.
+
+**WinRT box (S7 SUSPECT).** `win_print.cpp`: `std::shared_ptr`-обёртка
+контекста больше не выделяется вызывающим; `WM_NCCREATE` копирует `ctx` в
+`new (std::nothrow)`-бокс и становится владельцем, `WM_DESTROY` делает только
+teardown сессии, `WM_NCDESTROY` удаляет бокс и обнуляет `GWLP_USERDATA`.
+Поздний отказ `CreateWindowExW` после принятого `WM_NCCREATE` освобождает
+бокс один раз (двойного delete и утечки нет). Сборка Debug/DebugStatic
+чистая, `test.bat fast` 82/82, `gate.bat` — ctest 85/85 (no skipped), perf
+6/6.
+
+**Осталось.** Только решение по суффиксным/пре-релизным манифестам
+(отклонять на этапе проверки или поддерживать установку) — вынесено автором
+отдельно.
