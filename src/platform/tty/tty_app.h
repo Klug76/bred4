@@ -141,6 +141,7 @@ typedef struct BrdTtyApp {
     TtyRecoveryClaim rec;           /* the session's own container */
     bool       rec_enabled;
     bool       rec_dirty;           /* an edit since the last snapshot */
+    bool       rec_drop_pending;    /* stale snapshot deletion is retried */
     bool       rec_paused16;        /* the >16 MiB notice was shown */
     bool       rec_write_failed;    /* the first write error was reported */
     bool       rec_suspend_failed;  /* SIGTSTP flush failed: notice on resume */

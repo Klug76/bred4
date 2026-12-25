@@ -315,7 +315,7 @@ TtyRecStatus tty_recovery_load(const char *container, FloPool *pool,
                                             + TTY_REC_MAX_CONTAINER,
                                &buf, &len, &st, &err))
         return TTY_REC_IO;
-    TtyRecStatus status = parse_header(buf, len, st.size, h);
+    TtyRecStatus status = parse_header(buf, len, len, h);
     if (status != TTY_REC_OK) {
         free(buf);
         return status;
@@ -357,10 +357,27 @@ bool tty_recovery_retire(const char *container, const char *tag)
 
 /* ── scan ───────────────────────────────────────────────────────────── */
 
-static bool name_has_suffix(const char *name, const char *suffix)
+/* Our containers are rec-<pid>-<unix>[-<n>].tcr plus the .lock/.bad/
+ * .done/.tmp suffixes; cleanup never touches other names in the store. */
+static bool rec_name_match(const char *name, const char **suffix)
 {
-    size_t n = strlen(name), s = strlen(suffix);
-    return n > s && strcmp(name + n - s, suffix) == 0;
+    const char *p = name;
+    if (strncmp(p, "rec-", 4) != 0) return false;
+    p += 4;
+    if (*p < '0' || *p > '9') return false;
+    while (*p >= '0' && *p <= '9') p++;
+    if (*p != '-') return false;
+    p++;
+    if (*p < '0' || *p > '9') return false;
+    while (*p >= '0' && *p <= '9') p++;
+    if (*p == '-') {
+        p++;
+        if (*p < '0' || *p > '9') return false;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    if (*p != '.') return false;
+    if (suffix) *suffix = p;
+    return true;
 }
 
 static bool container_is_live(const char *container)
@@ -405,7 +422,9 @@ TtyRecoveryItem *tty_recovery_scan(int *out_count, int *out_seen)
     TtyRecoveryItem *items = NULL;
     int used = 0, cap = 0, seen = 0;
     for (int i = 0; i < count; i++) {
-        if (!name_has_suffix(names[i], ".tcr")) continue;
+        const char *suf = NULL;
+        if (!rec_name_match(names[i], &suf) || strcmp(suf, ".tcr") != 0)
+            continue;
         char path[1400];
         int n = snprintf(path, sizeof path, "%s/%s", dir, names[i]);
         if (n <= 0 || (size_t)n >= sizeof path) continue;
@@ -469,22 +488,24 @@ void tty_recovery_cleanup(uint64_t now_unix)
 
     for (int i = 0; i < count; i++) {
         const char *name = names[i];
+        const char *suf = NULL;
+        if (!rec_name_match(name, &suf)) continue;
         char path[1400];
         int n = snprintf(path, sizeof path, "%s/%s", dir, name);
         if (n <= 0 || (size_t)n >= sizeof path) continue;
 
-        if (name_has_suffix(name, ".done")) {
+        if (strcmp(suf, ".tcr.done") == 0) {
             tty_file_remove(path);
             continue;
         }
-        if (name_has_suffix(name, ".bad")) {
+        if (strcmp(suf, ".tcr.bad") == 0) {
             TtyFileStat st;
             if (tty_file_stat_ex(path, &st)
                 && older_than(&st, now_unix, REC_BAD_MAX_AGE_S))
                 tty_file_remove(path);
             continue;
         }
-        if (name_has_suffix(name, ".lock")) {
+        if (strcmp(suf, ".tcr.lock") == 0) {
             char base[1400];
             size_t blen = strlen(name) - strlen(".lock");
             if (blen >= sizeof base) continue;
@@ -505,14 +526,15 @@ void tty_recovery_cleanup(uint64_t now_unix)
             }
             continue;
         }
-        if (strstr(name, ".tcr.tmp.")) {
+        if (strncmp(suf, ".tcr.tmp.", 9) == 0) {
             TtyFileStat st;
             if (tty_file_stat_ex(path, &st)
                 && older_than(&st, now_unix, REC_TMP_MAX_AGE_S))
                 tty_file_remove(path);
             continue;
         }
-        if (!name_has_suffix(name, ".tcr")) continue;
+        if (strcmp(suf, ".tcr") != 0) continue;
+        if (container_is_live(path)) continue;
 
         TtyRecoveryHeader h;
         TtyRecStatus status = tty_recovery_peek(path, &h);
@@ -558,10 +580,14 @@ bool tty_recovery_begin(BrdTtyApp *a)
 {
     if (!a) return false;
     a->rec_enabled = false;
+    a->rec_drop_pending = false;
     uint64_t now = (uint64_t)time(NULL);
     char dir[1024];
     if (!tty_file_state_dir(dir, sizeof dir)) return false;
-    if (!tty_file_make_dirs(dir, 0700)) return false;
+    if (!tty_file_make_dirs(dir, 0700)) {
+        tty_app_notice(a, "recovery disabled: private directory required");
+        return false;
+    }
     /* cleanup before the claim: its orphan-lock rule must never see the
      * lock of this very process (which has no container yet) */
     tty_recovery_cleanup(now);
@@ -576,6 +602,7 @@ void tty_recovery_end(BrdTtyApp *a)
     if (a->rec_enabled) tty_recovery_release(&a->rec);
     a->rec_enabled = false;
     a->rec_dirty = false;
+    a->rec_drop_pending = false;
     a->rec_due_us = 0;
     a->rec_deadline_us = 0;
 }
@@ -607,6 +634,13 @@ static void rec_fill_header(BrdTtyApp *a, TtyRecoveryHeader *h)
     (void)brd_edit_capture_persist(&a->edit[a->pane], &opts, &h->view);
 }
 
+static bool rec_drop_try(BrdTtyApp *a)
+{
+    if (!a->rec_enabled || !a->rec.have_lock) return true;
+    if (tty_file_remove(a->rec.path)) return true;
+    return tty_recovery_retire(a->rec.path, "done");
+}
+
 void tty_recovery_drop(BrdTtyApp *a)
 {
     if (!a) return;
@@ -615,9 +649,7 @@ void tty_recovery_drop(BrdTtyApp *a)
     a->rec_deadline_us = 0;
     a->rec_paused16 = false;
     a->rec_write_failed = false;
-    if (!a->rec_enabled || !a->rec.have_lock) return;
-    if (tty_file_remove(a->rec.path)) return;
-    (void)tty_recovery_retire(a->rec.path, "done");
+    a->rec_drop_pending = !rec_drop_try(a);
 }
 
 static void rec_pause_notice(BrdTtyApp *a)
@@ -669,6 +701,7 @@ bool tty_recovery_flush(BrdTtyApp *a, TtyRecFlushReason reason)
     }
     if (ok) {
         a->rec_dirty = false;
+        a->rec_drop_pending = false;
         a->rec_due_us = 0;
         a->rec_deadline_us = 0;
         a->rec_paused16 = false;
@@ -696,8 +729,11 @@ void tty_recovery_tick(BrdTtyApp *a)
 {
     if (!a || !a->rec_enabled || !a->sess.doc) return;
     if (!tty_session_dirty(a)) {
-        if (a->rec_dirty || a->rec_due_us || a->rec_deadline_us)
+        if (a->rec_drop_pending) {
+            if (rec_drop_try(a)) a->rec_drop_pending = false;
+        } else if (a->rec_dirty || a->rec_due_us || a->rec_deadline_us) {
             tty_recovery_drop(a);
+        }
         return;
     }
     if (!a->rec_dirty) return;

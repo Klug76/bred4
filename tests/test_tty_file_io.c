@@ -5,6 +5,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/xattr.h>
+#endif
 
 #include "core/brd_file.h"
 #include "core/brd_file_error.h"
@@ -530,6 +533,122 @@ UTEST(TtyFileIo, PrivateWriteDirSyncFailureFails)
     ASSERT_EQ(0, memcmp(bytes, "hbody", 5));
     free(bytes);
 }
+
+UTEST(TtyFileIo, NonRegularFilesRejected)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char fifo[300];
+    td_path(&td, "pipe", fifo, sizeof fifo);
+    ASSERT_EQ(0, mkfifo(fifo, 0600));
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    uint32_t err = 0;
+    ASSERT_FALSE(tty_file_read_bytes(fifo, &bytes, &len, NULL, &err));
+    ASSERT_EQ((uint32_t)EINVAL, err);
+    err = 0;
+    ASSERT_FALSE(tty_file_read_limited(fifo, 1024, &bytes, &len, NULL, &err));
+    ASSERT_EQ((uint32_t)EINVAL, err);
+    uint8_t buf[16];
+    size_t plen = 0;
+    ASSERT_FALSE(tty_file_read_prefix(fifo, sizeof buf, buf, &plen, NULL));
+
+    err = 0;
+    ASSERT_FALSE(tty_file_read_bytes(td.dir, &bytes, &len, NULL, &err));
+    ASSERT_EQ((uint32_t)EISDIR, err);
+}
+
+UTEST(TtyFileIo, ShortReadIsError)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "short.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"0123456789", 10));
+
+    tty_file_debug_set_read_cap(5);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    uint32_t err = 0;
+    ASSERT_FALSE(tty_file_read_bytes(p, &bytes, &len, NULL, &err));
+    ASSERT_EQ((uint32_t)EIO, err);
+    err = 0;
+    ASSERT_FALSE(tty_file_read_limited(p, 100, &bytes, &len, NULL, &err));
+    ASSERT_EQ((uint32_t)EIO, err);
+    tty_file_debug_set_read_cap(0);
+    ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, &err));
+    ASSERT_EQ(10u, len);
+    free(bytes);
+}
+
+UTEST(TtyFileIo, MkstempFailureKeepsTemplateFile)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300], tmpl[340];
+    td_path(&td, "doc.txt", p, sizeof p);
+    snprintf(tmpl, sizeof tmpl, "%s.tmp.XXXXXX", p);
+    ASSERT_TRUE(tty_file_write_direct(tmpl, (const uint8_t *)"keep", 4));
+
+    tty_file_debug_set_mkstemp_fail(EEXIST);
+    uint32_t err = 0;
+    TtyFileWriteResult r = tty_file_write_atomic_ex(
+        p, (const uint8_t *)"new", 3, &err);
+    ASSERT_EQ(TTY_FILE_WRITE_FAILED, r);
+    ASSERT_EQ((uint32_t)EEXIST, err);
+    err = 0;
+    ASSERT_FALSE(tty_file_write_atomic_private(
+        p, (const uint8_t *)"h", 1, (const uint8_t *)"b", 1, &err));
+    ASSERT_EQ((uint32_t)EEXIST, err);
+    tty_file_debug_set_mkstemp_fail(0);
+
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(tmpl, &st));
+    ASSERT_TRUE(st.exists);
+}
+
+UTEST(TtyFileIo, MakeDirsPrivateChecks)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char nested[400];
+    td_path(&td, "state/recovery", nested, sizeof nested);
+    ASSERT_TRUE(tty_file_make_dirs(nested, 0700));
+    struct stat st;
+    ASSERT_EQ(0, lstat(nested, &st));
+    ASSERT_EQ((mode_t)0700, (mode_t)(st.st_mode & 0777));
+
+    ASSERT_EQ(0, chmod(nested, 0755));
+    ASSERT_FALSE(tty_file_make_dirs(nested, 0700));
+    ASSERT_EQ(0, lstat(nested, &st));
+    ASSERT_EQ((mode_t)0755, (mode_t)(st.st_mode & 0777));
+
+    ASSERT_EQ(0, chmod(nested, 0700));
+    char link[430];
+    snprintf(link, sizeof link, "%s-link", nested);
+    ASSERT_EQ(0, symlink(nested, link));
+    ASSERT_FALSE(tty_file_make_dirs(link, 0700));
+    unlink(link);
+}
+
+#if defined(__linux__)
+UTEST(TtyFileIo, AtomicWritePreservesXattr)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "attr.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+    if (setxattr(p, "user.bred4save", "v1", 2, 0) != 0) return;
+    ASSERT_TRUE(tty_file_write_atomic(p, (const uint8_t *)"new data", 8,
+                                      NULL));
+    char val[16];
+    ssize_t n = getxattr(p, "user.bred4save", val, sizeof val);
+    ASSERT_EQ(2, (int)n);
+    ASSERT_EQ(0, memcmp(val, "v1", 2));
+}
+#endif
 
 UTEST(TtyFileError, KindMap)
 {

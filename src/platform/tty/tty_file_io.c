@@ -23,6 +23,8 @@
 #include <sys/random.h>
 #include <sys/statvfs.h>
 #include <sys/xattr.h>
+#elif defined(__APPLE__)
+#include <sys/xattr.h>
 #endif
 
 static uint64_t stat_mtime_ns(const struct stat *st)
@@ -36,6 +38,40 @@ static uint64_t stat_mtime_ns(const struct stat *st)
 #endif
 }
 
+static int g_debug_dir_sync_fail;
+static int g_debug_mkstemp_fail;
+static int g_debug_remove_fail;
+static int g_debug_move_fail;
+static size_t g_debug_read_cap;
+
+void tty_file_debug_set_mkstemp_fail(int err)
+{
+    g_debug_mkstemp_fail = err;
+}
+
+void tty_file_debug_set_read_cap(size_t bytes)
+{
+    g_debug_read_cap = bytes;
+}
+
+void tty_file_debug_set_remove_fail(int err)
+{
+    g_debug_remove_fail = err;
+}
+
+void tty_file_debug_set_move_fail(int err)
+{
+    g_debug_move_fail = err;
+}
+
+static size_t read_want(size_t got, size_t len)
+{
+    size_t want = len - got;
+    if (g_debug_read_cap && got + want > g_debug_read_cap)
+        want = g_debug_read_cap > got ? g_debug_read_cap - got : 0;
+    return want;
+}
+
 bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
                          TtyFileStat *out_stat, uint32_t *out_errno)
 {
@@ -44,7 +80,7 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
     *out = NULL;
     *out_len = 0;
 
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
         if (out_errno) *out_errno = (uint32_t)errno;
         return false;
@@ -52,6 +88,12 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
     struct stat st;
     if (fstat(fd, &st) != 0) {
         if (out_errno) *out_errno = (uint32_t)errno;
+        close(fd);
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        if (out_errno)
+            *out_errno = (uint32_t)(S_ISDIR(st.st_mode) ? EISDIR : EINVAL);
         close(fd);
         return false;
     }
@@ -75,7 +117,8 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
     }
     size_t got = 0;
     while (got < len) {
-        ssize_t n = read(fd, buf + got, len - got);
+        size_t want = read_want(got, len);
+        ssize_t n = want ? read(fd, buf + got, want) : 0;
         if (n < 0) {
             if (errno == EINTR) continue;
             if (out_errno) *out_errno = (uint32_t)errno;
@@ -83,9 +126,11 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
             close(fd);
             return false;
         }
-        if (n == 0) {              /* the file shrank under the read */
-            len = got;
-            break;
+        if (n == 0) {              /* short before the stat size: a shrink */
+            if (out_errno) *out_errno = (uint32_t)EIO;
+            free(buf);
+            close(fd);
+            return false;
         }
         got += (size_t)n;
     }
@@ -222,6 +267,110 @@ static char *resolve_write_target(const char *path)
     return NULL;
 }
 
+static void copy_xattrs_best_effort(const char *src, int dst_fd)
+{
+#if defined(__linux__) || defined(__APPLE__)
+    int sfd = open(src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (sfd < 0) return;
+    struct stat ss;
+    if (fstat(sfd, &ss) != 0 || !S_ISREG(ss.st_mode)) {
+        close(sfd);
+        return;
+    }
+#if defined(__linux__)
+    ssize_t n = flistxattr(sfd, NULL, 0);
+    if (n <= 0) {
+        close(sfd);
+        return;
+    }
+    char *names = (char *)malloc((size_t)n);
+    if (!names) {
+        close(sfd);
+        return;
+    }
+    ssize_t got = flistxattr(sfd, names, (size_t)n);
+    if (got <= 0) {
+        free(names);
+        close(sfd);
+        return;
+    }
+    size_t pos = 0;
+    while (pos < (size_t)got) {
+        const char *name = names + pos;
+        size_t sl = strnlen(name, (size_t)got - pos);
+        if (sl == (size_t)got - pos) break;
+        ssize_t vlen = fgetxattr(sfd, name, NULL, 0);
+        if (vlen >= 0) {
+            uint8_t *val = NULL;
+            bool ok = true;
+            if (vlen > 0) {
+                val = (uint8_t *)malloc((size_t)vlen);
+                if (!val) ok = false;
+                else if (fgetxattr(sfd, name, val, (size_t)vlen) < 0)
+                    ok = false;
+            }
+            if (ok) {
+                static const char empty = 0;
+                (void)fsetxattr(dst_fd, name, val ? (const void *)val
+                                                   : (const void *)&empty,
+                                (size_t)vlen, 0);
+            }
+            free(val);
+        }
+        pos += sl + 1;
+    }
+    free(names);
+#else
+    ssize_t n = flistxattr(sfd, NULL, 0, 0);
+    if (n <= 0) {
+        close(sfd);
+        return;
+    }
+    char *names = (char *)malloc((size_t)n);
+    if (!names) {
+        close(sfd);
+        return;
+    }
+    ssize_t got = flistxattr(sfd, names, (size_t)n, 0);
+    if (got <= 0) {
+        free(names);
+        close(sfd);
+        return;
+    }
+    size_t pos = 0;
+    while (pos < (size_t)got) {
+        const char *name = names + pos;
+        size_t sl = strnlen(name, (size_t)got - pos);
+        if (sl == (size_t)got - pos) break;
+        ssize_t vlen = fgetxattr(sfd, name, NULL, 0, 0, 0);
+        if (vlen >= 0) {
+            uint8_t *val = NULL;
+            bool ok = true;
+            if (vlen > 0) {
+                val = (uint8_t *)malloc((size_t)vlen);
+                if (!val) ok = false;
+                else if (fgetxattr(sfd, name, val, (size_t)vlen, 0, 0) < 0)
+                    ok = false;
+            }
+            if (ok) {
+                static const char empty = 0;
+                (void)fsetxattr(dst_fd, name, val ? (const void *)val
+                                                   : (const void *)&empty,
+                                (size_t)vlen, 0, 0);
+            }
+            free(val);
+        }
+        pos += sl + 1;
+    }
+    free(names);
+#endif
+    close(sfd);
+#else
+    (void)src;
+    (void)dst_fd;
+#endif
+}
+
 TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
                                             const uint8_t *bytes, size_t len,
                                             uint32_t *out_errno)
@@ -229,8 +378,10 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
     if (out_errno) *out_errno = 0;
 
     struct stat st;
+    bool have_old = false;
     mode_t mode;
     if (stat(path, &st) == 0) {
+        have_old = true;
         mode = st.st_mode & 0777;   /* no setuid/setgid on rewritten data */
     } else if (errno != ENOENT) {
         if (out_errno) *out_errno = (uint32_t)errno;
@@ -257,10 +408,16 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
     snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", target);
 
     int err = 0;
-    int fd = mkstemp(tmp);
-    if (fd < 0) {
-        err = errno;
+    bool created = false;
+    int fd = -1;
+    if (g_debug_mkstemp_fail) {
+        err = g_debug_mkstemp_fail;
     } else {
+        fd = mkstemp(tmp);
+        if (fd < 0) err = errno;
+        else created = true;
+    }
+    if (fd >= 0) {
         if (fchmod(fd, mode) != 0) err = errno;
         size_t put = 0;
         while (!err && put < len) {
@@ -272,13 +429,18 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
             }
             put += (size_t)n;
         }
+        if (!err && have_old) {
+            (void)fchown(fd, st.st_uid, st.st_gid);
+            if (fchmod(fd, mode) != 0) err = errno;
+            copy_xattrs_best_effort(target, fd);
+        }
         if (!err && fsync(fd) != 0) err = errno;
         if (close(fd) != 0 && !err) err = errno;
         if (!err && rename(tmp, target) != 0) err = errno;
     }
-    if (err) {
+    if (err && created) {
         unlink(tmp);
-    } else {
+    } else if (!err) {
         uint32_t derr = 0;
         if (!fsync_parent_dir(target, &derr)) {
             free(tmp);
@@ -314,10 +476,16 @@ bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
     snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", path);
 
     int err = 0;
-    int fd = mkstemp(tmp);
-    if (fd < 0) {
-        err = errno;
+    bool created = false;
+    int fd = -1;
+    if (g_debug_mkstemp_fail) {
+        err = g_debug_mkstemp_fail;
     } else {
+        fd = mkstemp(tmp);
+        if (fd < 0) err = errno;
+        else created = true;
+    }
+    if (fd >= 0) {
         if (fchmod(fd, 0600) != 0) err = errno;
         size_t put = 0;
         while (!err && put < hdr_len) {
@@ -345,7 +513,7 @@ bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
          * it: the recovery store must never write through a planted link */
         if (!err && rename(tmp, path) != 0) err = errno;
     }
-    if (err) unlink(tmp);
+    if (err && created) unlink(tmp);
     free(tmp);
     uint32_t derr = 0;
     if (!err && !fsync_parent_dir(path, &derr)) {
@@ -359,7 +527,7 @@ bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
 static bool read_open_regular(const char *path, int *out_fd,
                               struct stat *out_st, uint32_t *out_errno)
 {
-    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) {
         if (out_errno) *out_errno = (uint32_t)errno;
         return false;
@@ -412,7 +580,8 @@ bool tty_file_read_limited(const char *path, size_t max, uint8_t **out,
     }
     size_t got = 0;
     while (got < len) {
-        ssize_t n = read(fd, buf + got, len - got);
+        size_t want = read_want(got, len);
+        ssize_t n = want ? read(fd, buf + got, want) : 0;
         if (n < 0) {
             if (errno == EINTR) continue;
             if (out_errno) *out_errno = (uint32_t)errno;
@@ -421,8 +590,10 @@ bool tty_file_read_limited(const char *path, size_t max, uint8_t **out,
             return false;
         }
         if (n == 0) {
-            len = got;
-            break;
+            if (out_errno) *out_errno = (uint32_t)EIO;
+            free(buf);
+            close(fd);
+            return false;
         }
         got += (size_t)n;
     }
@@ -449,6 +620,8 @@ bool tty_file_read_prefix(const char *path, size_t cap, uint8_t *out,
     }
     size_t want = (uint64_t)st.st_size < (uint64_t)cap ? (size_t)st.st_size
                                                        : cap;
+    if (g_debug_read_cap && want > g_debug_read_cap)
+        want = g_debug_read_cap;
     size_t got = 0;
     while (got < want) {
         ssize_t n = read(fd, out + got, want - got);
@@ -457,7 +630,10 @@ bool tty_file_read_prefix(const char *path, size_t cap, uint8_t *out,
             close(fd);
             return false;
         }
-        if (n == 0) break;
+        if (n == 0) {
+            close(fd);
+            return false;
+        }
         got += (size_t)n;
     }
     close(fd);
@@ -467,12 +643,20 @@ bool tty_file_read_prefix(const char *path, size_t cap, uint8_t *out,
 
 bool tty_file_remove(const char *path)
 {
+    if (g_debug_remove_fail) {
+        errno = g_debug_remove_fail;
+        return false;
+    }
     if (unlink(path) == 0) return true;
     return errno == ENOENT;
 }
 
 bool tty_file_move(const char *from, const char *to)
 {
+    if (g_debug_move_fail) {
+        errno = g_debug_move_fail;
+        return false;
+    }
     return rename(from, to) == 0;
 }
 
@@ -677,6 +861,11 @@ bool tty_file_make_dirs(const char *path, uint32_t final_mode)
         *p = '/';
     }
     if (mkdir(tmp, (mode_t)final_mode) != 0 && errno != EEXIST) return false;
+    struct stat st;
+    if (lstat(tmp, &st) != 0 || !S_ISDIR(st.st_mode)) return false;
+    if (final_mode == 0700
+        && (st.st_uid != geteuid() || (st.st_mode & 0777u) != 0700))
+        return false;
     return true;
 }
 

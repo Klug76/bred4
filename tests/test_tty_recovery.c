@@ -274,7 +274,7 @@ UTEST(TtyRecovery, ClaimSourceRejectsLiveOwner)
     TtyFileLock free_lock;
     free_lock.fd = -1;
     char other[1200];
-    snprintf(other, sizeof other, "%s/rec-foreign.tcr", td.dir);
+    snprintf(other, sizeof other, "%s/rec-777-1000.tcr", td.dir);
     ASSERT_TRUE(tty_recovery_claim_source(other, &free_lock));
     ASSERT_TRUE(free_lock.fd >= 0);
     tty_file_lock_release(&free_lock);
@@ -298,6 +298,19 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
     tty_recovery_release(&claim);
 
     char p[400];
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "rec-10-1000.tcr.tmp.ABC",
+                                              p, sizeof p),
+                                      (const uint8_t *)"tmp", 3));
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "rec-11-1000.tcr.bad", p,
+                                              sizeof p),
+                                      (const uint8_t *)"bad", 3));
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "rec-12-1000.tcr.done", p,
+                                              sizeof p),
+                                      (const uint8_t *)"done", 4));
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "rec-13-1000.tcr", p,
+                                              sizeof p),
+                                      (const uint8_t *)"not a container", 15));
+    /* foreign names in the directory must never be touched */
     ASSERT_TRUE(tty_file_write_direct(td_path(&td, "x.tcr.tmp.ABC", p,
                                               sizeof p),
                                       (const uint8_t *)"tmp", 3));
@@ -307,32 +320,39 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
     ASSERT_TRUE(tty_file_write_direct(td_path(&td, "z.tcr.done", p,
                                               sizeof p),
                                       (const uint8_t *)"done", 4));
-    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "garbage.tcr", p,
-                                              sizeof p),
-                                      (const uint8_t *)"not a container", 15));
 
     TtyFileStat tmp_st;
-    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "x.tcr.tmp.ABC", p, sizeof p),
-                                 &tmp_st));
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-10-1000.tcr.tmp.ABC", p,
+                                         sizeof p), &tmp_st));
     ASSERT_TRUE(tmp_st.exists);
     uint64_t base = tmp_st.mtime_ns / 1000000000ull;
     tty_recovery_cleanup(base + 25ull * 3600ull);
 
     TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-10-1000.tcr.tmp.ABC", p,
+                                         sizeof p), &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-12-1000.tcr.done", p,
+                                         sizeof p), &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-11-1000.tcr.bad", p,
+                                         sizeof p), &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-13-1000.tcr.bad", p,
+                                         sizeof p), &st));
+    ASSERT_TRUE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-13-1000.tcr", p, sizeof p),
+                                 &st));
+    ASSERT_FALSE(st.exists);
     ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "x.tcr.tmp.ABC", p, sizeof p),
                                  &st));
-    ASSERT_FALSE(st.exists);
-    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "z.tcr.done", p, sizeof p),
-                                 &st));
-    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(st.exists);
     ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "y.tcr.bad", p, sizeof p),
                                  &st));
     ASSERT_TRUE(st.exists);
-    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "garbage.tcr.bad", p,
-                                        sizeof p), &st));
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "z.tcr.done", p, sizeof p),
+                                 &st));
     ASSERT_TRUE(st.exists);
-    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "y.tcr", p, sizeof p), &st));
-    ASSERT_FALSE(st.exists);
 
     /* the valid container survived both sweeps */
     int count = 0;
@@ -343,8 +363,11 @@ UTEST(TtyRecovery, CleanupQuarantinesAndSweeps)
     tty_recovery_scan_free(items);
 
     tty_recovery_cleanup(base + 31ull * 86400ull);
-    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "y.tcr.bad", p, sizeof p), &st));
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "rec-11-1000.tcr.bad", p,
+                                         sizeof p), &st));
     ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "y.tcr.bad", p, sizeof p), &st));
+    ASSERT_TRUE(st.exists);
 
     close_doc(doc);
     flo_pool_destroy(pool);
@@ -405,7 +428,7 @@ UTEST(TtyRecovery, CleanupSweepsOrphanLocks)
 
     /* an orphan lock (no container) is removed */
     char orphan[1300];
-    snprintf(orphan, sizeof orphan, "%s/rec-gone.tcr.lock", td.dir);
+    snprintf(orphan, sizeof orphan, "%s/rec-4242-4242.tcr.lock", td.dir);
     ASSERT_TRUE(tty_file_lock_path(orphan, &lock, false, true, NULL));
     tty_file_lock_release(&lock);
 
@@ -445,6 +468,82 @@ UTEST(TtyRecovery, CleanupKeepsLiveLockWithoutContainer)
     ASSERT_TRUE(tty_recovery_scan(&count, NULL) == NULL);
     ASSERT_EQ(0, count);
     tty_recovery_release(&claim);
+
+    close_doc(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(TtyRecovery, LoadRejectsTruncatedBody)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    use_dir(&td);
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = make_doc(pool);
+    ASSERT_TRUE(doc != NULL);
+    TtyRecoveryClaim claim;
+    ASSERT_TRUE(tty_recovery_claim(&claim, 1000));
+    TtyRecoveryHeader h;
+    fill_header(&h, "/tmp/trunc.txt");
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1100, NULL, NULL));
+
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(claim.path, &st));
+    ASSERT_TRUE(st.size > 140);
+    tty_file_debug_set_read_cap((size_t)st.size - 2);
+    TtyRecoveryHeader got;
+    BrdDoc *back = NULL;
+    ASSERT_NE(TTY_REC_OK, tty_recovery_load(claim.path, pool, &got, &back));
+    ASSERT_TRUE(back == NULL);
+    tty_file_debug_set_read_cap(0);
+    ASSERT_EQ(TTY_REC_OK, tty_recovery_load(claim.path, pool, &got, &back));
+    ASSERT_TRUE(back != NULL);
+    if (back) close_doc(back);
+    tty_recovery_release(&claim);
+    close_doc(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(TtyRecovery, LiveUnsupportedContainerNotRetired)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    use_dir(&td);
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = make_doc(pool);
+    ASSERT_TRUE(doc != NULL);
+    TtyRecoveryClaim claim;
+    ASSERT_TRUE(tty_recovery_claim(&claim, 1000));
+    TtyRecoveryHeader h;
+    fill_header(&h, "/tmp/live-ver.txt");
+    ASSERT_TRUE(tty_recovery_write(&claim, doc, &h, 1100, NULL, NULL));
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_limited(claim.path, 1u << 20, &bytes, &len,
+                                      NULL, NULL));
+    ASSERT_TRUE(len > 8);
+    bytes[4] = 2;   /* an unsupported container version */
+    ASSERT_TRUE(tty_file_write_direct(claim.path, bytes, len));
+    free(bytes);
+
+    tty_recovery_cleanup(1200);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(claim.path, &st));
+    ASSERT_TRUE(st.exists);
+    char unsup[1400];
+    snprintf(unsup, sizeof unsup, "%s.unsupported", claim.path);
+    ASSERT_TRUE(tty_file_stat_ex(unsup, &st));
+    ASSERT_FALSE(st.exists);
+
+    tty_recovery_release(&claim);
+    tty_recovery_cleanup(1200);
+    ASSERT_TRUE(tty_file_stat_ex(claim.path, &st));
+    ASSERT_FALSE(st.exists);
+    ASSERT_TRUE(tty_file_stat_ex(unsup, &st));
+    ASSERT_TRUE(st.exists);
 
     close_doc(doc);
     flo_pool_destroy(pool);

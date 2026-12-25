@@ -32,19 +32,25 @@ typedef enum {
 
 /* Atomic replace of `path`: the bytes land in a temp file beside the
  * target (mkstemp), are fsynced, and rename(2) swaps the name in. An
- * existing file keeps its mode; a symlink stays a symlink (the write
- * goes to its target); the directory is fsynced. NOT_DURABLE means the
- * rename happened but the directory sync failed (the new file may not
- * survive a crash). On failure the original file is untouched, the temp
- * file removed, and *out_errno (may be NULL) receives the OS error. */
+ * existing file keeps its mode; owner and xattrs are copied best-effort;
+ * a symlink stays a symlink (the write goes to its target); the directory
+ * is fsynced. Hard links are split: other names keep the old inode and
+ * content. NOT_DURABLE means the rename happened but the directory sync
+ * failed (the new file may not survive a crash). On failure the original
+ * file is untouched, the temp file removed, and *out_errno (may be NULL)
+ * receives the OS error. */
 TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
                                             const uint8_t *bytes, size_t len,
                                             uint32_t *out_errno);
 bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
                            size_t len, uint32_t *out_errno);
 
-/* Test seam: make the next directory fsync fail with `err` (0 = off). */
+/* Test seams: fail the directory fsync / mkstemp / remove / rename. */
 void tty_file_debug_set_dir_sync_fail(int err);
+void tty_file_debug_set_mkstemp_fail(int err);
+void tty_file_debug_set_read_cap(size_t bytes);
+void tty_file_debug_set_remove_fail(int err);
+void tty_file_debug_set_move_fail(int err);
 
 /* Direct single-buffer truncate-and-write into the path's own file
  * object. NOT atomic: for callers that write their own temp file and

@@ -9876,6 +9876,67 @@ UTEST(TtyApp, SyncExecWaitAbortsOnQuitFlag)
     ASSERT_TRUE(tty_exec_wait_reap(pid, tty_exec_now_ms() + 2000, &st));
 }
 
+UTEST(TtyApp, RecoveryDropFailureRetriesOnTick)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    RecEnv env;
+    rec_env_begin(&env, &rec);
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    app_feed(&a, "X");
+    app_step(&a);
+    f.now = 3000000;
+    app_step(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+
+    tty_file_debug_set_remove_fail(EACCES);
+    tty_file_debug_set_move_fail(EACCES);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    tty_file_debug_set_remove_fail(0);
+    tty_file_debug_set_move_fail(0);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+
+    app_step(&a);
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+    tty_app_close(&a);
+    rec_env_end(&env);
+}
+
+UTEST(TtyApp, NonPrivateRecoveryDirDisablesRecovery)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir bad;
+    ASSERT_TRUE(td_make(&bad));
+    ASSERT_EQ(0, chmod(bad.dir, 0755));
+    RecEnv env;
+    rec_env_begin(&env, &bad);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_FALSE(a.rec_enabled);
+    ASSERT_TRUE(strstr(a.msg, "private directory") != NULL);
+    tty_app_close(&a);
+    rec_env_end(&env);
+    ASSERT_EQ(0, chmod(bad.dir, 0700));
+}
+
 UTEST(TtyApp, CloseOnZeroedApp)
 {
     BrdTtyApp a;
