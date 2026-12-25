@@ -1473,6 +1473,142 @@ UTEST_F(FindFixture, MultiLineMatchIsSearchOnly)
     ASSERT_TRUE(line_is(1, "beta"));
 }
 
+static int32_t overlay_count(HWND pane, bool *has_current)
+{
+    int32_t count = -1;
+    BrdFindMatch cur;
+    if (has_current) *has_current = false;
+    win_edit_debug_find_overlay(pane, &count, &cur, has_current);
+    return count;
+}
+
+UTEST_F(FindFixture, HighlightAfterSearchAndClose)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(2, win_find_debug_highlight_count());
+
+    bool has = false;
+    ASSERT_EQ(2, overlay_count(g_edit, &has));
+    ASSERT_TRUE(has);
+
+    win_find_close();
+    ASSERT_EQ(0, win_find_debug_highlight_count());
+    has = true;
+    ASSERT_EQ(0, overlay_count(g_edit, &has));
+    ASSERT_FALSE(has);
+}
+
+UTEST_F(FindFixture, HighlightAfterEditKeepsListDropsCurrent)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(2, win_find_debug_highlight_count());
+
+    win_edit_debug_char(g_edit, L'x', false);   /* replaces the selected match */
+    win_find_on_doc_changed();
+    ASSERT_EQ(1, win_find_debug_highlight_count());
+    bool has = true;
+    ASSERT_EQ(1, overlay_count(g_edit, &has));
+    ASSERT_FALSE(has);
+
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 match") == 0);
+}
+
+UTEST_F(FindFixture, HighlightClearsWhenTextDiverges)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(2, win_find_debug_highlight_count());
+
+    win_find_debug_type(L"beta");
+    ASSERT_EQ(0, win_find_debug_highlight_count());
+    ASSERT_EQ(0, overlay_count(g_edit, NULL));
+}
+
+UTEST_F(FindFixture, HighlightF3WithPanelClosed)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_close();
+    ASSERT_EQ(0, win_find_debug_highlight_count());
+
+    win_find_repeat(g_edit, false);
+    ASSERT_EQ(0, win_find_debug_highlight_count());
+    ASSERT_EQ(0, overlay_count(g_edit, NULL));
+}
+
+UTEST_F(FindFixture, HighlightPaneSwitchClears)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(2, win_find_debug_highlight_count());
+
+    win_find_set_pane(g_edit2);
+    ASSERT_EQ(0, win_find_debug_highlight_count());
+    ASSERT_EQ(0, overlay_count(g_edit, NULL));
+    ASSERT_EQ(0, overlay_count(g_edit2, NULL));
+
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(2, win_find_debug_highlight_count());
+    ASSERT_EQ(2, overlay_count(g_edit2, NULL));
+}
+
+UTEST_F(FindFixture, HighlightCapAndSizeGuard)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    win_find_debug_set_highlight_cap(1);
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(1, win_find_debug_highlight_count());
+
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+
+    win_find_debug_set_highlight_cap(0);
+    win_find_debug_set_highlight_max_bytes(1);
+    win_edit_debug_char(g_edit, L'x', false);
+    win_find_on_doc_changed();
+    ASSERT_EQ(0, win_find_debug_highlight_count());
+    win_find_debug_set_highlight_max_bytes(0);
+}
+
+UTEST_F(FindFixture, HighlightInSelection)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 5);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha", L"");
+    ASSERT_TRUE(win_find_debug_in_selection(true));
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(1, win_find_debug_highlight_count());
+
+    ASSERT_FALSE(win_find_debug_in_selection(false));
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(2, win_find_debug_highlight_count());
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

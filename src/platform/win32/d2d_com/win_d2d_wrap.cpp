@@ -1707,6 +1707,16 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
     rt->base->FillRectangle(&rect, brush);
 }
 
+void brd_d2d_target_stroke_rect(BrdRenderTarget *rt, float x, float y,
+                                float w, float h, float width,
+                                BrdBrush *brush)
+{
+    if (!rt || !rt->base || !brush || w <= 0.0f || h <= 0.0f || width <= 0.0f)
+        return;
+    D2D1_RECT_F rect = { x, y, x + w, y + h };
+    rt->base->DrawRectangle(&rect, brush, width, NULL);
+}
+
 void brd_d2d_target_fill_round_rect(BrdRenderTarget *rt, float x, float y,
                                     float w, float h, float rx, float ry,
                                     BrdBrush *brush)

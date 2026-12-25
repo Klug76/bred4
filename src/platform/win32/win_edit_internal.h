@@ -113,6 +113,9 @@ typedef struct {
      * applied hit live in the frame and core state. */
     bool         find_open;             /* widget open over this pane       */
     BrdFindRange find_range;            /* Find in Selection snapshot       */
+    int32_t      find_overlay_count;    /* test mirror of the renderer list */
+    BrdFindMatch find_overlay_current;
+    bool         find_overlay_has_current;
     uint64_t     find_query_hash;       /* sanitized pattern                */
     uint32_t     find_query_flags;
     bool         find_query_valid;

@@ -30,6 +30,10 @@ typedef enum {
     BRD_FILL_BRACKET,       /* T7 matching bracket cell             */
     BRD_FILL_BRACKET_ERR,   /* unmatched bracket under the caret    */
     BRD_FILL_SCAN_PROGRESS, /* tier-A scan mark at the right edge  */
+    BRD_FILL_FIND_MATCH,    /* find: other matches (dim fill)      */
+    BRD_FILL_FIND_CURRENT,  /* find: current match fill            */
+    BRD_FILL_FIND_OTHER_EDGE,  /* find: HC outline, other matches  */
+    BRD_FILL_FIND_CURRENT_EDGE, /* find: current match outline     */
 } BrdFillKind;
 
 typedef struct {
@@ -55,6 +59,13 @@ typedef struct {
     void          (*set_scan_mark)(EditRenderer *r, float progress);
     /* Recolors the editor: brushes are rebuilt, row caches are kept. */
     void          (*set_theme)(EditRenderer *r, const BrdTheme *theme);
+    /* Replaces the find-match overlay; takes ownership of `matches`
+     * (malloc'd, freed by the renderer). `current` is copied and may point
+     * into `matches`; it is drawn even when it is not in the list. NULL/0
+     * clears the overlay. */
+    void          (*set_find_matches)(EditRenderer *r, BrdFindMatch *matches,
+                                      int32_t count,
+                                      const BrdFindMatch *current);
     void          (*draw)(EditRenderer *r, HWND hwnd, const BrdView *view);
 
     void          (*get_geometry)(EditRenderer *r, const BrdDoc *doc,

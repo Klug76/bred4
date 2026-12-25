@@ -141,3 +141,8 @@ int  win_find_debug_combo_item(int replace_list, int index, WCHAR *out,
 int  win_find_debug_corner(void);
 bool win_find_debug_rect(RECT *out);
 int  win_find_debug_alpha(void);
+/* Find overlay: matches currently handed to the pane, and the test knobs for
+ * the highlight cap and the 8 MiB auto-refresh guard. */
+int32_t win_find_debug_highlight_count(void);
+void win_find_debug_set_highlight_cap(int32_t cap);
+void win_find_debug_set_highlight_max_bytes(unsigned long long bytes);

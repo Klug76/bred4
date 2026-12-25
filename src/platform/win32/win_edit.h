@@ -363,6 +363,11 @@ void win_edit_debug_advance_ms(HWND edit, int ms);
 /* Current sticky vertical goal cell. */
 int32_t win_edit_debug_goal(HWND edit);
 
+/* The find overlay the renderer currently holds (count and the current
+ * match), mirrored in the pane for tests of non-diagnostics builds. */
+void win_edit_debug_find_overlay(HWND edit, int32_t *count,
+                                 BrdFindMatch *current, bool *has_current);
+
 /* Set the wrap caret affinity (a break has two visual sides). */
 void win_edit_debug_set_affinity(HWND edit, bool at_row_end);
 
@@ -439,6 +444,11 @@ bool win_edit_find_next(HWND edit, const uint8_t *pattern, uint32_t len,
 bool win_edit_find_total(HWND edit, const uint8_t *pattern, uint32_t len,
                          uint32_t flags, int32_t *out_total);
 
+/* Same with an explicit Find in Selection range (NULL = the pane's range). */
+bool win_edit_find_total_range(HWND edit, const uint8_t *pattern,
+                               uint32_t len, uint32_t flags,
+                               const BrdFindRange *range, int32_t *out_total);
+
 /* Forget the pane's cached hit and total (query/flags change). */
 void win_edit_find_clear(HWND edit);
 
@@ -468,6 +478,31 @@ bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
 bool win_edit_find_collect(HWND edit, const uint8_t *pattern, uint32_t len,
                            uint32_t flags, BrdFindMatch **out_matches,
                            int32_t *out_count);
+
+/* Capped collect for the live highlight overlay: `range` overrides the
+ * pane's Find in Selection snapshot (NULL = the whole document); the scan
+ * also seeds the pane's count cache and reports the document total. The
+ * caller owns *out_matches. */
+bool win_edit_find_collect_capped(HWND edit, const uint8_t *pattern,
+                                  uint32_t len, uint32_t flags,
+                                  const BrdFindRange *range, int32_t cap,
+                                  BrdFindMatch **out_matches,
+                                  int32_t *out_count, int32_t *out_total);
+
+/* The pane's current find hit (a copy), false when the document changed
+ * since the search. Replace and the overlay use the same range. */
+bool win_edit_find_current(HWND edit, BrdFindMatch *out);
+
+/* Replaces the pane's find overlay; takes ownership of `matches` (freed by
+ * the renderer, or here when the pane has none). `current` is copied and is
+ * drawn even when it is not in the list. NULL/0 clears. */
+void win_edit_set_find_matches(HWND edit, BrdFindMatch *matches,
+                               int32_t count, const BrdFindMatch *current);
+
+/* Document identity and text size for the overlay's staleness and size
+ * guards; 0 when no document is installed. */
+uint32_t win_edit_doc_id(HWND edit);
+size_t win_edit_doc_text_bytes(HWND edit);
 
 /* Initial pattern suggestion for the widget: a single-line STREAM
  * selection (up to 256 bytes), else the word run under the caret.

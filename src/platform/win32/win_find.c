@@ -69,8 +69,11 @@ static int svc_dialog(PCWSTR icon, const WCHAR *instruction,
 #define FIND_ALPHA_PCT    75
 #define FIND_LIVE_TIMER   1
 #define FIND_LIVE_MS      150
-#define FIND_COUNT_TIMER  2
-#define FIND_COUNT_MS     200
+#define FIND_HL_TIMER     2
+#define FIND_HL_MS        200
+#define FIND_HL_CAP       20000
+/* TTY_FIND_LIVE_MAX: above this the live/auto overlay is skipped */
+#define FIND_HL_MAX_BYTES (8u * 1024u * 1024u)
 /* Small replace-all runs apply silently; a confirmation is only useful
  * when a mistake would touch many matches. */
 #define REPLACE_ALL_CONFIRM_MIN 16
@@ -94,6 +97,18 @@ enum {
 
 typedef WCHAR FindHistRow[FIND_TEXT_MAX];
 
+/* Last executed search: the overlay always mirrors this query, not the
+ * controls as they are now (Live off may leave the text unsearched). */
+typedef struct {
+    bool         valid;
+    HWND         pane;
+    uint32_t     doc_id;
+    char         pat[FIND_TEXT_MAX * 4];
+    uint32_t     len;
+    uint32_t     flags;
+    BrdFindRange range;
+} FindSnapshot;
+
 static struct {
     HWND self, parent, pane;
     HWND tooltip;
@@ -109,6 +124,11 @@ static struct {
     bool live;
     bool in_sel;                /* Find in Selection toggle is on */
     BrdFindRange sel_range;     /* snapshot captured when it turned on */
+    FindSnapshot snap;          /* query of the last executed search */
+    int32_t hl_count;           /* matches currently in the overlay */
+    int32_t hl_cap;             /* FIND_HL_CAP; debug-tunable */
+    size_t  hl_max_bytes;       /* FIND_HL_MAX_BYTES; debug-tunable */
+    bool    hl_large_ok;        /* the pending timer may collect a big doc */
     int replacing;              /* a replace call is editing the doc */
     bool confirming;            /* the Replace All dialog is up        */
     bool typed;                 /* the find text changed while live was on */
@@ -211,6 +231,22 @@ static void set_counter_match(int rank, int total)
         swprintf(b, 64, L"%d of ?", rank);
     else
         swprintf(b, 64, L"%d of %d", rank, total);
+    set_counter_text(b);
+}
+
+/* No fresh rank (the document changed since the search): the total is still
+ * exact from the highlight collect. */
+static void set_counter_total(int total)
+{
+    if (total <= 0) {
+        set_counter_text(L"No results");
+        return;
+    }
+    WCHAR b[64];
+    if (total == 1)
+        swprintf(b, 64, L"1 match");
+    else
+        swprintf(b, 64, L"%d matches", total);
     set_counter_text(b);
 }
 
@@ -461,61 +497,115 @@ static void cancel_live_timer(void)
     if (F.self) KillTimer(F.self, FIND_LIVE_TIMER);
 }
 
-static void cancel_count_timer(void)
+static void cancel_hl_timer(void)
 {
-    if (F.self) KillTimer(F.self, FIND_COUNT_TIMER);
+    if (F.self) KillTimer(F.self, FIND_HL_TIMER);
 }
 
-/* Deferred document-wide count after a fast F3: the navigation already
- * found the hit, the counter catches up once the keypress is done. */
-static void count_now(void)
+static void clear_highlight(void)
 {
-    if (!F.pane) return;
-    char pat[FIND_TEXT_MAX * 4];
-    uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
-    if (!plen) return;
-    int32_t total = BRD_FIND_TOTAL_UNKNOWN;
-    if (!win_edit_find_total(F.pane, (const uint8_t *)pat, plen, F.flags,
-                             &total)
-        || total < 0)
+    if (F.pane) win_edit_set_find_matches(F.pane, NULL, 0, NULL);
+    F.hl_count = 0;
+}
+
+/* Remembers the query of the search that is about to run (or just ran):
+ * pattern bytes as passed to the search, flags, the Find in Selection range
+ * and the pane/document identity. */
+static void snap_take(const char *pat, uint32_t len)
+{
+    F.snap.valid = false;
+    if (!F.pane || !pat || !len || len >= sizeof F.snap.pat) return;
+    memcpy(F.snap.pat, pat, len);
+    F.snap.pat[len] = 0;
+    F.snap.len = len;
+    F.snap.flags = F.flags;
+    F.snap.range = F.sel_range;
+    F.snap.pane = F.pane;
+    F.snap.doc_id = win_edit_doc_id(F.pane);
+    F.snap.valid = true;
+}
+
+/* Rebuilds the find overlay from the last executed query. allow_large=false
+ * is the live/auto path: above the 8 MiB guard the overlay stays empty. */
+static void highlight_now(bool allow_large)
+{
+    if (!F.open || !F.pane || !F.snap.valid || F.snap.pane != F.pane
+        || F.snap.doc_id != win_edit_doc_id(F.pane)) {
+        clear_highlight();
         return;
-    BrdFindOutcome o;
-    if (!win_edit_find_state(F.pane, &o) || !o.found) return;
-    set_counter_match(o.rank, total);
+    }
+    if (!allow_large && F.hl_max_bytes
+        && win_edit_doc_text_bytes(F.pane) > F.hl_max_bytes) {
+        clear_highlight();
+        return;
+    }
+
+    BrdFindMatch *all = NULL;
+    int32_t count = 0, total = 0;
+    if (!win_edit_find_collect_capped(F.pane, (const uint8_t *)F.snap.pat,
+                                      F.snap.len, F.snap.flags,
+                                      &F.snap.range, F.hl_cap, &all, &count,
+                                      &total)) {
+        clear_highlight();
+        return;
+    }
+
+    BrdFindMatch cur;
+    bool has_cur = win_edit_find_current(F.pane, &cur);
+    BrdFindOutcome o = { false, 0, 0 };
+    bool fresh = has_cur && win_edit_find_state(F.pane, &o) && o.found;
+    if (fresh) {
+        int32_t known = total;
+        int32_t t2 = BRD_FIND_TOTAL_UNKNOWN;
+        if (win_edit_find_total_range(F.pane, (const uint8_t *)F.snap.pat,
+                                      F.snap.len, F.snap.flags,
+                                      &F.snap.range, &t2)
+            && t2 >= 0)
+            known = t2;
+        set_counter_match(o.rank, known);
+    } else {
+        has_cur = false;
+        set_counter_total(total);
+    }
+
+    if (count <= 0) {
+        free(all);
+        all = NULL;
+    }
+    win_edit_set_find_matches(F.pane, all, count, has_cur ? &cur : NULL);
+    F.hl_count = all ? count : 0;
 }
 
-static void schedule_count(void)
+static void schedule_highlight(bool allow_large)
 {
     if (!F.self || !F.pane) return;
-    cancel_count_timer();
-    if (!F.headless && SetTimer(F.self, FIND_COUNT_TIMER, FIND_COUNT_MS, NULL))
+    cancel_hl_timer();
+    F.hl_large_ok = allow_large;
+    if (!F.headless && SetTimer(F.self, FIND_HL_TIMER, FIND_HL_MS, NULL))
         return;
-    count_now();
+    highlight_now(allow_large);
 }
 
 /* The live path never toasts or writes history: every keystroke would
  * otherwise spam both. The counter is the only feedback. */
 static void live_search_now(int32_t anchor_row, uint32_t anchor_col)
 {
-    cancel_count_timer();
+    cancel_hl_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
     if (!plen) {
         set_counter_text(L"\u2014");
+        clear_highlight();
+        F.snap.valid = false;
         return;
     }
     BrdFindOutcome o;
     win_edit_find_live(F.pane, (const uint8_t *)pat, plen, F.flags, F.wrap,
                        anchor_row, anchor_col, &o);
-    if (o.found) {
-        set_counter_match(o.rank, o.total);
-        find_avoid_occlusion();
-    } else if (o.total == 0) {
-        set_counter_text(L"No results");
-    } else {
-        set_counter_text(L"No more matches");
-    }
+    if (o.found) find_avoid_occlusion();
+    snap_take(pat, plen);
+    highlight_now(false);
 }
 
 static void schedule_live_search(void)
@@ -529,12 +619,14 @@ static void schedule_live_search(void)
 static void do_search(bool backward, bool restart)
 {
     cancel_live_timer();
-    cancel_count_timer();
+    cancel_hl_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
     if (!plen) {
         set_counter_text(L"\u2014");
+        clear_highlight();
+        F.snap.valid = false;
         return;
     }
     remember_find();
@@ -545,7 +637,6 @@ static void do_search(bool backward, bool restart)
     if (o.found) {
         set_counter_match(o.rank, o.total);
         find_avoid_occlusion();
-        if (o.total < 0) schedule_count();
     } else {
         int32_t total = o.total;
         if (total < 0) {
@@ -561,14 +652,18 @@ static void do_search(bool backward, bool restart)
             win_toast_show(L"No more matches.");
         }
     }
+    snap_take(pat, plen);
+    highlight_now(true);
 }
 
 static void do_replace_one(void)
 {
     if (F.replacing || F.confirming) return;
     cancel_live_timer();
-    cancel_count_timer();
+    cancel_hl_timer();
     if (!F.pane) return;
+    clear_highlight();
+    F.snap.valid = false;
     char pat[FIND_TEXT_MAX * 4];
     char rep[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
@@ -577,6 +672,7 @@ static void do_replace_one(void)
     remember_find();
     remember_replace();
 
+    const bool had_range = F.sel_range.active;
     BrdFindOutcome o;
     F.replacing++;
     bool ok = win_edit_replace_one(F.pane, (const uint8_t *)pat, plen,
@@ -604,14 +700,20 @@ static void do_replace_one(void)
     /* byte columns in the snapshot no longer anchor after an edit */
     sel_range_clear();
     find_avoid_occlusion();
+    if (!had_range) {
+        snap_take(pat, plen);
+        highlight_now(true);
+    }
 }
 
 static void do_replace_all(void)
 {
     if (F.replacing || F.confirming) return;
     cancel_live_timer();
-    cancel_count_timer();
+    cancel_hl_timer();
     if (!F.pane) return;
+    clear_highlight();
+    F.snap.valid = false;
     char pat[FIND_TEXT_MAX * 4];
     char rep[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
@@ -620,6 +722,7 @@ static void do_replace_all(void)
     remember_find();
     remember_replace();
 
+    const bool had_range = F.sel_range.active;
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     bool collected = win_edit_find_collect(F.pane, (const uint8_t *)pat,
@@ -681,7 +784,12 @@ static void do_replace_all(void)
     WCHAR msg[128];
     swprintf(msg, 128, L"Replaced %d occurrence(s).", replaced);
     win_toast_show(msg);
-    set_counter_text(L"No results");
+    if (!had_range) {
+        snap_take(pat, plen);
+        highlight_now(true);
+    } else {
+        set_counter_text(L"No results");
+    }
 }
 
 /* ── layout ──────────────────────────────────────────────────────────── */
@@ -964,7 +1072,7 @@ static void find_avoid_occlusion(void)
 static void on_toggle(void)
 {
     read_options();
-    cancel_count_timer();
+    cancel_hl_timer();
     char pat[FIND_TEXT_MAX * 4];
     if (read_text_utf8(F.combo_find, pat, (int)sizeof pat) > 0)
         do_search(false, true);   /* re-evaluate the current match */
@@ -1067,8 +1175,17 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (id) {
         case FC_FIND:
             if (code == CBN_EDITCHANGE || code == CBN_SELCHANGE) {
-                cancel_count_timer();
+                cancel_hl_timer();
                 if (F.pane) win_edit_find_clear(F.pane);
+                char now[FIND_TEXT_MAX * 4];
+                uint32_t nl = read_text_utf8(F.combo_find, now,
+                                             (int)sizeof now);
+                if (!F.snap.valid || nl != F.snap.len
+                    || memcmp(now, F.snap.pat, nl) != 0) {
+                    /* the box no longer shows the last searched query */
+                    clear_highlight();
+                    F.snap.valid = false;
+                }
                 update_action_buttons();
                 if (F.live) {
                     F.typed = true;
@@ -1088,7 +1205,7 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case FC_SEL:
             if (code == BN_CLICKED) {
-                cancel_count_timer();
+                cancel_hl_timer();
                 bool on = SendMessageW(F.btn_sel, BM_GETCHECK, 0, 0)
                           == BST_CHECKED;
                 if (on && !sel_range_capture()) {
@@ -1130,9 +1247,9 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             live_search_now(-1, 0);
             return 0;
         }
-        if (wp == FIND_COUNT_TIMER) {
-            KillTimer(wnd, FIND_COUNT_TIMER);
-            count_now();
+        if (wp == FIND_HL_TIMER) {
+            KillTimer(wnd, FIND_HL_TIMER);
+            highlight_now(F.hl_large_ok);
             return 0;
         }
         break;
@@ -1184,7 +1301,7 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         bool headless = F.headless;
         HWND parent = F.parent;
         cancel_live_timer();
-        cancel_count_timer();
+        cancel_hl_timer();
         win_edit_set_find_open(find_pane(0), false);
         win_edit_set_find_open(find_pane(1), false);
         if (F.font) DeleteObject(F.font);
@@ -1209,7 +1326,7 @@ static void widget_abandon(void)
 {
     bool headless = F.headless;
     cancel_live_timer();
-    cancel_count_timer();
+    cancel_hl_timer();
     if (F.self) DestroyWindow(F.self);
     if (F.font) DeleteObject(F.font);
     memset(&F, 0, sizeof F);
@@ -1251,12 +1368,17 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     if (F.inited) return true;
     bool headless = F.headless;
     bool fail_once = g_fail_init_pending;
+    const int32_t hl_cap = F.hl_cap > 0 ? F.hl_cap : FIND_HL_CAP;
+    const size_t hl_max = F.hl_max_bytes > 0 ? F.hl_max_bytes
+                                             : FIND_HL_MAX_BYTES;
     g_fail_init_pending = false;
     g_parent = parent;
     g_inst = inst;
     memset(&F, 0, sizeof F);
     F.headless = headless;
     F.parent = parent;
+    F.hl_cap = hl_cap;
+    F.hl_max_bytes = hl_max;
 
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof wc);
@@ -1374,7 +1496,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
 void win_find_destroy(void)
 {
     cancel_live_timer();
-    cancel_count_timer();
+    cancel_hl_timer();
     if (F.typed) remember_find();
     prefs_save();
     if (F.self) DestroyWindow(F.self);
@@ -1413,8 +1535,25 @@ void win_find_layout(HWND parent)
 void win_find_on_doc_changed(void)
 {
     if (!F.inited || F.replacing) return;
-    cancel_count_timer();
-    if (F.in_sel) sel_range_clear();
+    cancel_hl_timer();
+    clear_highlight();
+    if (F.in_sel) {
+        /* the snapshot's byte range no longer anchors after the edit */
+        sel_range_clear();
+        F.snap.valid = false;
+        return;
+    }
+    if (F.open && F.snap.valid) schedule_highlight(false);
+}
+
+static void find_target_pane(HWND pane)
+{
+    if (F.pane && F.pane != pane) {
+        win_edit_set_find_matches(F.pane, NULL, 0, NULL);
+        F.hl_count = 0;
+        F.snap.valid = false;
+    }
+    F.pane = pane;
 }
 
 void win_find_set_avoid_occlusion(bool on)
@@ -1432,13 +1571,13 @@ void win_find_set_avoid_occlusion(bool on)
 void win_find_set_pane(HWND pane)
 {
     if (!F.inited || !pane) return;
-    cancel_count_timer();
+    cancel_hl_timer();
     if (F.open && F.pane && F.pane != pane) {
         win_edit_set_find_open(F.pane, false);
         win_edit_set_find_open(pane, true);
     }
     if (F.pane != pane) sel_range_clear();
-    F.pane = pane;
+    find_target_pane(pane);
     if (F.headless && F.headless_focus
         && (F.headless_focus == F.self
             || IsChild(F.self, F.headless_focus)))
@@ -1456,8 +1595,8 @@ void win_find_open(HWND pane, bool with_replace)
         if (!g_parent || !g_inst) return;
         if (!win_find_init(g_parent, g_inst)) return;
     }
-    cancel_count_timer();
-    F.pane = pane;
+    cancel_hl_timer();
+    find_target_pane(pane);
     prefs_load();
 
     bool just_opened = !F.open;
@@ -1511,7 +1650,9 @@ void win_find_close(void)
 {
     if (!F.inited || !F.open) return;
     cancel_live_timer();
-    cancel_count_timer();
+    cancel_hl_timer();
+    clear_highlight();
+    F.snap.valid = false;
     sel_range_clear();
     /* the live query was actually searched: keep it for F3 and history */
     if (F.typed) {
@@ -1530,7 +1671,7 @@ void win_find_close(void)
 void win_find_repeat(HWND pane, bool backward)
 {
     if (!F.inited) return;
-    F.pane = pane;
+    find_target_pane(pane);
     /* an open widget searches whatever is typed, not the last committed
      * pattern: F3 must not overwrite the live query */
     if (F.open) {
@@ -1732,6 +1873,21 @@ int win_find_debug_corner(void)
 int win_find_debug_alpha(void)
 {
     return F.inited ? (int)F.alpha : -1;
+}
+
+int32_t win_find_debug_highlight_count(void)
+{
+    return F.inited ? F.hl_count : -1;
+}
+
+void win_find_debug_set_highlight_cap(int32_t cap)
+{
+    F.hl_cap = cap > 0 ? cap : FIND_HL_CAP;
+}
+
+void win_find_debug_set_highlight_max_bytes(unsigned long long bytes)
+{
+    F.hl_max_bytes = (size_t)bytes;
 }
 
 bool win_find_debug_rect(RECT *out)

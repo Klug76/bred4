@@ -521,6 +521,7 @@ Trim — сдвиг `head` и освобождение целых чанков, 
 - Handles моста типизированы forward-declared COM-интерфейсами; `BrdRenderTarget` — непрозрачный объект-цель (Hwnd/WIC/D3D) с указателем `base` (`ID2D1RenderTarget`) для отрисовки; resize/present/release диспетчеризуются по виду внутри `win_d2d_wrap.cpp`. WIC-обёртка живёт внутри PNG-канваса (`owns_base=false`).
 - Диагностика renderer (`record_*`, `render_png`, `debug_slice_*`, статистика кэша) существует только под `BRED4_RENDER_DIAGNOSTICS` (define у `test_render_win32`); production vtable содержит лишь отрисовку и геометрию.
 - Кэш рядов — open-addressing hash по полному ключу (`doc_id/row/slice/versions`) с intrusive LRU (`O(1)` hit/evict); ёмкость `max(256, viewport_rows*2+8)` с потолком 4096, память — куча (не пул). В `compute_fills` буфер fill'ов живёт в renderer и растёт под viewport (`2*viewport_rows+12+brk_len0+brk_len1`: block-выделение даёт два fill'а на строку); дроп или отказ аллокации пишется ERROR раз на renderer.
+- Оверлей поиска рисуется из тех же fill'ов: `compute_fills` раскладывает видимые матчи в `BRD_FILL_FIND_MATCH`/`BRD_FILL_FIND_CURRENT` (многострочный матч — фрагмент на строку, wrap клипует по `start_byte`/`end_byte`, нулевые по ширине пропускаются), лимит 2048 фрагментов на кадр, дроп — `find_fragments_dropped` и один WARN; буфер fill'ов расширен на `2*2048+2`. Текущий матч идёт первым и перекрывает остальные, заливки поиска — ниже `BRD_FILL_SEL` (выделение читаемо поверх), контуры — после скобок через `DrawRectangle` 1 DIP с inset из темы. Светлая тема: заливка `#D6F5F0`, текущий `#9FE3D0`, контур `#0F5A4C`; тёмная — `#4A421F`, `#6B4A00`, `#FFB84D`; контур у прочих совпадений есть только в HC (`COLOR_WINDOWTEXT`, inset 2 DIP), текущий в HC — selection-blend плюс `COLOR_HIGHLIGHTTEXT`. PNG-канвас оверлей не рисует (кисти — под конкретную цель).
 - D3D-бэкенд (M8, реализован 19.11): тот же vtable; `brd_render_set_backend` (default D2D, приложение — Auto из `[settings] renderer`) выбирает цель. Создание — только runtime QI: `ID2D1Factory1`, `IDWriteFactory4`, затем `D3D11CreateDevice` (BGRA, WARP-фолбэк), `IDXGIDevice → adapter → IDXGIFactory2` (без импорта `CreateDXGIFactory2`), flip-свопчейн (`FLIP_DISCARD`→`FLIP_SEQUENTIAL`), `ID2D1DeviceContext4`, bitmap из DXGI-surface; `Present` в `end_draw`, `DXGI_STATUS_OCCLUDED` — успех. Вся отрисовка идёт через `base`, 96 DPI identity; дочерние окна панелей поддерживаются.
 - Цветные глифы (D3D + DC4): слоты `FONT_BASE/CJK/SYMBOL/EMOJI`; на цветной цели эмодзи-слот берёт Segoe UI Emoji, а кластеры с VS16/enclosing keycap уводятся в него; на монохромной цели порядок обратный (Symbol первым), картинка HwndRT не меняется. Цветной кластер рисуется отдельным под-раном: `IDWriteFactory4::TranslateColorGlyphRun` → bitmap-слои `DrawColorBitmapGlyphRun`, COLR — `DrawGlyphRun` цветом слоя, SVG — контур; формат слоя — **битовые флаги** (`TRUETYPE|COLR` = 0x5), диспетч только по битам. Вокруг — клип по слоту кластера; прогон идёт естественными advances: уже слота — центрируется (`(slot − run)/2`), шире (advance Segoe UI Emoji 1.37 em против 1.1 em двух клеток) — равномерно **вписывается масштабом** `slot/run` через трансформацию рендер-таргета (`SetTransform(fit * prev)` после `PushAxisAlignedClip`, восстановление до `Pop`; bitmap-слои — `SNAP_OPTION_DISABLE`), так что глиф виден целиком и не режется по высоте строки. Сетка и ядро не меняются; бокс прогона — `Σ new_advances`, но никогда шире слота (ZWJ-цепочка может отдать первой DW-группе весь слот и аллоцировать компоненты повторно). `BrdGlyphCluster.color` — признак цветного кластера; на цели без цветных слоёв (HwndRT, Win7, PNG-канвас) тот же бокс и fit-масштаб применяет `draw_mono_fitted` к обычному `DrawGlyphRun` — эмодзи больше не наезжает на соседнюю клетку.
 
@@ -725,6 +726,18 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   декодирует escape-конвенцию полей, санитизирует паттерн, логирует, держит
   виджет/счётчик/prefill, замена — doc-API (многострочная — через
   `brd_doc_replace_block`).
+- Оверлей поиска (win32, 2026-12-25): пока виджет открыт, `win_find` держит
+  снимок запроса (паттерн, флаги, диапазон Find in Selection, панель,
+  `doc_id`) и после каждого поиска отдаёт панели список совпадений
+  (`win_edit_find_collect_capped`, cap 20000, total — `brd_edit_find_total_range`)
+  плюс текущий матч (`win_edit_find_current`, свежий только по своему
+  `doc_id`+`content_version`). Правка чистит оверлей сразу и планирует
+  пересборку через 200 мс (в headless таймер идёт синхронно), но документы
+  крупнее 8 MiB (`brd_doc_text_bytes`) авто-пересчёт не получают — только
+  ручной поиск. Смена панели, закрытие виджета, расхождение текста в поле и
+  правка под Find in Selection сбрасывают снимок/оверлей (устаревший
+  диапазон не переякоривается); F3 при закрытом виджете оверлея не даёт,
+  `set_doc` очищает его на новой загрузке.
 - Мульти-каретка (Т14, 2026-11-18): `BLOCK` с `blk_c0 == blk_c1` и
   `blk_r0 < blk_r1` — выровненная ось, по каретке на строку в общей клетке;
   короткие строки виртуальны, X-координата не рассыпается (поведение большой

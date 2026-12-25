@@ -26,6 +26,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    win_edit_set_find_matches(edit, NULL, 0, NULL);
     win_edit_tip_hide(st);
     /* the session closes the outgoing document before installing the new
      * one: point the view at the new doc first, or the geometry reads the

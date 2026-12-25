@@ -177,6 +177,9 @@ void    brd_d2d_brush_release(BrdBrush *brush);
 
 void    brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
                                  float w, float h, BrdBrush *brush);
+void    brd_d2d_target_stroke_rect(BrdRenderTarget *rt, float x, float y,
+                                   float w, float h, float width,
+                                   BrdBrush *brush);
 void    brd_d2d_target_fill_round_rect(BrdRenderTarget *rt, float x, float y,
                                        float w, float h, float rx, float ry,
                                        BrdBrush *brush);

@@ -19,3 +19,7 @@
 <!-- LOG -->; далее 2026-11-17 (paste-конверсия отступов, handoff после E6/paste): `archive/memo-full-2026-11-17d.md`
 <!-- LOG -->; далее 2026-11-17 (handoff Т14, очистка приватных ассетов): `archive/memo-full-2026-11-17f.md`
 <!-- LOG -->; далее 2026-12-15…12-18 (скриншоты статьи, Bred3/UTF-8, Open/Save, техническая вычитка): `archive/memo-log-windows-2026-12-18.md`
+<!-- LOG -->; далее 2026-12-18…12-19 (вычитка статьи, SV diagnostics): `archive/memo-log-windows-2026-12-19.md`
+<!-- LOG -->; далее 2026-12-19…12-21 (цветной эмодзи в слот, Windows elevated save через pipe): `archive/memo-log-windows-2026-12-21.md`
+<!-- LOG -->; далее 2026-12-21…12-23 (VM-приёмка elevated save, TTY elevated-save): `archive/memo-log-windows-2026-12-23.md`
+<!-- LOG -->; далее 2026-12-23…12-25 (TTY elevated save, апдейтер/UAC, аудит P3, подсветка поиска): `archive/memo-log-windows-2026-12-25.md`

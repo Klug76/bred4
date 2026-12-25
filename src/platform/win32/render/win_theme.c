@@ -18,6 +18,11 @@ static const BrdTheme k_light = {
     .scan_progress = C(0.10f, 0.45f, 0.90f, 0.50f),
     .error = C(0.804f, 0.192f, 0.192f, 1.0f),
     .warn  = C(0.749f, 0.533f, 0.012f, 1.0f),
+    .find  = C(0.839f, 0.961f, 0.941f, 1.00f),
+    .find_current = C(0.624f, 0.890f, 0.816f, 1.00f),
+    .find_edge = C(0.059f, 0.353f, 0.298f, 1.00f),
+    .find_other_edge = C(0.000f, 0.000f, 0.000f, 0.00f),
+    .find_edge_inset = 0.5f,
     .syntax = {
         C(0.00f, 0.50f, 0.00f, 1.0f),   /* comment  */
         C(0.64f, 0.08f, 0.08f, 1.0f),   /* string   */
@@ -50,6 +55,11 @@ static const BrdTheme k_dark = {
     .scan_progress = C(0.35f, 1.00f, 0.40f, 0.50f),
     .error = C(0.957f, 0.278f, 0.278f, 1.0f),
     .warn  = C(0.800f, 0.655f, 0.000f, 1.0f),
+    .find  = C(0.290f, 0.259f, 0.122f, 1.00f),
+    .find_current = C(0.420f, 0.290f, 0.000f, 1.00f),
+    .find_edge = C(1.000f, 0.722f, 0.302f, 1.00f),
+    .find_other_edge = C(0.000f, 0.000f, 0.000f, 0.00f),
+    .find_edge_inset = 0.5f,
     .syntax = {
         C(0.416f, 0.600f, 0.333f, 1.0f),   /* comment  */
         C(0.808f, 0.569f, 0.471f, 1.0f),   /* string   */
@@ -116,6 +126,11 @@ static void init_system_colors(BrdTheme *theme)
     theme->scan_progress = from_sys(COLOR_HIGHLIGHT, 0.5f);
     theme->error         = from_sys(COLOR_WINDOWTEXT, 1.0f);
     theme->warn          = from_sys(COLOR_WINDOWTEXT, 1.0f);
+    theme->find          = from_sys(COLOR_WINDOW, 0.0f);
+    theme->find_current  = theme->sel;
+    theme->find_edge     = from_sys(COLOR_HIGHLIGHTTEXT, 1.0f);
+    theme->find_other_edge = from_sys(COLOR_WINDOWTEXT, 1.0f);
+    theme->find_edge_inset = 2.0f;
     for (int i = 0; i < BRD_THEME_SYNTAX_MAX; i++)
         theme->syntax[i] = from_ref(fg, 1.0f);
 }
@@ -123,6 +138,7 @@ static void init_system_colors(BrdTheme *theme)
 void win_theme_init(BrdTheme *theme, int kind)
 {
     if (!theme) return;
+    memset(theme, 0, sizeof *theme);
     if (kind == WIN_THEME_DARK) {
         *theme = k_dark;
     } else if (kind == WIN_THEME_SYSTEM) {
@@ -139,7 +155,7 @@ unsigned win_theme_system_stamp(void)
 {
     static const int indices[] = {
         COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_GRAYTEXT, COLOR_BTNFACE,
-        COLOR_HIGHLIGHT,
+        COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
     };
     unsigned hash = 2166136261u;
     for (size_t i = 0; i < sizeof indices / sizeof indices[0]; i++) {

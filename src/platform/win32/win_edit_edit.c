@@ -685,8 +685,9 @@ bool win_edit_find_next(HWND hwnd, const uint8_t *pattern, uint32_t len,
     return found;
 }
 
-bool win_edit_find_total(HWND hwnd, const uint8_t *pattern, uint32_t len,
-                         uint32_t flags, int32_t *out_total)
+bool win_edit_find_total_range(HWND hwnd, const uint8_t *pattern,
+                               uint32_t len, uint32_t flags,
+                               const BrdFindRange *range, int32_t *out_total)
 {
     if (out_total) *out_total = BRD_FIND_TOTAL_UNKNOWN;
     EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -699,12 +700,19 @@ bool win_edit_find_total(HWND hwnd, const uint8_t *pattern, uint32_t len,
     find_flags_sync(st, flags);
 
     BrdFindQuery q = { flags, pat, plen };
-    q.range = st->find_range;
+    q.range = range ? *range : st->find_range;
     int32_t total = 0;
     bool ok = brd_edit_find_total(&st->core, &q, &total);
     free(pat);
     if (ok && out_total) *out_total = total;
     return ok;
+}
+
+bool win_edit_find_total(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                         uint32_t flags, int32_t *out_total)
+{
+    return win_edit_find_total_range(hwnd, pattern, len, flags, NULL,
+                                     out_total);
 }
 
 void win_edit_find_clear(HWND edit)
@@ -789,6 +797,76 @@ bool win_edit_find_collect(HWND hwnd, const uint8_t *pattern, uint32_t len,
     bool ok = brd_find_collect(st->core.view.doc, &q, out_matches, out_count);
     free(pat);
     return ok;
+}
+
+bool win_edit_find_collect_capped(HWND hwnd, const uint8_t *pattern,
+                                  uint32_t len, uint32_t flags,
+                                  const BrdFindRange *range, int32_t cap,
+                                  BrdFindMatch **out_matches,
+                                  int32_t *out_count, int32_t *out_total)
+{
+    if (out_matches) *out_matches = NULL;
+    if (out_count) *out_count = 0;
+    if (out_total) *out_total = 0;
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st || !st->core.view.doc || !out_matches || !out_count) return false;
+
+    uint32_t plen = 0;
+    uint8_t *pat = find_pattern(pattern, len, &plen);
+    if (!pat) return false;
+
+    BrdFindQuery q = { flags, pat, plen };
+    if (range) q.range = *range;
+    bool ok = brd_edit_find_collect(&st->core, &q, cap, out_matches, out_count,
+                                    out_total);
+    free(pat);
+    return ok;
+}
+
+bool win_edit_find_current(HWND hwnd, BrdFindMatch *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    const BrdFindMatch *hit = st ? brd_edit_find_hit(&st->core) : NULL;
+    if (!hit || !out) return false;
+    *out = *hit;
+    return true;
+}
+
+void win_edit_set_find_matches(HWND hwnd, BrdFindMatch *matches,
+                               int32_t count, const BrdFindMatch *current)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st || !st->renderer || !st->vt) {
+        free(matches);
+        return;
+    }
+    st->find_overlay_count = matches ? count : 0;
+    st->find_overlay_has_current = current != NULL;
+    if (current) st->find_overlay_current = *current;
+    st->vt->set_find_matches(st->renderer, matches, count, current);
+}
+
+uint32_t win_edit_doc_id(HWND hwnd)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    return st && st->core.view.doc ? st->core.view.doc->doc_id : 0;
+}
+
+size_t win_edit_doc_text_bytes(HWND hwnd)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    return st && st->core.view.doc
+         ? brd_doc_text_bytes(st->core.view.doc) : 0;
+}
+
+void win_edit_debug_find_overlay(HWND hwnd, int32_t *count,
+                                 BrdFindMatch *current, bool *has_current)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (count) *count = st ? st->find_overlay_count : 0;
+    if (has_current) *has_current = st && st->find_overlay_has_current;
+    if (current && st && st->find_overlay_has_current)
+        *current = st->find_overlay_current;
 }
 
 bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,

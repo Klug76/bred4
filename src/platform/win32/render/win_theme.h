@@ -27,6 +27,14 @@ typedef struct {
     BrdThemeColor scan_progress;
     BrdThemeColor error;      /* diagnostic squiggle */
     BrdThemeColor warn;       /* diagnostic warning squiggle */
+    /* Find overlay: other matches, the current match, the current outline and
+     * the high-contrast outline for other matches (alpha 0 elsewhere). The
+     * outline is drawn inside the fill, inset by find_edge_inset. */
+    BrdThemeColor find;
+    BrdThemeColor find_current;
+    BrdThemeColor find_edge;
+    BrdThemeColor find_other_edge;
+    float         find_edge_inset;
     BrdThemeColor syntax[BRD_THEME_SYNTAX_MAX];
 } BrdTheme;
 

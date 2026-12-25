@@ -4079,6 +4079,357 @@ UTEST(render, HwndTargetResizeZero)
     brd_d2d_factory_release(f);
 }
 
+/* ── find overlay ──────────────────────────────────────────────────── */
+
+static BrdFindMatch find_match(int32_t row, uint32_t col, uint32_t len)
+{
+    BrdFindMatch m;
+    m.row = row;
+    m.col = col;
+    m.len = len;
+    m.end_row = row;
+    m.end_col = col + len;
+    return m;
+}
+
+static uint32_t count_fill_kind(const BrdFillRect *f, uint32_t n, uint8_t kind)
+{
+    uint32_t c = 0;
+    for (uint32_t i = 0; i < n; i++)
+        if (f[i].kind == kind) c++;
+    return c;
+}
+
+static EditRenderer *fresh_renderer(BrdDoc *doc, uint32_t rows)
+{
+    EditRenderer *ren = g_vt->create(g_wnd, 96);
+    if (!ren) return NULL;
+    float cw = 0.0f, lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+    g_vt->get_geometry(ren, doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw;
+    (void)pl;
+    (void)pr;
+    g_vt->resize(ren, 1200, (UINT)(pt + (float)rows * lh + 4.0f));
+    return ren;
+}
+
+static void free_doc_bundle(BrdDoc *doc, FloPool *pool)
+{
+    BrdFile *file = doc->file;
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, find_matches_paint)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aaaa", 5, &pool);
+    ASSERT_TRUE(doc != NULL);
+    EditRenderer *ren = fresh_renderer(doc, 5);
+    ASSERT_TRUE(ren != NULL);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(3, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0] = find_match(0, 0, 2);
+    m[1] = find_match(1, 0, 2);
+    m[2] = find_match(4, 2, 2);
+    g_vt->set_find_matches(ren, m, 3, &m[1]);
+
+    BrdView view = { .doc = doc };
+    BrdFillRect *fills = (BrdFillRect *)calloc(4096, sizeof *fills);
+    ASSERT_TRUE(fills != NULL);
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 4096);
+    ASSERT_EQ(2u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    ASSERT_EQ(1u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT));
+    ASSERT_EQ(1u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT_EDGE));
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_OTHER_EDGE));
+    for (uint32_t i = 0; i < n; i++)
+        if (fills[i].kind == BRD_FILL_FIND_CURRENT)
+            ASSERT_EQ(1, fills[i].row);
+
+    g_vt->set_find_matches(ren, NULL, 0, NULL);
+    n = g_vt->record_frame_fills(ren, &view, fills, 4096);
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT));
+
+    /* the current match may be outside the collected list (rank > cap) */
+    BrdFindMatch *two = (BrdFindMatch *)calloc(2, sizeof *two);
+    ASSERT_TRUE(two != NULL);
+    two[0] = find_match(0, 0, 1);
+    two[1] = find_match(1, 0, 1);
+    const BrdFindMatch cur = find_match(3, 0, 1);
+    g_vt->set_find_matches(ren, two, 2, &cur);
+    n = g_vt->record_frame_fills(ren, &view, fills, 4096);
+    ASSERT_EQ(2u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    ASSERT_EQ(1u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT));
+
+    free(fills);
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
+UTEST(render, find_matches_multiline)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aa", 3, &pool);
+    ASSERT_TRUE(doc != NULL);
+    EditRenderer *ren = fresh_renderer(doc, 3);
+    ASSERT_TRUE(ren != NULL);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(1, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0].row = 0;
+    m[0].col = 1;
+    m[0].len = 1;
+    m[0].end_row = 1;
+    m[0].end_col = 1;
+    g_vt->set_find_matches(ren, m, 1, NULL);
+
+    BrdView view = { .doc = doc };
+    BrdFillRect *fills = (BrdFillRect *)calloc(64, sizeof *fills);
+    ASSERT_TRUE(fills != NULL);
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 64);
+    ASSERT_EQ(2u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    bool row0 = false, row1 = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (fills[i].kind != BRD_FILL_FIND_MATCH) continue;
+        if (fills[i].row == 0) row0 = true;
+        if (fills[i].row == 1) row1 = true;
+    }
+    ASSERT_TRUE(row0 && row1);
+
+    free(fills);
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
+UTEST(render, find_matches_wrap)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 35);
+    ASSERT_TRUE(doc != NULL);
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 10));
+    EditRenderer *ren = fresh_renderer(doc, 4);
+    ASSERT_TRUE(ren != NULL);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(1, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0] = find_match(0, 8, 6);          /* cells 8..14: crosses row 0/1 */
+    g_vt->set_find_matches(ren, m, 1, NULL);
+
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w };
+    BrdFillRect *fills = (BrdFillRect *)calloc(64, sizeof *fills);
+    ASSERT_TRUE(fills != NULL);
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 64);
+    ASSERT_EQ(2u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    float y0 = -1.0f, y1 = -1.0f;
+    for (uint32_t i = 0; i < n; i++) {
+        if (fills[i].kind != BRD_FILL_FIND_MATCH) continue;
+        if (y0 < 0.0f) y0 = fills[i].y;
+        else y1 = fills[i].y;
+    }
+    ASSERT_TRUE(y0 >= 0.0f && y1 > y0);
+
+    free(fills);
+    brd_wrap_destroy(w);
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
+UTEST(render, find_matches_cap)
+{
+    ASSERT_TRUE(ensure_renderer());
+    char line[31];
+    memset(line, 'a', 30);
+    line[30] = 0;
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc(line, 100, &pool);
+    ASSERT_TRUE(doc != NULL);
+    EditRenderer *ren = fresh_renderer(doc, 100);
+    ASSERT_TRUE(ren != NULL);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(3000, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    int32_t k = 0;
+    for (int32_t r = 0; r < 100; r++)
+        for (uint32_t c = 0; c < 30; c++)
+            m[k++] = find_match(r, c, 1);
+    g_vt->set_find_matches(ren, m, k, NULL);
+
+    BrdView view = { .doc = doc };
+    BrdFillRect *fills = (BrdFillRect *)calloc(8192, sizeof *fills);
+    ASSERT_TRUE(fills != NULL);
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 8192);
+    uint32_t drawn = count_fill_kind(fills, n, BRD_FILL_FIND_MATCH);
+    ASSERT_TRUE(drawn > 0);
+    ASSERT_TRUE(drawn <= 2048u);
+
+    free(fills);
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
+UTEST(render, find_matches_short_buffer)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aaaa", 5, &pool);
+    ASSERT_TRUE(doc != NULL);
+    EditRenderer *ren = fresh_renderer(doc, 5);
+    ASSERT_TRUE(ren != NULL);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(3, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0] = find_match(0, 0, 2);
+    m[1] = find_match(1, 0, 2);
+    m[2] = find_match(4, 0, 2);
+    g_vt->set_find_matches(ren, m, 3, NULL);
+
+    BrdView view = { .doc = doc };
+    view.has_selection = true;
+    view.sel_mode = BRD_SEL_STREAM;
+    view.sel_row0 = 0;
+    view.sel_col0 = 0;
+    view.sel_row1 = 0;
+    view.sel_col1 = 2;
+    view.caret_row = 0;
+    view.caret_col = 0;
+    view.caret_visible = true;
+    view.show_crosshair = true;
+
+    BrdFillRect fills[8];
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 4);
+    ASSERT_EQ(4u, n);
+    ASSERT_EQ(BRD_FILL_CARET, fills[0].kind);
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+
+    n = g_vt->record_frame_fills(ren, &view, fills, 8);
+    ASSERT_TRUE(count_fill_kind(fills, n, BRD_FILL_FIND_MATCH) > 0);
+
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
+UTEST(render, find_matches_hc)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aaaa", 5, &pool);
+    ASSERT_TRUE(doc != NULL);
+    EditRenderer *ren = fresh_renderer(doc, 5);
+    ASSERT_TRUE(ren != NULL);
+    BrdTheme sys;
+    win_theme_init(&sys, WIN_THEME_SYSTEM);
+    g_vt->set_theme(ren, &sys);
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(3, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0] = find_match(0, 0, 2);
+    m[1] = find_match(1, 0, 2);
+    m[2] = find_match(4, 0, 2);
+    g_vt->set_find_matches(ren, m, 3, &m[1]);
+
+    BrdView view = { .doc = doc };
+    BrdFillRect *fills = (BrdFillRect *)calloc(64, sizeof *fills);
+    ASSERT_TRUE(fills != NULL);
+    uint32_t n = g_vt->record_frame_fills(ren, &view, fills, 64);
+    ASSERT_EQ(0u, count_fill_kind(fills, n, BRD_FILL_FIND_MATCH));
+    ASSERT_EQ(2u, count_fill_kind(fills, n, BRD_FILL_FIND_OTHER_EDGE));
+    ASSERT_EQ(1u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT));
+    ASSERT_EQ(1u, count_fill_kind(fills, n, BRD_FILL_FIND_CURRENT_EDGE));
+
+    free(fills);
+    g_vt->destroy(ren);
+    free_doc_bundle(doc, pool);
+}
+
+UTEST(render, find_matches_png)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aaaa", 3, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch *m = (BrdFindMatch *)calloc(1, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0] = find_match(0, 0, 2);
+    g_vt->set_find_matches(g_ren, m, 1, NULL);
+
+    BrdView view = { .doc = doc };
+    WCHAR tmp[MAX_PATH];
+    DWORD dirlen = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(dirlen > 0 && dirlen < MAX_PATH);
+    WCHAR path[MAX_PATH];
+    int k = swprintf(path, MAX_PATH, L"%lsbred4-find-png-%lu.png", tmp,
+                     (unsigned long)GetCurrentProcessId());
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    ASSERT_TRUE(g_vt->render_png(g_ren, &view, 0, doc->line_count, path));
+    ASSERT_TRUE(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES);
+    DeleteFileW(path);
+
+    g_vt->set_find_matches(g_ren, NULL, 0, NULL);
+    free_doc_bundle(doc, pool);
+}
+
+static double srgb_lin(double c)
+{
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+static double theme_lum(BrdThemeColor c)
+{
+    return 0.2126 * srgb_lin(c.r) + 0.7152 * srgb_lin(c.g)
+         + 0.0722 * srgb_lin(c.b);
+}
+
+static double theme_contrast(BrdThemeColor a, BrdThemeColor b)
+{
+    double la = theme_lum(a);
+    double lb = theme_lum(b);
+    if (la < lb) { double t = la; la = lb; lb = t; }
+    return (la + 0.05) / (lb + 0.05);
+}
+
+UTEST(render, theme_find_contrast)
+{
+    for (int kind = WIN_THEME_LIGHT; kind <= WIN_THEME_DARK; kind++) {
+        BrdTheme t;
+        win_theme_init(&t, kind);
+        ASSERT_TRUE(theme_contrast(t.text, t.find) >= 4.5);
+        ASSERT_TRUE(theme_contrast(t.text, t.find_current) >= 4.5);
+        ASSERT_TRUE(theme_contrast(t.syntax[0], t.find) >= 3.0);
+        ASSERT_TRUE(theme_contrast(t.find_edge, t.find_current) >= 3.0);
+        double min_syn = 1000.0;
+        for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++) {
+            double c = theme_contrast(t.syntax[i], t.find);
+            if (c < min_syn) min_syn = c;
+        }
+        UTEST_PRINTF("theme %d: syntax-on-find min %.2f, dim-on-current %.2f, "
+                     "find/selection %.2f, find/bracket %.2f\n",
+                     kind, min_syn,
+                     theme_contrast(t.dim, t.find_current),
+                     theme_contrast(t.find, t.sel),
+                     theme_contrast(t.find, t.bracket));
+    }
+}
+
+UTEST(render, theme_system_find_roles)
+{
+    BrdTheme t;
+    win_theme_init(&t, WIN_THEME_SYSTEM);
+    ASSERT_TRUE(t.find.a == 0.0f);
+    ASSERT_TRUE(t.find_current.a > 0.0f);
+    ASSERT_TRUE(t.find_edge.a > 0.0f);
+    ASSERT_TRUE(t.find_other_edge.a > 0.0f);
+    ASSERT_TRUE(t.find_edge_inset > 0.0f);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

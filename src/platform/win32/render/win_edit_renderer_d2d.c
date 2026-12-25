@@ -161,6 +161,8 @@ struct EditRenderer {
     BrdBrush        *brush_error_badge;
     BrdBrush        *brush_warn;
     BrdBrush        *brush_warn_badge;
+    BrdBrush        *brush_find, *brush_find_current;
+    BrdBrush        *brush_find_edge, *brush_find_other_edge;
     BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
     uint8_t          syntax_count;
     BrdTheme         theme;
@@ -190,6 +192,14 @@ struct EditRenderer {
     uint32_t          fills_dropped;
     bool              fills_warned;
     bool              warned_glyph_mismatch;
+    BrdFindMatch     *find_matches;
+    int32_t           find_count;
+    BrdFindMatch      find_current;
+    bool              find_current_valid;
+    uint32_t          find_fragments_dropped;
+    bool              find_dropped_warned;
+    struct FindVisEntry *find_vis;
+    uint32_t          find_vis_cap;
 #ifdef BRED4_RENDER_DIAGNOSTICS
     int32_t           fill_calls;
     int32_t           fill_fail_from;   /* < 0: every call succeeds */
@@ -371,6 +381,10 @@ static void release_brushes(EditRenderer *r)
     brd_d2d_brush_release(r->brush_warn);       r->brush_warn       = NULL;
     brd_d2d_brush_release(r->brush_warn_badge);
     r->brush_warn_badge = NULL;
+    brd_d2d_brush_release(r->brush_find);            r->brush_find            = NULL;
+    brd_d2d_brush_release(r->brush_find_current);    r->brush_find_current    = NULL;
+    brd_d2d_brush_release(r->brush_find_edge);       r->brush_find_edge       = NULL;
+    brd_d2d_brush_release(r->brush_find_other_edge); r->brush_find_other_edge = NULL;
 }
 
 static void release_device_resources(EditRenderer *r)
@@ -414,6 +428,15 @@ static bool create_standard_brushes(EditRenderer *r)
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt,
                                                  warn_badge_color(t->warn),
                                                  &r->brush_warn_badge))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->find),
+                                                 &r->brush_find))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->find_current),
+                                                 &r->brush_find_current))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->find_edge),
+                                                 &r->brush_find_edge))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt,
+                                                 rgb(t->find_other_edge),
+                                                 &r->brush_find_other_edge))
         && create_syntax_palette(r->rt, t, r->brush_syntax);
     if (ok)
         r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
@@ -1721,9 +1744,184 @@ static float scan_mark_w(const EditRenderer *r)
     return (float)px;
 }
 
+/* ── find overlay ──────────────────────────────────────────────────── */
+
+#define FIND_FRAGMENT_MAX 2048u
+#define FIND_VIS_MAX      (FIND_FRAGMENT_MAX + 1u)
+
+struct FindVisEntry {
+    const BrdFindMatch *m;
+    bool                current;
+};
+
+static bool find_match_equal(const BrdFindMatch *a, const BrdFindMatch *b)
+{
+    return a->row == b->row && a->col == b->col && a->len == b->len
+        && a->end_row == b->end_row && a->end_col == b->end_col;
+}
+
+static bool find_role_on(BrdThemeColor c)
+{
+    return c.a > 0.0f;
+}
+
+static bool find_vis_reserve(EditRenderer *r)
+{
+    if (r->find_vis) return true;
+    r->find_vis = (struct FindVisEntry *)calloc(FIND_VIS_MAX,
+                                                sizeof *r->find_vis);
+    if (!r->find_vis) return false;
+    r->find_vis_cap = FIND_VIS_MAX;
+    return true;
+}
+
+/* Emits one fragment of `m` for the visual row v (line) with the row cache c;
+ * wrap clips the byte range to the visual row's span. */
+static void push_find_fragment(EditRenderer *r, const BrdView *view,
+                               bool wrap, const BrdWrapRow *wr,
+                               const BrdFindMatch *m, bool current,
+                               int32_t line, RowCache *c, float y,
+                               BrdFillRect *out, uint32_t cap, uint32_t *n,
+                               uint32_t *dropped)
+{
+    uint32_t s = line == m->row ? m->col : 0u;
+    uint32_t e = line == m->end_row ? m->end_col : c->line_len;
+    if (wrap) {
+        if (s < wr->start_byte) s = wr->start_byte;
+        if (e > wr->end_byte) e = wr->end_byte;
+    }
+    if (e <= s) return;
+    float xa = origin_x(r, view) + row_col_x(r, view, line, c, s);
+    float xb = origin_x(r, view) + row_col_x(r, view, line, c, e);
+    float w = xb - xa;
+    if (w <= 0.0f) return;
+
+    const BrdTheme *t = &r->theme;
+    if (find_role_on(current ? t->find_current : t->find))
+        push_fill(out, cap, n, dropped,
+                  current ? BRD_FILL_FIND_CURRENT : BRD_FILL_FIND_MATCH,
+                  line, xa, y, w, r->line_h);
+
+    bool edge_on = find_role_on(current ? t->find_edge : t->find_other_edge);
+    if (edge_on) {
+        float in = t->find_edge_inset;
+        if (!(in >= 0.0f)) in = 0.0f;
+        float max_in = (w < r->line_h ? w : r->line_h) * 0.5f;
+        if (in > max_in) in = max_in;
+        float ew = w - 2.0f * in;
+        float eh = r->line_h - 2.0f * in;
+        if (ew > 0.0f && eh > 0.0f)
+            push_fill(out, cap, n, dropped,
+                      current ? BRD_FILL_FIND_CURRENT_EDGE
+                              : BRD_FILL_FIND_OTHER_EDGE,
+                      line, xa + in, y + in, ew, eh);
+    }
+}
+
+static void push_find_fills(EditRenderer *r, const BrdView *view,
+                            bool window_target, int64_t first_v, int64_t last_v,
+                            BrdFillRect *out, uint32_t cap, uint32_t *n,
+                            uint32_t *dropped)
+{
+    if (!window_target) return;
+    r->find_fragments_dropped = 0;
+    if (!r->find_count && !r->find_current_valid) return;
+    const BrdTheme *t = &r->theme;
+    if (!find_role_on(t->find) && !find_role_on(t->find_current)
+        && !find_role_on(t->find_edge) && !find_role_on(t->find_other_edge))
+        return;
+    if (first_v >= last_v || !find_vis_reserve(r)) return;
+
+    bool wrap = view_wrap(view);
+    int32_t first_line, last_line;
+    if (wrap) {
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, first_v, &wr))
+            return;
+        first_line = wr.line;
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, last_v - 1,
+                                    &wr))
+            return;
+        last_line = wr.line;
+    } else {
+        first_line = (int32_t)first_v;
+        last_line = (int32_t)(last_v - 1);
+    }
+
+    struct FindVisEntry *vis = r->find_vis;
+    uint32_t vn = 0;
+    bool current_seen = false;
+    int32_t i = 0;
+    for (; i < r->find_count && vn < FIND_FRAGMENT_MAX; i++) {
+        const BrdFindMatch *m = &r->find_matches[i];
+        if (m->row > last_line || m->end_row < first_line) continue;
+        bool cur = r->find_current_valid
+                && find_match_equal(m, &r->find_current);
+        if (cur) current_seen = true;
+        vis[vn].m = m;
+        vis[vn].current = cur;
+        vn++;
+    }
+    uint32_t dropped_count = 0;
+    if (i < r->find_count) {
+        for (; i < r->find_count; i++) {
+            const BrdFindMatch *m = &r->find_matches[i];
+            if (m->row <= last_line && m->end_row >= first_line)
+                dropped_count++;
+        }
+    }
+    if (r->find_current_valid && !current_seen && vn < r->find_vis_cap) {
+        vis[vn].m = &r->find_current;
+        vis[vn].current = true;
+        vn++;
+    }
+
+    uint32_t emitted = 0;
+    /* the current match first: the fragment cap must not drop its outline */
+    for (int pass = 0; pass < 2; pass++) {
+        for (int64_t v = first_v; v < last_v; v++) {
+            BrdWrapRow wr = { 0 };
+            RowCache *c;
+            int32_t line;
+            float y = PAD_TOP_PX + (float)(v - first_v) * r->line_h;
+            if (wrap) {
+                if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v,
+                                            &wr))
+                    break;
+                line = wr.line;
+                c = wrap_row_cache(r, view, &wr);
+            } else {
+                line = (int32_t)v;
+                c = ensure_row_cache(r, view, line);
+            }
+            if (!c) continue;
+            for (uint32_t k = 0; k < vn; k++) {
+                if ((pass == 0) != vis[k].current) continue;
+                const BrdFindMatch *m = vis[k].m;
+                if (line < m->row || line > m->end_row) continue;
+                if (emitted >= FIND_FRAGMENT_MAX) {
+                    dropped_count++;
+                    continue;
+                }
+                emitted++;
+                push_find_fragment(r, view, wrap, &wr, m, vis[k].current,
+                                   line, c, y, out, cap, n, dropped);
+            }
+        }
+    }
+
+    r->find_fragments_dropped = dropped_count;
+    if (dropped_count && !r->find_dropped_warned) {
+        r->find_dropped_warned = true;
+        win_log(WIN_LOG_WARN,
+                "find overlay: %u fragment(s) not drawn (cap %u)",
+                dropped_count, (unsigned)FIND_FRAGMENT_MAX);
+    }
+}
+
 static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                               BrdFillRect *out, uint32_t cap,
-                              uint32_t *dropped)
+                              uint32_t *dropped, bool window_target)
 {
     uint32_t n = 0;
     bool wrap = view_wrap(view);
@@ -1932,16 +2130,23 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                   (float)r->width - mw, 0.0f, mw,
                   (float)r->height * r->scan_mark);
 
+    /* last: a short diagnostics buffer drops the find overlay before the
+     * selection, crosshair and caret */
+    push_find_fills(r, view, window_target, first_v, last_v, out, cap, &n,
+                    dropped);
+
     return n;
 }
 
 /* Worst case per visible row: block caret bar + block selection rectangle.
  * The rest are single fills (caret, crosshair row/col, scan mark) and the
- * bracket cells; brk_len is a byte length capped by its uint8 type. */
+ * bracket cells; brk_len is a byte length capped by its uint8 type. The find
+ * overlay adds at most one fill and one outline per fragment. */
 static uint32_t frame_fills_need(const EditRenderer *r, const BrdView *view)
 {
     return 2u * viewport_rows(r) + 12u
-         + (uint32_t)view->brk_len0 + (uint32_t)view->brk_len1;
+         + (uint32_t)view->brk_len0 + (uint32_t)view->brk_len1
+         + 2u * FIND_FRAGMENT_MAX + 2u;
 }
 
 static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
@@ -1982,7 +2187,7 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
     }
     r->fills_dropped = 0;
     uint32_t nf = compute_fills(r, view, r->fills, r->fills_cap,
-                                &r->fills_dropped);
+                                &r->fills_dropped, window_target);
     if (r->fills_dropped && !r->fills_warned) {
         r->fills_warned = true;
         win_log(WIN_LOG_ERROR, "frame fills: %u dropped (need %u, cap %u)",
@@ -1991,7 +2196,22 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
 
     /* Selection highlight first, crosshair bands above it, then bracket
      * cells over both: the pair stays readable with selection and
-     * crosshair; glyphs and caret are painted last. */
+     * crosshair; the current find outline goes above them, glyphs and caret
+     * last. */
+    if (r->brush_find)
+        for (uint32_t i = 0; i < nf; i++) {
+            const BrdFillRect *f = &r->fills[i];
+            if (f->kind != BRD_FILL_FIND_MATCH) continue;
+            brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                     r->brush_find);
+        }
+    if (r->brush_find_current)
+        for (uint32_t i = 0; i < nf; i++) {
+            const BrdFillRect *f = &r->fills[i];
+            if (f->kind != BRD_FILL_FIND_CURRENT) continue;
+            brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                     r->brush_find_current);
+        }
     for (uint32_t i = 0; i < nf; i++) {
         const BrdFillRect *f = &r->fills[i];
         if (f->kind != BRD_FILL_SEL) continue;
@@ -2017,6 +2237,20 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
         brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                  r->brush_error);
     }
+    if (r->brush_find_other_edge)
+        for (uint32_t i = 0; i < nf; i++) {
+            const BrdFillRect *f = &r->fills[i];
+            if (f->kind != BRD_FILL_FIND_OTHER_EDGE) continue;
+            brd_d2d_target_stroke_rect(r->rt, f->x, f->y, f->w, f->h, 1.0f,
+                                       r->brush_find_other_edge);
+        }
+    if (r->brush_find_edge)
+        for (uint32_t i = 0; i < nf; i++) {
+            const BrdFillRect *f = &r->fills[i];
+            if (f->kind != BRD_FILL_FIND_CURRENT_EDGE) continue;
+            brd_d2d_target_stroke_rect(r->rt, f->x, f->y, f->w, f->h, 1.0f,
+                                       r->brush_find_edge);
+        }
 
     for (int64_t v = first_v; v < last_v; v++) {
         /* layout->Draw takes the row top; DWrite adds the line
@@ -2515,7 +2749,7 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
 static uint32_t d2d_record_frame_fills(EditRenderer *r, const BrdView *view,
                                        BrdFillRect *out, uint32_t max)
 {
-    return compute_fills(r, view, out, max, NULL);
+    return compute_fills(r, view, out, max, NULL, true);
 }
 
 static uint32_t d2d_record_frame_fills_auto(EditRenderer *r, const BrdView *view,
@@ -2531,7 +2765,8 @@ static uint32_t d2d_record_frame_fills_auto(EditRenderer *r, const BrdView *view
         if (dropped) *dropped = need;
         return 0;
     }
-    const uint32_t n = compute_fills(r, view, r->fills, r->fills_cap, &local);
+    const uint32_t n = compute_fills(r, view, r->fills, r->fills_cap, &local,
+                                     true);
     if (dropped) *dropped = local;
     return n;
 }
@@ -2595,6 +2830,8 @@ static void d2d_destroy(EditRenderer *r)
     brd_dw_factory_release(r->dw);
     brd_d2d_factory_release(r->d2d);
     free(r->fills);
+    free(r->find_matches);
+    free(r->find_vis);
     free(r->draw_cl);
     free(r);
 }
@@ -2744,6 +2981,25 @@ static float d2d_gutter_width(EditRenderer *r, const BrdDoc *doc)
     return r ? gutter_draw_w(r, doc) : 0.0f;
 }
 
+static void d2d_set_find_matches(EditRenderer *r, BrdFindMatch *matches,
+                                 int32_t count, const BrdFindMatch *current)
+{
+    if (!r) { free(matches); return; }
+    if (matches && count <= 0) {
+        free(matches);
+        matches = NULL;
+        count = 0;
+    }
+    if (matches != r->find_matches) {
+        free(r->find_matches);
+        r->find_matches = matches;
+    }
+    r->find_count = matches ? count : 0;
+    r->find_current_valid = current != NULL;
+    if (current) r->find_current = *current;
+    if (r->hwnd) InvalidateRect(r->hwnd, NULL, FALSE);
+}
+
 static const EditRendererVtbl k_vtbl = {
     .create                      = d2d_create,
     .destroy                     = d2d_destroy,
@@ -2754,6 +3010,7 @@ static const EditRendererVtbl k_vtbl = {
     .set_gutter                  = d2d_set_gutter,
     .set_scan_mark               = d2d_set_scan_mark,
     .set_theme                   = d2d_set_theme,
+    .set_find_matches            = d2d_set_find_matches,
     .draw                        = d2d_draw,
     .get_geometry                = d2d_get_geometry,
     .gutter_width                = d2d_gutter_width,

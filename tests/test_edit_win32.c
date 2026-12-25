@@ -10837,8 +10837,101 @@ UTEST(Edit, ClipPasteSizeGuard)
     ASSERT_FALSE(win_clip_paste_size_ok(10, 3));
 }
 
+UTEST(Edit, FindCollectCappedRange)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one two one one");
+
+    BrdFindMatch *all = NULL;
+    int32_t count = 0, total = 0;
+    ASSERT_TRUE(win_edit_find_collect_capped(g_edit, (const uint8_t *)"one", 3,
+                                             0, NULL, 2, &all, &count,
+                                             &total));
+    ASSERT_EQ(2, count);
+    ASSERT_EQ(3, total);
+    free(all);
+
+    BrdFindRange range = { 0 };
+    range.active = true;
+    range.row0 = 0;
+    range.col0 = 4;
+    range.row1 = 0;
+    range.col1 = 13;
+    all = NULL;
+    ASSERT_TRUE(win_edit_find_collect_capped(g_edit, (const uint8_t *)"one", 3,
+                                             0, &range, 0, &all, &count,
+                                             &total));
+    ASSERT_EQ(1, count);
+    ASSERT_EQ(1, total);
+    free(all);
+}
+
+UTEST(Edit, FindCurrentClearedByEdit)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one two one");
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find_next(g_edit, (const uint8_t *)"one", 3, 0, false,
+                                   true, true, &o));
+    ASSERT_TRUE(o.found);
+
+    BrdFindMatch cur;
+    ASSERT_TRUE(win_edit_find_current(g_edit, &cur));
+    win_edit_debug_char(g_edit, L'x', false);
+    ASSERT_FALSE(win_edit_find_current(g_edit, &cur));
+}
+
+UTEST(Edit, FindOverlaySetAndCleared)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one two");
+
+    BrdFindMatch *m = (BrdFindMatch *)calloc(2, sizeof *m);
+    ASSERT_TRUE(m != NULL);
+    m[0].row = 0;
+    m[0].col = 0;
+    m[0].len = 3;
+    m[0].end_row = 0;
+    m[0].end_col = 3;
+    m[1].row = 0;
+    m[1].col = 8;
+    m[1].len = 3;
+    m[1].end_row = 0;
+    m[1].end_col = 11;
+    win_edit_set_find_matches(g_edit, m, 2, &m[0]);
+
+    int32_t count = -1;
+    BrdFindMatch cur;
+    bool has = false;
+    win_edit_debug_find_overlay(g_edit, &count, &cur, &has);
+    ASSERT_EQ(2, count);
+    ASSERT_TRUE(has);
+    ASSERT_EQ(0u, cur.col);
+
+    open_text("other");
+    win_edit_debug_find_overlay(g_edit, &count, &cur, &has);
+    ASSERT_EQ(0, count);
+    ASSERT_FALSE(has);
+
+    win_edit_set_find_matches(g_edit, NULL, 0, NULL);
+}
+
+UTEST(Edit, DocIdAndBytes)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+    uint32_t id = win_edit_doc_id(g_edit);
+    ASSERT_TRUE(id != 0);
+    ASSERT_EQ(3u, win_edit_doc_text_bytes(g_edit));
+
+    open_text("abcd");
+    ASSERT_TRUE(win_edit_doc_id(g_edit) != id);
+    ASSERT_EQ(4u, win_edit_doc_text_bytes(g_edit));
+}
+
 UTEST(Edit, SurrogatePairsClearOrphans)
 {
+    ASSERT_TRUE(env_ensure());
     ASSERT_TRUE(env_ensure());
     /* WM_CHAR with a lone surrogate is not delivered by USER32: drive the
      * real handler through the headless seam instead. */
