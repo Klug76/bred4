@@ -290,6 +290,95 @@ const WinTypeSyntax *win_prefs_type(const WinSettings *s, const char *ext)
     return win_prefs_type_entry(s, ext, "");
 }
 
+static const WinTypeSyntax *type_find_raw(const WinTypeSyntax *items,
+                                          uint8_t count, const char *ext,
+                                          const char *syntax)
+{
+    for (uint8_t i = 0; i < count; i++)
+        if (strcmp(items[i].ext, ext) == 0
+            && strcmp(items[i].syntax, syntax) == 0)
+            return &items[i];
+    return NULL;
+}
+
+static void type_default_entry(WinTypeSyntax *t, const WinTypeSyntax *key)
+{
+    memset(t, 0, sizeof *t);
+    memcpy(t->ext, key->ext, sizeof t->ext);
+    memcpy(t->syntax, key->syntax, sizeof t->syntax);
+    t->lang = -1;
+    t->indent_mode = -1;
+    t->vspace = -1;
+}
+
+static bool type_fields_equal(const WinTypeSyntax *a, const WinTypeSyntax *b)
+{
+    return a->mode == b->mode && a->lang == b->lang
+        && a->diag == b->diag && a->diag_tip == b->diag_tip
+        && a->tab_size == b->tab_size
+        && a->indent_mode == b->indent_mode && a->vspace == b->vspace;
+}
+
+static WinTypeSyntax type_merge_fields(const WinTypeSyntax *base,
+                                       const WinTypeSyntax *mine,
+                                       const WinTypeSyntax *theirs)
+{
+    WinTypeSyntax out = *mine;
+#define MERGE_FIELD(f) out.f = (mine->f != base->f) ? mine->f : theirs->f
+    MERGE_FIELD(mode);
+    MERGE_FIELD(lang);
+    MERGE_FIELD(diag);
+    MERGE_FIELD(diag_tip);
+    MERGE_FIELD(tab_size);
+    MERGE_FIELD(indent_mode);
+    MERGE_FIELD(vspace);
+#undef MERGE_FIELD
+    return out;
+}
+
+uint8_t win_prefs_type_merge(const WinSettings *base, const WinSettings *mine,
+                             const WinTypeSyntax *theirs,
+                             uint8_t theirs_count, WinTypeSyntax *out,
+                             uint8_t *out_dropped)
+{
+    if (out_dropped) *out_dropped = 0;
+    if (!base || !mine || !out) return 0;
+
+    uint8_t n = 0;
+    uint8_t dropped = 0;
+    for (uint8_t i = 0; i < mine->type_count; i++) {
+        const WinTypeSyntax *m = &mine->types[i];
+        const WinTypeSyntax *b = type_find_raw(base->types, base->type_count,
+                                               m->ext, m->syntax);
+        const WinTypeSyntax *t = theirs
+            ? type_find_raw(theirs, theirs_count, m->ext, m->syntax) : NULL;
+        if (b && !t) {
+            /* the other instance deleted it; its own edits still win */
+            if (type_fields_equal(m, b)) continue;
+            out[n++] = *m;
+            continue;
+        }
+        WinTypeSyntax bdef, tdef;
+        if (!b) { type_default_entry(&bdef, m); b = &bdef; }
+        if (!t) { type_default_entry(&tdef, m); t = &tdef; }
+        out[n++] = type_merge_fields(b, m, t);
+    }
+    for (uint8_t i = 0; i < theirs_count; i++) {
+        const WinTypeSyntax *t = &theirs[i];
+        if (type_find_raw(mine->types, mine->type_count, t->ext, t->syntax))
+            continue;
+        if (type_find_raw(base->types, base->type_count, t->ext, t->syntax))
+            continue;                      /* deleted by this instance */
+        if (n >= WIN_PREFS_TYPE_MAX) {
+            dropped++;
+            continue;
+        }
+        out[n++] = *t;
+    }
+    if (out_dropped) *out_dropped = dropped;
+    return n;
+}
+
 static WinTypeSyntax *type_ensure_mut(WinSettings *s, const char *ext,
                                       const char *syntax)
 {
@@ -1000,7 +1089,14 @@ static bool save_mask(uint32_t mask)
     size_t len = 0;
     if (win_state_read(file, &text, &len)) {
         WinSettings parsed;
-        if (parse_settings(&parsed, text, len)) disk = parsed;
+        if (parse_settings(&parsed, text, len)) {
+            disk = parsed;
+        } else {
+            /* keep the rejected file for the user and start from defaults */
+            WCHAR bad[MAX_PATH];
+            if (win_state_quarantine(file, bad))
+                win_log(WIN_LOG_WARN, "prefs: rejected file kept as %ls", bad);
+        }
         free(text);
     }
     if (mask & PREF_RELOAD)
@@ -1015,9 +1111,17 @@ static bool save_mask(uint32_t mask)
         disk.find_avoid_occlusion = g_current.find_avoid_occlusion;
     if (mask & PREF_HIGHLIGHT) {
         disk.syntax_highlight = g_current.syntax_highlight;
-        disk.type_count = g_current.type_count;
-        memcpy(disk.types, g_current.types,
-               (size_t)g_current.type_count * sizeof g_current.types[0]);
+        WinTypeSyntax theirs[WIN_PREFS_TYPE_MAX];
+        const uint8_t theirs_count = disk.type_count;
+        memcpy(theirs, disk.types, (size_t)theirs_count * sizeof theirs[0]);
+        uint8_t dropped = 0;
+        disk.type_count = win_prefs_type_merge(&g_loaded_values, &g_current,
+                                               theirs, theirs_count,
+                                               disk.types, &dropped);
+        if (dropped)
+            win_log(WIN_LOG_WARN,
+                    "prefs: %u per-type entries dropped (cap %u)",
+                    (unsigned)dropped, (unsigned)WIN_PREFS_TYPE_MAX);
     }
     if (mask & PREF_THEME)
         disk.theme = g_current.theme;

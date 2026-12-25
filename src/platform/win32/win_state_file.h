@@ -32,3 +32,8 @@ bool win_state_commit(const WinState *st, const WCHAR *tmp, const WCHAR *file,
                       const char *text, size_t len);
 /* Deletes <file_name>.*.tmp older than 24 h; runs once per *done. */
 void win_state_cleanup_tmp(const WinState *st, bool *done);
+
+/* Moves a rejected state file aside as "<file>.bad" (replacing an older one)
+ * so the next write starts clean without destroying the user's data.
+ * Returns the quarantine path in `out` when it succeeds. */
+bool win_state_quarantine(const WCHAR *file, WCHAR out[MAX_PATH]);

@@ -1,4 +1,5 @@
 #include "platform/win32/win_dlg_filters.h"
+#include "platform/win32/win_dlg_goto.h"
 #include "core/lex/brd_lang.h"
 #include "utest.h"
 #include <wchar.h>
@@ -180,6 +181,37 @@ UTEST(DlgFilters, SysInitialNames)
     ASSERT_FALSE(win_dlg_sys_initial_names(L"", folder, 4, name, 4));
     ASSERT_FALSE(win_dlg_sys_initial_names(L"longname.txt", folder, 4, name,
                                            4));
+}
+
+UTEST(DlgFilters, AppendPairIsAtomic)
+{
+    WCHAR buf[16];
+    for (int i = 0; i < 16; i++) buf[i] = L'x';
+    size_t len = 0;
+    ASSERT_TRUE(win_dlg_filters_append_pair_debug(buf, 10, &len,
+                                                  L"A", L"*.a"));
+    ASSERT_EQ(6u, len);
+    ASSERT_EQ(0, wcscmp(buf, L"A"));
+    ASSERT_EQ(0, wcscmp(buf + 2, L"*.a"));
+    ASSERT_FALSE(win_dlg_filters_append_pair_debug(buf, 10, &len,
+                                                   L"B", L"*.b"));
+    ASSERT_EQ(6u, len);
+    ASSERT_EQ(L'x', buf[6]);   /* nothing written past the first pair */
+}
+
+UTEST(DlgFilters, GotoResolveClamps)
+{
+    int line = 0;
+    ASSERT_FALSE(win_dlg_goto_resolve(0, FALSE, 10, &line));
+    ASSERT_FALSE(win_dlg_goto_resolve(5, TRUE, 0, &line));
+    ASSERT_FALSE(win_dlg_goto_resolve(5, TRUE, -3, &line));
+    ASSERT_FALSE(win_dlg_goto_resolve(5, TRUE, 10, NULL));
+    ASSERT_TRUE(win_dlg_goto_resolve(0, TRUE, 10, &line));
+    ASSERT_EQ(1, line);
+    ASSERT_TRUE(win_dlg_goto_resolve(7, TRUE, 10, &line));
+    ASSERT_EQ(7, line);
+    ASSERT_TRUE(win_dlg_goto_resolve(99, TRUE, 10, &line));
+    ASSERT_EQ(10, line);
 }
 
 UTEST_MAIN()

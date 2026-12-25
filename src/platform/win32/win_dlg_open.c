@@ -116,8 +116,10 @@ static void load_preview(HWND hdlg)
     WCHAR path[MAX_PATH];
     path[0] = 0;
     if (!SendMessageW(GetParent(hdlg), CDM_GETFILEPATH, MAX_PATH,
-                      (LPARAM)path) || !path[0])
+                      (LPARAM)path) || !path[0]) {
+        empty_preview(hdlg);
         return;
+    }
 
     /* a folder or an incomplete typed path is not a preview candidate:
      * CreateFileW would fail on a directory and the WRN would be noise */
@@ -134,11 +136,13 @@ static void load_preview(HWND hdlg)
                            FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         win_log(WIN_LOG_WARN, "open-dlg: read failed: %ls", path);
+        empty_preview(hdlg);
         return;
     }
     LARGE_INTEGER sz = { 0 };
     if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0) {
         CloseHandle(h);
+        empty_preview(hdlg);
         return;
     }
     size_t n = (unsigned long long)sz.QuadPart < BRD_DETECT_SLICE
@@ -146,7 +150,11 @@ static void load_preview(HWND hdlg)
     uint8_t *buf = (uint8_t *)malloc(n + 2);
     DWORD rd = 0;
     if (buf && !ReadFile(h, buf, (DWORD)n, &rd, NULL)) rd = 0;
-    if (!buf) { CloseHandle(h); return; }
+    if (!buf) {
+        CloseHandle(h);
+        empty_preview(hdlg);
+        return;
+    }
     CloseHandle(h);
     buf[rd] = 0;
     buf[rd + 1] = 0;
@@ -174,6 +182,7 @@ static void load_preview(HWND hdlg)
         hint, g_preview_pool, &ld);
     if (status != WIN_DOC_LOAD_OK) {
         win_doc_loaded_close(&ld);
+        empty_preview(hdlg);
         return;
     }
 
@@ -185,19 +194,24 @@ static void load_preview(HWND hdlg)
             path, rd, g_prev.doc->line_count, (int)g_prev.file->encoding);
 }
 
+static void preview_clear(HWND pv)
+{
+    if (pv) win_edit_set_doc(pv, NULL);
+    preview_close(&g_prev);
+}
+
 static void empty_preview(HWND hdlg)
 {
     HWND pv = GetDlgItem(hdlg, IDC_PREVIEW);
-    uint8_t *empty = (uint8_t *)malloc(2);
-    if (!empty || !pv) { free(empty); return; }
     SetWindowTextW(GetDlgItem(hdlg, IDC_ENC_DETECTED), L"");
-    empty[0] = 0;
-    empty[1] = 0;
+    if (!pv) return;
+    static uint8_t empty[2] = { 0, 0 };
 
     WinLoadedDoc ld;
     if (win_doc_build_from_mem(empty, 0, BRD_ENC_AUTO, BRD_HINT_NONE,
                                g_preview_pool, &ld) != WIN_DOC_LOAD_OK) {
         win_doc_loaded_close(&ld);
+        preview_clear(pv);
         return;
     }
     PreviewDoc next = { ld.file, ld.doc };

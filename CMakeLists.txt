@@ -1120,6 +1120,7 @@ set_tests_properties(test_win_drop_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win3
 # the default extension handed to the dialogs.
 add_executable(test_dlg_filters_win32 tests/test_dlg_filters_win32.c
   src/platform/win32/win_dlg_filters.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
 )
 target_link_libraries(test_dlg_filters_win32 PRIVATE bred4_core_test)
 bred4_warnings_as_errors(test_dlg_filters_win32)

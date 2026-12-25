@@ -139,6 +139,19 @@ bool win_state_commit(const WinState *st, const WCHAR *tmp, const WCHAR *file,
     return false;
 }
 
+bool win_state_quarantine(const WCHAR *file, WCHAR out[MAX_PATH])
+{
+    if (!file || !file[0] || !out) return false;
+    out[0] = 0;
+    if (swprintf(out, MAX_PATH, L"%ls.bad", file) <= 0) {
+        out[0] = 0;
+        return false;
+    }
+    if (MoveFileExW(file, out, MOVEFILE_REPLACE_EXISTING)) return true;
+    out[0] = 0;
+    return false;
+}
+
 void win_state_cleanup_tmp(const WinState *st, bool *done)
 {
     if (!st || !st->file_name || !done || *done) return;

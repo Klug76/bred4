@@ -135,6 +135,17 @@ bool win_prefs_flush(void);
 int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
                                  int *out_lang);
 
+/* Three-way merge of the per-type table for a save: `base` is what this
+ * process loaded, `mine` is its current table, `theirs` is a fresh read from
+ * disk. Local changes and deletions win; entries added or changed by another
+ * instance survive unless this instance changed the same field. Local
+ * entries are kept first; *out_dropped counts disk-only entries lost to the
+ * WIN_PREFS_TYPE_MAX cap. */
+uint8_t win_prefs_type_merge(const WinSettings *base, const WinSettings *mine,
+                             const WinTypeSyntax *theirs,
+                             uint8_t theirs_count, WinTypeSyntax *out,
+                             uint8_t *out_dropped);
+
 /* Last dot suffix, lowercase; extensionless paths use "txt". */
 void win_prefs_ext_for_path(const char *utf8_path,
                             char out[WIN_PREFS_EXT_MAX]);

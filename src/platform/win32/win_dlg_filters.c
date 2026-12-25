@@ -1,13 +1,14 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_dlg_filters.h"
 #include "core/lex/brd_lang.h"
+#include "win_log.h"
 #include <string.h>
 #include <wchar.h>
 
 #define SPEC_CAP 2048
 #define LABEL_CAP 48
 #define DEF_CAP 16
-#define LEGACY_CAP 4096
+#define LEGACY_CAP 65536
 
 enum { FILTER_ALL_SUPPORTED = 0, FILTER_TEXT = 1 };
 
@@ -113,16 +114,45 @@ static void build_all_supported(void)
     }
 }
 
+/* A legacy filter entry is a label and a pattern; a label without its
+ * pattern (or a truncated pattern) is worse than a shorter list, so a pair
+ * is appended only when both fit together. */
+static bool append_pair(WCHAR *buf, size_t cap, size_t *len,
+                        const WCHAR *label, const WCHAR *spec)
+{
+    WCHAR pair[LABEL_CAP + SPEC_CAP + 4];
+    size_t n = 0;
+    pair[0] = 0;
+    if (!append_sz(pair, ARRAYSIZE(pair), &n, label)) return false;
+    if (!append_sz(pair, ARRAYSIZE(pair), &n, spec)) return false;
+    if (n > cap || *len > cap - n) return false;
+    memcpy(buf + *len, pair, n * sizeof(WCHAR));
+    *len += n;
+    return true;
+}
+
+bool win_dlg_filters_append_pair_debug(WCHAR *buf, size_t cap, size_t *len,
+                                       const WCHAR *label, const WCHAR *spec)
+{
+    if (!buf || !len || !label || !spec) return false;
+    return append_pair(buf, cap, len, label, spec);
+}
+
 static void build_legacy_spec(void)
 {
     size_t len = 0;
+    unsigned dropped = 0;
     g_legacy[0] = 0;
     for (size_t i = 0; i < g_count; i++) {
-        if (!append_sz(g_legacy, LEGACY_CAP, &len, g_filters[i].label))
+        if (!append_pair(g_legacy, LEGACY_CAP - 1, &len,
+                         g_filters[i].label, g_filters[i].spec)) {
+            dropped = (unsigned)(g_count - i);
             break;
-        if (!append_sz(g_legacy, LEGACY_CAP, &len, g_filters[i].spec))
-            break;
+        }
     }
+    g_legacy[len] = 0;
+    if (dropped)
+        win_log(WIN_LOG_WARN, "filters: %u legacy entries dropped", dropped);
 }
 
 static void build(void)

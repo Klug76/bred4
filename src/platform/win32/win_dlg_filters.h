@@ -32,6 +32,11 @@ size_t win_dlg_filter_default_index(bool saving);
 /* OPENFILENAME filter: label/spec pairs followed by a second NUL. */
 const WCHAR *win_dlg_filter_legacy_spec(void);
 
+/* Test seam: appends one label+spec pair (each NUL-terminated) when both fit
+ * under `cap`; false leaves the buffer untouched. */
+bool win_dlg_filters_append_pair_debug(WCHAR *buf, size_t cap, size_t *len,
+                                       const WCHAR *label, const WCHAR *spec);
+
 /* Rewrites the name's extension when it was produced by the previous
  * filter's default extension. Returns true and fills `out` when the name
  * changes; false leaves the name alone. */

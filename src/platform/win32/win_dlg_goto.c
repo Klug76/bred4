@@ -42,8 +42,17 @@ static INT_PTR CALLBACK goto_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
                 return TRUE;
             }
             if (v < 1u) v = 1u;
-            if (v > (UINT)init->line_count) v = (UINT)init->line_count;
-            init->out_line = (int)v;
+            if (!win_dlg_goto_resolve(v, ok, init->line_count,
+                                      &init->out_line)) {
+                if (init->line_count < 1) {
+                    EndDialog(hdlg, IDCANCEL);
+                    return TRUE;
+                }
+                SendDlgItemMessageW(hdlg, IDC_GOTO_EDIT, EM_SETSEL, 0,
+                                    (LPARAM)-1);
+                SetFocus(GetDlgItem(hdlg, IDC_GOTO_EDIT));
+                return TRUE;
+            }
             EndDialog(hdlg, IDOK);
             return TRUE;
         }

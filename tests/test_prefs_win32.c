@@ -1283,6 +1283,97 @@ UTEST_F(PrefsFixture, RestoreAfterFailedSave)
     ASSERT_TRUE(win_prefs_flush());
 }
 
+static void add_type(WinSettings *s, const char *ext, const char *syntax,
+                     uint8_t mode, int32_t lang, uint8_t diag, int16_t tab)
+{
+    if (s->type_count >= WIN_PREFS_TYPE_MAX) return;
+    WinTypeSyntax *t = &s->types[s->type_count++];
+    memset(t, 0, sizeof *t);
+    snprintf(t->ext, sizeof t->ext, "%s", ext);
+    snprintf(t->syntax, sizeof t->syntax, "%s", syntax);
+    t->mode = mode;
+    t->lang = lang;
+    t->diag = diag;
+    t->tab_size = tab;
+    t->indent_mode = -1;
+    t->vspace = -1;
+}
+
+UTEST(PrefsMerge, TypeMergeKeepsForeignChanges)
+{
+    WinSettings base = { 0 }, mine = { 0 }, disk = { 0 };
+    add_type(&base, "json", "json", WIN_HL_ON, BRD_LANG_JSON, 0, 0);
+    add_type(&mine, "json", "json", WIN_HL_ON, BRD_LANG_JSON, 2, 0);
+    add_type(&mine, "txt", "", WIN_HL_OFF, BRD_LANG_NONE, 0, 0);
+    add_type(&disk, "json", "json", WIN_HL_ON, BRD_LANG_JSON, 0, 8);
+    add_type(&disk, "md", "", WIN_HL_ON, BRD_LANG_MD, 0, 0);
+
+    WinTypeSyntax out[WIN_PREFS_TYPE_MAX];
+    uint8_t dropped = 9;
+    uint8_t n = win_prefs_type_merge(&base, &mine, disk.types, disk.type_count,
+                                     out, &dropped);
+    ASSERT_EQ(3, (int)n);
+    ASSERT_EQ(0, (int)dropped);
+    ASSERT_EQ(0, strcmp(out[0].ext, "json"));
+    ASSERT_EQ(2, (int)out[0].diag);       /* local edit */
+    ASSERT_EQ(8, (int)out[0].tab_size);   /* foreign edit */
+    ASSERT_EQ(0, strcmp(out[1].ext, "txt"));  /* local addition */
+    ASSERT_EQ(0, strcmp(out[2].ext, "md"));   /* foreign addition */
+}
+
+UTEST(PrefsMerge, TypeMergeAppliesDeletions)
+{
+    WinSettings base = { 0 }, mine = { 0 }, disk = { 0 };
+    add_type(&base, "ini", "", WIN_HL_ON, BRD_LANG_INI, 0, 0);
+    add_type(&base, "css", "", WIN_HL_ON, BRD_LANG_CSS, 0, 0);
+    add_type(&mine, "css", "", WIN_HL_ON, BRD_LANG_CSS, 0, 0);
+    add_type(&disk, "ini", "", WIN_HL_ON, BRD_LANG_INI, 0, 0);
+
+    WinTypeSyntax out[WIN_PREFS_TYPE_MAX];
+    uint8_t dropped = 0;
+    uint8_t n = win_prefs_type_merge(&base, &mine, disk.types, disk.type_count,
+                                     out, &dropped);
+    ASSERT_EQ(0, (int)n);   /* local deleted ini, the other deleted css */
+}
+
+UTEST(PrefsMerge, TypeMergeCapPrefersLocal)
+{
+    WinSettings base = { 0 }, mine = { 0 }, disk = { 0 };
+    char ext[WIN_PREFS_EXT_MAX];
+    for (int i = 0; i < WIN_PREFS_TYPE_MAX; i++) {
+        snprintf(ext, sizeof ext, "e%02d", i);
+        add_type(&mine, ext, "", WIN_HL_ON, BRD_LANG_JSON, 0, 0);
+    }
+    add_type(&disk, "zz", "", WIN_HL_ON, BRD_LANG_JSON, 0, 0);
+
+    WinTypeSyntax out[WIN_PREFS_TYPE_MAX];
+    uint8_t dropped = 0;
+    uint8_t n = win_prefs_type_merge(&base, &mine, disk.types, disk.type_count,
+                                     out, &dropped);
+    ASSERT_EQ(WIN_PREFS_TYPE_MAX, (int)n);
+    ASSERT_EQ(1, (int)dropped);
+    ASSERT_EQ(0, strcmp(out[0].ext, "e00"));
+    ASSERT_EQ(0, strcmp(out[WIN_PREFS_TYPE_MAX - 1].ext, "e63"));
+}
+
+UTEST_F(PrefsFixture, CorruptFileKeptAside)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file, "not a settings file\n"));
+    ASSERT_FALSE(win_prefs_load());
+
+    WinSettings v = { 0 };
+    v.font_pt = 17;
+    ASSERT_TRUE(win_prefs_set(&v));
+
+    WCHAR bad[MAX_PATH];
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls.bad", file) > 0);
+    ASSERT_TRUE(GetFileAttributesW(bad) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(17, win_prefs_get()->font_pt);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
