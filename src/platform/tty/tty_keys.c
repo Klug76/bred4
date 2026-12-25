@@ -680,6 +680,9 @@ static void confirm_answer(BrdTtyApp *a, char ch)
         if (r == TTY_SAVE_OK) {
             a->mode = TTY_MODE_NONE;
             tty_keys_confirm_resume(a);
+        } else if (r == TTY_SAVE_NOT_DURABLE) {
+            a->mode = TTY_MODE_NONE;
+            a->save_resume = false;
         } else if (r == TTY_SAVE_NEED_ELEVATE) {
             tty_session_elevate_enter(a, true, false);
         } else {

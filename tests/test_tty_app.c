@@ -3357,6 +3357,104 @@ UTEST(TtyApp, ReloadKeepsSessionEncoding)
     tty_app_close(&a);
 }
 
+/* A failed directory fsync after rename: the file is written but the
+ * document stays dirty with its recovery container; the next save retries. */
+UTEST(TtyApp, SaveNotDurableKeepsDirtyAndRecovery)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "abc\n"));
+    const char *old_rec = getenv("BRED4_RECOVERY_DIR");
+    char keep_rec[512] = { 0 };
+    if (old_rec) snprintf(keep_rec, sizeof keep_rec, "%s", old_rec);
+    setenv("BRED4_RECOVERY_DIR", rec.dir, 1);
+
+    char path[300];
+    td_path(&td, "doc.txt", path, sizeof path);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, path));
+    app_feed(&a, "X");
+    app_step(&a);
+
+    tty_file_debug_set_dir_sync_fail(EIO);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    tty_file_debug_set_dir_sync_fail(0);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "directory sync failed") != NULL);
+    char got[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", got, sizeof got));
+    ASSERT_EQ(0, strcmp(got, "Xabc\n"));
+
+    f.now = 3000000;
+    app_step(&a);
+    TtyFileStat st;
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_TRUE(st.exists);
+
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_TRUE(tty_file_stat_ex(a.rec.path, &st));
+    ASSERT_FALSE(st.exists);
+
+    tty_app_close(&a);
+    if (keep_rec[0]) setenv("BRED4_RECOVERY_DIR", keep_rec, 1);
+    else unsetenv("BRED4_RECOVERY_DIR");
+}
+
+UTEST(TtyApp, SaveAsNotDurableKeepsNewPath)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, rec;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&rec));
+    const char *old_rec = getenv("BRED4_RECOVERY_DIR");
+    char keep_rec[512] = { 0 };
+    if (old_rec) snprintf(keep_rec, sizeof keep_rec, "%s", old_rec);
+    setenv("BRED4_RECOVERY_DIR", rec.dir, 1);
+
+    char target[300];
+    td_path(&td, "saved.txt", target, sizeof target);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "Z");
+    app_step(&a);
+    tty_file_debug_set_dir_sync_fail(EIO);
+    tty_minibuf_begin(&a, TTY_MB_SAVE_AS, "");
+    app_feed(&a, target);
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    save_opts_accept(&a);
+    tty_file_debug_set_dir_sync_fail(0);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_TRUE(a.sess.has_path);
+    ASSERT_EQ(0, strcmp(a.sess.path, target));
+    ASSERT_TRUE(strstr(a.msg, "directory sync failed") != NULL);
+    char got[64];
+    ASSERT_TRUE(td_read(&td, "saved.txt", got, sizeof got));
+    ASSERT_EQ(0, strcmp(got, "Z"));
+
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_FALSE(tty_session_dirty(&a));
+
+    tty_app_close(&a);
+    if (keep_rec[0]) setenv("BRED4_RECOVERY_DIR", keep_rec, 1);
+    else unsetenv("BRED4_RECOVERY_DIR");
+}
+
 /* Save records the encoding that serialized the bytes, not the load-time
  * source encoding. */
 UTEST(TtyApp, SaveStoresSessionEncoding)

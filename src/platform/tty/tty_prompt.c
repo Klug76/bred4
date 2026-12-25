@@ -903,9 +903,10 @@ static void save_as_commit(BrdTtyApp *a, const char *path,
     s->eol_policy = eol;
     tty_minibuf_close(a);
     TtySaveResult r = tty_session_save(a);
-    if (r == TTY_SAVE_OK) {
+    if (r == TTY_SAVE_OK || r == TTY_SAVE_NOT_DURABLE) {
         tty_session_apply_language(a);
-        if (resume) tty_keys_confirm_resume(a);
+        if (r == TTY_SAVE_NOT_DURABLE) a->save_resume = false;
+        else if (resume) tty_keys_confirm_resume(a);
     } else if (r == TTY_SAVE_NEED_ELEVATE) {
         tty_session_elevate_enter(a, resume, true);
         a->elev.restore_save_as = true;

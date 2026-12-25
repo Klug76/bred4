@@ -55,7 +55,8 @@ bool tty_session_open_file_enc(struct BrdTtyApp *a, const char *path,
 typedef enum {
     TTY_SAVE_OK = 0,
     TTY_SAVE_FAILED,
-    TTY_SAVE_NEED_ELEVATE
+    TTY_SAVE_NEED_ELEVATE,
+    TTY_SAVE_NOT_DURABLE
 } TtySaveResult;
 
 /* Serialize + atomic write + committed bookkeeping. FAILED = a.msg; on a

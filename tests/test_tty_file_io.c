@@ -470,6 +470,53 @@ UTEST(TtyFileIo, ExpandPathTilde)
     if (keep[0]) setenv("HOME", keep, 1);
 }
 
+UTEST(TtyFileIo, WriteAtomicDirSyncFailureReportsNotDurable)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "save.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+
+    tty_file_debug_set_dir_sync_fail(EIO);
+    uint32_t err = 0;
+    TtyFileWriteResult r = tty_file_write_atomic_ex(
+        p, (const uint8_t *)"new bytes", 9, &err);
+    ASSERT_EQ(TTY_FILE_WRITE_NOT_DURABLE, r);
+    ASSERT_EQ((uint32_t)EIO, err);
+    ASSERT_FALSE(tty_file_write_atomic(p, (const uint8_t *)"other", 5, &err));
+    tty_file_debug_set_dir_sync_fail(0);
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(5u, len);
+    ASSERT_EQ(0, memcmp(bytes, "other", 5));
+    free(bytes);
+}
+
+UTEST(TtyFileIo, PrivateWriteDirSyncFailureFails)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "rec.tcr", p, sizeof p);
+
+    tty_file_debug_set_dir_sync_fail(EIO);
+    uint32_t err = 0;
+    ASSERT_FALSE(tty_file_write_atomic_private(
+        p, (const uint8_t *)"h", 1, (const uint8_t *)"body", 4, &err));
+    ASSERT_EQ((uint32_t)EIO, err);
+    tty_file_debug_set_dir_sync_fail(0);
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(5u, len);
+    ASSERT_EQ(0, memcmp(bytes, "hbody", 5));
+    free(bytes);
+}
+
 UTEST(TtyFileError, KindMap)
 {
     ASSERT_EQ(BRD_FILE_ERR_NOT_FOUND, tty_file_error_kind(ENOENT, false));

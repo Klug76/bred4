@@ -24,14 +24,27 @@ typedef struct {
 bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
                          TtyFileStat *out_stat, uint32_t *out_errno);
 
+typedef enum {
+    TTY_FILE_WRITE_OK = 0,
+    TTY_FILE_WRITE_NOT_DURABLE,   /* renamed, directory fsync failed */
+    TTY_FILE_WRITE_FAILED
+} TtyFileWriteResult;
+
 /* Atomic replace of `path`: the bytes land in a temp file beside the
  * target (mkstemp), are fsynced, and rename(2) swaps the name in. An
  * existing file keeps its mode; a symlink stays a symlink (the write
- * goes to its target); the directory is fsynced. On any failure the
- * original file is untouched, the temp file removed, and *out_errno
- * (may be NULL) receives the OS error. */
+ * goes to its target); the directory is fsynced. NOT_DURABLE means the
+ * rename happened but the directory sync failed (the new file may not
+ * survive a crash). On failure the original file is untouched, the temp
+ * file removed, and *out_errno (may be NULL) receives the OS error. */
+TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
+                                            const uint8_t *bytes, size_t len,
+                                            uint32_t *out_errno);
 bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
                            size_t len, uint32_t *out_errno);
+
+/* Test seam: make the next directory fsync fail with `err` (0 = off). */
+void tty_file_debug_set_dir_sync_fail(int err);
 
 /* Direct single-buffer truncate-and-write into the path's own file
  * object. NOT atomic: for callers that write their own temp file and

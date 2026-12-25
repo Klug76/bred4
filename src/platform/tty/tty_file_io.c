@@ -96,10 +96,25 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
     return true;
 }
 
-static void fsync_parent_dir(const char *path)
+static int g_debug_dir_sync_fail;
+
+void tty_file_debug_set_dir_sync_fail(int err)
 {
+    g_debug_dir_sync_fail = err;
+}
+
+static bool fsync_parent_dir(const char *path, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (g_debug_dir_sync_fail) {
+        if (out_errno) *out_errno = (uint32_t)g_debug_dir_sync_fail;
+        return false;
+    }
     char *copy = strdup(path);
-    if (!copy) return;
+    if (!copy) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        return false;
+    }
     char *slash = strrchr(copy, '/');
     const char *dir = ".";
     if (slash) {
@@ -107,12 +122,23 @@ static void fsync_parent_dir(const char *path)
         else *slash = 0;
         dir = copy;
     }
-    int fd = open(dir, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        (void)fsync(fd);
-        close(fd);
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool ok = false;
+    if (fd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+    } else {
+        ok = true;
+        if (fsync(fd) != 0) {
+            ok = false;
+            if (out_errno) *out_errno = (uint32_t)errno;
+        }
+        if (close(fd) != 0 && ok) {
+            ok = false;
+            if (out_errno) *out_errno = (uint32_t)errno;
+        }
     }
     free(copy);
+    return ok;
 }
 
 /* Follow symlinks to the path an atomic replace must rename onto. The
@@ -195,8 +221,9 @@ static char *resolve_write_target(const char *path)
     return NULL;
 }
 
-bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
-                           size_t len, uint32_t *out_errno)
+TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
+                                            const uint8_t *bytes, size_t len,
+                                            uint32_t *out_errno)
 {
     if (out_errno) *out_errno = 0;
 
@@ -206,7 +233,7 @@ bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
         mode = st.st_mode & 0777;   /* no setuid/setgid on rewritten data */
     } else if (errno != ENOENT) {
         if (out_errno) *out_errno = (uint32_t)errno;
-        return false;
+        return TTY_FILE_WRITE_FAILED;
     } else {
         mode_t um = umask(0);
         umask(um);
@@ -217,14 +244,14 @@ bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
     char *target = resolve_write_target(path);
     if (!target) {
         if (out_errno) *out_errno = (uint32_t)errno;
-        return false;
+        return TTY_FILE_WRITE_FAILED;
     }
     size_t plen = strlen(target);
     char *tmp = (char *)malloc(plen + 16);
     if (!tmp) {
         free(target);
         if (out_errno) *out_errno = (uint32_t)ENOMEM;
-        return false;
+        return TTY_FILE_WRITE_FAILED;
     }
     snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", target);
 
@@ -248,12 +275,28 @@ bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
         if (close(fd) != 0 && !err) err = errno;
         if (!err && rename(tmp, target) != 0) err = errno;
     }
-    if (err) unlink(tmp);
-    else fsync_parent_dir(target);
+    if (err) {
+        unlink(tmp);
+    } else {
+        uint32_t derr = 0;
+        if (!fsync_parent_dir(target, &derr)) {
+            free(tmp);
+            free(target);
+            if (out_errno) *out_errno = derr;
+            return TTY_FILE_WRITE_NOT_DURABLE;
+        }
+    }
     free(tmp);
     free(target);
     if (out_errno) *out_errno = (uint32_t)err;
-    return err == 0;
+    return err == 0 ? TTY_FILE_WRITE_OK : TTY_FILE_WRITE_FAILED;
+}
+
+bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
+                           size_t len, uint32_t *out_errno)
+{
+    return tty_file_write_atomic_ex(path, bytes, len, out_errno)
+           == TTY_FILE_WRITE_OK;
 }
 
 bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
@@ -302,8 +345,12 @@ bool tty_file_write_atomic_private(const char *path, const uint8_t *hdr,
         if (!err && rename(tmp, path) != 0) err = errno;
     }
     if (err) unlink(tmp);
-    else fsync_parent_dir(path);
     free(tmp);
+    uint32_t derr = 0;
+    if (!err && !fsync_parent_dir(path, &derr)) {
+        if (out_errno) *out_errno = derr;
+        return false;
+    }
     if (out_errno) *out_errno = (uint32_t)err;
     return err == 0;
 }

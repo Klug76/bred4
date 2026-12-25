@@ -555,8 +555,8 @@ void tty_session_capture_view(BrdTtyApp *a)
     }
 }
 
-static void session_saved_commit(BrdTtyApp *a, bool have_final,
-                                 const TtyFileIdent *final)
+static void session_disk_commit(BrdTtyApp *a, bool have_final,
+                                const TtyFileIdent *final)
 {
     TtySession *s = &a->sess;
     session_abs_path(s);
@@ -568,6 +568,13 @@ static void session_saved_commit(BrdTtyApp *a, bool have_final,
     } else {
         tty_file_stat_ex(s->path, &s->disk);
     }
+}
+
+static void session_saved_commit(BrdTtyApp *a, bool have_final,
+                                 const TtyFileIdent *final)
+{
+    TtySession *s = &a->sess;
+    session_disk_commit(a, have_final, final);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
     tty_recovery_drop(a);
@@ -592,10 +599,12 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
         return TTY_SAVE_FAILED;
     }
     uint32_t werr = 0;
-    bool ok = tty_file_write_atomic(s->path, bytes, len, &werr);
+    TtyFileWriteResult wr = tty_file_write_atomic_ex(s->path, bytes, len,
+                                                     &werr);
     free(bytes);
-    if (!ok) {
-        if (werr == EACCES || werr == EPERM) {
+    if (wr != TTY_FILE_WRITE_OK) {
+        if (wr == TTY_FILE_WRITE_FAILED
+            && (werr == EACCES || werr == EPERM)) {
             char canon[sizeof a->elev.canonical];
             canon[0] = 0;
             TtyElevPre pre = tty_elevate_preflight(s->path, canon, sizeof canon);
@@ -611,6 +620,12 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
             if (m) session_message_err(a, "%s", m);
             else session_set_error(a, "Cannot save file", s->path, werr, true);
             return TTY_SAVE_FAILED;
+        }
+        if (wr == TTY_FILE_WRITE_NOT_DURABLE) {
+            session_disk_commit(a, false, NULL);
+            session_message(a, "Saved but directory sync failed; file may "
+                               "not be durable");
+            return TTY_SAVE_NOT_DURABLE;
         }
         session_set_error(a, "Cannot save file", s->path, werr, true);
         return TTY_SAVE_FAILED;
@@ -725,6 +740,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
                    && out.result != TTY_ELEV_RES_CONFLICT;
     switch (out.result) {
     case TTY_ELEV_RES_NOT_DURABLE:
+        session_disk_commit(a, true, &out.final_ident);
         session_message(a, "Saved (elevated) but directory sync failed; "
                            "file may not be durable");
         break;
