@@ -6,6 +6,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #if defined(__linux__)
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/xattr.h>
 #endif
 
@@ -526,6 +528,105 @@ UTEST(TtyElevate, ReadbackUnverifiedWhenUnreadable)
     ASSERT_EQ(TTY_ELEV_RB_UNVERIFIED_STAT, rb);
     chmod(t.path, 0600);
     elev_tmp_clean(&t);
+}
+
+static bool sock_test_make(char *dir, size_t dcap, char *sock, size_t scap,
+                           int *out_fd)
+{
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    snprintf(dir, dcap, "%s/bred4-elev-sock-XXXXXX", base);
+    if (!mkdtemp(dir)) return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        rmdir(dir);
+        return false;
+    }
+    struct sockaddr_un addr;
+    memset(&addr, 0, sizeof addr);
+    addr.sun_family = AF_UNIX;
+    int n = snprintf(addr.sun_path, sizeof addr.sun_path, "%s/s", dir);
+    if (n <= 0 || (size_t)n >= sizeof addr.sun_path
+        || bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        close(fd);
+        rmdir(dir);
+        return false;
+    }
+    snprintf(sock, scap, "%s/s", dir);
+    if (out_fd) *out_fd = fd;
+    else close(fd);
+    return true;
+}
+
+static void sock_test_clean(char *dir, char *sock, int fd)
+{
+    if (fd >= 0) close(fd);
+    unlink(sock);
+    rmdir(dir);
+}
+
+UTEST(TtyElevate, SocketVerifyRequiresPrivateDirAndSocket)
+{
+    char dir[256], sock[300];
+    int fd = -1;
+    ASSERT_TRUE(sock_test_make(dir, sizeof dir, sock, sizeof sock, &fd));
+    ASSERT_EQ(0, chmod(sock, 0600));
+    uint32_t owner = 0, err = 0;
+    ASSERT_TRUE(tty_file_elev_socket_verify(sock, &owner, &err));
+    ASSERT_EQ((uint32_t)getuid(), owner);
+
+    ASSERT_EQ(0, chmod(sock, 0644));
+    ASSERT_FALSE(tty_file_elev_socket_verify(sock, &owner, &err));
+    ASSERT_EQ(0, chmod(sock, 0600));
+
+    ASSERT_EQ(0, chmod(dir, 0755));
+    ASSERT_FALSE(tty_file_elev_socket_verify(sock, &owner, &err));
+    ASSERT_EQ(0, chmod(dir, 0700));
+    ASSERT_TRUE(tty_file_elev_socket_verify(sock, &owner, &err));
+
+    char link[300], via[360];
+    snprintf(link, sizeof link, "%s-link", dir);
+    ASSERT_EQ(0, symlink(dir, link));
+    snprintf(via, sizeof via, "%s/s", link);
+    ASSERT_FALSE(tty_file_elev_socket_verify(via, &owner, &err));
+    unlink(link);
+    sock_test_clean(dir, sock, fd);
+}
+
+UTEST(TtyElevate, SocketCleanupRemovesOwnAndRefusesSymlink)
+{
+    char dir[256], sock[300];
+    int fd = -1;
+    ASSERT_TRUE(sock_test_make(dir, sizeof dir, sock, sizeof sock, &fd));
+    close(fd);
+    fd = -1;
+    ASSERT_EQ(0, chmod(sock, 0600));
+    tty_file_elev_socket_cleanup(dir, sock);
+    ASSERT_EQ(-1, access(sock, F_OK));
+    ASSERT_EQ(-1, access(dir, F_OK));
+
+    char dir2[256], sock2[300];
+    ASSERT_TRUE(sock_test_make(dir2, sizeof dir2, sock2, sizeof sock2, &fd));
+    char link[300], via[360];
+    snprintf(link, sizeof link, "%s-link", dir2);
+    ASSERT_EQ(0, symlink(dir2, link));
+    snprintf(via, sizeof via, "%s/s", link);
+    tty_file_elev_socket_cleanup(link, via);
+    ASSERT_EQ(0, access(sock2, F_OK));
+    ASSERT_EQ(0, access(dir2, F_OK));
+    unlink(link);
+    sock_test_clean(dir2, sock2, fd);
+}
+
+UTEST(TtyElevate, PeerCredMatchesConnectedUid)
+{
+    int sv[2];
+    ASSERT_EQ(0, socketpair(AF_UNIX, SOCK_STREAM, 0, sv));
+    uint32_t me = (uint32_t)getuid();
+    ASSERT_TRUE(tty_elevate_peer_matches(sv[0], me));
+    ASSERT_FALSE(tty_elevate_peer_matches(sv[0], me ^ 1u));
+    close(sv[0]);
+    close(sv[1]);
 }
 
 #endif

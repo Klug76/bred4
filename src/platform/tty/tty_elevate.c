@@ -1173,6 +1173,18 @@ void tty_elevate_run(const char *canonical, const char *requested,
 
 /* ── elevated child ─────────────────────────────────────────────────── */
 
+bool tty_elevate_peer_matches(int fd, uint32_t expected_uid)
+{
+    if (fd < 0) return false;
+    struct ucred cr;
+    socklen_t len = sizeof cr;
+    memset(&cr, 0, sizeof cr);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cr, &len) != 0)
+        return false;
+    if (len != sizeof cr) return false;
+    return cr.uid == (uid_t)expected_uid;
+}
+
 static volatile sig_atomic_t g_child_cancel;
 
 static void child_on_signal(int sig)
@@ -1303,6 +1315,12 @@ int tty_elevate_child_main(const char *socket_path)
         fprintf(stderr, "br4: bad elevated-save socket path\n");
         return TTY_ELEV_EXIT_BAD_REQUEST;
     }
+    uint32_t sock_owner = 0;
+    uint32_t sock_err = 0;
+    if (!tty_file_elev_socket_verify(socket_path, &sock_owner, &sock_err)) {
+        fprintf(stderr, "br4: bad elevated-save socket path\n");
+        return TTY_ELEV_EXIT_BAD_REQUEST;
+    }
     int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (sock < 0) return TTY_ELEV_EXIT_BAD_REQUEST;
     struct sockaddr_un addr;
@@ -1311,6 +1329,10 @@ int tty_elevate_child_main(const char *socket_path)
         return TTY_ELEV_EXIT_BAD_REQUEST;
     }
     if (connect(sock, (struct sockaddr *)&addr, sizeof addr) != 0) {
+        close(sock);
+        return TTY_ELEV_EXIT_BAD_REQUEST;
+    }
+    if (!tty_elevate_peer_matches(sock, sock_owner)) {
         close(sock);
         return TTY_ELEV_EXIT_BAD_REQUEST;
     }
@@ -1431,7 +1453,6 @@ int tty_elevate_child_main(const char *socket_path)
         free(path); free(requested);
         tty_secure_zero(payload, plen); free(payload);
         close(sock);
-        tty_file_elev_socket_cleanup_path(socket_path);
         return TTY_ELEV_EXIT_CANCELLED;
     }
 
@@ -1495,7 +1516,6 @@ int tty_elevate_child_main(const char *socket_path)
     close(dirfd);
     close(ttyfd);
     close(sock);
-    tty_file_elev_socket_cleanup_path(socket_path);
     free(path);
     free(requested);
     tty_secure_zero(payload, plen);
@@ -1538,6 +1558,12 @@ int tty_elevate_child_main(const char *socket_path)
     (void)socket_path;
     fprintf(stderr, "br4: elevated save is not supported on this platform\n");
     return TTY_ELEV_EXIT_BAD_REQUEST;
+}
+
+bool tty_elevate_peer_matches(int fd, uint32_t expected_uid)
+{
+    (void)fd; (void)expected_uid;
+    return false;
 }
 
 #endif

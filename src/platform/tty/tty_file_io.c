@@ -1755,24 +1755,86 @@ bool tty_file_elev_socket_chmod(const char *sock, uint32_t *out_errno)
     return true;
 }
 
-void tty_file_elev_socket_cleanup(const char *dir, const char *sock)
+bool tty_file_elev_socket_verify(const char *sock, uint32_t *out_owner,
+                                 uint32_t *out_errno)
 {
-    if (sock && sock[0]) unlink(sock);
-    if (dir && dir[0]) rmdir(dir);
+    if (out_errno) *out_errno = 0;
+    if (out_owner) *out_owner = 0;
+    if (!sock || sock[0] != '/') {
+        if (out_errno) *out_errno = (uint32_t)EINVAL;
+        return false;
+    }
+    const char *slash = strrchr(sock, '/');
+    if (!slash || slash == sock || !slash[1]) {
+        if (out_errno) *out_errno = (uint32_t)EINVAL;
+        return false;
+    }
+    if (strchr(slash + 1, '/') || strlen(slash + 1) > 255) {
+        if (out_errno) *out_errno = (uint32_t)EINVAL;
+        return false;
+    }
+    size_t dlen = (size_t)(slash - sock);
+    char dir[1200];
+    if (dlen >= sizeof dir) {
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return false;
+    }
+    memcpy(dir, sock, dlen);
+    dir[dlen] = 0;
+
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dfd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    struct stat dst;
+    if (fstat(dfd, &dst) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        close(dfd);
+        return false;
+    }
+    if (!S_ISDIR(dst.st_mode) || (dst.st_mode & 0777u) != 0700) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        close(dfd);
+        return false;
+    }
+    struct stat sst;
+    if (fstatat(dfd, slash + 1, &sst, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        close(dfd);
+        return false;
+    }
+    if (!S_ISSOCK(sst.st_mode) || sst.st_uid != dst.st_uid
+        || (sst.st_mode & 0777u) != 0600) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        close(dfd);
+        return false;
+    }
+    if (out_owner) *out_owner = (uint32_t)dst.st_uid;
+    close(dfd);
+    return true;
 }
 
-void tty_file_elev_socket_cleanup_path(const char *sock)
+void tty_file_elev_socket_cleanup(const char *dir, const char *sock)
 {
-    if (!sock || sock[0] != '/') return;
-    char dir[1200];
-    size_t n = strlen(sock);
-    if (n >= sizeof dir) return;
-    memcpy(dir, sock, n + 1);
-    char *slash = strrchr(dir, '/');
-    if (!slash || slash == dir) return;
-    *slash = 0;
-    unlink(sock);
-    rmdir(dir);
+    if (!dir || !dir[0] || !sock || !sock[0]) return;
+    size_t dlen = strlen(dir);
+    if (strncmp(sock, dir, dlen) != 0 || sock[dlen] != '/'
+        || !sock[dlen + 1])
+        return;
+    const char *leaf = sock + dlen + 1;
+    if (strchr(leaf, '/') || strlen(leaf) > 255) return;
+    int dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dfd < 0) return;
+    struct stat st;
+    if (fstat(dfd, &st) != 0 || !S_ISDIR(st.st_mode)
+        || st.st_uid != geteuid() || (st.st_mode & 0777u) != 0700) {
+        close(dfd);
+        return;
+    }
+    (void)unlinkat(dfd, leaf, 0);
+    close(dfd);
+    (void)rmdir(dir);
 }
 
 int tty_file_open_tty(uint32_t *out_errno)
@@ -1924,14 +1986,17 @@ bool tty_file_elev_socket_chmod(const char *sock, uint32_t *out_errno)
     return false;
 }
 
+bool tty_file_elev_socket_verify(const char *sock, uint32_t *out_owner,
+                                 uint32_t *out_errno)
+{
+    (void)sock; (void)out_owner;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
 void tty_file_elev_socket_cleanup(const char *dir, const char *sock)
 {
     (void)dir; (void)sock;
-}
-
-void tty_file_elev_socket_cleanup_path(const char *sock)
-{
-    (void)sock;
 }
 
 int tty_file_open_tty(uint32_t *out_errno)

@@ -82,8 +82,8 @@ set(tty_wrappers
     tty_file_elev_open_target tty_file_elev_guard_target
     tty_file_elev_revalidate tty_file_elev_write
     tty_file_elev_readback tty_file_elev_socket_create
-    tty_file_elev_socket_chmod tty_file_elev_socket_cleanup
-    tty_file_elev_socket_cleanup_path
+    tty_file_elev_socket_chmod tty_file_elev_socket_verify
+    tty_file_elev_socket_cleanup
     tty_file_open_tty tty_file_tty_available tty_file_self_exe
     tty_file_validate_sudo)
 
@@ -120,8 +120,8 @@ set(wrap_tty_file_elev_write      "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_elev_readback   "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_elev_socket_create "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_elev_socket_chmod "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_elev_socket_verify "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_elev_socket_cleanup "tty_file_io.c;tty_elevate.c")
-set(wrap_tty_file_elev_socket_cleanup_path "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_open_tty        "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_tty_available   "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_self_exe        "tty_file_io.c;tty_elevate.c")

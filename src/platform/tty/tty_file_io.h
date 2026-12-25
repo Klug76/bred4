@@ -255,8 +255,12 @@ bool tty_file_elev_socket_create(char *out_dir, size_t dir_cap,
                                  char *out_sock, size_t sock_cap,
                                  uint32_t *out_errno);
 bool tty_file_elev_socket_chmod(const char *sock, uint32_t *out_errno);
+/* Child-side check: sock sits in a real directory (not a symlink) owned by
+ * one uid, mode 0700, as a socket of the same owner, mode 0600. *out_owner
+ * receives the directory/socket owner for the peer-credential check. */
+bool tty_file_elev_socket_verify(const char *sock, uint32_t *out_owner,
+                                 uint32_t *out_errno);
 void tty_file_elev_socket_cleanup(const char *dir, const char *sock);
-void tty_file_elev_socket_cleanup_path(const char *sock);
 
 /* /dev/tty for the elevated child prompt. */
 int  tty_file_open_tty(uint32_t *out_errno);

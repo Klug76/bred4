@@ -97,29 +97,30 @@ P1, в конце P2 и в конце прохода. `test_hermetic` и policy-
    0)`, закрыть, затем `rmdir(dir)` (или `unlinkat(AT_FDCWD, dir, AT_REMOVEDIR)`).
    Ошибки не логируются как фатальные, но и не выполняют удаление.
 3. Ребёнок (`tty_elevate.c:1301-1318`) до `connect` проверяет путь новым
-   `tty_file_elev_socket_verify(const char *sock, uid_t owner, uint32_t *out_errno)`:
+   `tty_file_elev_socket_verify(const char *sock, uint32_t *out_owner, uint32_t *out_errno)`:
    открыть каталог сокета `O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW`, `fstat`
-   (S_ISDIR, uid == owner, mode 0700), `fstatat(dirfd, leaf, AT_SYMLINK_NOFOLLOW)`
-   (S_ISSOCK, uid == owner, mode 0600). После `connect` — `SO_PEERCRED`
-   (`getsockopt`), `cr.uid == getuid()`; несовпадение → `close`, выход
-   `TTY_ELEV_EXIT_BAD_REQUEST` до чтения запроса и без ответа.
-   В `sudo` real uid остаётся uid вызывающего, поэтому `getuid()` — ожидаемый
-   владелец; при прямом запуске root — `0 == 0`.
+   (S_ISDIR, mode 0700), `fstatat(dirfd, leaf, AT_SYMLINK_NOFOLLOW)`
+   (S_ISSOCK, uid сокета == uid каталога, mode 0600); `out_owner` получает uid
+   каталога/сокета. После `connect` — `SO_PEERCRED` (`getsockopt`),
+   `cr.uid == sock_owner`; несовпадение → `close`, выход
+   `TTY_ELEV_EXIT_BAD_REQUEST` до чтения запроса и без ответа. Ожидаемый
+   владелец берётся из каталога сокета, а не из `getuid()`: `sudo` может
+   выставить real uid 0, а родитель-сокет создан вызывающим пользователем.
 4. `tests/check_fs_policy_tty.cmake`: `tty_file_elev_socket_verify` в
    `tty_wrappers`, `wrap_... "tty_file_io.c;tty_elevate.c"`.
 
 ### Тесты
 
 `test_tty_elevate.c`:
-- `SocketVerifyAcceptsOwnPrivateSocket` — `mkdtemp` 0700, `bind` AF_UNIX на
-  `<dir>/s`, `chmod(0600)` → `verify(..., getuid(), ...)` true; варианты с
+- `SocketVerifyRequiresPrivateDirAndSocket` — `mkdtemp` 0700, `bind` AF_UNIX на
+  `<dir>/s`, `chmod(0600)` → `verify` true и owner == `getuid()`; варианты с
   каталогом 0755, симлинком-каталогом и сокетом 0644 → false;
-- `CleanupRemovesOwnSocket` — файл `s` в 0700-каталоге: cleanup удаляет `s` и
-  каталог; `CleanupRefusesSymlinkedDir` — `link -> dir`, cleanup(link, dir/s)
-  → файл в `dir` цел;
-- под `#if defined(__linux__)`: `PeerCredMatchesUid` — `socketpair(AF_UNIX,
-  SOCK_STREAM, 0, sv)`, `SO_PEERCRED` на `sv[0]`, helper true для `getuid()`,
-  false для `getuid()+1` (helper принимает fd и ожидаемый uid).
+- `SocketCleanupRemovesOwnAndRefusesSymlink` — cleanup удаляет `s` и каталог;
+  `link -> dir`, cleanup(link, link/s) → файл в `dir` цел;
+- под `#if defined(__linux__)`: `PeerCredMatchesConnectedUid` —
+  `socketpair(AF_UNIX, SOCK_STREAM, 0, sv)`, `SO_PEERCRED` на `sv[0]`, helper
+  true для `getuid()`, false для `getuid()^1` (helper принимает fd и
+  ожидаемый uid).
 
 Прямой root-сценарий (подмена каталога сокета на симлинк с `sudo`) в ctest не
 воспроизводится: закрывается удалением вызовов и live-проверкой на WSL/Linux
@@ -132,10 +133,11 @@ elevated save на WSL проходит (peer/uid проверки не лома
 
 ### Риски
 
-- `SO_PEERCRED.uid == getuid()` может не совпасть в экзотической конфигурации
-  sudo (смена real uid); проверить на стенде, при необходимости ослабить до
-  `cr.uid != 0 || getuid() == 0` — но только после live-подтверждения, по
-  умолчанию оставляем строго.
+- `SO_PEERCRED.uid == sock_owner` опирается на то, что родитель-сокет создан
+  под uid вызывающего пользователя (его `mkdtemp`/сокет в 0700-каталоге);
+  live-проверка на WSL с `sudo` подтверждает, что peer uid совпадает с
+  владельцем сокета (sudo может менять real uid, поэтому `getuid()` не
+  используется).
 - `tty_file_elev_socket_verify` проверяет только последний каталог (mkdtemp
   под `/tmp` или `$XDG_RUNTIME_DIR`); промежуточные компоненты контролирует
   ОС/пользователь, для root это defense-in-depth, не граница.

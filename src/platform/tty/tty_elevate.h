@@ -153,6 +153,10 @@ const char *tty_elevate_pre_message(TtyElevPre pre);
 /* The `br4 --elevated-save <socket>` entry point. */
 int tty_elevate_child_main(const char *socket_path);
 
+/* True when the connected Unix socket's peer runs with expected_uid
+ * (SO_PEERCRED on Linux; false on other platforms). */
+bool tty_elevate_peer_matches(int fd, uint32_t expected_uid);
+
 /* Protocol wire codecs (little-endian, explicit field packing). */
 void tty_elevate_req_hdr_encode(const TtyElevReqHdr *h, uint8_t *out);
 bool tty_elevate_req_hdr_decode(const uint8_t *in, TtyElevReqHdr *h);
