@@ -48,3 +48,11 @@
 **Тесты и гейт.** Каждый этап: `build.bat Debug` + `test.bat fast`; ASan на S2/S4; `gate.bat` после S3–S7 и итоговый; VM-сценарии отмены elevation, end-session и конкурентного апдейта. Открытые вопросы по умолчанию: двойная запись на in-place путях, DACL-клон с WARN при отказе, sweep при open синхронно, пре-релизные манифесты отдельно.
 
 **Статус.** Следующий шаг по практике проекта — независимый аудит плана (как `audit_plan_p3_2026-12-25.md`), затем S1.
+
+## 2026-12-25 — Skill tty-audit: инварианты, улики, границы с core
+
+**Вход.** Внешний отзыв `docs/notes/audit/audit25.12.26/br4-tty-audit-skill-review.md` (вопрос был «каким должен быть хороший skill с учётом tty-особенностей»): не копировать порядок Win32-skill, вести аудит инвариантами, слоями только считать покрытие; улики E1/E2/E3 отдельно от P1–P3; границы решать по низшему слою воспроизведения; приёмка — прогон на коммите 2026-11-23 без показа отчёта.
+
+**Сделано.** `.agents/skills/tty-audit/SKILL.md`: read-only проход по `src/platform/tty/**`; реестр файлов из CMake (`BRED4_TTY_SOURCES`/`BRED4_TTY_APP_SOURCES`/`tty_main.c`, не глоб); 10 инвариантов (режимы, signal safety, read/write, ресинхронизация парсера, единый санитизирующий выход, fd/дети, правда save/recovery, ограниченные ожидания, доверие sudo-UDS) и порядок проходов I10→I8→I1→I6→I5→I3/I4→I2→I7→I9 + остаточный тайм-бокс; опровержение кандидатов; отчёт с findings/needs-live-check/suspected/referrals/coverage ledger и запись в `memo/log-<os>.md`. В «реалиях» — POSIX-only сборка, Linux-API на macOS (`SO_PEERCRED`/`accept4`/`SOCK_CLOEXEC`/`SYS_pidfd_open`), `poll` на tty в macOS, `SIGKILL`-raw как не-находка, герметичность и швы. Severity — одна ось с таблицей опасностей; улики E1/E2/E3/Suspected; границы core/TTY и контракт процесса для детей; приёмка skill (recall/precision/repeatability/shape) и минимальная версия I1+I6+I8+I10. Проверено по коду: `tty_term.c` действительно ждёт stdin через `poll`, elevated save использует `SO_PEERCRED`/`accept4`/`pidfd`, тесты tty помечены `fast;core;tty`. Skill подхватился сессией по description.
+
+**Не сделано.** Сам аудит по новому skill не запускался (это отдельный проход); приёмочный прогон на коммите 2026-11-23 — за следующим аудитом tty.
