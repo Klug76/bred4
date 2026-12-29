@@ -15,16 +15,18 @@ the GitHub Release body and the memo log.
 
 ## Checklist
 
-- [ ] Preflight: clean tree, `main == origin/main`, tag does not exist, signing key backed up
+- [ ] Preflight: clean tree, `main == origin/main`, tag absent, signing key backed up, no blocking tails
 - [ ] Bump `CMakeLists.txt` and update version-bearing docs
-- [ ] Update the release body in `.github/workflows/release.yml` (including the updater notes markers)
+- [ ] Draft short What's New and hand off to the user; wait for approval
+- [ ] Update `.github/workflows/release.yml` with the approved What's New and markers; run `release_notes`
 - [ ] Run `gate.bat release` (Debug gate + ReleaseStatic build/tests)
 - [ ] Build and test the tty Release tree in WSL (`ctest -LE perf`)
 - [ ] Check `VersionInfo` of `build/ReleaseStatic/bred4.exe`
 - [ ] Commit and push `main`
+- [ ] macOS preflight (`macos-core` on `main`) if POSIX/tty/mac/test/build paths changed
 - [ ] Create and push annotated tag `vX.Y.Z`
 - [ ] Verify the GitHub Release and the Windows/Linux assets
-- [ ] Sign the update manifest (`tools/sign_release.ps1`) and verify four assets
+- [ ] Hand the signing command to the user; verify four assets and the manifest
 - [ ] Append the release entry to `memo/log-windows.md`
 
 ## 1. Preflight
@@ -42,6 +44,10 @@ git log --oneline vPREV..HEAD
 - `main` and `origin/main` must be the same commit.
 - The tag must not exist.
 - Confirm the expected fixes/features are in `vPREV..HEAD`.
+- Blocking tails: unresolved blockers in the latest `handoff/*` or current
+  `memo/log-windows.md`, or a red relevant workflow run for this `HEAD`
+  (`main`). A manual-only workflow that has not run is not red. Stop on a
+  real blocker; do not tag around it.
 - The update signing key `%USERPROFILE%\.bred4\update-signing-key.pfx` exists,
   its passphrase is at hand, and both are backed up offline. The key is created
   once (`tools/update_keygen.ps1`) and is never re-created per release.
@@ -68,7 +74,13 @@ value. Use a patch bump for fixes (`0.2.x`) and a minor bump for new features
   string. The hero image alt text should stay version-agnostic (`Bred4 beta`).
 - Do not touch `res/app.manifest` (`1.0.0.0` is a static manifest identity).
 
-## 4. Release notes
+## 4. What's New and release body
+
+**User review gate.** After preflight, draft a short What's New (3-5
+user-facing bullets, platform tags, no internal terms) and give the exact
+English block in chat (a Russian translation is review-only, never in the
+body). Stop and hand control to the user; only approved English text may be
+pasted into `release.yml`, and gates/tag wait for that approval.
 
 The body is inline in `.github/workflows/release.yml` (the `Publish release`
 step). Edit only the `**In this build**` block for the new release; copy the
@@ -77,8 +89,7 @@ current release body as the base and keep the rest intact: the intro,
 Windows printing note and the beta warning. Keep it in English and use the
 `${{ steps.version.outputs.version }}` placeholder, not a literal version.
 
-Do not add a screenshot by default. The template intentionally has none; add
-one only if the user explicitly asks for it in that release.
+Do not add a screenshot by default; add it only if the user explicitly asks.
 
 Every release body must carry the updater notes section between
 `<!-- bred4:update-notes -->` and `<!-- /bred4:update-notes -->`. The in-app
@@ -87,6 +98,15 @@ become `• `, backticks are stripped, `[text](url)` becomes `text (url)`, the
 limit is 4 KB. Without the markers the dialog shows the versions and no notes.
 Put the user-facing changes of this build there; the rest of the body stays for
 the release page.
+
+After editing the body, validate the markers before the gates:
+
+```sh
+cmake -DBRED4_SOURCE_DIR=<repo root> -P tests/check_release_notes.cmake
+```
+
+The `release_notes` policy test (`ctest -R '^release_notes$'`) must pass on
+the final body.
 
 ## 5. Local gates
 
@@ -125,7 +145,7 @@ Expect the new version in FileVersion/ProductVersion and
 `Bred4 text editor` in FileDescription. Do not launch `bred4.exe` without
 explicit permission.
 
-## 6. Commit and tag
+## 6. Commit, macOS preflight and tag
 
 Project policy: commit and push without asking; do not discuss the commit in
 the chat.
@@ -139,13 +159,33 @@ git add CMakeLists.txt \
 git diff --cached --stat
 git commit -m "Release X.Y.Z: <short summary>"
 git push
+```
+
+Add `README.md`/`README_RU.md` only if section 3 changed them; never
+`git add -A` (unrelated untracked files stay out of the release commit).
+
+**macOS preflight (before the tag).** If the release commit changed any of
+these paths since the previous tag, run `macos-core` on `main` and wait for
+success; confirm the selected run's `headSha == HEAD` first:
+
+```sh
+git diff --name-only vPREV..HEAD | grep -E '^(src/platform/(tty|mac)/|src/core/|tests/|CMakeLists\.txt|build\.sh|tools/gen_)'
+gh workflow run macos-core.yml --ref main
+gh run list --workflow macos-core.yml --branch main --limit 1 \
+  --json databaseId,headSha,status,conclusion
+gh run watch <new-run-id> --exit-status
+```
+
+If it fails, fix on `main` and re-push before tagging. `macos-core` is
+Debug-only; for Release-sensitive mac changes run local `./build.sh Release`.
+(`macos-release.yml` is post-tag or manual, not a pre-tag gate.)
+
+Then create and push the annotated tag:
+
+```sh
 git tag -a vX.Y.Z -m "Bred4 X.Y.Z - <short summary>"
 git push origin vX.Y.Z
 ```
-
-Add `README.md` / `README_RU.md` to `git add` only if section 3 changed them.
-Do not use `git add -A`: unrelated untracked files in the working tree must not
-be swept into the release commit.
 
 The tag must point at the commit that contains the `CMakeLists.txt` bump.
 Pushing the tag triggers the Windows and macOS release workflows.
@@ -198,32 +238,37 @@ The updater verifies a signed manifest before it offers a release; an unsigned
 release is invisible to it and looks like "no updates". Signing is part of the
 release, not an extra.
 
+**Interactive handoff.** The script prompts for the key passphrase with
+`Read-Host -AsSecureString`; an agent cannot answer that prompt. Give the
+user this command to run in their own terminal from the repository root:
+
 ```sh
-powershell -File tools/sign_release.ps1 -Version X.Y.Z
+powershell -ExecutionPolicy Bypass -File tools/sign_release.ps1 -Version X.Y.Z
 ```
+
+Never ask for or paste the passphrase in chat, and never pass it on the
+command line or in a file. The user reports only completion.
 
 The script downloads `bred4-X.Y.Z-windows-x64.exe`, verifies its build
 attestation (repository, signer workflow, tag commit and tag ref, no self-hosted
 runners), checks `VERSIONINFO`, writes the deterministic `bred4-win64.manifest`
 (schema, product, version, arch, asset, size, sha256), signs it with the offline
 key (raw ECDSA P-256 `r||s`, 64 bytes), self-checks the signature and uploads
-the manifest and `bred4-win64.manifest.sig`. The passphrase is prompted; it
-never appears on the command line.
+the manifest and `bred4-win64.manifest.sig`.
 
-Confirm four assets and keep the printed size/sha256 in the memo log:
+After the user reports completion, verify independently:
+- `gh release view vX.Y.Z --json assets` lists exactly four names:
+  `bred4-X.Y.Z-windows-x64.exe`, `bred4-X.Y.Z-linux-x86_64.tar.gz`,
+  `bred4-win64.manifest`, `bred4-win64.manifest.sig`;
+- the manifest's `version`, `size` and `sha256` match the downloaded exe;
+- `bred4-win64.manifest.sig` is 64 bytes.
+Keep these fields in the memo log.
 
-```sh
-gh release view vX.Y.Z --json assets --jq '.assets[].name'
-```
+Release assets are never replaced: if the manifest upload fails because files
+exist, inspect the release; re-run only when manifest assets are absent
+(published exe with dark channel is fixed by re-running).
 
-Release assets are never replaced. If the upload fails because the manifest
-files already exist, inspect the release instead of forcing anything; re-run the
-script only when the manifest assets are absent (a failure before the upload
-leaves the exe published but the channel dark, which is fixed by re-running).
-
-Attestation exists only for releases cut after 2026-12-24; `v0.3.3` and older
-have none, so this check cannot be exercised before the first release that
-contains it.
+Attestation exists only for releases cut after 2026-12-24 (`v0.3.3` and older have none).
 
 ## 9. Memo log
 
@@ -268,7 +313,8 @@ Commit and push the memo entry.
 - GCC warns differently at `-O3` than in Debug; the WSL Release tree exists to
   catch `-Wformat-truncation` and `-Wunused-result` before the tag exists.
 - `macos-release.yml` cannot publish release assets (`contents: read`); its
-  artifact is expected and not a failure.
+  artifact is expected and not a failure. It is post-tag; run `macos-core`
+  on `main` before tagging when POSIX/tty/mac/test/build files changed.
 - There is no `CHANGELOG.md`; do not add one as part of a release.
 - A release without `bred4-win64.manifest` and its `.sig` is silently invisible
   to the updater; the signing step is not optional.
@@ -277,8 +323,6 @@ Commit and push the memo entry.
   for installed copies; keep both backed up offline.
 - Sign only the CI-built asset of the tag. The script ties the attestation to the
   tag commit, so a hand-built or hand-uploaded exe is rejected.
-- The updater notes markers live in the release body; dropping them ships a
-  release whose update dialog has no notes.
 
 ## Definition of done
 
@@ -289,7 +333,8 @@ Commit and push the memo entry.
 - `bred4-win64.manifest` and `bred4-win64.manifest.sig` are attached, so the
   release carries four assets; the manifest version, size and sha256 match the
   published exe.
-- The release body contains the updater notes markers.
+- The user approved the What's New text and the release body contains it
+  with the updater notes markers; `release_notes` passed.
 - The downloaded asset reports the new version.
 - macOS produced its Actions artifact.
 - The release entry is in `memo/log-windows.md`.

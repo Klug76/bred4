@@ -594,6 +594,183 @@ case_file("${fc}" "src/core/lex/miniz/evil.c"
 run_case(core_fs_miniz "${tests_dir}/check_core_pure.cmake" "${fc}"
          FALSE "filesystem call")
 
+# ── release notes markers ──────────────────────────────────────────
+
+set(rn "${root}/release_notes_good")
+case_file("${rn}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Publish
+        with:
+          body: |
+            Bred4 X.Y.Z - beta update.
+
+            **In this build**
+            <!-- bred4:update-notes -->
+            - One change
+            - Another change
+            <!-- /bred4:update-notes -->
+]=])
+run_case(release_notes_good "${tests_dir}/check_release_notes.cmake" "${rn}"
+         TRUE "")
+
+set(rn_crlf "jobs:\n  publish:\n    runs-on: ubuntu-22.04\n    steps:\n      - name: Publish\n        with:\n          body: |\r\n            Bred4 X.Y.Z\r\n            <!-- bred4:update-notes -->\r\n            - One change\r\n            <!-- /bred4:update-notes -->\r\n")
+case_file("${root}/release_notes_crlf" ".github/workflows/release.yml"
+          "${rn_crlf}")
+run_case(release_notes_crlf "${tests_dir}/check_release_notes.cmake"
+         "${root}/release_notes_crlf" TRUE "")
+
+set(rn_star "${root}/release_notes_star")
+case_file("${rn_star}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- bred4:update-notes -->
+            * Star bullet
+            <!-- /bred4:update-notes -->
+]=])
+run_case(release_notes_star "${tests_dir}/check_release_notes.cmake" "${rn_star}"
+         TRUE "")
+
+run_case(release_notes_missing "${tests_dir}/check_release_notes.cmake"
+         "${root}/release_notes_missing" FALSE "workflow file not found")
+
+set(rn_nobody "${root}/release_notes_nobody")
+case_file("${rn_nobody}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    runs-on: ubuntu-22.04
+    steps:
+      - run: echo hi
+]=])
+run_case(release_notes_nobody "${tests_dir}/check_release_notes.cmake"
+         "${rn_nobody}" FALSE "publish body: \\| block not found")
+
+set(rn_nobegin "${root}/release_notes_nobegin")
+case_file("${rn_nobegin}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- /bred4:update-notes -->
+            - One change
+]=])
+run_case(release_notes_nobegin "${tests_dir}/check_release_notes.cmake"
+         "${rn_nobegin}" FALSE "begin marker is missing")
+
+set(rn_noend "${root}/release_notes_noend")
+case_file("${rn_noend}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- bred4:update-notes -->
+            - One change
+]=])
+run_case(release_notes_noend "${tests_dir}/check_release_notes.cmake"
+         "${rn_noend}" FALSE "end marker is missing")
+
+set(rn_dupbegin "${root}/release_notes_dupbegin")
+case_file("${rn_dupbegin}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- bred4:update-notes -->
+            <!-- bred4:update-notes -->
+            - One change
+            <!-- /bred4:update-notes -->
+]=])
+run_case(release_notes_dupbegin "${tests_dir}/check_release_notes.cmake"
+         "${rn_dupbegin}" FALSE "begin marker is duplicated")
+
+set(rn_dupend "${root}/release_notes_dupend")
+case_file("${rn_dupend}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- bred4:update-notes -->
+            - One change
+            <!-- /bred4:update-notes -->
+            <!-- /bred4:update-notes -->
+]=])
+run_case(release_notes_dupend "${tests_dir}/check_release_notes.cmake"
+         "${rn_dupend}" FALSE "end marker is duplicated")
+
+set(rn_outside "${root}/release_notes_outside")
+case_file("${rn_outside}" ".github/workflows/release.yml"
+  [=[# <!-- bred4:update-notes -->
+# <!-- /bred4:update-notes -->
+jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            Bred4 X.Y.Z
+]=])
+run_case(release_notes_outside "${tests_dir}/check_release_notes.cmake"
+         "${rn_outside}" FALSE "markers exist outside the release body")
+
+set(rn_reverse "${root}/release_notes_reverse")
+case_file("${rn_reverse}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- /bred4:update-notes -->
+            - One change
+            <!-- bred4:update-notes -->
+]=])
+run_case(release_notes_reverse "${tests_dir}/check_release_notes.cmake"
+         "${rn_reverse}" FALSE "begin marker must precede end marker")
+
+set(rn_empty "${root}/release_notes_empty")
+case_file("${rn_empty}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- bred4:update-notes -->
+
+            <!-- /bred4:update-notes -->
+]=])
+run_case(release_notes_empty "${tests_dir}/check_release_notes.cmake"
+         "${rn_empty}" FALSE "update-notes section is empty")
+
+set(rn_nobullet "${root}/release_notes_nobullet")
+case_file("${rn_nobullet}" ".github/workflows/release.yml"
+  [=[jobs:
+  publish:
+    steps:
+      - name: Publish
+        with:
+          body: |
+            <!-- bred4:update-notes -->
+            Plain prose without a bullet
+            <!-- /bred4:update-notes -->
+]=])
+run_case(release_notes_nobullet "${tests_dir}/check_release_notes.cmake"
+         "${rn_nobullet}" FALSE "update-notes section has no list items")
+
 # ── ctest skip parser ───────────────────────────────────────────────
 
 run_junit_case(junit_ok

@@ -834,6 +834,11 @@ Trim — сдвиг `head` и освобождение целых чанков, 
   Linux/WSL — 64 блокирующих (65 записей с perf). Perf-записи
   (`test_render_win32_perf*`, `test_edit_win32_perf`,
   `test_perf_mac_strict`, `test_brd_doc_perf`) в блокирующий гейт не входят.
+- Политика релиза: `release_notes` (`tests/check_release_notes.cmake`,
+  `fast;policy`) проверяет непустую секцию
+  `<!-- bred4:update-notes -->`…`<!-- /bred4:update-notes -->` внутри
+  `body: |` шага `Publish release` в `.github/workflows/release.yml`;
+  `policy_selftest` покрывает good/bad/CRLF/вне-body кейсы.
 - Метки: `fast` (73), `slow` (`test_brd_doc_stress`: мега-строки и paste
   storm, ~13.5 с Debug / ~23 с ASan; `test_brd_soak`: детерминированный
   edit/reload, <1 с; `generated_lex_vm`: ~45 с), `core`, `win32`, `policy`,

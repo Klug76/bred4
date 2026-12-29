@@ -1573,6 +1573,14 @@ add_test(NAME test_hermetic
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_hermetic.cmake)
 set_tests_properties(test_hermetic PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
+# Release body updater notes: the publish step's body must keep a non-empty
+# bred4:update-notes section so the in-app updater can show release notes.
+add_test(NAME release_notes
+         COMMAND ${CMAKE_COMMAND}
+                 "-DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_release_notes.cmake)
+set_tests_properties(release_notes PROPERTIES TIMEOUT 30 LABELS "fast;policy")
+
 # The policy scripts themselves: each rule must fail on a violating fake
 # tree and pass on the sanctioned form, so a broken regex or glob cannot
 # silently turn a policy green.
