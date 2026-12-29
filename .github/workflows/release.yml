@@ -182,32 +182,28 @@ jobs:
               `br4`, the terminal front-end.
 
             **In this build**
-            - Auto-Recovery on Windows: Periodic backup snapshots are now saved
-              while you work, not just on exit. Recovered documents are marked
-              `(recovered)` with the snapshot timestamp.
-            - Saving Protected Files (Linux `br4`): Saving an existing protected
-              file now offers `Save with administrator rights` (using sudo,
-              with a confirmation showing the file path, size and action). File
-              ownership and permissions remain intact.
-            - Smarter Word Navigation: Whitespace and punctuation are now
-              treated separately. Navigating or deleting by word (Ctrl +
-              arrows/Delete/Backspace, or Option on macOS) stops cleanly at
-              whitespace and punctuation boundaries instead of merging them
-              into one run.
-            - Settings Parity on macOS: The Settings window now matches
-              Windows. You can configure external-file reload behavior,
-              per-type tab size, indent and virtual space (with Apply/Remove),
-              and toggle `Crosshair` and `Highlight Brackets`.
-            - Cleaner Emoji & Wide Character Rendering (macOS): Emoji, wide
-              glyphs, combining marks and multi-glyph clusters are now centered
-              and fitted within the text grid; glyphs wider than a cell are
-              scaled down.
-            - Adaptive Line-Number Gutter (Windows & macOS): The line-number
-              margin now automatically sizes itself to fit the document's line
-              count plus one extra digit.
-            - Clearer System Error Alerts (`br4`): Error messages on the status
-              line (for example, file save errors) now stand out with a red
-              `ERROR` badge (or `!` on narrow terminals).
+            <!-- bred4:update-notes -->
+            - Find Highlighting (Windows): all search matches are now
+              highlighted, with a distinct fill and outline for the current
+              match. Highlights refresh as you type and keep working on large
+              files.
+            - Automatic Updates (Windows): Help → Check for Updates… checks
+              GitHub Releases, verifies the signed update manifest, downloads
+              with progress and installs in place; if the app cannot replace
+              itself, it asks for elevation. A restart is required to finish.
+            - Safer Updates and Saves (Windows): update payloads are bound to
+              the signed manifest, elevated installs re-verify the payload,
+              in-place saves keep a safety copy, and Control Flow Guard is
+              enabled.
+            - Hardened Terminal Editor (`br4`): diagnostics and terminal
+              output are sanitized, escape/C1/DCS input and paste handling are
+              stricter, terminal modes and signals restore reliably, and
+              elevated saves are bounded, cancellable and verified.
+            - More Reliable `br4` Files and Recovery: atomic saves preserve
+              metadata, directory sync failures are reported honestly, Save As
+              no longer changes the session before writing, and recovery
+              locks/containers are safer under concurrent use.
+            <!-- /bred4:update-notes -->
 
             **Known issues**
             - Printing to paper has been verified with virtual printers

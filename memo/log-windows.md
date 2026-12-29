@@ -369,3 +369,15 @@ ctest 85/85 (no skipped), perf 6/6.
 **Методика приёмки.** В `docs/notes/audit_tty_skill_acceptance_2026-12-29/report.md` добавлен раздел `## Повторная приёмка (методика)`: recall/минимальная версия I1/I6/I8/I10, precision-критерий, repeatability-пороги (P1 100%, P2 ≥75% объединения), shape при равном бюджете, состав 2 invariant + 1 layer, гигиена слепого снимка (без `.git`, `docs/notes/audit*`, `*acceptance*`, `handoff/`, `memo/`, runs), пометка same-base как regression/overfitting, а не blind.
 
 **Проверка.** `SKILL.md` — 380 строк / 30 009 Б (бюджет ≤400 строк / ≤32 КБ); forbidden strings (`2026-11-23`, `audit_tty_2026-11-23`, `handoff_t5_2026-11-23c`, `Что уже закрыто`, `1 P1`, `14 P2`) отсутствуют; обязательные заголовки/clauses/порядок/приоритеты проверены `rg`; `git diff -- src tests` пуст; `git diff --check` чистый; изменены только `.agents/skills/tty-audit/SKILL.md`, план/аудит/отчёт и эта запись. Коммит и push выполнены.
+
+## 2026-12-29 — Подготовка релиза 0.4.0 без тега
+
+**Объём и решение.** По обсуждению с автором: следующая версия — **0.4.0** (minor, с 0.3.3 накопились пользовательские вещи — Win32 find-highlight, апдейтер с подписью/attestation, CFG — плюс TTY/Win32 hardening); untracked `docs/notes/audit/audit25.12.26/` закоммичены отдельно (`62be8cb3`); тег `v0.4.0` пока не ставится, только подготовка. С момента `v0.3.3` — 74 коммита.
+
+**Версия и release notes.** `CMakeLists.txt` → `project(bred4 VERSION 0.4.0)`; `.github/ISSUE_TEMPLATE/beta_feedback.yml` 0.4.0; `memo/facts-windows.md` (версия и `VERSIONINFO` факты) 0.4.0; `.github/workflows/release.yml` — блок `**In this build**` переписан под 0.4.0 (find highlighting, автоматические обновления, безопасность обновлений/сохранений, hardening `br4`, надёжность файлов/recovery) и обёрнут в обязательные маркеры `<!-- bred4:update-notes -->` / `<!-- /bred4:update-notes -->` (до этого маркеров в теле релиза не было — первый релиз с апдейтером).
+
+**Release-баги (GCC Release).** Свежее WSL Release-дерево поймало два Release-only `-Werror` в TTY-слое: `tty_file_io.c:433` `(void)fchown(...)` → `-Werror=unused-result` (заменено на присваивание с `(void)chown_rc`); `tests/test_tty_term.c` `posix_openpt/grantpt/unlockpt/ptsname` без feature-макросов → `-Werror=implicit-function-declaration` (добавлены `_XOPEN_SOURCE 700`/`_DEFAULT_SOURCE`). Коммит `8e0a791e`, запушен.
+
+**Гейты.** `gate.bat release`: Debug **85/85** + perf **6/6**, ReleaseStatic **85/85** + perf **6/6**, skip'ов нет. WSL Ubuntu 24.04 свежее Release-дерево `/home/admin/bred4-release-040`: `ctest -LE perf` **68/68** (tty 13/13, fs_policy_tty/test_hermetic passed; 164.56 с). `VersionInfo` `build/ReleaseStatic/bred4.exe` — **0.4.0 / 0.4.0**, `Bred4 text editor`.
+
+**Осталось после решения автора.** Тег `v0.4.0` не создан; публикация, подпись `bred4-win64.manifest` (`tools/sign_release.ps1`, пароль ключа интерактивно) и реальная цепочка attestation+подпись/E2E — после отдельного go на тег. Рабочее дерево чистое, `main == origin/main`.
