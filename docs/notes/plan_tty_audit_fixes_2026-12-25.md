@@ -5,11 +5,16 @@
 срез самостоятелен, заканчивается regression-тестом и прогоном tty-набора
 (WSL Debug + ASan).
 
-**Статус (2026-12-26): T1–T11 сделаны.** Закрыты все 4 P1, 14 P2, 16 P3.
-Гейт: WSL Debug (`/home/admin/b4-tty`) `ctest -L tty` 13/13, `fs_policy_tty`
-и `test_hermetic` passed; WSL ASan (`/home/admin/b4-tty-asan`) `ctest -L tty`
-13/13. Live-пункты (живой sudo/use_pty, tmux-разрывы, macOS poll, реальные
-терминалы) остаются на стенд.
+**Статус (2026-12-29): T1–T11 сделаны, live-приёмка WSL/WT пройдена.**
+Закрыты все 4 P1, 14 P2, 16 P3. Гейт: WSL Debug (`/home/admin/b4-tty`)
+`ctest -L tty` 13/13, `fs_policy_tty` и `test_hermetic` passed; WSL ASan
+(`/home/admin/b4-tty-asan`) `ctest -L tty` 13/13. Live-приёмка 29.12 (WSL
+Ubuntu-24.04 + WT 1.25): CLI/санитайзер/FIFO/NOT_DURABLE/hardlink, SIGHUP и
+SIGTSTP+fg recovery, tmux split CSI/OSC и DCS/C1, незакрытая paste, большая
+копия, elevated save под `sudo 1.9.15p5` (`use_pty` on/off: happy path,
+Ctrl+C/`n`/SIGTERM/10-мин таймаут, suspend после sudo), два параллельных
+recovery-контейнера, OSC 52 в буфер Windows через WT-direct. Не выполнялись:
+macOS-сборка и `poll` на устройстве, настоящий ssh-разрыв.
 
 ## Принципы
 
