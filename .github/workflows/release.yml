@@ -183,26 +183,19 @@ jobs:
 
             **In this build**
             <!-- bred4:update-notes -->
-            - Find Highlighting (Windows): all search matches are now
-              highlighted, with a distinct fill and outline for the current
-              match. Highlights refresh as you type and keep working on large
-              files.
-            - Automatic Updates (Windows): Help → Check for Updates… checks
-              GitHub Releases, verifies the signed update manifest, downloads
-              with progress and installs in place; if the app cannot replace
-              itself, it asks for elevation. A restart is required to finish.
-            - Safer Updates and Saves (Windows): update payloads are bound to
-              the signed manifest, elevated installs re-verify the payload,
-              in-place saves keep a safety copy, and Control Flow Guard is
-              enabled.
-            - Hardened Terminal Editor (`br4`): diagnostics and terminal
-              output are sanitized, escape/C1/DCS input and paste handling are
-              stricter, terminal modes and signals restore reliably, and
-              elevated saves are bounded, cancellable and verified.
-            - More Reliable `br4` Files and Recovery: atomic saves preserve
-              metadata, directory sync failures are reported honestly, Save As
-              no longer changes the session before writing, and recovery
-              locks/containers are safer under concurrent use.
+            - Highlight All Search Matches (Windows): Every match in the
+              document is highlighted, with the active match clearly
+              distinguished.
+            - In-App Updates (Windows): Check for, download, and install
+              signature-verified updates from Help → Check for Updates…, with
+              progress and cancel support. A restart is required to finish.
+            - Safer Saves & Security (Windows): A temporary backup protects
+              files during in-place saves, and Control Flow Guard is enabled.
+            - More Reliable Terminal Editor (`br4`): Safer terminal output and
+              input handling, stricter escape/C1/DCS and paste parsing,
+              correct terminal restore after signals or suspend, improved save
+              durability and recovery, and cancellable sudo saves — plus fixed
+              raw-mode keyboard handling on macOS.
             <!-- /bred4:update-notes -->
 
             **Known issues**
