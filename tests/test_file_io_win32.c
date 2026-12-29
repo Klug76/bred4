@@ -42,6 +42,8 @@ UTEST_F_SETUP(IoFixture)
 {
     win_file_debug_set_version_hook(NULL);
     win_file_debug_set_move_hook(NULL);
+    win_file_debug_set_reboot_delete_hook(NULL);
+    win_file_debug_set_old_delete_fail(0);
     win_file_debug_set_write_fail_after(-1);
     WCHAR tmp[MAX_PATH];
     DWORD n = GetTempPathW(MAX_PATH, tmp);
@@ -82,6 +84,8 @@ UTEST_F_TEARDOWN(IoFixture)
     (void)utest_result;
     win_file_debug_set_version_hook(NULL);
     win_file_debug_set_move_hook(NULL);
+    win_file_debug_set_reboot_delete_hook(NULL);
+    win_file_debug_set_old_delete_fail(0);
     win_file_debug_set_write_fail_after(-1);
     remove_tree(utest_fixture->dir);
 }
@@ -1169,6 +1173,32 @@ static BOOL update_move_hook(const WCHAR *from, const WCHAR *to, DWORD *err)
     return FALSE;
 }
 
+static int g_reboot_calls;
+static BOOL g_reboot_ok;
+static DWORD g_reboot_err;
+static DWORD g_reboot_flags;
+static WCHAR g_reboot_path[MAX_PATH];
+
+static BOOL reboot_delete_hook(const WCHAR *path, DWORD flags, DWORD *err)
+{
+    g_reboot_calls++;
+    g_reboot_flags = flags;
+    swprintf(g_reboot_path, MAX_PATH, L"%ls", path);
+    if (g_reboot_ok) return TRUE;
+    *err = g_reboot_err;
+    return FALSE;
+}
+
+static void reboot_hook_reset(bool ok, DWORD err)
+{
+    g_reboot_calls = 0;
+    g_reboot_ok = ok;
+    g_reboot_err = err;
+    g_reboot_flags = 0;
+    g_reboot_path[0] = 0;
+    win_file_debug_set_reboot_delete_hook(reboot_delete_hook);
+}
+
 static bool find_first_w(const WCHAR *dir, const WCHAR *spec,
                          WCHAR out[MAX_PATH])
 {
@@ -1256,6 +1286,77 @@ UTEST_F(IoFixture, ReplaceExeUnversionedTargetRefused)
     ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.new-*"));
 }
 
+UTEST_F(IoFixture, ReplaceExeSchedulesRebootDeleteWhenOldLocked)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    win_file_debug_set_old_delete_fail(ERROR_ACCESS_DENIED);
+    reboot_hook_reset(true, 0);
+    DWORD err = 99;
+    ASSERT_TRUE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                     NULL, &err));
+    ASSERT_EQ(0u, err);
+    win_file_debug_set_reboot_delete_hook(NULL);
+    win_file_debug_set_old_delete_fail(0);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_EQ(1, g_reboot_calls);
+    ASSERT_EQ((DWORD)MOVEFILE_DELAY_UNTIL_REBOOT, g_reboot_flags);
+    ASSERT_TRUE(wcsncmp(g_reboot_path, utest_fixture->dir,
+                        wcslen(utest_fixture->dir)) == 0);
+    ASSERT_TRUE(wcsstr(g_reboot_path, L"app.exe.old-") != NULL);
+    ASSERT_TRUE(exists_w(g_reboot_path));
+}
+
+UTEST_F(IoFixture, ReplaceExeIgnoresRebootDeleteScheduleFailure)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    win_file_debug_set_old_delete_fail(ERROR_ACCESS_DENIED);
+    reboot_hook_reset(false, ERROR_ACCESS_DENIED);
+    DWORD err = 99;
+    ASSERT_TRUE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                     NULL, &err));
+    ASSERT_EQ(0u, err);
+    win_file_debug_set_reboot_delete_hook(NULL);
+    win_file_debug_set_old_delete_fail(0);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_EQ(1, g_reboot_calls);
+    ASSERT_TRUE(exists_w(g_reboot_path));
+}
+
+UTEST_F(IoFixture, ReplaceExeDeletesOldWithoutScheduling)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    reboot_hook_reset(true, 0);
+    DWORD err = 99;
+    ASSERT_TRUE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
+                                     NULL, &err));
+    ASSERT_EQ(0u, err);
+    win_file_debug_set_reboot_delete_hook(NULL);
+
+    char buf[8];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(target, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"app.exe.old-*"));
+    ASSERT_EQ(0, g_reboot_calls);
+}
+
 UTEST_F(IoFixture, ReplaceExeRollbackFailureKeepsVerifiedCopy)
 {
     WCHAR target[MAX_PATH];
@@ -1264,11 +1365,14 @@ UTEST_F(IoFixture, ReplaceExeRollbackFailureKeepsVerifiedCopy)
 
     g_move_calls = 0;
     g_move_succeed = 1;
+    reboot_hook_reset(true, 0);
     win_file_debug_set_move_hook(update_move_hook);
     DWORD err = 0;
     ASSERT_FALSE(win_file_replace_exe(target, (const uint8_t *)"new", 3,
                                       NULL, &err));
     ASSERT_EQ(WIN_FILE_E_ROLLBACK_KEPT, err);
+    ASSERT_EQ(0, g_reboot_calls);
+    win_file_debug_set_reboot_delete_hook(NULL);
     win_file_debug_set_move_hook(NULL);
 
     ASSERT_FALSE(exists_w(target));
@@ -1406,6 +1510,20 @@ UTEST_F(IoFixture, CleanupUpdateFilesSkipsWhenLockHeld)
 
     win_file_cleanup_update_files(target);
     ASSERT_FALSE(exists_w(oldx));
+}
+
+UTEST_F(IoFixture, CleanupUpdateFilesDoesNotCallRebootDelete)
+{
+    WCHAR target[MAX_PATH], oldx[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe", target));
+    ASSERT_TRUE(write_all(target, "old"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"app.exe.old-x", oldx));
+    ASSERT_TRUE(write_all(oldx, "old"));
+    reboot_hook_reset(true, 0);
+    win_file_cleanup_update_files(target);
+    ASSERT_EQ(0, g_reboot_calls);
+    ASSERT_FALSE(exists_w(oldx));
+    win_file_debug_set_reboot_delete_hook(NULL);
 }
 
 static bool dacl_sddl(const WCHAR *path, WCHAR *out, size_t cap)

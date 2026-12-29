@@ -1078,7 +1078,15 @@ ECDSA P-256: ключ — офлайн PFX (`tools/update_keygen.ps1`, публ�
 проверка `VERSIONINFO` записанного `.new`, замена с откатом. Для `Program Files` —
 `win_elevate` v4: payload в пайпе, та же проверка и замена в дочернем процессе,
 UAC-консент или отмена. После установки — пункт `(restart required)` без похода в
-сеть; `.old-*` убирается после показа окна при следующем старте.
+сеть; `.old-*` в пользовательском каталоге убирается после показа окна при
+следующем старте, а в защищённом (`Program Files`) при неудачном удалении
+`MoveFileExW(..., MOVEFILE_DELAY_UNTIL_REBOOT)` планирует удаление при
+перезагрузке/холодном старте (Fast Startup может отложить до полной
+перезагрузки) и его подметает следующее elevated-обновление. Фикс 29.12:
+`docs/notes/bug_old_exe_cleanup_after_elevated_update_2026-12-29.md`
+(unit `test_file_io_win32`, `gate.bat` Debug и VM-прогон 0.3.2-with-fix →
+0.4.0: `PendingFileRenameOperations` до ребута, `.old-*` исчез после полного
+`shutdown /r`).
 
 **Приёмка.** HTTPS-стенд в одноразовом клоне Hyper-V (`tools/accept_vm/update_stand`,
 отчёт `docs/notes/acceptance_update_stand_2026-12-25.md`): happy path, UAC

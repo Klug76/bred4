@@ -1,7 +1,8 @@
 # Баг: `.old-*` не удаляется после elevated-обновления в защищённом каталоге
 
 Дата: 2026-12-29.
-Статус: описан по ручной приёмке, фикс не начат.
+Статус: исправлено 2026-12-29 (unit-тесты, `gate.bat` Debug, VM live-прогон
+реального `MoveFileExW` + перезагрузка; см. «Исправление и проверка»).
 Область: Windows-апдейтер (`win_update.c`, `win_file_io.c`, `win_elevate.c`),
 требование T20 (`docs/REQUIREMENTS.md`).
 
@@ -79,9 +80,20 @@ C:\Program Files\Bred4ManualTest\bred4.exe.old-010a94524cac    6 774 272 Б  0.3
 
 ## Ожидаемое поведение
 
-По T20 (`docs/REQUIREMENTS.md`): “…`.old-*` убирается после показа окна
-следующим стартом”. Для установки в `Program Files`/другой защищённый
-каталог это сейчас не выполняется.
+Для пользовательского каталога `.old-*` убирается следующим стартом
+(`win_file_cleanup_update_files`). Для защищённого каталога (`Program Files`
+и т.п.) — elevated-установка планирует удаление при перезагрузке
+(`MoveFileExW(old_path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)`) после неудачного
+`DeleteFileW`, а sweep `*.old-*` на следующем elevated-обновлении остаётся
+страховкой; Fast Startup («Завершение работы» с гибридной загрузкой) может
+отложить удаление до полной перезагрузки/холодного старта. Контракт T20
+обновлён.
+
+Ограничение: фикс исполняется в старом/запущенном exe (именно он делает
+swap/elevated-ребёнка). Переход с уже выпущенного `v0.4.0` на первый релиз с
+фиксом выполнит старый код и оставит один `.old-*` до следующего
+elevated-обновления; для сборок с фиксом (искусственная 0.3.2 → 0.4.0 в VM)
+механизм подтверждён.
 
 ## Влияние
 
@@ -92,18 +104,33 @@ C:\Program Files\Bred4ManualTest\bred4.exe.old-010a94524cac    6 774 272 Б  0.3
   ручной проверки каталога.
 - На сам факт обновления, подпись и работу новой версии не влияет.
 
-## Возможные направления фикса (не реализовано)
+## Исправление и проверка
 
-- В elevated-ребёнке после успешной замены, если `DeleteFileW(old_path)`
-  не сработал из-за занятого образа, запланировать удаление старого файла
-  при перезагрузке (`MoveFileExW(old_path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)`) —
-  удаление отложится до освобождения файла, но не потребует прав на
-  следующем старте.
-- Либо при успешном elevated-обновлении заранее выдать/сохранить механизм
-  очистки (например, удалять `.old-*` силами того же elevated-контекста при
-  следующем запуске/обновлении) — обсудить при выборе фикса.
-- Добавить лог-запись при неудачной попытке cleanup в `sweep_kind`, чтобы
-  отличить «не смог удалить» от «нечего удалять».
-- Тест: обновление из `Program Files`-подобного каталога с UAC, перезапуск
-  новой версии, проверка отсутствия `*.old-*` (либо наличие
-  запланированного удаления до перезагрузки).
+**Код.** `win_file_replace_exe` после swap при неудачном `DeleteFileW(old_path)`
+best-effort вызывает `MoveFileExW(old_path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT)`
+через `schedule_reboot_delete`; успех — `WIN_LOG_INFO`, ошибка — `WIN_LOG_DEBUG`;
+`*out_err`/результат обновления не меняются. Имена `.old-<suffix>`/`.new-<suffix>`,
+lock-файл и sweep не менялись; тестовые швы —
+`win_file_debug_set_old_delete_fail`/`win_file_debug_set_reboot_delete_hook`.
+
+**Тесты.** `test_file_io_win32`: `ReplaceExeSchedulesRebootDeleteWhenOldLocked`,
+`ReplaceExeIgnoresRebootDeleteScheduleFailure`,
+`ReplaceExeDeletesOldWithoutScheduling`,
+`ReplaceExeFailedSwapDoesNotScheduleRebootDelete`,
+`CleanupUpdateFilesDoesNotCallRebootDelete`; `test.bat win32` — 31/31,
+`gate.bat` Debug — 85/85 + perf 6/6.
+
+**VM live-прогон 29.12** (Hyper-V клон `updfix-20261229-200028-01`, локальный
+HTTPS-стенд с подписанным v0.4.0; искусственная 0.3.2 с фиксом в
+`C:\Program Files\Bred4`, UAC одобрен через `Msvm_Keyboard`):
+`update: manifest v0.4.0 verified` → `installed v0.4.0 (elevated)` →
+`restart required`; до перезагрузки в `PendingFileRenameOperations`:
+`*1\??\C:\Program Files\Bred4\bred4.exe.old-000bbbb910d4`; после штатного
+полного `shutdown /r`: `.old-*` отсутствует, `PendingFileRenameOperations`
+для Bred4 нет, `bred4.exe` 0.4.0, повторный запуск — `update: on disk 0.4.0`.
+INFO-строка elevated-ребёнка в общий `bred4_dbg.log` не попала (лог
+elevated-процесса в этот файл не пишется), но запись в реестре подтверждает
+планирование. Клон после прогона удалён.
+
+Направления фикса закрыты выбранным вариантом (`MOVEFILE_DELAY_UNTIL_REBOOT`);
+ACL/перенос в user-каталог и rewrite `staged`/`previous` отклонены в грилинге.

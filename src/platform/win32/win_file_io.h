@@ -242,9 +242,12 @@ bool win_open_url(const WCHAR *url);
  * one into place, rolling back when the second rename fails. A lock file in
  * the same directory serializes concurrent installs; stale ".old-*" and
  * ".new-*" siblings are swept under that lock, only while the target exists.
- * When the rollback fails the verified ".new-*" copy is kept. The caller
- * verifies the bytes before calling. `out_err` may be WIN_FILE_E_NOT_NEWER
- * or WIN_FILE_E_ROLLBACK_KEPT. */
+ * When the rollback fails the verified ".new-*" copy is kept. If deleting
+ * the displaced ".old-*" fails (the running image stays mapped), the deletion
+ * is best-effort scheduled for reboot when elevated; a write-protected
+ * directory keeps the file until the next elevated update sweeps it. The
+ * caller verifies the bytes before calling. `out_err` may be
+ * WIN_FILE_E_NOT_NEWER or WIN_FILE_E_ROLLBACK_KEPT. */
 bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
                           const BrdUpdateVersion *expected, DWORD *out_err);
 
@@ -268,6 +271,10 @@ void win_file_debug_set_version_hook(WinFileVersionHook hook);
 typedef BOOL (*WinFileMoveHook)(const WCHAR *from, const WCHAR *to,
                                 DWORD *err);
 void win_file_debug_set_move_hook(WinFileMoveHook hook);
+typedef BOOL (*WinFileRebootDeleteHook)(const WCHAR *path, DWORD flags,
+                                        DWORD *err);
+void win_file_debug_set_reboot_delete_hook(WinFileRebootDeleteHook hook);
+void win_file_debug_set_old_delete_fail(DWORD err);
 
 /* Test seam: the Nth WriteFile of a direct write fails (-1 = never). */
 void win_file_debug_set_write_fail_after(int writes);

@@ -44,6 +44,8 @@ static void replace_suffix(WCHAR *out, size_t cap)
 
 static WinFileVersionHook s_version_hook;
 static WinFileMoveHook s_move_hook;
+static WinFileRebootDeleteHook s_reboot_delete_hook;
+static DWORD s_old_delete_fail;
 
 void win_file_debug_set_version_hook(WinFileVersionHook hook)
 {
@@ -53,6 +55,16 @@ void win_file_debug_set_version_hook(WinFileVersionHook hook)
 void win_file_debug_set_move_hook(WinFileMoveHook hook)
 {
     s_move_hook = hook;
+}
+
+void win_file_debug_set_reboot_delete_hook(WinFileRebootDeleteHook hook)
+{
+    s_reboot_delete_hook = hook;
+}
+
+void win_file_debug_set_old_delete_fail(DWORD err)
+{
+    s_old_delete_fail = err;
 }
 
 bool win_file_version(const WCHAR *path, BrdUpdateVersion *out)
@@ -151,6 +163,23 @@ void win_file_cleanup_update_files(const WCHAR *path)
     if (lock == INVALID_HANDLE_VALUE) return;
     update_sweep_unlocked(path);
     CloseHandle(lock);
+}
+
+static bool schedule_reboot_delete(const WCHAR *path, DWORD *out_err)
+{
+    DWORD err = 0;
+    BOOL ok;
+    if (s_reboot_delete_hook) {
+        ok = s_reboot_delete_hook(path, MOVEFILE_DELAY_UNTIL_REBOOT, &err);
+    } else {
+        SetLastError(0);
+        ok = MoveFileExW(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT);
+        if (!ok) err = GetLastError();
+    }
+    if (ok) err = 0;
+    else if (!err) err = ERROR_GEN_FAILURE;
+    if (out_err) *out_err = err;
+    return ok != FALSE;
 }
 
 bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
@@ -273,7 +302,25 @@ bool win_file_replace_exe(const WCHAR *path, const uint8_t *bytes, size_t len,
         goto fail;
     }
     new_written = false;
-    DeleteFileW(old_path);   /* best effort: a running image keeps it locked */
+    BOOL old_deleted = FALSE;
+    DWORD reason = 0;
+    if (s_old_delete_fail) {
+        reason = s_old_delete_fail;
+    } else {
+        old_deleted = DeleteFileW(old_path);
+        if (!old_deleted) reason = GetLastError();
+    }
+    if (!old_deleted) {
+        DWORD sched_err = 0;
+        if (schedule_reboot_delete(old_path, &sched_err)) {
+            win_log(WIN_LOG_INFO, "update: scheduled reboot delete: %ls",
+                    old_path);
+        } else {
+            win_log(WIN_LOG_DEBUG,
+                    "update: reboot delete schedule failed (%lu, delete %lu): %ls",
+                    (unsigned long)sched_err, (unsigned long)reason, old_path);
+        }
+    }
     CloseHandle(lock);
     return true;
 
