@@ -67,8 +67,10 @@ if ($vi.FileMajorPart -ne $parts[0] -or
 }
 
 $sha = [Security.Cryptography.SHA256]::Create()
-try { $exeHash = (($sha.ComputeHash($exePath)) | ForEach-Object { $_.ToString('x2') }) -join '' }
-finally { $sha.Dispose() }
+try {
+    $exeBytes = [IO.File]::ReadAllBytes($exePath)
+    $exeHash = (($sha.ComputeHash($exeBytes)) | ForEach-Object { $_.ToString('x2') }) -join ''
+} finally { $sha.Dispose() }
 $exeSize = (Get-Item $exePath).Length
 
 $manifest = @(
