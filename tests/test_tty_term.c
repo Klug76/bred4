@@ -1,5 +1,7 @@
+#if !defined(__APPLE__)
 #define _XOPEN_SOURCE 700   /* posix_openpt/ptsname on glibc */
 #define _DEFAULT_SOURCE
+#endif
 #include "utest.h"
 #include <fcntl.h>
 #include <stdlib.h>
