@@ -1,3 +1,5 @@
+#define _XOPEN_SOURCE 700   /* posix_openpt/ptsname on glibc */
+#define _DEFAULT_SOURCE
 #include "utest.h"
 #include <fcntl.h>
 #include <stdlib.h>

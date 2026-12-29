@@ -430,7 +430,8 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
             put += (size_t)n;
         }
         if (!err && have_old) {
-            (void)fchown(fd, st.st_uid, st.st_gid);
+            int chown_rc = fchown(fd, st.st_uid, st.st_gid);
+            (void)chown_rc;
             if (fchmod(fd, mode) != 0) err = errno;
             copy_xattrs_best_effort(target, fd);
         }
