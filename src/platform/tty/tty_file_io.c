@@ -267,130 +267,289 @@ static char *resolve_write_target(const char *path)
     return NULL;
 }
 
-static void copy_xattrs_best_effort(const char *src, int dst_fd)
+static bool g_debug_meta_mismatch;
+static bool g_debug_meta_change;
+
+void tty_file_debug_set_meta_mismatch(bool on)
 {
-#if defined(__linux__) || defined(__APPLE__)
-    int sfd = open(src, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (sfd < 0) return;
-    struct stat ss;
-    if (fstat(sfd, &ss) != 0 || !S_ISREG(ss.st_mode)) {
-        close(sfd);
-        return;
+    g_debug_meta_mismatch = on;
+}
+
+void tty_file_debug_set_meta_change_before_rename(bool on)
+{
+    g_debug_meta_change = on;
+}
+
+typedef struct {
+    char    *name;
+    uint8_t *val;
+    size_t   len;
+} MetaXattr;
+
+typedef struct {
+    MetaXattr *items;
+    size_t     count;
+} MetaXattrSet;
+
+static void meta_xs_free(MetaXattrSet *xs)
+{
+    if (!xs) return;
+    for (size_t i = 0; i < xs->count; i++) {
+        free(xs->items[i].name);
+        free(xs->items[i].val);
     }
-#if defined(__linux__)
-    ssize_t n = flistxattr(sfd, NULL, 0);
-    if (n <= 0) {
-        close(sfd);
-        return;
-    }
-    char *names = (char *)malloc((size_t)n);
-    if (!names) {
-        close(sfd);
-        return;
-    }
-    ssize_t got = flistxattr(sfd, names, (size_t)n);
-    if (got <= 0) {
-        free(names);
-        close(sfd);
-        return;
-    }
-    size_t pos = 0;
-    while (pos < (size_t)got) {
-        const char *name = names + pos;
-        size_t sl = strnlen(name, (size_t)got - pos);
-        if (sl == (size_t)got - pos) break;
-        ssize_t vlen = fgetxattr(sfd, name, NULL, 0);
-        if (vlen >= 0) {
-            uint8_t *val = NULL;
-            bool ok = true;
-            if (vlen > 0) {
-                val = (uint8_t *)malloc((size_t)vlen);
-                if (!val) ok = false;
-                else if (fgetxattr(sfd, name, val, (size_t)vlen) < 0)
-                    ok = false;
-            }
-            if (ok) {
-                static const char empty = 0;
-                (void)fsetxattr(dst_fd, name, val ? (const void *)val
-                                                   : (const void *)&empty,
-                                (size_t)vlen, 0);
-            }
-            free(val);
-        }
-        pos += sl + 1;
-    }
-    free(names);
+    free(xs->items);
+    xs->items = NULL;
+    xs->count = 0;
+}
+
+static int meta_xattr_cmp(const void *a, const void *b)
+{
+    const MetaXattr *xa = (const MetaXattr *)a;
+    const MetaXattr *xb = (const MetaXattr *)b;
+    return strcmp(xa->name, xb->name);
+}
+
+static ssize_t x_list(int fd, char *buf, size_t cap)
+{
+#if defined(__APPLE__)
+    return flistxattr(fd, buf, cap, 0);
 #else
-    ssize_t n = flistxattr(sfd, NULL, 0, 0);
-    if (n <= 0) {
-        close(sfd);
-        return;
-    }
-    char *names = (char *)malloc((size_t)n);
-    if (!names) {
-        close(sfd);
-        return;
-    }
-    ssize_t got = flistxattr(sfd, names, (size_t)n, 0);
-    if (got <= 0) {
-        free(names);
-        close(sfd);
-        return;
-    }
-    size_t pos = 0;
-    while (pos < (size_t)got) {
-        const char *name = names + pos;
-        size_t sl = strnlen(name, (size_t)got - pos);
-        if (sl == (size_t)got - pos) break;
-        ssize_t vlen = fgetxattr(sfd, name, NULL, 0, 0, 0);
-        if (vlen >= 0) {
-            uint8_t *val = NULL;
-            bool ok = true;
-            if (vlen > 0) {
-                val = (uint8_t *)malloc((size_t)vlen);
-                if (!val) ok = false;
-                else if (fgetxattr(sfd, name, val, (size_t)vlen, 0, 0) < 0)
-                    ok = false;
-            }
-            if (ok) {
-                static const char empty = 0;
-                (void)fsetxattr(dst_fd, name, val ? (const void *)val
-                                                   : (const void *)&empty,
-                                (size_t)vlen, 0, 0);
-            }
-            free(val);
-        }
-        pos += sl + 1;
-    }
-    free(names);
-#endif
-    close(sfd);
-#else
-    (void)src;
-    (void)dst_fd;
+    return flistxattr(fd, buf, cap);
 #endif
 }
 
-TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
-                                            const uint8_t *bytes, size_t len,
-                                            uint32_t *out_errno)
+static ssize_t x_get(int fd, const char *name, void *buf, size_t cap)
+{
+#if defined(__APPLE__)
+    return fgetxattr(fd, name, buf, cap, 0, 0);
+#else
+    return fgetxattr(fd, name, buf, cap);
+#endif
+}
+
+static int x_set(int fd, const char *name, const void *buf, size_t cap)
+{
+#if defined(__APPLE__)
+    return fsetxattr(fd, name, buf, cap, 0, 0);
+#else
+    return fsetxattr(fd, name, buf, cap, 0);
+#endif
+}
+
+static bool meta_xs_collect_fd(int fd, MetaXattrSet *out, uint32_t *out_errno)
+{
+    memset(out, 0, sizeof *out);
+    ssize_t n = x_list(fd, NULL, 0);
+    if (n < 0) {
+        if (errno == ENOTSUP || errno == EOPNOTSUPP) return true;
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (n == 0) return true;
+    char *names = (char *)malloc((size_t)n);
+    if (!names) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        return false;
+    }
+    ssize_t got = x_list(fd, names, (size_t)n);
+    if (got < 0) {
+        uint32_t e = (uint32_t)errno;
+        free(names);
+        if (out_errno) *out_errno = e;
+        return false;
+    }
+    size_t pos = 0;
+    while (pos < (size_t)got) {
+        const char *name = names + pos;
+        size_t sl = strnlen(name, (size_t)got - pos);
+        if (sl == 0 || sl == (size_t)got - pos) break;
+        ssize_t vlen = x_get(fd, name, NULL, 0);
+        if (vlen < 0) {
+            if (errno == ENODATA) {
+                pos += sl + 1;
+                continue;
+            }
+            uint32_t e = (uint32_t)errno;
+            free(names);
+            meta_xs_free(out);
+            if (out_errno) *out_errno = e;
+            return false;
+        }
+        MetaXattr *grown = (MetaXattr *)realloc(
+            out->items, (out->count + 1) * sizeof *out->items);
+        if (!grown) {
+            free(names);
+            meta_xs_free(out);
+            if (out_errno) *out_errno = (uint32_t)ENOMEM;
+            return false;
+        }
+        out->items = grown;
+        MetaXattr *it = &out->items[out->count];
+        memset(it, 0, sizeof *it);
+        it->name = strdup(name);
+        it->len = (size_t)vlen;
+        if (vlen > 0) {
+            it->val = (uint8_t *)malloc((size_t)vlen);
+            if (it->val && x_get(fd, name, it->val, (size_t)vlen) < 0) {
+                uint32_t e = (uint32_t)errno;
+                free(names);
+                meta_xs_free(out);
+                if (out_errno) *out_errno = e;
+                return false;
+            }
+        }
+        if (!it->name || (vlen > 0 && !it->val)) {
+            free(names);
+            meta_xs_free(out);
+            if (out_errno) *out_errno = (uint32_t)ENOMEM;
+            return false;
+        }
+        out->count++;
+        pos += sl + 1;
+    }
+    free(names);
+    if (out->count > 1)
+        qsort(out->items, out->count, sizeof *out->items, meta_xattr_cmp);
+    return true;
+}
+
+static bool meta_xs_has_forbidden(const MetaXattrSet *xs)
+{
+    for (size_t i = 0; i < xs->count; i++) {
+        const char *n = xs->items[i].name;
+        if (strcmp(n, "security.capability") == 0
+            || strcmp(n, "security.ima") == 0
+            || strcmp(n, "security.evm") == 0)
+            return true;
+    }
+    return false;
+}
+
+static TtyFileRefuseReason meta_xs_diff(const MetaXattrSet *a,
+                                        const MetaXattrSet *b)
+{
+    size_t i = 0, j = 0;
+    while (i < a->count || j < b->count) {
+        int c = 0;
+        if (i >= a->count) c = 1;
+        else if (j >= b->count) c = -1;
+        else c = strcmp(a->items[i].name, b->items[j].name);
+        if (c == 0) {
+            if (a->items[i].len != b->items[j].len
+                || (a->items[i].len
+                    && memcmp(a->items[i].val, b->items[j].val,
+                              a->items[i].len) != 0)) {
+                return strstr(a->items[i].name, "posix_acl")
+                           ? TTY_FILE_REFUSE_ACL : TTY_FILE_REFUSE_XATTR;
+            }
+            i++;
+            j++;
+            continue;
+        }
+        const char *name = c < 0 ? a->items[i].name : b->items[j].name;
+        return strstr(name, "posix_acl") ? TTY_FILE_REFUSE_ACL
+                                         : TTY_FILE_REFUSE_XATTR;
+    }
+    return TTY_FILE_REFUSE_NONE;
+}
+
+static bool meta_snapshot_path(const char *path, struct stat *st,
+                               MetaXattrSet *xs, uint32_t *out_errno)
+{
+    memset(xs, 0, sizeof *xs);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (fstat(fd, st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        close(fd);
+        return false;
+    }
+    bool ok = meta_xs_collect_fd(fd, xs, out_errno);
+    close(fd);
+    return ok;
+}
+
+static bool meta_apply_fd(int fd, const struct stat *orig_st,
+                          const MetaXattrSet *orig_xs, uint32_t *out_errno,
+                          TtyFileRefuseReason *out_refuse)
+{
+    if (fchown(fd, orig_st->st_uid, orig_st->st_gid) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        if (out_refuse)
+            *out_refuse = orig_st->st_uid != geteuid() ? TTY_FILE_REFUSE_OWNER
+                                                       : TTY_FILE_REFUSE_GROUP;
+        return false;
+    }
+    if (fchmod(fd, orig_st->st_mode & 07777) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        if (out_refuse) *out_refuse = TTY_FILE_REFUSE_MODE;
+        return false;
+    }
+    for (size_t i = 0; i < orig_xs->count; i++) {
+        const MetaXattr *it = &orig_xs->items[i];
+        if (x_set(fd, it->name, it->len ? (const void *)it->val
+                                         : (const void *)"",
+                  it->len) != 0) {
+            if (out_errno) *out_errno = (uint32_t)errno;
+            if (out_refuse)
+                *out_refuse = strstr(it->name, "posix_acl")
+                                  ? TTY_FILE_REFUSE_ACL
+                                  : TTY_FILE_REFUSE_XATTR;
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool meta_verify_fd(int fd, const struct stat *orig_st,
+                           const MetaXattrSet *orig_xs, uint32_t *out_errno,
+                           TtyFileRefuseReason *out_refuse)
+{
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        if (out_refuse) *out_refuse = TTY_FILE_REFUSE_UNREADABLE;
+        return false;
+    }
+    if (st.st_uid != orig_st->st_uid || st.st_gid != orig_st->st_gid) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        if (out_refuse)
+            *out_refuse = st.st_uid != orig_st->st_uid
+                              ? TTY_FILE_REFUSE_OWNER : TTY_FILE_REFUSE_GROUP;
+        return false;
+    }
+    if ((st.st_mode & 07777) != (orig_st->st_mode & 07777)) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        if (out_refuse) *out_refuse = TTY_FILE_REFUSE_MODE;
+        return false;
+    }
+    MetaXattrSet cur;
+    if (!meta_xs_collect_fd(fd, &cur, out_errno)) {
+        if (out_refuse) *out_refuse = TTY_FILE_REFUSE_UNREADABLE;
+        return false;
+    }
+    TtyFileRefuseReason r = meta_xs_diff(orig_xs, &cur);
+    meta_xs_free(&cur);
+    if (r != TTY_FILE_REFUSE_NONE) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        if (out_refuse) *out_refuse = r;
+        return false;
+    }
+    return true;
+}
+
+TtyFileWriteResult tty_file_write_atomic_reason(const char *path,
+                                                const uint8_t *bytes,
+                                                size_t len,
+                                                uint32_t *out_errno,
+                                                TtyFileRefuseReason *out_refuse)
 {
     if (out_errno) *out_errno = 0;
-
-    struct stat st;
-    bool have_old = false;
-    mode_t mode;
-    if (stat(path, &st) == 0) {
-        have_old = true;
-        mode = st.st_mode & 0777;   /* no setuid/setgid on rewritten data */
-    } else if (errno != ENOENT) {
-        if (out_errno) *out_errno = (uint32_t)errno;
-        return TTY_FILE_WRITE_FAILED;
-    } else {
-        mode_t um = umask(0);
-        umask(um);
-        mode = 0666 & ~um;
-    }
+    if (out_refuse) *out_refuse = TTY_FILE_REFUSE_NONE;
 
     /* a symlink keeps pointing at its target: write (and rename) there */
     char *target = resolve_write_target(path);
@@ -398,9 +557,74 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
         if (out_errno) *out_errno = (uint32_t)errno;
         return TTY_FILE_WRITE_FAILED;
     }
+    struct stat st;
+    struct stat lnow;
+    bool have_old = false;
+    mode_t mode = 0644;
+    MetaXattrSet orig_xs;
+    memset(&orig_xs, 0, sizeof orig_xs);
+    if (lstat(target, &lnow) == 0) {
+        if (!S_ISREG(lnow.st_mode)) {
+            if (out_errno)
+                *out_errno = (uint32_t)(S_ISDIR(lnow.st_mode) ? EISDIR : EINVAL);
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        if (lnow.st_nlink > 1) {
+            if (out_errno) *out_errno = (uint32_t)EPERM;
+            if (out_refuse) *out_refuse = TTY_FILE_REFUSE_HARDLINK;
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        if ((lnow.st_mode & 07000) != 0) {
+            if (out_errno) *out_errno = (uint32_t)EPERM;
+            if (out_refuse) *out_refuse = TTY_FILE_REFUSE_SPECIAL;
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        if (lnow.st_uid != geteuid() && geteuid() != 0) {
+            if (out_errno) *out_errno = (uint32_t)EPERM;
+            if (out_refuse) *out_refuse = TTY_FILE_REFUSE_OWNER;
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        uint32_t se = 0;
+        if (!meta_snapshot_path(target, &st, &orig_xs, &se)) {
+            if (out_errno) *out_errno = se;
+            if (out_refuse) *out_refuse = TTY_FILE_REFUSE_UNREADABLE;
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        if (st.st_dev != lnow.st_dev || st.st_ino != lnow.st_ino) {
+            if (out_errno) *out_errno = (uint32_t)EAGAIN;
+            if (out_refuse) *out_refuse = TTY_FILE_REFUSE_CHANGED;
+            meta_xs_free(&orig_xs);
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        if (meta_xs_has_forbidden(&orig_xs)) {
+            if (out_errno) *out_errno = (uint32_t)EPERM;
+            if (out_refuse) *out_refuse = TTY_FILE_REFUSE_SECURITY;
+            meta_xs_free(&orig_xs);
+            free(target);
+            return TTY_FILE_WRITE_FAILED;
+        }
+        have_old = true;
+        mode = st.st_mode & 0777;
+    } else if (errno != ENOENT) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        free(target);
+        return TTY_FILE_WRITE_FAILED;
+    } else {
+        mode_t um = umask(0);
+        umask(um);
+        mode = 0666 & ~um;
+    }
+
     size_t plen = strlen(target);
     char *tmp = (char *)malloc(plen + 16);
     if (!tmp) {
+        meta_xs_free(&orig_xs);
         free(target);
         if (out_errno) *out_errno = (uint32_t)ENOMEM;
         return TTY_FILE_WRITE_FAILED;
@@ -408,6 +632,7 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
     snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", target);
 
     int err = 0;
+    TtyFileRefuseReason ref = TTY_FILE_REFUSE_NONE;
     bool created = false;
     int fd = -1;
     if (g_debug_mkstemp_fail) {
@@ -418,7 +643,7 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
         else created = true;
     }
     if (fd >= 0) {
-        if (fchmod(fd, mode) != 0) err = errno;
+        if (!err && fchmod(fd, mode) != 0) err = errno;
         size_t put = 0;
         while (!err && put < len) {
             ssize_t n = write(fd, bytes + put, len - put);
@@ -430,13 +655,59 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
             put += (size_t)n;
         }
         if (!err && have_old) {
-            int chown_rc = fchown(fd, st.st_uid, st.st_gid);
-            (void)chown_rc;
-            if (fchmod(fd, mode) != 0) err = errno;
-            copy_xattrs_best_effort(target, fd);
+            uint32_t me = 0;
+            if (!meta_apply_fd(fd, &st, &orig_xs, &me, &ref)) {
+                err = me ? (int)me : EPERM;
+            }
+            if (!err && g_debug_meta_mismatch) {
+                err = EPERM;
+                ref = TTY_FILE_REFUSE_XATTR;
+            }
+            if (!err && !meta_verify_fd(fd, &st, &orig_xs, &me, &ref)) {
+                err = me ? (int)me : EPERM;
+            }
         }
         if (!err && fsync(fd) != 0) err = errno;
         if (close(fd) != 0 && !err) err = errno;
+        if (!err && have_old) {
+            struct stat now;
+            bool changed = g_debug_meta_change;
+            if (!changed) {
+                if (lstat(target, &now) != 0) {
+                    changed = true;
+                } else if (now.st_dev != st.st_dev || now.st_ino != st.st_ino
+                           || now.st_size != st.st_size
+                           || stat_mtime_ns(&now) != stat_mtime_ns(&st)
+                           || now.st_mode != st.st_mode
+                           || now.st_uid != st.st_uid
+                           || now.st_gid != st.st_gid
+                           || now.st_nlink != st.st_nlink) {
+                    changed = true;
+                }
+            }
+            if (!changed) {
+                struct stat now2;
+                MetaXattrSet now_xs;
+                uint32_t ne = 0;
+                if (!meta_snapshot_path(target, &now2, &now_xs, &ne)) {
+                    err = ne ? (int)ne : EIO;
+                    ref = TTY_FILE_REFUSE_UNREADABLE;
+                } else {
+                    if (now2.st_dev != st.st_dev || now2.st_ino != st.st_ino
+                        || now2.st_size != st.st_size
+                        || stat_mtime_ns(&now2) != stat_mtime_ns(&st)
+                        || meta_xs_diff(&orig_xs, &now_xs)
+                               != TTY_FILE_REFUSE_NONE) {
+                        changed = true;
+                    }
+                    meta_xs_free(&now_xs);
+                }
+            }
+            if (!err && changed) {
+                err = EAGAIN;
+                ref = TTY_FILE_REFUSE_CHANGED;
+            }
+        }
         if (!err && rename(tmp, target) != 0) err = errno;
     }
     if (err && created) {
@@ -446,14 +717,24 @@ TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
         if (!fsync_parent_dir(target, &derr)) {
             free(tmp);
             free(target);
+            meta_xs_free(&orig_xs);
             if (out_errno) *out_errno = derr;
             return TTY_FILE_WRITE_NOT_DURABLE;
         }
     }
     free(tmp);
     free(target);
+    meta_xs_free(&orig_xs);
     if (out_errno) *out_errno = (uint32_t)err;
+    if (out_refuse) *out_refuse = ref;
     return err == 0 ? TTY_FILE_WRITE_OK : TTY_FILE_WRITE_FAILED;
+}
+
+TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
+                                            const uint8_t *bytes, size_t len,
+                                            uint32_t *out_errno)
+{
+    return tty_file_write_atomic_reason(path, bytes, len, out_errno, NULL);
 }
 
 bool tty_file_write_atomic(const char *path, const uint8_t *bytes,

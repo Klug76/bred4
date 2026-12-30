@@ -650,6 +650,96 @@ UTEST(TtyFileIo, AtomicWritePreservesXattr)
 }
 #endif
 
+UTEST(TtyFileIo, WriteAtomicRefusesHardlink)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300], q[300];
+    td_path(&td, "one.txt", p, sizeof p);
+    td_path(&td, "two.txt", q, sizeof q);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+    ASSERT_EQ(0, link(p, q));
+    uint32_t err = 0;
+    TtyFileRefuseReason ref = TTY_FILE_REFUSE_NONE;
+    ASSERT_EQ(TTY_FILE_WRITE_FAILED,
+              tty_file_write_atomic_reason(p, (const uint8_t *)"new", 3,
+                                           &err, &ref));
+    ASSERT_EQ(TTY_FILE_REFUSE_HARDLINK, ref);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(0, memcmp(bytes, "old", 3));
+    free(bytes);
+}
+
+UTEST(TtyFileIo, WriteAtomicRefusesSpecialBits)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "suid.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+    ASSERT_EQ(0, chmod(p, 04755));
+    uint32_t err = 0;
+    TtyFileRefuseReason ref = TTY_FILE_REFUSE_NONE;
+    ASSERT_EQ(TTY_FILE_WRITE_FAILED,
+              tty_file_write_atomic_reason(p, (const uint8_t *)"new", 3,
+                                           &err, &ref));
+    ASSERT_EQ(TTY_FILE_REFUSE_SPECIAL, ref);
+    struct stat st;
+    ASSERT_EQ(0, stat(p, &st));
+    ASSERT_EQ((mode_t)04755, (mode_t)(st.st_mode & 07777));
+    ASSERT_EQ(0, chmod(p, 0644));
+}
+
+UTEST(TtyFileIo, WriteAtomicMetadataMismatchLeavesOriginal)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "meta.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+    uint32_t err = 0;
+    TtyFileRefuseReason ref = TTY_FILE_REFUSE_NONE;
+    tty_file_debug_set_meta_mismatch(true);
+    ASSERT_EQ(TTY_FILE_WRITE_FAILED,
+              tty_file_write_atomic_reason(p, (const uint8_t *)"new", 3,
+                                           &err, &ref));
+    tty_file_debug_set_meta_mismatch(false);
+    ASSERT_TRUE(ref == TTY_FILE_REFUSE_XATTR || ref == TTY_FILE_REFUSE_MODE
+                || ref == TTY_FILE_REFUSE_OWNER);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(0, memcmp(bytes, "old", 3));
+    free(bytes);
+}
+
+UTEST(TtyFileIo, WriteAtomicOriginalChangeBeforeRenameRefused)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "race.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+    uint32_t err = 0;
+    TtyFileRefuseReason ref = TTY_FILE_REFUSE_NONE;
+    tty_file_debug_set_meta_change_before_rename(true);
+    ASSERT_EQ(TTY_FILE_WRITE_FAILED,
+              tty_file_write_atomic_reason(p, (const uint8_t *)"new", 3,
+                                           &err, &ref));
+    tty_file_debug_set_meta_change_before_rename(false);
+    ASSERT_EQ(TTY_FILE_REFUSE_CHANGED, ref);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(0, memcmp(bytes, "old", 3));
+    free(bytes);
+}
+
 UTEST(TtyFileError, KindMap)
 {
     ASSERT_EQ(BRD_FILE_ERR_NOT_FOUND, tty_file_error_kind(ENOENT, false));

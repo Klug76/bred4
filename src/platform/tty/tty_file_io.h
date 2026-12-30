@@ -30,18 +30,39 @@ typedef enum {
     TTY_FILE_WRITE_FAILED
 } TtyFileWriteResult;
 
+typedef enum {
+    TTY_FILE_REFUSE_NONE = 0,
+    TTY_FILE_REFUSE_OWNER,
+    TTY_FILE_REFUSE_GROUP,
+    TTY_FILE_REFUSE_MODE,
+    TTY_FILE_REFUSE_ACL,
+    TTY_FILE_REFUSE_XATTR,
+    TTY_FILE_REFUSE_HARDLINK,
+    TTY_FILE_REFUSE_SPECIAL,
+    TTY_FILE_REFUSE_SECURITY,
+    TTY_FILE_REFUSE_UNREADABLE,
+    TTY_FILE_REFUSE_CHANGED
+} TtyFileRefuseReason;
+
 /* Atomic replace of `path`: the bytes land in a temp file beside the
  * target (mkstemp), are fsynced, and rename(2) swaps the name in. An
- * existing file keeps its mode; owner and xattrs are copied best-effort;
- * a symlink stays a symlink (the write goes to its target); the directory
- * is fsynced. Hard links are split: other names keep the old inode and
- * content. NOT_DURABLE means the rename happened but the directory sync
+ * existing regular file keeps its owner, group, mode, ACLs and xattrs:
+ * the temp file is compared with the original after applying them and
+ * the original is rechecked before rename; any mismatch refuses the
+ * write. A symlink stays a symlink (the write goes to its target); the
+ * directory is fsynced. Hard links and special/security attributes are
+ * refused. NOT_DURABLE means the rename happened but the directory sync
  * failed (the new file may not survive a crash). On failure the original
  * file is untouched, the temp file removed, and *out_errno (may be NULL)
  * receives the OS error. */
 TtyFileWriteResult tty_file_write_atomic_ex(const char *path,
                                             const uint8_t *bytes, size_t len,
                                             uint32_t *out_errno);
+TtyFileWriteResult tty_file_write_atomic_reason(const char *path,
+                                                const uint8_t *bytes,
+                                                size_t len,
+                                                uint32_t *out_errno,
+                                                TtyFileRefuseReason *out_refuse);
 bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
                            size_t len, uint32_t *out_errno);
 
@@ -51,6 +72,8 @@ void tty_file_debug_set_mkstemp_fail(int err);
 void tty_file_debug_set_read_cap(size_t bytes);
 void tty_file_debug_set_remove_fail(int err);
 void tty_file_debug_set_move_fail(int err);
+void tty_file_debug_set_meta_mismatch(bool on);
+void tty_file_debug_set_meta_change_before_rename(bool on);
 
 /* Direct single-buffer truncate-and-write into the path's own file
  * object. NOT atomic: for callers that write their own temp file and

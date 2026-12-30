@@ -375,6 +375,23 @@ static void session_message_err(BrdTtyApp *a, const char *fmt, ...)
     va_end(ap);
 }
 
+static const char *save_refuse_text(TtyFileRefuseReason r)
+{
+    switch (r) {
+    case TTY_FILE_REFUSE_OWNER: return "file owner cannot be preserved";
+    case TTY_FILE_REFUSE_GROUP: return "file group cannot be preserved";
+    case TTY_FILE_REFUSE_MODE: return "file mode cannot be preserved";
+    case TTY_FILE_REFUSE_ACL: return "file ACL cannot be preserved";
+    case TTY_FILE_REFUSE_XATTR: return "file attributes cannot be preserved";
+    case TTY_FILE_REFUSE_HARDLINK: return "file has multiple hard links";
+    case TTY_FILE_REFUSE_SPECIAL: return "file has special permission bits";
+    case TTY_FILE_REFUSE_SECURITY: return "file has security attributes";
+    case TTY_FILE_REFUSE_UNREADABLE: return "file metadata cannot be read";
+    case TTY_FILE_REFUSE_CHANGED: return "file changed on disk while saving";
+    default: return NULL;
+    }
+}
+
 static void warn_append(char *out, size_t cap, size_t *pos, const char *text)
 {
     if (!out || cap == 0 || *pos >= cap - 1) return;
@@ -651,23 +668,27 @@ static void elev_set_pending(BrdTtyApp *a, const char *path, BrdEncoding enc,
 static bool session_serialize_write(BrdTtyApp *a, const char *path,
                                     BrdEncoding enc, bool bom, BrdEol eol,
                                     TtyFileWriteResult *out_res,
-                                    uint32_t *out_err, BrdSaveStats *out_stats)
+                                    uint32_t *out_err, BrdSaveStats *out_stats,
+                                    TtyFileRefuseReason *out_refuse)
 {
     *out_res = TTY_FILE_WRITE_FAILED;
     *out_err = 0;
+    if (out_refuse) *out_refuse = TTY_FILE_REFUSE_NONE;
     BrdSaveOpts opts = { enc, eol, bom };
     size_t len = 0;
     BrdSaveStats stats = { .unrepr_row0 = -1 };
     uint8_t *bytes = brd_doc_serialize(a->sess.doc, &opts, &len, &stats);
     if (out_stats) *out_stats = stats;
     if (!bytes) return false;
-    *out_res = tty_file_write_atomic_ex(path, bytes, len, out_err);
+    *out_res = tty_file_write_atomic_reason(path, bytes, len, out_err,
+                                            out_refuse);
     free(bytes);
     return true;
 }
 
 static bool elev_request(BrdTtyApp *a, const char *path, uint32_t werr,
-                         BrdEncoding enc, bool bom, BrdEol eol)
+                         BrdEncoding enc, bool bom, BrdEol eol,
+                         const char *meta_reason)
 {
     char canon[sizeof a->elev.canonical];
     canon[0] = 0;
@@ -679,6 +700,10 @@ static bool elev_request(BrdTtyApp *a, const char *path, uint32_t werr,
         tty_app_msg_clear(a);
         return true;
     }
+    if (meta_reason && meta_reason[0]) {
+        session_message_err(a, "Cannot save file: %s; use Save As", meta_reason);
+        return false;
+    }
     const char *m = tty_elevate_pre_message(pre);
     if (m) session_message_err(a, "%s", m);
     else session_set_error(a, "Cannot save file", path, werr, true);
@@ -689,11 +714,32 @@ static TtySaveResult session_handle_write(BrdTtyApp *a, const char *path,
                                           BrdEncoding enc, bool bom,
                                           BrdEol eol, TtyFileWriteResult wr,
                                           uint32_t werr, bool apply_now,
-                                          const BrdSaveStats *stats)
+                                          const BrdSaveStats *stats,
+                                          TtyFileRefuseReason refuse)
 {
     if (wr == TTY_FILE_WRITE_FAILED) {
+        const char *rt = save_refuse_text(refuse);
+        bool meta_elev = refuse == TTY_FILE_REFUSE_OWNER
+                      || refuse == TTY_FILE_REFUSE_GROUP
+                      || refuse == TTY_FILE_REFUSE_MODE
+                      || refuse == TTY_FILE_REFUSE_ACL
+                      || refuse == TTY_FILE_REFUSE_XATTR;
+        if (meta_elev) {
+            if (elev_request(a, path, werr, enc, bom, eol, rt))
+                return TTY_SAVE_NEED_ELEVATE;
+            return TTY_SAVE_FAILED;
+        }
+        if (refuse != TTY_FILE_REFUSE_NONE) {
+            if (!rt) rt = "file metadata mismatch";
+            if (refuse == TTY_FILE_REFUSE_CHANGED)
+                session_message_err(a, "Cannot save file: %s; reload and retry",
+                                    rt);
+            else
+                session_message_err(a, "Cannot save file: %s; use Save As", rt);
+            return TTY_SAVE_FAILED;
+        }
         if (werr == EACCES || werr == EPERM) {
-            if (elev_request(a, path, werr, enc, bom, eol))
+            if (elev_request(a, path, werr, enc, bom, eol, NULL))
                 return TTY_SAVE_NEED_ELEVATE;
             return TTY_SAVE_FAILED;
         }
@@ -732,13 +778,15 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
     TtyFileWriteResult wr;
     uint32_t werr = 0;
     BrdSaveStats stats;
+    TtyFileRefuseReason refuse = TTY_FILE_REFUSE_NONE;
     if (!session_serialize_write(a, s->path, s->encoding, s->bom,
-                                 s->eol_policy, &wr, &werr, &stats)) {
+                                 s->eol_policy, &wr, &werr, &stats,
+                                 &refuse)) {
         session_message_err(a, "save: serialize failed");
         return TTY_SAVE_FAILED;
     }
     return session_handle_write(a, s->path, s->encoding, s->bom, s->eol_policy,
-                                wr, werr, false, &stats);
+                                wr, werr, false, &stats, refuse);
 }
 
 TtySaveResult tty_session_save_as(BrdTtyApp *a, const char *path,
@@ -751,11 +799,14 @@ TtySaveResult tty_session_save_as(BrdTtyApp *a, const char *path,
     TtyFileWriteResult wr;
     uint32_t werr = 0;
     BrdSaveStats stats;
-    if (!session_serialize_write(a, path, enc, bom, eol, &wr, &werr, &stats)) {
+    TtyFileRefuseReason refuse = TTY_FILE_REFUSE_NONE;
+    if (!session_serialize_write(a, path, enc, bom, eol, &wr, &werr, &stats,
+                                 &refuse)) {
         session_message_err(a, "save: serialize failed");
         return TTY_SAVE_FAILED;
     }
-    return session_handle_write(a, path, enc, bom, eol, wr, werr, true, &stats);
+    return session_handle_write(a, path, enc, bom, eol, wr, werr, true, &stats,
+                                refuse);
 }
 
 bool tty_session_disk_changed(BrdTtyApp *a)

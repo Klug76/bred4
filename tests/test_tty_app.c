@@ -10540,6 +10540,76 @@ UTEST(TtyApp, ReplaceAllUpdatesSiblingPane)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, MetaMismatchOffersElevation)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    fe.final_ident.size = 7;
+    fe.final_ident.mtime_ns = 33;
+    fe.final_ident.mode = 0100644;
+    fe.final_ident.nlink = 1;
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "X");
+    app_step(&a);
+    tty_file_debug_set_meta_mismatch(true);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    tty_file_debug_set_meta_mismatch(false);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    ASSERT_TRUE(a.elev.active);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(1, fe.run_calls);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    tty_app_close(&a);
+    fe_uninstall();
+}
+
+UTEST(TtyApp, HardlinkSaveRefusedWithoutElevation)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    char link_path[300];
+    td_path(&td, "doc2.txt", link_path, sizeof link_path);
+    ASSERT_EQ(0, link(td_path(&td, "doc.txt", (char[300]){0}, 300),
+                      link_path));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    a.msg[0] = 0;
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ(0, fe.run_calls);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "multiple hard links") != NULL);
+    tty_app_close(&a);
+    fe_uninstall();
+}
+
 UTEST(TtyApp, CloseOnZeroedApp)
 {
     BrdTtyApp a;
