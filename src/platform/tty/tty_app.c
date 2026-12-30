@@ -426,7 +426,7 @@ bool tty_app_enter_screen(BrdTtyApp *a)
         return false;
     }
     a->alt_entered = true;
-    static const uint8_t alt[]  = "\x1b[?1049h\x1b[H\x1b[2J";
+    static const uint8_t alt[]  = "\x1b[?1049h\x1b[H\x1b[0m\x1b[2J";
     static const uint8_t bp[]   = "\x1b[?2004h";
     static const uint8_t mouse[] = "\x1b[?1000;1002;1006h";
     if (!a->ops.write_out(a->ops.ud, alt, (int)(sizeof alt - 1))) {
@@ -451,6 +451,7 @@ void tty_app_leave_screen(BrdTtyApp *a)
     a->alt_entered = false;
     static const uint8_t off[]  = "\x1b[?2004l";
     static const uint8_t moff[] = "\x1b[?1000;1002;1006l";
+    static const uint8_t reset[] = "\x1b[0m";
     static const uint8_t rm[]   = "\x1b[?1049l";
     if (a->bracketed) {
         a->bracketed = false;
@@ -458,6 +459,7 @@ void tty_app_leave_screen(BrdTtyApp *a)
         a->ops.write_out(a->ops.ud, off, (int)(sizeof off - 1));
     }
     a->ops.write_out(a->ops.ud, moff, (int)(sizeof moff - 1));
+    a->ops.write_out(a->ops.ud, reset, (int)(sizeof reset - 1));
     a->ops.write_out(a->ops.ud, rm, (int)(sizeof rm - 1));
     a->ops.raw_leave(a->ops.ud);
 }

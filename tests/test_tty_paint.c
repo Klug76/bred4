@@ -52,7 +52,7 @@ UTEST(TtyPaint, FirstFrameSnapshot)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J"
+    const char *want = "\x1b[0m\x1b[2J"
                        "\x1b[1;1H\x1b[0;39;49m你"
                        "\x1b[1;3Ha"                  /* re-anchor after wide */
                        "\x1b[0;38;2;255;0;0;49mb";   /* fg red: no ;39 */
@@ -294,7 +294,7 @@ UTEST(TtyPaint, ResizeRepaintsEverything)
 
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J\x1b[1;1H\x1b[0;39;49mq";
+    const char *want = "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0;39;49mq";
     ASSERT_EQ((size_t)strlen(want), out.len);
     ASSERT_EQ(0, memcmp(out.p, want, out.len));
     tty_out_close(&out);
@@ -351,7 +351,7 @@ UTEST(TtyPaint, SeqBytesEmittedVerbatim)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J\x1b[1;1H\x1b[0;39;49m" "e\xcc\x81"
+    const char *want = "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0;39;49m" "e\xcc\x81"
                        "\x1b[1;2H\x1b[K";   /* blank tail: overflow erase */
     ASSERT_EQ((size_t)strlen(want), out.len);
     ASSERT_EQ(0, memcmp(out.p, want, out.len));
@@ -398,7 +398,7 @@ UTEST(TtyPaint, WideAdvanceReanchored)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J"
+    const char *want = "\x1b[0m\x1b[2J"
                        "\x1b[1;1H\x1b[0;39;49m你"
                        "\x1b[1;3H "
                        "x";                    /* ASCII run: still tracked */
@@ -439,7 +439,7 @@ UTEST(TtyPaint, NarrowNonAsciiReanchored)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J"
+    const char *want = "\x1b[0m\x1b[2J"
                        "\x1b[1;1H\x1b[0;39;49m\xef\xbd\xb1"
                        "\x1b[1;2Hx"
                        "\xe2\x80\x8d"          /* tracked col 2 */
@@ -481,7 +481,7 @@ UTEST(TtyPaint, SeqStrayTailErased)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J"
+    const char *want = "\x1b[0m\x1b[2J"
                        "\x1b[1;1H\x1b[0;39;49m"
                        "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"
                        "\x1b[1;3H\x1b[K"    /* overflow erase ... */
@@ -521,7 +521,7 @@ UTEST(TtyPaint, SeqStrayTailKeptWhenContent)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J"
+    const char *want = "\x1b[0m\x1b[2J"
                        "\x1b[1;1H\x1b[0;39;49m"
                        "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"
                        "\x1b[1;3Hx";
@@ -558,7 +558,7 @@ UTEST(TtyPaint, SeqStrayTailErasesWithAttrReset)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J"
+    const char *want = "\x1b[0m\x1b[2J"
                        "\x1b[1;1H\x1b[0;7;39;49m"
                        "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"
                        "\x1b[0m\x1b[1;3H\x1b[K";
@@ -616,6 +616,44 @@ UTEST(TtyPaint, ErrorBadgeSgr)
     ASSERT_EQ(0, memcmp(out.p, want, out.len));
     tty_out_close(&out);
 
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, FullRepaintResetsSgrAfterReverse)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 4);
+    tty_screen_resize(&prev, 1, 4);
+    put(&cur, 0, 0, 'x', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    tty_out_close(&out);
+    ASSERT_TRUE(st.have_attr);
+    ASSERT_EQ(BRD_TTY_CF_REVERSE, st.flags);
+
+    put(&cur, 0, 0, 0, 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    tty_screen_close(&prev);
+    tty_screen_init(&prev);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[0m\x1b[2J";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    ASSERT_FALSE(st.have_attr);
+    ASSERT_FALSE(st.have_pos);
+    ASSERT_EQ(0u, st.flags);
+    ASSERT_EQ(BRD_TTY_COLOR_DEFAULT, st.fg);
+    ASSERT_EQ(BRD_TTY_COLOR_DEFAULT, st.bg);
+    tty_out_close(&out);
     tty_screen_close(&cur);
     tty_screen_close(&prev);
 }

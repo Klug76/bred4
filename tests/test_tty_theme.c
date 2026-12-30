@@ -69,7 +69,7 @@ UTEST(TtyPaint, Color256ModeSnapshot)
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
     char want[64];
-    snprintf(want, sizeof want, "\x1b[2J\x1b[1;1H\x1b[0;38;5;%u;49mx",
+    snprintf(want, sizeof want, "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0;38;5;%u;49mx",
              (unsigned)tty_color_quantize_256(0x6A9955));
     ASSERT_EQ(strlen(want), out.len);
     ASSERT_EQ(0, memcmp(out.p, want, out.len));

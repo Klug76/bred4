@@ -346,8 +346,11 @@ void tty_paint_diff(const BrdTtyScreen *cur, BrdTtyScreen *prev,
     bool full = prev->rows != cur->rows || prev->cols != cur->cols
              || prev->cells == NULL;
     if (full) {
-        out_str(out, "\x1b[2J");
+        out_str(out, "\x1b[0m\x1b[2J");
         ps->st->have_pos = false;
+        ps->st->fg = BRD_TTY_COLOR_DEFAULT;
+        ps->st->bg = BRD_TTY_COLOR_DEFAULT;
+        ps->st->flags = 0;
         ps->st->have_attr = false;
         for (int32_t r = 0; r < cur->rows; r++) {
             int32_t last = cur->cols;

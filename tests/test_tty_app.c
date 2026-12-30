@@ -361,7 +361,7 @@ UTEST(TtyApp, BootstrapSequence)
     ASSERT_EQ(1, f.enters);
     ASSERT_TRUE(a.bracketed);
     ASSERT_TRUE(a.dec.paste_bracketed);
-    ASSERT_TRUE(out_has(&a, "\x1b[?1049h\x1b[H\x1b[2J"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049h\x1b[H\x1b[0m\x1b[2J"));
     ASSERT_TRUE(out_has(&a, "\x1b[?2004h"));
 
     /* an idle iterate paints the initial frame and waits */
@@ -376,7 +376,7 @@ UTEST(TtyApp, BootstrapSequence)
     ASSERT_FALSE(a.bracketed);
     ASSERT_FALSE(a.dec.paste_bracketed);
     ASSERT_TRUE(out_has(&a, "\x1b[?2004l"));
-    ASSERT_TRUE(out_has(&a, "\x1b[?1049l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[0m\x1b[?1049l"));
 
     tty_app_close(&a);
 }
@@ -409,7 +409,7 @@ UTEST(TtyApp, SuspendResumeRestoresScreen)
     ASSERT_TRUE(a.suspended);
     ASSERT_TRUE(out_has(&a, "\x1b[?2004l"));
     ASSERT_TRUE(out_has(&a, "\x1b[?1000;1002;1006l"));
-    ASSERT_TRUE(out_has(&a, "\x1b[?1049l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[0m\x1b[?1049l"));
 
     out_reset(&a);
     ASSERT_TRUE(tty_app_resume(&a));
