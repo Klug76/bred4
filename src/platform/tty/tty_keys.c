@@ -573,8 +573,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         if (!a->split) {
             split_toggle(a);
         } else {
-            a->pane ^= 1;
-            a->needs_paint = true;
+            tty_app_focus_pane(a, a->pane ^ 1);
         }
         return;
     case TTY_ACT_NONE:

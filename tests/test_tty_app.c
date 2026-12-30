@@ -4423,6 +4423,45 @@ UTEST(TtyApp, F6EnablesSplitAndFocuses)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, FocusToggleUsesPaneFocusSeam)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "one two one\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[17~");    /* split: pane 1 gets focus */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    ASSERT_EQ(1, a.pane);
+    ASSERT_FALSE(a.edit[0].focused);
+    ASSERT_TRUE(a.edit[1].focused);
+
+    app_feed(&a, "\x01");        /* select all in pane 1 */
+    app_feed(&a, "\x06");        /* Find */
+    app_feed(&a, "one");
+    app_feed(&a, "\x1bs");       /* Find in Selection on */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.find_range.active);
+
+    app_feed(&a, "\x1b[17~");    /* move focus back to pane 0 */
+    app_step(&a);
+    ASSERT_EQ(0, a.pane);
+    ASSERT_FALSE(a.find_range.active);
+    ASSERT_TRUE(a.edit[0].focused);
+    ASSERT_FALSE(a.edit[1].focused);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, SettingsSurviveFileOpen)
 {
     FakeOps f;
