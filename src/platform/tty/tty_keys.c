@@ -1069,9 +1069,9 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     case BRD_TTY_MOUSE_WHEEL_UP:
     case BRD_TTY_MOUSE_WHEEL_DOWN: {
         /* the wheel scrolls the pane under the pointer (win parity),
-         * without moving the focus */
+         * without moving the focus; chrome rows ignore it */
         int pane = pane_at_row(a, ev->mouse_row);
-        if (pane < 0) pane = a->pane;
+        if (pane < 0) return;
         BrdEditCmd cmd = ev->mouse_act == BRD_TTY_MOUSE_WHEEL_UP
                              ? BRD_EDIT_CMD_SCROLL_LINE_UP
                              : BRD_EDIT_CMD_SCROLL_LINE_DOWN;

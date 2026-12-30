@@ -4828,6 +4828,23 @@ UTEST(TtyApp, WheelScrollsThePaneUnderThePointer)
     ASSERT_TRUE(a.split);
     ASSERT_EQ(1, a.pane);
 
+    char seq[32];
+    app_feed(&a, "\x1b[<65;3;1M");   /* menubar */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.v_scroll);
+    ASSERT_EQ(0, a.edit[1].view.v_scroll);
+    snprintf(seq, sizeof seq, "\x1b[<65;3;%dM", a.cur.rows);
+    app_feed(&a, seq);              /* statusline */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.v_scroll);
+    ASSERT_EQ(0, a.edit[1].view.v_scroll);
+    int32_t sep = TTY_MENU_BAR_ROWS + a.vp[0].rows + 1;
+    snprintf(seq, sizeof seq, "\x1b[<65;3;%dM", sep);
+    app_feed(&a, seq);              /* split separator */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.v_scroll);
+    ASSERT_EQ(0, a.edit[1].view.v_scroll);
+
     app_feed(&a, "\x1b[<65;3;3M");   /* wheel down over pane 0 */
     app_step(&a);
     ASSERT_EQ(1, a.pane);            /* focus did not move */
@@ -4835,7 +4852,6 @@ UTEST(TtyApp, WheelScrollsThePaneUnderThePointer)
     ASSERT_EQ(0, a.edit[1].view.v_scroll);
 
     int32_t row = TTY_MENU_BAR_ROWS + a.vp[0].rows + 2;   /* pane 1 */
-    char seq[32];
     snprintf(seq, sizeof seq, "\x1b[<65;3;%dM", row);
     app_feed(&a, seq);
     app_step(&a);
