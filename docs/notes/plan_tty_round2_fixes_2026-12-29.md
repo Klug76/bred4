@@ -542,6 +542,94 @@ root-owned цепочка elevated, tiny geometry/status hit-test, paste-stalled
 (раунд 3) с явным token/time-бюджетом; цель — precision 100%, P1 100%,
 P2 ≥75% repeatability.
 
+## Поправки аудита плана (ред. 3, 30.12.26)
+
+Аудит — `docs/notes/audit_plan_tty_round2_fixes_2026-12-30.md`
+(approve-with-changes: 1 P1, 11 P2, 8 P3). Поправки приняты и входят в срезы:
+
+- **R6 (P1-1, P2-7, P3-6):** `tty_decode_feed` получает `now_us`
+  (`tty_decode_feed_at`/поле в декодере), дедлайны `seq_osc`/`osc_skip`/
+  `str_skip`/`ESC]`-ожидания выставляются при входе и проверяются внутри
+  feed/drain (не только в iterate); `PASTE_STALLED` — флаг приложения,
+  декодер владеет `in_paste`/`paste_hold`; Esc-жест обрабатывается отдельным
+  полем/ожиданием и при аборте **отбрасывается**, а не флашится как PASTE;
+  partial closer/UTF-8/CRLF переживают паузу; состояние `esc_osc_pending`
+  после `ESC ]` имеет собственный таймаут/flush; подсказка stalled —
+  отдельный флаг рендера, не `a->msg`; cap/OOM — debug-швы (уменьшаемый cap,
+  инъекция OOM), буфер освобождается, хвост поглощается до маркера/аборта;
+  финализация paste привязана к `app_abort_flush`/signal/EOF/quit/suspend
+  точкам до `tty_recovery_flush` и **не** к периодическому `tty_recovery_tick`;
+  `tty_app_suspend` обнуляет paste-буфер — финализация строго до него.
+- **R1 (P2-1, P3-1):** warning stats склеивается со всеми committed-исходами
+  elevated (`OK` — обычный notice, `UNVERIFIED`/`UNVERIFIED_NO_STAT`/
+  `NOT_DURABLE` — объединить тексты в один notice) в порядке до
+  `tty_keys_confirm_resume`; `msg` 160 байт — короткий формат/увеличение
+  буфера; `tty_session.h` подключает `core/brd_save.h`; stats инициализируются
+  и при неудаче serialize.
+- **R2 (P2-2, P3-2):** единый инвариант `has_save_resume_goal` +
+  `save_resume_goal` проходит через Save As options/target confirm/
+  `pending_open_path`; при `OVERWRITE -> NEED_ELEVATE` исходный goal
+  восстанавливается **до** `tty_session_elevate_enter`; полный список сбросов:
+  Esc/отмена Save As, FAILED/NOT_DURABLE, `tty_minibuf_close`,
+  `tty_app_install`; NOT_DURABLE после overwrite сбрасывает resume и оставляет
+  документ dirty.
+- **R3 (P2-4):** один путь remap: активная панель получает
+  `brd_edit_apply_foreign` с `BrdEditNote {&ei,&ei}` до/вместо ручного remap
+  (после selection clear), при `is_block` — relayout; `ei` используется
+  синхронно; sibling получает тот же note.
+- **R4 (P2-5, P3-8):** trust-проверка self-exe — в верхнем слое
+  `tty_elevate.c` (не в `tty_file_elev_preflight`, чтобы
+  `PreflightTracksSymlinkToTrustedFile` не зависел от пути тестового бинаря);
+  новый preflight-код + `tty_elevate_pre_message`; `real_preflight` и
+  `real_run` используют одну проверку до fork/sudo; новые обёртки — в
+  `tty_wrappers`/`wrap_*`; `check_tty_rpath.cmake` регистрируется в
+  `if (NOT WIN32)` с `$<TARGET_FILE:bred4_tty>` и явным `readelf`/`otool`
+  (ошибка при отсутствии); policy-selftest пополнить кейсами.
+- **R5 (P2-3, P2-6, P3-2):** `TtyFileRefuseReason` +
+  `tty_file_write_atomic_ex` возвращает причину; `session_handle_write`
+  обрабатывает **все** не-OK/NOT_DURABLE исходы до `session_saved_commit`:
+  `OWNER/GROUP/ACL/XATTR/MODE` → elevated при preflight OK (mac stub — причина
+  + совет Save As), `HARDLINK/SPECIAL/SECURITY/UNREADABLE` → отказ без sudo,
+  `CHANGED` → сообщение/повтор; bool-обёртку проверить на print и state-
+  файлах (`tty_session.c:985,1022,1123,1686,1719`, `tty_print.c:421`) —
+  внутренние файлы состояния не ломать строгим metadata-контрактом (для них
+  отдельная политика/сообщение, зафиксировать); `tty_file_meta.{c,h}` —
+  в `BRED4_TTY_SOURCES`; snapshot проверяет `security.capability/ima/evm` до
+  чтения значения, порядок owner/group/mode/ACL/xattr, повторный снимок
+  разрешённой цели симлинка; macOS ACL — отметить непроверенным.
+- **R7 (P2-8, P2-9, P3-3):** публикация переносится из `env_clip_set` в
+  точки `TTY_ACT_COPY`/`TTY_ACT_CUT` (`tty_keys.c:389-402`); источник —
+  снимок внутреннего store после успешного `clip_set` (или новый результат);
+  пустое выделение (`brd_edit_cut == false` без store) — без статуса/флага;
+  `cut_lost` ставится/сбрасывается по исходам Cut, сбрасывается в
+  `tty_app_install`; проверка quit в `TTY_ACT_QUIT` и двойном Esc, для
+  EOF/сигналов подтверждения нет; расширить `tty_clip_exec.h` (результат с
+  `tool_name/reason/legacy`) и добавить publisher-seam; обновить
+  `PasteFallsBackToExecOnSilence`, `PastePendingDroppedAfterPromptCloses`,
+  `TtyClip.DecodeShapes`, `LargeCopySkipsOsc52`; длины `?`-ответа/BEL: 8 байт для
+  empty, 9 байт для `?`; `osc52_max` (тестовый порог OSC) отличается от
+  `TTY_CLIP_MAX_BYTES` (16 МиБ); Copy с OSC52-only (unconfirmed) молчит и
+  считается внутренне успешным.
+- **R8 (P2-10, P2-11):** envp whitelist добавляет `TMUX`, `TMUX_TMPDIR`,
+  `TMUX_PANE`; mac candidates — `/opt/homebrew/bin/tmux` (и принятое правило
+  симлинков `/bin`/merged-usr); резолв пути — внутри production
+  `spawn`/`run_fork` после fake-backend seam; тестовые швы подмены кандидатов
+  и `ExecReadCapped`; обновить `ProbeHangingToolsIsBounded` и ожидания
+  `argv[0]=="lp"/"lpstat"`; проверить `lp`/`lpstat` каталоги и envp.
+- **R9 (P3-4):** обновить `BootstrapSequence` и все точные paint-снимки;
+  `\x1b[0m` в enter; в `leave_screen` reset перед `?1049l` (зафиксировать
+  контрактом и тестом).
+- **R10 (P3-5):** при `vp.rows==0` `caret_screen` не даёт `-1`/отрицательный
+  CUP; явно задать приоритет строк для `rows=1/2` и `cols<gutter`,
+  `tty_mouse_hit`/`pane_at_row` безопасны при 0 строках; `cols<4` clamp
+  пересмотреть под тест узких ширин.
+- **R11/R12 (P3-7):** `tty_ev_text_cp/byte` — в общем заголовке; D18-тест
+  восстанавливает cwd; `live_sig` включает `find_range.active` + версию;
+  обновить `docs/keys.md` (статусы Cut/Copy, paste-stalled/abort, `sudoedit`/
+  root-owned install), при необходимости `REQUIREMENTS.md`; macOS ACL-ветка
+  помечена непроверенной; новые комментарии вне `tty_file_io.c` не должны
+  содержать `stat(`/`open(`/`access (` (policy regex ловит и комментарии).
+
 ## Критерии готовности
 
 - Ни один подтверждённый класс D01–D21 не воспроизводится по коду; на каждый
