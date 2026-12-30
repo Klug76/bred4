@@ -8,7 +8,8 @@
  * terminal does not answer OSC 52 queries, the paste reads the system
  * clipboard through a child tool (pbpaste on macOS, xclip/xsel on
  * Linux). Fixed argv only — no user data reaches the command line;
- * the tools are resolved through PATH by execvp, no shell is involved.
+ * helpers are resolved from fixed absolute candidates and executed with
+ * a minimal environment, no shell is involved.
  */
 
 /* Backend seam: NULL arguments restore the exec implementation. */
@@ -36,3 +37,8 @@ void tty_clip_exec_set_tmux_backend(
 
 /* Forget the cached tool probe; the next exec call probes again. */
 void tty_clip_exec_debug_reset_probe(void);
+
+/* Test seams: replace helper candidates with <dir>/<name>, and override
+ * the 16 MiB clipboard payload/read cap (0 restores production values). */
+void tty_clip_exec_debug_set_helper_dir(const char *dir);
+void tty_clip_exec_debug_set_max_bytes(size_t max);

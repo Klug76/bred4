@@ -204,8 +204,6 @@ static const char *const k_probe_tools[] = { "pbpaste", "xclip", "xsel" };
 
 struct TtyClipProbe {
     char dir[256];
-    char saved[4096];
-    bool have_saved;
 };
 
 UTEST_F_SETUP(TtyClipProbe)
@@ -213,10 +211,6 @@ UTEST_F_SETUP(TtyClipProbe)
     snprintf(utest_fixture->dir, sizeof utest_fixture->dir,
              "/tmp/tty_clip_probeXXXXXX");
     ASSERT_TRUE(mkdtemp(utest_fixture->dir) != NULL);
-    const char *path = getenv("PATH");
-    utest_fixture->have_saved = path != NULL;
-    snprintf(utest_fixture->saved, sizeof utest_fixture->saved, "%s",
-             path ? path : "");
 }
 
 UTEST_F_TEARDOWN(TtyClipProbe)
@@ -230,9 +224,9 @@ UTEST_F_TEARDOWN(TtyClipProbe)
         unlink(p);
     }
     rmdir(utest_fixture->dir);
-    if (utest_fixture->have_saved) setenv("PATH", utest_fixture->saved, 1);
-    else unsetenv("PATH");
     tty_clip_exec_set_backend(NULL, NULL);
+    tty_clip_exec_debug_set_helper_dir(NULL);
+    tty_clip_exec_debug_set_max_bytes(0);
     tty_clip_exec_debug_reset_probe();
 }
 
@@ -249,11 +243,8 @@ UTEST_F(TtyClipProbe, ProbeHangingToolsIsBounded)
         fclose(f);
         ASSERT_EQ(0, chmod(p, 0755));
     }
-    char path[4608];
-    snprintf(path, sizeof path, "%s:%s", utest_fixture->dir,
-             utest_fixture->have_saved ? utest_fixture->saved : "");
-    ASSERT_EQ(0, setenv("PATH", path, 1));
     tty_clip_exec_set_backend(NULL, NULL);
+    tty_clip_exec_debug_set_helper_dir(utest_fixture->dir);
     tty_clip_exec_debug_reset_probe();
 
     int64_t start = tty_exec_now_ms();
@@ -264,6 +255,28 @@ UTEST_F(TtyClipProbe, ProbeHangingToolsIsBounded)
     free(bytes);
 }
 
+UTEST_F(TtyClipProbe, ExecReadCapped)
+{
+    char p[512];
+    snprintf(p, sizeof p, "%s/pbpaste", utest_fixture->dir);
+    FILE *f = fopen(p, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("#!/bin/sh\nhead -c 200 /dev/zero\n", f);
+    fclose(f);
+    ASSERT_EQ(0, chmod(p, 0755));
+    tty_clip_exec_set_backend(NULL, NULL);
+    tty_clip_exec_debug_set_helper_dir(utest_fixture->dir);
+    tty_clip_exec_debug_set_max_bytes(64);
+    tty_clip_exec_debug_reset_probe();
+
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_FALSE(tty_clip_exec_read(&bytes, &len));
+    ASSERT_TRUE(bytes == NULL);
+    ASSERT_EQ(0u, len);
+    tty_clip_exec_debug_set_max_bytes(0);
+}
+
 UTEST(TtyClip, Osc52PublishLimit)
 {
     ASSERT_TRUE(tty_clip_osc52_publish_ok(TTY_CLIP_OSC52_MAX_BYTES));
@@ -272,6 +285,93 @@ UTEST(TtyClip, Osc52PublishLimit)
     ASSERT_TRUE(tty_clip_osc52_publish_ok(8));
     ASSERT_FALSE(tty_clip_osc52_publish_ok(9));
     tty_clip_debug_set_osc52_max(0);
+}
+
+UTEST(TtyClip, ClipMaxRejectsOversize)
+{
+    uint8_t byte = 0;
+    size_t over = (size_t)TTY_CLIP_MAX_BYTES + 1;
+    stub_writes = 0;
+    tty_clip_exec_set_backend(stub_read, stub_write);
+    ASSERT_FALSE(tty_clip_exec_write(&byte, over));
+    ASSERT_FALSE(tty_clip_exec_write_info(&byte, over, NULL, 0));
+    ASSERT_FALSE(tty_clip_exec_tmux_write(&byte, over, NULL));
+    ASSERT_EQ(0, stub_writes);
+    tty_clip_exec_debug_set_max_bytes(64);
+    ASSERT_TRUE(tty_clip_exec_write(&byte, 64));
+    ASSERT_EQ(1, stub_writes);
+    ASSERT_FALSE(tty_clip_exec_write(&byte, 65));
+    ASSERT_EQ(1, stub_writes);
+    tty_clip_exec_debug_set_max_bytes(0);
+    tty_clip_exec_set_backend(NULL, NULL);
+}
+
+typedef struct {
+    const char *key;
+    bool had;
+    char value[512];
+} EnvKeep;
+
+static void env_keep_save(EnvKeep *k, const char *key)
+{
+    k->key = key;
+    const char *v = getenv(key);
+    k->had = v != NULL;
+    snprintf(k->value, sizeof k->value, "%s", v ? v : "");
+}
+
+static void env_keep_restore(const EnvKeep *k)
+{
+    if (k->had) setenv(k->key, k->value, 1);
+    else unsetenv(k->key);
+}
+
+static bool env_items_has(const TtyExecEnv *env, const char *want)
+{
+    for (int i = 0; i < env->count; i++) {
+        if (strcmp(env->items[i], want) == 0) return true;
+    }
+    return false;
+}
+
+UTEST(TtyClip, EnvWhitelistFiltersEnvironment)
+{
+    static const char *const keys[] = {
+        "PATH", "HOME", "LANG", "LC_TEST_WH", "TMUX", "TMUX_TMPDIR",
+        "TMUX_PANE", "BASH_ENV", "CUPS_SERVER"
+    };
+    EnvKeep keep[sizeof keys / sizeof keys[0]];
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        env_keep_save(&keep[i], keys[i]);
+    setenv("PATH", "/evil/bin", 1);
+    setenv("HOME", "/home/bred4-test", 1);
+    setenv("LANG", "C.UTF-8", 1);
+    setenv("LC_TEST_WH", "ru_RU.UTF-8", 1);
+    setenv("TMUX", "/tmp/tmux-1,1,0", 1);
+    setenv("TMUX_TMPDIR", "/tmp/tmux-tmp", 1);
+    setenv("TMUX_PANE", "%7", 1);
+    setenv("BASH_ENV", "/evil.sh", 1);
+    setenv("CUPS_SERVER", "print.local", 1);
+
+    TtyExecEnv env;
+    ASSERT_TRUE(tty_exec_env_build(&env));
+#if defined(__APPLE__)
+    ASSERT_TRUE(env_items_has(&env, "PATH=/opt/homebrew/bin:/usr/local/bin:"
+                                    "/usr/bin:/bin:/usr/sbin:/sbin"));
+#else
+    ASSERT_TRUE(env_items_has(&env, "PATH=/usr/local/bin:/usr/bin:/bin"));
+#endif
+    ASSERT_FALSE(env_items_has(&env, "PATH=/evil/bin"));
+    ASSERT_TRUE(env_items_has(&env, "HOME=/home/bred4-test"));
+    ASSERT_TRUE(env_items_has(&env, "LANG=C.UTF-8"));
+    ASSERT_TRUE(env_items_has(&env, "LC_TEST_WH=ru_RU.UTF-8"));
+    ASSERT_TRUE(env_items_has(&env, "TMUX=/tmp/tmux-1,1,0"));
+    ASSERT_TRUE(env_items_has(&env, "TMUX_TMPDIR=/tmp/tmux-tmp"));
+    ASSERT_TRUE(env_items_has(&env, "TMUX_PANE=%7"));
+    ASSERT_TRUE(env_items_has(&env, "CUPS_SERVER=print.local"));
+    ASSERT_FALSE(env_items_has(&env, "BASH_ENV=/evil.sh"));
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++)
+        env_keep_restore(&keep[i]);
 }
 
 UTEST_MAIN()

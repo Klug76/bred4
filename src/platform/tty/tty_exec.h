@@ -24,3 +24,15 @@ bool tty_exec_wait_reap(pid_t pid, int64_t deadline_ms, int *status);
 
 /* Kills the process group first, then the leader (both best-effort). */
 void tty_exec_kill(pid_t pid);
+
+/* Minimal child environment for helper processes: fixed PATH plus a
+ * whitelist of display, locale, spooler and tmux variables. Items point
+ * into the inherited environment; the parent must not mutate it between
+ * build and exec. */
+#define TTY_EXEC_ENV_MAX 32
+typedef struct {
+    char *items[TTY_EXEC_ENV_MAX];
+    int   count;
+} TtyExecEnv;
+
+bool tty_exec_env_build(TtyExecEnv *env);

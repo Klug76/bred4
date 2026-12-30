@@ -9,15 +9,100 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "platform/tty/tty_clip.h"
 #include "platform/tty/tty_exec.h"
+#include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_signal.h"
 
 /*
  * Tool probes run once and cache: macOS ships pbpaste/pbcopy; Linux
  * boxes have xclip or xsel with their own flag dialects. Every command
- * is a fixed argv resolved through PATH by execvp — the clipboard
- * payload travels over the pipe, never through a shell.
+ * is a fixed argv whose helper is resolved from absolute candidates and
+ * started with execve — the clipboard payload travels over the pipe,
+ * never through a shell.
  */
+
+static char s_debug_helper_dir[512];
+static size_t s_debug_max_bytes;
+
+static size_t clip_max_bytes(void)
+{
+    return s_debug_max_bytes ? s_debug_max_bytes : TTY_CLIP_MAX_BYTES;
+}
+
+void tty_clip_exec_debug_set_helper_dir(const char *dir)
+{
+    if (!dir || !*dir) {
+        s_debug_helper_dir[0] = 0;
+        return;
+    }
+    snprintf(s_debug_helper_dir, sizeof s_debug_helper_dir, "%s", dir);
+}
+
+void tty_clip_exec_debug_set_max_bytes(size_t max)
+{
+    s_debug_max_bytes = max;
+}
+
+#if defined(__APPLE__)
+static const char *const k_cand_pbpaste[] = {
+    "/usr/bin/pbpaste", "/usr/local/bin/pbpaste", "/opt/homebrew/bin/pbpaste",
+    NULL
+};
+static const char *const k_cand_pbcopy[] = {
+    "/usr/bin/pbcopy", "/usr/local/bin/pbcopy", "/opt/homebrew/bin/pbcopy",
+    NULL
+};
+static const char *const k_cand_xclip[] = {
+    "/usr/bin/xclip", "/usr/local/bin/xclip", "/opt/homebrew/bin/xclip",
+    NULL
+};
+static const char *const k_cand_xsel[] = {
+    "/usr/bin/xsel", "/usr/local/bin/xsel", "/opt/homebrew/bin/xsel",
+    NULL
+};
+static const char *const k_cand_tmux[] = {
+    "/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux",
+    NULL
+};
+#else
+static const char *const k_cand_pbpaste[] = { NULL };
+static const char *const k_cand_pbcopy[] = { NULL };
+static const char *const k_cand_xclip[] = {
+    "/usr/bin/xclip", "/bin/xclip", "/usr/local/bin/xclip", NULL
+};
+static const char *const k_cand_xsel[] = {
+    "/usr/bin/xsel", "/bin/xsel", "/usr/local/bin/xsel", NULL
+};
+static const char *const k_cand_tmux[] = {
+    "/usr/bin/tmux", "/bin/tmux", "/usr/local/bin/tmux", NULL
+};
+#endif
+
+static const char *const *candidates_for(const char *name)
+{
+    if (strcmp(name, "pbpaste") == 0) return k_cand_pbpaste;
+    if (strcmp(name, "pbcopy") == 0) return k_cand_pbcopy;
+    if (strcmp(name, "xclip") == 0) return k_cand_xclip;
+    if (strcmp(name, "xsel") == 0) return k_cand_xsel;
+    if (strcmp(name, "tmux") == 0) return k_cand_tmux;
+    return NULL;
+}
+
+static bool resolve_program(const char *name, char *out, size_t cap)
+{
+    uint32_t err = 0;
+    if (s_debug_helper_dir[0]) {
+        char path[640];
+        int n = snprintf(path, sizeof path, "%s/%s", s_debug_helper_dir, name);
+        if (n <= 0 || (size_t)n >= sizeof path) return false;
+        const char *list[] = { path, NULL };
+        return tty_file_find_helper(list, out, cap, &err);
+    }
+    const char *const *cands = candidates_for(name);
+    if (!cands) return false;
+    return tty_file_find_helper(cands, out, cap, &err);
+}
 
 typedef struct {
     bool (*read)(uint8_t **out, size_t *out_len);
@@ -65,6 +150,11 @@ static const struct {
 static pid_t spawn(const char *const argv[], int child_fd, int parent_fd,
                    bool child_reads)
 {
+    if (!argv || !argv[0]) return -1;
+    char exe[4096];
+    if (!resolve_program(argv[0], exe, sizeof exe)) return -1;
+    TtyExecEnv env;
+    if (!tty_exec_env_build(&env)) return -1;
     pid_t pid = fork();
     if (pid < 0)
         return -1;
@@ -82,7 +172,7 @@ static pid_t spawn(const char *const argv[], int child_fd, int parent_fd,
         if (parent_fd != child_fd)
             close(parent_fd);
         close(child_fd);
-        execvp(argv[0], (char *const *)argv);
+        execve(exe, (char *const *)argv, env.items);
         _exit(127);
     }
     (void)setpgid(pid, pid);
@@ -116,10 +206,11 @@ static bool run_read_until(const char *const argv[], uint8_t **out,
     }
 
     bool want = out != NULL;
+    size_t max = clip_max_bytes();
     uint8_t *buf = NULL;
     size_t cap = 0, len = 0;
     if (want) {
-        cap = 4096;
+        cap = max < 4096 ? max : 4096;
         buf = (uint8_t *)malloc(cap);
         if (!buf) {
             close(fds[0]);
@@ -165,10 +256,23 @@ static bool run_read_until(const char *const argv[], uint8_t **out,
         if (!want)
             continue;
         size_t need = len + (size_t)got;
+        if (need < len || need > max) {
+            free(buf);
+            close(fds[0]);
+            tty_exec_kill(pid);
+            int rst = 0;
+            (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &rst);
+            return false;
+        }
         if (need > cap) {
             size_t next = cap;
-            while (next < need)
+            while (next < need) {
+                if (next > max / 2) {
+                    next = need;
+                    break;
+                }
                 next *= 2;
+            }
             uint8_t *grown = (uint8_t *)realloc(buf, next);
             if (!grown) {
                 free(buf);
@@ -214,6 +318,7 @@ static bool run_write(const char *const argv[], const uint8_t *bytes,
                       size_t len, bool *out_timed_out)
 {
     if (out_timed_out) *out_timed_out = false;
+    if (len > clip_max_bytes()) return false;
     int fds[2];
     if (pipe(fds) != 0)
         return false;
@@ -320,13 +425,22 @@ void tty_clip_exec_debug_reset_probe(void)
 
 static bool exec_read(uint8_t **out, size_t *out_len)
 {
-    if (s_backend.read) return s_backend.read(out, out_len);
-    if (!probe_ready()) return false;
-    return run_read(k_tools[s_tool].read_argv, out, out_len);
+    bool ok;
+    if (s_backend.read) ok = s_backend.read(out, out_len);
+    else if (!probe_ready()) return false;
+    else ok = run_read(k_tools[s_tool].read_argv, out, out_len);
+    if (ok && out && out_len && *out_len > clip_max_bytes()) {
+        free(*out);
+        *out = NULL;
+        *out_len = 0;
+        return false;
+    }
+    return ok;
 }
 
 static bool exec_write(const uint8_t *bytes, size_t len)
 {
+    if (len > clip_max_bytes()) return false;
     if (s_backend.write) return s_backend.write(bytes, len);
     if (!probe_ready()) return false;
     return run_write(k_tools[s_tool].write_argv, bytes, len, NULL);
@@ -358,6 +472,7 @@ bool tty_clip_exec_write_info(const uint8_t *bytes, size_t len,
                               char *tool, size_t tool_cap)
 {
     if (tool && tool_cap) tool[0] = 0;
+    if (len > clip_max_bytes()) return false;
     if (s_backend.write) {
         bool ok = s_backend.write(bytes, len);
         if (ok && tool && tool_cap) snprintf(tool, tool_cap, "helper");
@@ -405,6 +520,7 @@ bool tty_clip_exec_tmux_write(const uint8_t *bytes, size_t len,
                               bool *out_legacy)
 {
     if (out_legacy) *out_legacy = false;
+    if (len > clip_max_bytes()) return false;
     if (s_tmux_backend) return s_tmux_backend(bytes, len, out_legacy);
     return tmux_write_default(bytes, len, out_legacy);
 }

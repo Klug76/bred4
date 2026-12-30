@@ -6,10 +6,11 @@
 /*
  * tty_print_exec.h — the lp/lpstat exec seam of the print frontend.
  *
- * The production backend is fork + execvp: fixed program names, one
- * argument per argv element, no shell — the temp path, printer name and
- * job title never pass through command-line parsing. stdout and stderr
- * are captured together; tests plug a capture stub through the setter.
+ * The production backend forks and execs a fixed absolute helper with a
+ * minimal environment: fixed argv, one argument per element, no shell —
+ * the temp path, printer name and job title never pass through
+ * command-line parsing. stdout and stderr are captured together; tests
+ * plug a capture stub through the setter.
  */
 
 /* Runs argv (NULL-terminated) and collects the output prefix. False

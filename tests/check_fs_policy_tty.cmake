@@ -69,7 +69,8 @@ set(fs_tokens
     "flistxattr(" "fgetxattr(" "fsetxattr(" "fremovexattr(")
 
 set(tty_wrappers
-    tty_file_read_bytes tty_file_write_atomic tty_file_write_atomic_reason
+    tty_file_read_bytes tty_file_write_atomic tty_file_write_atomic_ex
+    tty_file_write_atomic_reason tty_file_find_helper
     tty_file_write_direct
     tty_file_temp_write tty_file_temp_cleanup tty_file_stat_ex
     tty_file_canonical tty_file_is_dir tty_file_list_dir
@@ -93,7 +94,9 @@ set(tty_wrappers
 
 set(wrap_tty_file_read_bytes      "tty_file_io.c;tty_cli.c;tty_session.c")
 set(wrap_tty_file_write_atomic    "tty_file_io.c;tty_session.c;tty_print.c")
+set(wrap_tty_file_write_atomic_ex "tty_file_io.c;tty_print.c")
 set(wrap_tty_file_write_atomic_reason "tty_file_io.c;tty_session.c")
+set(wrap_tty_file_find_helper     "tty_file_io.c;tty_clip_exec.c;tty_print_exec.c")
 set(wrap_tty_file_write_direct    "tty_file_io.c")
 set(wrap_tty_file_temp_write      "tty_file_io.c;tty_print.c")
 set(wrap_tty_file_temp_cleanup    "tty_file_io.c;tty_print.c")

@@ -1026,6 +1026,49 @@ bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b)
         && a->mtime_ns == b->mtime_ns;
 }
 
+bool tty_file_find_helper(const char *const *candidates, char *out,
+                          size_t cap, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (out && cap) out[0] = 0;
+    if (!candidates || !out || cap == 0) {
+        if (out_errno) *out_errno = (uint32_t)EINVAL;
+        return false;
+    }
+    for (int i = 0; candidates[i]; i++) {
+        const char *p = candidates[i];
+        if (!p[0] || p[0] != '/') {
+            if (out_errno) *out_errno = (uint32_t)EINVAL;
+            return false;
+        }
+        struct stat st;
+        if (stat(p, &st) != 0) {
+            int e = errno;
+            if (e == ENOENT || e == ENOTDIR) continue;
+            if (out_errno) *out_errno = (uint32_t)e;
+            return false;
+        }
+        if (!S_ISREG(st.st_mode) || (st.st_mode & 0111) == 0
+            || (st.st_mode & 0022) != 0) {
+            if (out_errno) *out_errno = (uint32_t)EACCES;
+            return false;
+        }
+        if (access(p, X_OK) != 0) {
+            if (out_errno) *out_errno = (uint32_t)errno;
+            return false;
+        }
+        size_t n = strlen(p);
+        if (n + 1 > cap) {
+            if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+            return false;
+        }
+        memcpy(out, p, n + 1);
+        return true;
+    }
+    if (out_errno) *out_errno = (uint32_t)ENOENT;
+    return false;
+}
+
 bool tty_file_canonical(const char *path, char *out, size_t cap)
 {
     if (!path || !path[0] || cap == 0) return false;

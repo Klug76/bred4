@@ -97,6 +97,12 @@ bool tty_file_stat_ex(const char *path, TtyFileStat *out);
 
 bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b);
 
+/* Resolve the first usable helper candidate: absolute path, regular file,
+ * executable via access(2), not group/other writable. Missing candidates
+ * are skipped; a present but untrusted or unreadable one fails closed. */
+bool tty_file_find_helper(const char *const *candidates, char *out,
+                          size_t cap, uint32_t *out_errno);
+
 /* Canonical absolute path (realpath): symlinks, "."/".." and the volume's
  * stored name case. Call it only for a file that is being opened or
  * saved; MRU entries are compared as stored strings and never resolved. */

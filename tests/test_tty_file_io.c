@@ -818,6 +818,69 @@ UTEST(TtyFileIo, AclWriteGrantDetection)
 #endif
 }
 
+UTEST(TtyFileIo, FindHelperValidatesCandidates)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char exe[300], dirp[300], noexec[300], groupw[300], otherw[300];
+    char link[300], dangling[300], missing[300];
+    td_path(&td, "exe", exe, sizeof exe);
+    td_path(&td, "dir", dirp, sizeof dirp);
+    td_path(&td, "noexec", noexec, sizeof noexec);
+    td_path(&td, "groupw", groupw, sizeof groupw);
+    td_path(&td, "otherw", otherw, sizeof otherw);
+    td_path(&td, "link", link, sizeof link);
+    td_path(&td, "dangling", dangling, sizeof dangling);
+    td_path(&td, "missing", missing, sizeof missing);
+
+    ASSERT_TRUE(tty_file_write_direct(exe, (const uint8_t *)"#!/bin/sh\n",
+                                      10));
+    ASSERT_TRUE(tty_file_write_direct(noexec,
+                                      (const uint8_t *)"#!/bin/sh\n", 10));
+    ASSERT_TRUE(tty_file_write_direct(groupw,
+                                      (const uint8_t *)"#!/bin/sh\n", 10));
+    ASSERT_TRUE(tty_file_write_direct(otherw,
+                                      (const uint8_t *)"#!/bin/sh\n", 10));
+    ASSERT_EQ(0, chmod(exe, 0755));
+    ASSERT_EQ(0, chmod(noexec, 0644));
+    ASSERT_EQ(0, chmod(groupw, 0775));
+    ASSERT_EQ(0, chmod(otherw, 0757));
+    ASSERT_EQ(0, mkdir(dirp, 0755));
+    ASSERT_EQ(0, symlink(exe, link));
+    ASSERT_EQ(0, symlink(missing, dangling));
+
+    char out[512];
+    uint32_t err = 0;
+    const char *c_missing_valid[] = { missing, exe, NULL };
+    ASSERT_TRUE(tty_file_find_helper(c_missing_valid, out, sizeof out,
+                                     &err));
+    ASSERT_EQ(0, strcmp(out, exe));
+    ASSERT_EQ(0u, err);
+
+    const char *c_dir[] = { dirp, exe, NULL };
+    ASSERT_FALSE(tty_file_find_helper(c_dir, out, sizeof out, &err));
+    const char *c_noexec[] = { noexec, exe, NULL };
+    ASSERT_FALSE(tty_file_find_helper(c_noexec, out, sizeof out, &err));
+    const char *c_groupw[] = { groupw, exe, NULL };
+    ASSERT_FALSE(tty_file_find_helper(c_groupw, out, sizeof out, &err));
+    const char *c_otherw[] = { otherw, exe, NULL };
+    ASSERT_FALSE(tty_file_find_helper(c_otherw, out, sizeof out, &err));
+
+    const char *c_link[] = { link, NULL };
+    ASSERT_TRUE(tty_file_find_helper(c_link, out, sizeof out, &err));
+    ASSERT_EQ(0, strcmp(out, link));
+    const char *c_dangling[] = { dangling, exe, NULL };
+    ASSERT_TRUE(tty_file_find_helper(c_dangling, out, sizeof out, &err));
+    ASSERT_EQ(0, strcmp(out, exe));
+
+    const char *c_rel[] = { "xclip", NULL };
+    ASSERT_FALSE(tty_file_find_helper(c_rel, out, sizeof out, &err));
+    ASSERT_EQ((uint32_t)EINVAL, err);
+    const char *c_none[] = { missing, NULL };
+    ASSERT_FALSE(tty_file_find_helper(c_none, out, sizeof out, &err));
+    ASSERT_EQ((uint32_t)ENOENT, err);
+}
+
 UTEST(TtyFileIo, ExecPathTrustRequiresRootOwnedChain)
 {
 #if defined(__linux__)

@@ -2,12 +2,41 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_exec.h"
 #include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_signal.h"
+
+#if defined(__APPLE__)
+static const char *const k_cand_lp[] = {
+    "/usr/bin/lp", "/usr/local/bin/lp", "/opt/homebrew/bin/lp", NULL
+};
+static const char *const k_cand_lpstat[] = {
+    "/usr/bin/lpstat", "/usr/local/bin/lpstat",
+    "/opt/homebrew/bin/lpstat", NULL
+};
+#else
+static const char *const k_cand_lp[] = {
+    "/usr/bin/lp", "/bin/lp", "/usr/local/bin/lp", NULL
+};
+static const char *const k_cand_lpstat[] = {
+    "/usr/bin/lpstat", "/bin/lpstat", "/usr/local/bin/lpstat", NULL
+};
+#endif
+
+static bool resolve_print_program(const char *name, char *out, size_t cap)
+{
+    const char *const *cands = NULL;
+    if (strcmp(name, "lp") == 0) cands = k_cand_lp;
+    else if (strcmp(name, "lpstat") == 0) cands = k_cand_lpstat;
+    if (!cands) return false;
+    uint32_t err = 0;
+    return tty_file_find_helper(cands, out, cap, &err);
+}
 
 static bool (*g_backend)(const char *const argv[], char *out, size_t out_cap,
                          int *exit_code);
@@ -15,6 +44,14 @@ static bool (*g_backend)(const char *const argv[], char *out, size_t out_cap,
 static bool run_fork(const char *const argv[], char *out, size_t out_cap,
                      int *exit_code)
 {
+    char exe[4096];
+    if (!resolve_print_program(argv[0], exe, sizeof exe)) {
+        if (out_cap) out[0] = 0;
+        *exit_code = 127;
+        return true;
+    }
+    TtyExecEnv env;
+    if (!tty_exec_env_build(&env)) return false;
     int fds[2];
     if (pipe(fds) != 0)
         return false;
@@ -32,7 +69,7 @@ static bool run_fork(const char *const argv[], char *out, size_t out_cap,
         dup2(fds[1], STDERR_FILENO);
         close(fds[0]);
         close(fds[1]);
-        execvp(argv[0], (char *const *)argv);
+        execve(exe, (char *const *)argv, env.items);
         _exit(127);
     }
     (void)setpgid(pid, pid);

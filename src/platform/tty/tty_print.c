@@ -418,13 +418,16 @@ TtyPrintStatus tty_print_to_file(BrdDoc *doc, const TtyPrintOptions *opt,
     if (st != TTY_PRINT_OK)
         return st;
     uint32_t err = 0;
-    bool ok = tty_file_write_atomic(path, bytes, len, &err);
+    TtyFileWriteResult wr = tty_file_write_atomic_ex(path, bytes, len, &err);
     free(bytes);
-    if (!ok) {
+    if (wr == TTY_FILE_WRITE_FAILED) {
         snprintf(msg, msg_cap, "print: cannot write the file");
         return TTY_PRINT_IO;
     }
-    snprintf(msg, msg_cap, "Print: saved %s", path);
+    if (wr == TTY_FILE_WRITE_NOT_DURABLE)
+        snprintf(msg, msg_cap, "Print: saved %s (durability unknown)", path);
+    else
+        snprintf(msg, msg_cap, "Print: saved %s", path);
     return TTY_PRINT_OK;
 }
 

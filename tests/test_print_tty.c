@@ -9,6 +9,7 @@
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_cli.h"
 #include "platform/tty/tty_diag.h"
+#include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_print_exec.h"
 #include "platform/tty/tty_print_font.h"
@@ -567,6 +568,27 @@ UTEST_F(JobFixture, WritesPdfWithFooter)
     doc_close(doc);
 }
 
+UTEST_F(JobFixture, PrintNotDurableIsSuccessWithWarning)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "hello\n");
+    ASSERT_TRUE(doc != NULL);
+    TtyPrintOptions o;
+    tty_print_options_default(&o);
+    char msg[256], path[512];
+    tmp_file(path, sizeof path, "not-durable");
+    unlink(path);
+    tty_file_debug_set_dir_sync_fail(EIO);
+    TtyPrintStatus st = tty_print_to_file(doc, &o, path, msg, sizeof msg);
+    tty_file_debug_set_dir_sync_fail(0);
+    ASSERT_EQ(TTY_PRINT_OK, st);
+    char want[600];
+    snprintf(want, sizeof want, "Print: saved %s (durability unknown)", path);
+    ASSERT_EQ(0, strcmp(msg, want));
+    ASSERT_TRUE(access(path, F_OK) == 0);
+    unlink(path);
+    doc_close(doc);
+}
+
 UTEST_F(JobFixture, PageRange)
 {
     char text[256];
@@ -1110,6 +1132,43 @@ UTEST(TtyDiag, CliErrorAndSuccessAreSanitized)
     ASSERT_TRUE(strstr(outbuf, "\\x1b") != NULL);
     ASSERT_FALSE(raw_controls(outbuf));
 
+    unlink(pdf);
+    unlink(doc);
+}
+
+UTEST(TtyDiag, CliPrintNotDurableExitsZero)
+{
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    char doc[512], pdf[512];
+    snprintf(doc, sizeof doc, "%s/br4_diag_nd_%ld.txt", base,
+             (long)getpid());
+    snprintf(pdf, sizeof pdf, "%s/br4_diag_nd_%ld.pdf", base,
+             (long)getpid());
+    FILE *f = fopen(doc, "wb");
+    ASSERT_TRUE(f != NULL);
+    fputs("hello\n", f);
+    fclose(f);
+    FILE *out = tmpfile();
+    FILE *err = tmpfile();
+    ASSERT_TRUE(out != NULL && err != NULL);
+    tty_diag_set_streams(out, err);
+    TtyCliPrint cl;
+    memset(&cl, 0, sizeof cl);
+    cl.file = doc;
+    cl.out = pdf;
+    cl.encoding = BRD_ENC_AUTO;
+    tty_print_options_default(&cl.options);
+    tty_file_debug_set_dir_sync_fail(EIO);
+    int rc = tty_cli_run(&cl);
+    tty_file_debug_set_dir_sync_fail(0);
+    char outbuf[2048];
+    tmp_read(out, outbuf, sizeof outbuf);
+    tty_diag_set_streams(NULL, NULL);
+    fclose(out);
+    fclose(err);
+    ASSERT_EQ(0, rc);
+    ASSERT_TRUE(strstr(outbuf, "(durability unknown)") != NULL);
     unlink(pdf);
     unlink(doc);
 }
