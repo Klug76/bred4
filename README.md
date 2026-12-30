@@ -79,6 +79,11 @@ the setting.
 Linux builds are published as `bred4-<version>-linux-x86_64.tar.gz` with the
 `br4` terminal front-end. Requirements: x86_64, glibc 2.35 or later (Ubuntu
 22.04+, Debian 12+) and a UTF-8 terminal; the archive needs no assets.
+Saving a file you do not own can offer an elevated save via `sudo`; it works
+only when `br4` and every parent directory up to `/` are root-owned and not
+group/other-writable (a user-owned installation or a writable ancestor refuses
+before `sudo` and offers Save As). `sudoedit` with `SUDO_EDITOR=br4` remains the
+alternative.
 
 macOS builds are produced by the `macos-release` workflow as an unsigned
 `bred4-<version>-macos.zip` artifact. In the GUI the same print margins are set
@@ -86,6 +91,8 @@ in the print panel and in Settings → Print (0..50 mm, default 20/15); they are
 measured from the printable area, so the paper margin is the printer's hardware
 margin plus the setting. The console frontend is built from source;
 `./install.sh` installs `br4` (and the terminal frontend needs no assets).
+The macOS `br4` has no built-in elevated save; use `sudoedit` with
+`SUDO_EDITOR=br4`.
 
 ## Building
 

@@ -6,6 +6,22 @@
 Ред. 2 учитывает внешнее ревью и грилинг 30.12: все открытые решения закрыты
 (см. «Решения грилинга»); исходный план ред. 1 заменён. Код не менялся.
 
+## Статус (30.12.26)
+
+R1–R11 реализованы и закоммичены (R1 save stats/elevated warning; R2
+dirty-confirm save conflict; R3 Replace recovery/sibling; R4 root-owned
+self-exe chain + ACL + RPATH ctest; R5 strict metadata atomic save +
+elevation routing; R6 paste-stalled/parser deadlines/escape gesture/cap;
+R7 clipboard publication/tmux/OSC 52 statuses/quit warning/overwrite notice;
+R8 absolute helper resolver/minimal envp/16 MiB cap/print NOT_DURABLE;
+R9 SGR reset on full repaint/enter/leave; R10 tiny geometry/hit-testing;
+R11 wheel/focus/modal inline text/completion/live-find). R12: Windows
+`gate.bat` Debug 86/86 + perf 6/6, WSL Debug `ctest -LE perf` 70/70, WSL
+ASan `ctest -L tty` 13/13, live WSL tmux smoke (Cut → tmux buffer, stalled
+paste + isolated Esc abort + late marker, tiny heights 1..4), docs/memo
+updated. R13 (skill `tty-audit` и слепая приёмка раунда 3) — отдельным
+шагом после паузы/решения.
+
 ## Дефекты и идентификаторы
 
 | ID | Приоритет | Класс | Ред. 1 | Срез |

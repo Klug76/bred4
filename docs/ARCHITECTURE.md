@@ -1583,6 +1583,44 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   confirm, сброс флага нейтральным сообщением, реальный open-failure) и
   `test_tty_paint` (SGR truecolor/256: `0;38;2;0;0;0;48;2;244;71;71`,
   `0;38;5;16;48;5;203`).
+- tty фиксы раунда 2 (СДЕЛАНО 30.12; план и аудит —
+  `docs/notes/plan_tty_round2_fixes_2026-12-29.md`,
+  `docs/notes/audit_plan_tty_round2_fixes_2026-12-30.md`): save
+  предупреждает о потерянных символах (`BrdSaveStats` в обычном и
+  elevated Save, `msg` 512), dirty-confirm `y` идёт общим save-flow с
+  проверкой диска и возобновлением цели, Replace/Replace All уведомляют
+  recovery и соседнюю панель через `tty_app_note_replaced`; atomic save
+  строго сверяет end-state temp/original (uid/gid/mode/ACL/xattr names и
+  values, read-back + recheck перед rename, fail closed) и отдаёт
+  `TtyFileRefuseReason` (owner/group/mode/ACL/xattr → elevated prompt,
+  hardlink/special/security → отказ без sudo, Save As доступен); перед
+  sudo `tty_file_self_exe_trusted`/`tty_file_exec_path_trusted` требуют
+  root-owned не-writable canonical цепочку бинарника и предков (ACL
+  через `system.posix_acl_access`), RPATH/RUNPATH запрещены
+  `tty_rpath`; paste/декодер: 300 мс total-timeout на незакрытые
+  OSC/DCS/APC/PM/SOS и `ESC ]`-эвристику, raw `0x9C`, `PASTE_STALLED`
+  после 2 с с литеральным вводом, изолированным Esc-жестом (≥1 с до,
+  ≥0.5 с после), cap 16 МиБ с полным откатом/OOM-швами и финализацией
+  перед сигналом/EOF/suspend; clipboard: store — контракт, Cut удаляет
+  независимо от публикации; внутри `$TMUX` сначала `tmux load-buffer -w
+  -` (быстрый отказ → legacy `load-buffer -`), helpers ищутся по
+  фиксированным абсолютным каталогам (`tty_file_find_helper`) и
+  запускаются `execve` с минимальным envp (PATH, HOME/DISPLAY/X11,
+  LANG/LC_*, CUPS_SERVER, TMUX/TMUX_TMPDIR/TMUX_PANE); OSC 52 decode
+  различает OK/EMPTY/REFUSED/INVALID (BEL 8 байт), ответ принимается
+  только ожидаемой целью с `sel=c`, отказ ведёт на exec-фолбэк; лимит
+  payload/read 16 МиБ; честные статусы Cut/Copy (tmux/helper/OSC52/
+  internal), `cut_lost` с quit-подтверждением и overwrite notice; рендер
+  сбрасывает SGR (`0m`) перед полным `2J` и при enter/leave alt-screen;
+  крошечная геометрия (`text_rows=0`, панели 0 строк, `cells=max(1,
+  cols-gutter)`, CUP в границах, chrome не кликается/не скроллится);
+  focus через `tty_app_focus_pane`, модальные диалоги принимают inline
+  CSI-u/modifyOtherKeys (`tty_ev_text_cp/byte`), completion листит cwd и
+  раскрывает `~`, live-find учитывает `find_range` и repaint при
+  очистке; print-to-file на `NOT_DURABLE` — успех с `Print: saved <path>
+  (durability unknown)` и exit 0; гейты: Windows `gate.bat` Debug 86/86 +
+  perf 6/6, WSL Debug 70/70, ASan tty 13/13, live tmux smoke (Cut в
+  tmux-буфер, stalled/Esc/late marker, окна высотой 1..4).
 - Политика правок при открытой печати (решение 08.12): WinRT-путь — по
   Т16 (правка до старта `MakeDocument` → тихая отмена + тост, после
   старта — заморозка); GDI-окно и mac-панель — «снапшот по открытию»:
