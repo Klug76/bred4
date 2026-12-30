@@ -10476,6 +10476,70 @@ UTEST(TtyApp, DirtyConflictElevateResumesGoal)
     fe_uninstall();
 }
 
+UTEST(TtyApp, ReplaceAllMarksRecoveryDirty)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "foo foo\n"));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_FALSE(a.rec_dirty);
+    app_feed(&a, "\x12");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "foo\r");
+    app_step(&a);
+    app_feed(&a, "x\x1b" "a");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.rec_dirty);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(3u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "x x", 3) == 0);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReplaceAllUpdatesSiblingPane)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "foo foo\n"));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    tty_keys_exec_action(&a, TTY_ACT_SPLIT, 0, false);
+    ASSERT_TRUE(a.split);
+    int inv = a.pane ^ 1;
+    brd_edit_set_caret(&a.edit[inv], 0, 7, true);
+    app_feed(&a, "\x12");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "foo\r");
+    app_step(&a);
+    app_feed(&a, "x\x1b" "a");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(0, a.edit[inv].view.caret_row);
+    ASSERT_EQ(3, a.edit[inv].view.caret_col);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(3u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "x x", 3) == 0);
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, CloseOnZeroedApp)
 {
     BrdTtyApp a;

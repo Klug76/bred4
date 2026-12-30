@@ -41,6 +41,20 @@ static void env_on_caret(void *ud)
     ((TtyPaneTag *)ud)->app->needs_paint = true;
 }
 
+void tty_app_note_replaced(BrdTtyApp *a, int pane, const BrdEditInfo *ei)
+{
+    if (!a || !ei) return;
+    if (pane != 0 && pane != 1) pane = a->pane;
+    a->mark_latch = false;
+    tty_recovery_note_edit(a);
+    BrdEditNote note = { ei, ei };
+    brd_edit_apply_foreign(&a->edit[pane], &note, &a->vp_reveal[pane]);
+    if (a->split)
+        brd_edit_apply_foreign(&a->edit[pane ^ 1], &note,
+                               &a->vp_reveal[pane ^ 1]);
+    a->needs_paint = true;
+}
+
 /* The owner pane's edit fans out to the sibling through apply_foreign. */
 static void env_on_doc_note(void *ud, const BrdEditNote *note)
 {

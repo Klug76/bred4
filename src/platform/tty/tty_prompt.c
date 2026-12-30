@@ -709,11 +709,7 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
     free(rp);
     if (!done) return false;
     brd_view_clear_selection(&a->edit[a->pane].view);
-    if (a->edit[a->pane].view.wrap && !multiline)
-        brd_edit_set_wrap(&a->edit[a->pane], true, &a->vp[a->pane]);
-    int cr = a->edit[a->pane].view.caret_row, cc = a->edit[a->pane].view.caret_col;
-    brd_view_apply_edit_point(&a->edit[a->pane].view, &ei, &cr, &cc);
-    brd_edit_set_caret(&a->edit[a->pane], cr, cc, true);
+    tty_app_note_replaced(a, a->pane, &ei);
     if (multiline) tty_app_relayout(a);   /* the line count moved */
     brd_edit_finish_caret(&a->edit[a->pane], &a->vp_reveal[a->pane],
                           a->now_us);

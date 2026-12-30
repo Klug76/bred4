@@ -282,6 +282,10 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
  * (brackets and wrap_sync reporting are per-pane). */
 void tty_app_focus_pane(BrdTtyApp *a, int pane);
 
+/* A synchronous doc replacement outside the edit state: notify recovery
+ * and map both panes through one edit note. */
+void tty_app_note_replaced(BrdTtyApp *a, int pane, const BrdEditInfo *ei);
+
 /* Alt-screen enter/leave (raw mode, 1049h/l, bracketed paste 2004h/l). */
 bool tty_app_enter_screen(BrdTtyApp *a);
 void tty_app_leave_screen(BrdTtyApp *a);
