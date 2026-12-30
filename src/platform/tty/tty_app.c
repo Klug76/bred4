@@ -366,23 +366,21 @@ void tty_app_focus_pane(BrdTtyApp *a, int pane)
 static void app_layout(BrdTtyApp *a)
 {
     int32_t chrome = TTY_MENU_BAR_ROWS + 1;
-    int32_t text_rows = a->cur.rows > chrome ? a->cur.rows - chrome : 1;
+    int32_t text_rows = a->cur.rows > chrome ? a->cur.rows - chrome : 0;
     a->layout_gutter = a->gutter ? tty_render_gutter_width(a) : 0;
+    int32_t cells = a->cur.cols - a->layout_gutter;
+    if (cells < 1) cells = 1;
     for (int i = 0; i < 2; i++) {
         if (a->split) {
             /* the separator is taken out of the text area once, then the
              * rest is split; both halves must cover every remaining row */
             int32_t body = text_rows - 1;
-            if (body < 2) body = 2;
+            if (body < 0) body = 0;
             a->vp[i].rows = i == 0 ? body / 2 : body - body / 2;
         } else {
             a->vp[i].rows = text_rows;
         }
-        if (a->vp[i].rows < 1) a->vp[i].rows = 1;
-        a->vp[i].cells = a->cur.cols;
-        if (a->layout_gutter && a->vp[i].cells > 4)
-            a->vp[i].cells -= a->layout_gutter;
-        if (a->vp[i].cells < 4) a->vp[i].cells = 4;
+        a->vp[i].cells = cells;
         a->vp_reveal[i] = a->vp[i];
         a->vp_reveal[i].cells += 1;   /* core reveal takes floor + 1 */
         uint32_t sync = brd_edit_wrap_sync(&a->edit[i], &a->vp[i]);

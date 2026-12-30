@@ -6131,6 +6131,120 @@ UTEST(TtyApp, SplitCoversRowAboveStatus)
     tty_app_close(&a);
 }
 
+static bool cups_in_bounds(const FakeOps *f, int32_t rows, int32_t cols,
+                           int *out_count)
+{
+    *out_count = 0;
+    const uint8_t *p = f->out;
+    size_t n = f->out_len;
+    for (size_t i = 0; i + 3 < n; i++) {
+        if (p[i] != 0x1b || p[i + 1] != '[') continue;
+        size_t j = i + 2;
+        int32_t r = 0, c = 0;
+        int rd = 0, cd = 0;
+        while (j < n && p[j] >= '0' && p[j] <= '9') {
+            r = r * 10 + (p[j] - '0');
+            rd++;
+            j++;
+        }
+        if (!rd || j >= n || p[j] != ';') continue;
+        j++;
+        while (j < n && p[j] >= '0' && p[j] <= '9') {
+            c = c * 10 + (p[j] - '0');
+            cd++;
+            j++;
+        }
+        if (!cd || j >= n || p[j] != 'H') continue;
+        if (r < 1 || r > rows || c < 1 || c > cols) return false;
+        (*out_count)++;
+        i = j;
+    }
+    return true;
+}
+
+UTEST(TtyApp, TinyGeometryClampsCupAndLayout)
+{
+    for (int32_t rows = 1; rows <= 4; rows++) {
+        for (int32_t cols = 4; cols <= 10; cols++) {
+            for (int split = 0; split < 2; split++) {
+                FakeOps f;
+                fake_init(&f);
+                f.rows = rows;
+                f.cols = cols;
+                BrdTtyApp a;
+                BrdTtyOps ops = fake_ops(&f);
+                ASSERT_TRUE(tty_app_init(&a, &ops));
+                a.gutter = true;
+                app_feed(&a, "abc\rdef");
+                app_step(&a);
+                if (split) {
+                    app_feed(&a, "\x1f");
+                    app_step(&a);
+                }
+                ASSERT_EQ(split, a.split ? 1 : 0);
+                int32_t text_rows = rows > TTY_MENU_BAR_ROWS + 1
+                                        ? rows - (TTY_MENU_BAR_ROWS + 1) : 0;
+                int32_t body = split ? (text_rows > 1 ? text_rows - 1 : 0)
+                                     : text_rows;
+                int32_t cells = cols - tty_render_gutter_width(&a);
+                if (cells < 1) cells = 1;
+                if (split) {
+                    ASSERT_EQ(body / 2, a.vp[0].rows);
+                    ASSERT_EQ(body - body / 2, a.vp[1].rows);
+                } else {
+                    ASSERT_EQ(text_rows, a.vp[0].rows);
+                    ASSERT_EQ(text_rows, a.vp[1].rows);
+                }
+                ASSERT_EQ(cells, a.vp[0].cells);
+                ASSERT_EQ(cells, a.vp[1].cells);
+                ASSERT_EQ(cells + 1, a.vp_reveal[0].cells);
+                int cups = 0;
+                ASSERT_TRUE(cups_in_bounds(&f, rows, cols, &cups));
+                ASSERT_TRUE(cups > 0);
+                ASSERT_TRUE(a.caret_row >= 0 && a.caret_row < rows);
+                ASSERT_TRUE(a.caret_col >= 0 && a.caret_col < cols);
+                tty_app_close(&a);
+            }
+        }
+    }
+}
+
+UTEST(TtyApp, StatusRowClickIsInertTiny)
+{
+    FakeOps f;
+    fake_init(&f);
+    f.rows = 4;
+    f.cols = 8;
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "abc\rdef");
+    app_step(&a);
+    app_feed(&a, "\x1b[17~");    /* F6 split: pane 0 has 0 rows here */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    ASSERT_EQ(0, a.vp[0].rows);
+    ASSERT_EQ(1, a.vp[1].rows);
+    int32_t caret_row = a.edit[a.pane].view.caret_row;
+    int32_t caret_col = a.edit[a.pane].view.caret_col;
+    int pane = a.pane;
+
+    app_feed(&a, "\x1b[<0;4;4M");   /* status row */
+    app_step(&a);
+    ASSERT_EQ(caret_row, a.edit[a.pane].view.caret_row);
+    ASSERT_EQ(caret_col, a.edit[a.pane].view.caret_col);
+    ASSERT_EQ(pane, a.pane);
+
+    app_feed(&a, "\x1b[<0;4;2M");   /* separator row */
+    app_step(&a);
+    ASSERT_EQ(caret_row, a.edit[a.pane].view.caret_row);
+    ASSERT_EQ(caret_col, a.edit[a.pane].view.caret_col);
+    ASSERT_EQ(pane, a.pane);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, NarrowTerminalWithGutterSkipsTextMap)
 {
     FakeOps f;

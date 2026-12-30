@@ -447,12 +447,33 @@ static void caret_screen(BrdTtyApp *a, int pane, int32_t base,
         sr = v->caret_row - v->v_scroll;
         sc = (int32_t)(cell - (uint32_t)v->h_scroll);
     }
-    if (sr < 0) sr = 0;
-    if (sr >= a->vp[pane].rows) sr = a->vp[pane].rows - 1;
-    if (sc < 0) sc = 0;
-    if (sc >= a->vp[pane].cells) sc = a->vp[pane].cells - 1;
-    *out_row = sr + base;
-    *out_col = sc + (a->gutter ? tty_render_gutter_width(a) : 0);
+    if (a->cur.rows < 1 || a->cur.cols < 1) {
+        *out_row = 0;
+        *out_col = 0;
+        return;
+    }
+    int32_t rows = a->vp[pane].rows;
+    int32_t cells = a->vp[pane].cells;
+    if (rows > 0) {
+        if (sr < 0) sr = 0;
+        if (sr >= rows) sr = rows - 1;
+    } else {
+        sr = 0;
+    }
+    if (cells > 0) {
+        if (sc < 0) sc = 0;
+        if (sc >= cells) sc = cells - 1;
+    } else {
+        sc = 0;
+    }
+    int32_t row = (rows > 0 ? sr : 0) + base;
+    int32_t col = sc + (a->gutter ? tty_render_gutter_width(a) : 0);
+    if (row < 0) row = 0;
+    if (row >= a->cur.rows) row = a->cur.rows - 1;
+    if (col < 0) col = 0;
+    if (col >= a->cur.cols) col = a->cur.cols - 1;
+    *out_row = row;
+    *out_col = col;
 }
 
 /* ── statusline ─────────────────────────────────────────────────────── */
@@ -653,6 +674,7 @@ static void render_gutter(BrdTtyApp *a)
         const BrdView *v = &a->edit[p].view;
         for (int32_t r = 0; r < a->vp[p].rows; r++) {
             int32_t sr = base + r;
+            if (sr < 0 || sr >= a->cur.rows) break;
             int64_t vrow = (int64_t)v->v_scroll + r;
             int line = -1;
             if (v->wrap) {
@@ -691,7 +713,7 @@ static void render_gutter(BrdTtyApp *a)
                                     : line >= 0 && line == v->caret_row
                                           ? BRD_TTY_COLOR_DEFAULT
                                           : a->theme.dim;
-            for (int32_t c = 0; c < w; c++) {
+            for (int32_t c = 0; c < w && c < a->cur.cols; c++) {
                 uint8_t ch = (uint8_t)(num[c] ? num[c] : ' ');
                 cell_put(a, sr, c, ch < 0x80u ? ch : '?', fg, 0, 1, NULL,
                          0);
@@ -943,16 +965,21 @@ void tty_render_paint(BrdTtyApp *a)
     a->needs_paint = false;
 
     tty_out_clear(&a->out);
+    if (a->cur.rows < 1 || a->cur.cols < 1) return;
+    int32_t rows = a->cur.rows;
     int32_t top = TTY_MENU_BAR_ROWS;
-    for (int32_t r = 0; r < a->vp[0].rows; r++)
+    for (int32_t r = 0; r < a->vp[0].rows && top + r < rows; r++)
         fill_row(a, 0, top + r, (int64_t)a->edit[0].view.v_scroll + r);
     int32_t sep_row = top + a->vp[0].rows;
     if (a->split) {
         /* the visible divider takes one row from the text area */
-        for (int32_t c = 0; c < a->cur.cols; c++)
-            cell_put(a, sep_row, c, 0, BRD_TTY_COLOR_DEFAULT,
-                     BRD_TTY_CF_REVERSE, 1, NULL, 0);
-        for (int32_t r = 0; r < a->vp[1].rows; r++)
+        if (sep_row >= 0 && sep_row < rows) {
+            for (int32_t c = 0; c < a->cur.cols; c++)
+                cell_put(a, sep_row, c, 0, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE, 1, NULL, 0);
+        }
+        for (int32_t r = 0; r < a->vp[1].rows
+                            && sep_row + 1 + r < rows; r++)
             fill_row(a, 1, sep_row + 1 + r,
                      (int64_t)a->edit[1].view.v_scroll + r);
     }

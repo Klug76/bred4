@@ -851,6 +851,8 @@ static bool tty_mouse_hit(BrdTtyApp *a, int32_t row, int32_t col,
     BrdEditState *st = &a->edit[a->pane];
     BrdDoc *doc = st->view.doc;
     if (!doc) return false;
+    if (row < 0 || row >= a->cur.rows || col < 0 || col >= a->cur.cols)
+        return false;
     int32_t base = TTY_MENU_BAR_ROWS
                    + (a->split && a->pane == 1 ? a->vp[0].rows + 1 : 0);
     if (row < base || row >= base + a->vp[a->pane].rows) return false;
@@ -991,6 +993,7 @@ static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
 /* Pane whose text area holds the screen row; -1 for chrome rows. */
 static int pane_at_row(const BrdTtyApp *a, int32_t row)
 {
+    if (row < 0 || row >= a->cur.rows) return -1;
     int32_t top = TTY_MENU_BAR_ROWS;
     if (row < top) return -1;
     if (!a->split) return row < top + a->vp[0].rows ? 0 : -1;
