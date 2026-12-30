@@ -67,6 +67,12 @@ void tty_keys_paste_flow(struct BrdTtyApp *a, bool plain);
 /* First codepoint of a TEXT event; 0 when the event carries no text. */
 uint32_t tty_ev_first_cp(const BrdTtyEvent *ev);
 
+/* Unmodified TEXT event helpers for modal single-key handlers: the
+ * inline CSI-u form or the borrowed slice; 0 when modified, empty or
+ * (for byte) not a single ASCII byte. */
+uint32_t tty_ev_text_cp(const BrdTtyEvent *ev);
+uint8_t tty_ev_text_byte(const BrdTtyEvent *ev);
+
 /* The QWERTY letter printed at the same physical key (JCUKEN → QWERTY),
  * so Alt+letter shortcuts do not depend on the input layout. */
 uint32_t tty_key_qwerty_letter(uint32_t cp);

@@ -14,6 +14,7 @@
 #include "core/lex/brd_lang.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_file_error.h"
+#include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
 
@@ -1174,7 +1175,7 @@ void tty_recovery_prompt_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (!a->rec_prompt.active) return;
     if (ev->kind == BRD_TTY_EV_TEXT) {
-        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ')
+        if (tty_ev_text_byte(ev) == ' ')
             rec_prompt_activate(a, a->rec_prompt.focus);
         return;
     }
@@ -1411,7 +1412,7 @@ void tty_recovery_list_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (!l->items || !l->count) return;
 
     if (ev->kind == BRD_TTY_EV_TEXT) {
-        if (!ev->mods && ev->len == 1 && ev->bytes[0] == 'd') {
+        if (tty_ev_text_byte(ev) == 'd') {
             tty_recovery_list_delete_begin(a);
         }
         return;

@@ -5872,11 +5872,15 @@ UTEST(TtyApp, MouseWheelScrolls)
                                          300)));
     app_step(&a);
 
-    app_feed(&a, "\x1b[<65;1;1M");  /* wheel down: 3 lines */
+    app_feed(&a, "\x1b[<65;1;1M");  /* wheel over menubar: ignored */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.v_scroll);
+
+    app_feed(&a, "\x1b[<65;1;2M");  /* wheel down in text: 3 lines */
     app_step(&a);
     ASSERT_EQ(3, a.edit[0].view.v_scroll);
 
-    app_feed(&a, "\x1b[<64;1;1M");  /* wheel up */
+    app_feed(&a, "\x1b[<64;1;2M");  /* wheel up */
     app_step(&a);
     ASSERT_EQ(0, a.edit[0].view.v_scroll);
 
@@ -9383,6 +9387,85 @@ UTEST(TtyApp, RecoveryListDeleteNeedsConfirm)
     ASSERT_TRUE(tty_file_stat_ex(older.container, &st));
     ASSERT_TRUE(st.exists);
     tty_app_close(&a);
+}
+
+UTEST(TtyApp, ModalInlineTextKeys)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_feed(&a, "\x1b\r");          /* Settings */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+    app_feed(&a, "\x1b[32u");        /* CSI 32u = space */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    ASSERT_TRUE(a.edit[1].view.wrap);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    tty_save_opts_begin(&a, "/tmp/bred4-inline.pdf", false);
+    ASSERT_EQ(TTY_MODE_SAVE_OPTS, a.mode);
+    app_feed(&a, "\x1b[B");          /* BOM row */
+    app_step(&a);
+    ASSERT_EQ(1, a.save_opts.row);
+    bool bom0 = a.save_opts.bom;
+    app_feed(&a, "\x1b[27;1;32~");   /* modifyOtherKeys space */
+    app_step(&a);
+    ASSERT_EQ(!bom0, a.save_opts.bom);
+    tty_app_close(&a);
+
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    DeadContainer dc;
+    ASSERT_TRUE(make_dead_container(&td, "doc.txt", "hello", "!", 1000, &dc));
+    fake_init(&f);
+    ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_PROMPT, tty_recovery_startup_prepare(&a, NULL));
+    tty_recovery_startup_begin(&a);
+    ASSERT_EQ(TTY_MODE_REC_PROMPT, a.mode);
+    app_feed(&a, "\x1b[32u");        /* space activates Restore */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(6u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "hello!", 6));
+    tty_app_close(&a);
+
+    TempDir td2;
+    ASSERT_TRUE(td_make(&td2));
+    DeadContainer older, newer;
+    ASSERT_TRUE(make_dead_container(&td2, "a.txt", "aaa", "1", 1000, &older));
+    ASSERT_TRUE(make_dead_container(&td2, "b.txt", "bbb", "2", 2000, &newer));
+    fake_init(&f);
+    ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_EQ(TTY_REC_START_LIST, tty_recovery_startup_prepare(&a, NULL));
+    tty_recovery_startup_begin(&a);
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    app_feed(&a, "\x1b[100u");       /* CSI 100u = d */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ(TTY_CONFIRM_RECOVERY_DELETE, a.confirm_goal);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_REC_LIST, a.mode);
+    tty_app_close(&a);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
 }
 
 UTEST(TtyApp, RecoveryInAppOpenOffersContainer)

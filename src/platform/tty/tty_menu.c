@@ -500,9 +500,7 @@ void tty_menu_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->kind == BRD_TTY_EV_TEXT) {
-        if (ev->mods) return;
-        uint8_t ch = ev->utf8_len ? ev->utf8[0]
-                                  : (ev->len ? ev->bytes[0] : 0);
+        uint8_t ch = tty_ev_text_byte(ev);
         if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 0x20);
         if (ch < 'a' || ch > 'z') return;
         menu_letter(a, (char)ch);

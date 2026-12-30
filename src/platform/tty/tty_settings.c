@@ -5,6 +5,7 @@
 
 #include "core/lex/brd_lang.h"
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_print.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_session.h"
@@ -349,7 +350,7 @@ void tty_settings_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     a->needs_paint = true;
     int items = page_items(a->settings_page);
     if (ev->kind == BRD_TTY_EV_TEXT) {
-        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ') {
+        if (tty_ev_text_byte(ev) == ' ') {
             if (a->settings_sel == items) settings_close(a);
             else settings_toggle(a, a->settings_page, a->settings_sel);
         }

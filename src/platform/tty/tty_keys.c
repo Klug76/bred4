@@ -161,6 +161,20 @@ uint32_t tty_ev_first_cp(const BrdTtyEvent *ev)
     return v;
 }
 
+uint32_t tty_ev_text_cp(const BrdTtyEvent *ev)
+{
+    if (!ev || ev->kind != BRD_TTY_EV_TEXT || ev->mods) return 0;
+    return tty_ev_first_cp(ev);
+}
+
+uint8_t tty_ev_text_byte(const BrdTtyEvent *ev)
+{
+    if (!ev || ev->kind != BRD_TTY_EV_TEXT || ev->mods) return 0;
+    const uint8_t *p = ev->utf8_len ? ev->utf8 : ev->bytes;
+    uint32_t n = ev->utf8_len ? ev->utf8_len : ev->len;
+    return p && n == 1 ? p[0] : 0;
+}
+
 uint32_t tty_key_qwerty_letter(uint32_t cp)
 {
     static const struct { uint32_t ru, en; } pairs[] = {
@@ -767,8 +781,8 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
                 tty_session_elevate_answer(a, false);
             return;
         }
-        if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
-        uint32_t cp = tty_ev_first_cp(ev);
+        if (ev->kind != BRD_TTY_EV_TEXT) return;
+        uint32_t cp = tty_ev_text_cp(ev);
         if (cp == 'y' || cp == 'Y' || cp == 0x043D || cp == 0x041D)
             tty_session_elevate_answer(a, true);
         else if (cp == 'n' || cp == 'N' || cp == 0x0442 || cp == 0x0422)
@@ -799,8 +813,8 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
         if (ev->key == BRD_TTY_KEY_ENTER) confirm_answer(a, 'y');
         return;
     }
-    if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
-    uint32_t cp = tty_ev_first_cp(ev);
+    if (ev->kind != BRD_TTY_EV_TEXT) return;
+    uint32_t cp = tty_ev_text_cp(ev);
     char ch = 0;
     if (cp == 'y' || cp == 'Y' || cp == 0x043D || cp == 0x041D) ch = 'y';
     else if (cp == 'n' || cp == 'N' || cp == 0x0442 || cp == 0x0422) ch = 'n';

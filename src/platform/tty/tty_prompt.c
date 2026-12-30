@@ -969,7 +969,7 @@ void tty_save_opts_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     a->needs_paint = true;
     TtySaveOptions *o = &a->save_opts;
     if (ev->kind == BRD_TTY_EV_TEXT) {
-        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ') {
+        if (tty_ev_text_byte(ev) == ' ') {
             if (o->row == SAVE_OPT_SAVE_ROW) save_opts_commit(a);
             else save_opts_adjust(a, 1);
         }
