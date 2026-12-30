@@ -10139,7 +10139,7 @@ UTEST(TtyApp, PastePendingDroppedAfterPromptCloses)
     tty_app_close(&a);
 }
 
-UTEST(TtyApp, UnterminatedPasteFinalizesOnIdle)
+UTEST(TtyApp, UnterminatedPasteStallsAndEscAborts)
 {
     FakeOps f;
     fake_init(&f);
@@ -10153,16 +10153,31 @@ UTEST(TtyApp, UnterminatedPasteFinalizesOnIdle)
     app_step(&a);
     ASSERT_TRUE(a.dec.in_paste);
     ASSERT_TRUE(a.paste_on);
+    ASSERT_FALSE(a.paste_stalled);
     ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
 
     f.now = 1000000;
     app_step(&a);
     ASSERT_TRUE(a.dec.in_paste);
+    ASSERT_FALSE(a.paste_stalled);
     ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
 
     f.now = 2500000;
     app_step(&a);
+    ASSERT_TRUE(a.dec.in_paste);
+    ASSERT_TRUE(a.paste_stalled);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Paste stalled"));
+    ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
+
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_TRUE(a.paste_esc_candidate);
+    ASSERT_TRUE(a.dec.in_paste);
+    f.now += 500000;
+    app_step(&a);
+    ASSERT_FALSE(a.paste_esc_candidate);
     ASSERT_FALSE(a.dec.in_paste);
+    ASSERT_FALSE(a.paste_stalled);
     ASSERT_FALSE(a.paste_on);
     BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
     ASSERT_EQ(6u, lb.len);
@@ -10173,6 +10188,99 @@ UTEST(TtyApp, UnterminatedPasteFinalizesOnIdle)
     lb = brd_doc_line_bytes(a.sess.doc, 0);
     ASSERT_EQ(7u, lb.len);
     ASSERT_EQ(0, memcmp(lb.ptr, "abcdefX", 7));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PasteEscGestureMustBeIsolated)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    app_feed(&a, "\x1b[200~abcd");
+    app_step(&a);
+    f.now = 2500000;
+    app_step(&a);
+    ASSERT_TRUE(a.paste_stalled);
+    app_feed(&a, "\x1bX");
+    app_step(&a);
+    ASSERT_FALSE(a.paste_esc_candidate);
+    ASSERT_TRUE(a.dec.in_paste);
+    ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
+    f.now = 2600000;
+    app_feed(&a, "\x1b[201~");
+    app_step(&a);
+    ASSERT_FALSE(a.dec.in_paste);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(6u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "abcd\x1bX", 6));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PasteCapRollsBackWhole)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    tty_keys_debug_set_paste_cap(4);
+    app_feed(&a, "\x1b[200~abc");
+    app_step(&a);
+    app_feed(&a, "def");
+    app_step(&a);
+    app_feed(&a, "\x1b[201~");
+    app_step(&a);
+    tty_keys_debug_set_paste_cap(0);
+    ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
+    ASSERT_TRUE(strstr(a.msg, "paste: too large") != NULL);
+    ASSERT_FALSE(a.paste_dropped);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PasteOomRollsBackWhole)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    tty_keys_debug_set_paste_oom(true);
+    app_feed(&a, "\x1b[200~abcdef");
+    app_step(&a);
+    app_feed(&a, "\x1b[201~");
+    app_step(&a);
+    tty_keys_debug_set_paste_oom(false);
+    ASSERT_EQ(0u, brd_doc_line_bytes(a.sess.doc, 0).len);
+    ASSERT_TRUE(strstr(a.msg, "out of memory") != NULL);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FinalizePasteInsertsBuffer)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    app_feed(&a, "\x1b[200~abc");
+    app_step(&a);
+    ASSERT_TRUE(a.dec.in_paste);
+    tty_keys_finalize_paste(&a);
+    ASSERT_FALSE(a.dec.in_paste);
+    ASSERT_FALSE(a.paste_on);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(3u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "abc", 3));
     tty_app_close(&a);
 }
 

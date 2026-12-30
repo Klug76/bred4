@@ -220,6 +220,10 @@ typedef struct BrdTtyApp {
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */
     uint32_t   paste_len, paste_cap;
     bool       paste_on;
+    bool       paste_stalled;
+    bool       paste_esc_candidate;
+    bool       paste_dropped;
+    uint64_t   paste_esc_deadline_us;
     uint64_t   paste_last_us;         /* last paste activity (idle timeout) */
     BrdTtyTheme theme;
     /* scan driver state (tty_scan.c) */

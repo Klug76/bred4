@@ -385,6 +385,9 @@ bool tty_app_suspend(BrdTtyApp *a)
     tty_decode_reset_input(&a->dec);
     a->paste_on = false;
     a->paste_len = 0;
+    a->paste_dropped = false;
+    a->paste_stalled = false;
+    a->paste_esc_candidate = false;
     a->paste_pending = false;
     a->suspended = true;
     return true;
@@ -422,6 +425,7 @@ static void drain_and_dispatch(BrdTtyApp *a)
     uint8_t buf[4096];
     for (;;) {
         if (app_input_blocked()) return;
+        if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
         int n = a->ops.read_bytes(a->ops.ud, buf, (int)sizeof buf);
         if (n < 0) {
             a->failed = true;
@@ -429,7 +433,19 @@ static void drain_and_dispatch(BrdTtyApp *a)
             return;
         }
         if (n == 0) return;
-        tty_decode_feed(&a->dec, buf, (uint32_t)n);
+        if (a->paste_stalled && !a->paste_esc_candidate && n == 1
+            && buf[0] == 0x1b
+            && a->now_us >= a->paste_last_us + 1000000ull) {
+            a->paste_esc_candidate = true;
+            a->paste_esc_deadline_us = a->now_us + 500000ull;
+            continue;
+        }
+        if (a->paste_esc_candidate) {
+            uint8_t esc = 0x1b;
+            tty_decode_feed_at(&a->dec, &esc, 1, a->now_us);
+            a->paste_esc_candidate = false;
+        }
+        tty_decode_feed_at(&a->dec, buf, (uint32_t)n, a->now_us);
         BrdTtyEvent ev;
         while (tty_decode_pop(&a->dec, &ev)) {
             tty_keys_event(a, &ev);
@@ -458,6 +474,9 @@ static int app_idle_ms(BrdTtyApp *a)
                    ? (int)left_ms
                    : TTY_IDLE_SLOW_MS;
     }
+    if (a->paste_esc_candidate || a->dec.ctrl_deadline_us
+        || a->dec.esc_osc_pending)
+        return TTY_IDLE_MS;
     bool bare_esc = a->dec.seq_len == 1 && a->dec.seq_esc;
     if (bare_esc) return TTY_IDLE_MS;
     if (a->dec.in_paste || a->paste_on) {
@@ -579,6 +598,7 @@ bool tty_app_paste_target_alive(const BrdTtyApp *a)
 
 static void app_abort_flush(BrdTtyApp *a)
 {
+    tty_keys_finalize_paste(a);
     if (!tty_session_dirty(a)) return;
     bool sig = tty_signal_quit_pending();
     (void)tty_recovery_flush(a, sig ? TTY_REC_FLUSH_SIGNAL
@@ -597,6 +617,7 @@ void tty_app_iterate(BrdTtyApp *a)
         /* terminal death: a synchronous snapshot without any prompt, then
          * the normal leave path; the failure is reported by main after the
          * alt screen is gone */
+        tty_keys_finalize_paste(a);
         (void)tty_recovery_flush(a, TTY_REC_FLUSH_SIGNAL);
         tty_signal_clear_quit();
         a->quit = true;
@@ -604,6 +625,7 @@ void tty_app_iterate(BrdTtyApp *a)
     }
     if (tty_signal_stop_pending()) {
         tty_signal_clear_stop();
+        tty_keys_finalize_paste(a);
         (void)tty_recovery_flush(a, TTY_REC_FLUSH_SUSPEND);
         tty_app_suspend(a);
         tty_signal_stop_self();
@@ -617,16 +639,25 @@ void tty_app_iterate(BrdTtyApp *a)
         if (a->failed || tty_signal_quit_pending()) app_abort_flush(a);
         return;
     }
+    tty_decode_idle(&a->dec, a->now_us);
+    dispatch_popped(a);
+    if (a->quit) return;
     app_layout_check(a);
 
-    if (a->dec.in_paste) {
+    if (a->dec.in_paste && !a->paste_stalled && !a->paste_dropped) {
         uint64_t elapsed = a->now_us >= a->paste_last_us
                                ? a->now_us - a->paste_last_us : 0;
         if (elapsed >= TTY_PASTE_IDLE_US) {
-            tty_decode_paste_expire(&a->dec);
-            dispatch_popped(a);
-            if (a->quit) return;
+            a->paste_stalled = true;
+            a->needs_paint = true;
         }
+    }
+    if (a->paste_stalled && a->paste_esc_candidate
+        && a->now_us >= a->paste_esc_deadline_us) {
+        a->paste_esc_candidate = false;
+        tty_decode_paste_abort(&a->dec);
+        dispatch_popped(a);
+        if (a->quit) return;
     }
 
     brd_edit_tick(&a->edit[0], a->now_us);
@@ -655,11 +686,13 @@ void tty_app_iterate(BrdTtyApp *a)
     if (rc < 0) {
         /* EOF: nobody answers the save prompt, so the dirty buffer is
          * snapshotted instead of prompting */
+        tty_keys_finalize_paste(a);
         (void)tty_recovery_flush(a, TTY_REC_FLUSH_EOF);
         a->quit = true;
         return;
     }
     if (rc == 0) {
+        tty_decode_idle(&a->dec, a->now_us);
         tty_decode_flush(&a->dec);
         dispatch_popped(a);
         if (a->quit) return;

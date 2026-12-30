@@ -273,15 +273,22 @@ static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
         if (d->paste_bracketed && n == 200 && !mods) {
             d->in_paste = true;
             d->paste_hold_len = 0;
+            d->paste_aborted = false;
             BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_BEGIN };
             ev_push(d, &ev);
             return;
         }
         if (d->paste_bracketed && n == 201 && !mods) {
-            d->in_paste = false;
-            d->paste_hold_len = 0;
-            BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
-            ev_push(d, &ev);
+            if (d->in_paste) {
+                d->in_paste = false;
+                d->paste_hold_len = 0;
+                BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
+                ev_push(d, &ev);
+            } else if (d->paste_aborted) {
+                d->paste_aborted = false;
+                BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_STRAY };
+                ev_push(d, &ev);
+            }
             return;
         }
         if (n == 27) {
@@ -339,6 +346,36 @@ static void seq_reset(BrdTtyDecode *d)
     d->seq_ss3 = false;
     d->seq_osc = false;
     d->seq_utf8 = false;
+    d->esc_osc_pending = false;
+    d->ctrl_deadline_us = 0;
+}
+
+static void ctrl_deadline_set(BrdTtyDecode *d, uint64_t now_us)
+{
+    d->ctrl_deadline_us = now_us ? now_us + TTY_DECODE_CTRL_TIMEOUT_US : 0;
+}
+
+void tty_decode_idle(BrdTtyDecode *d, uint64_t now_us)
+{
+    if (!d || !now_us || !d->ctrl_deadline_us) return;
+    if (now_us < d->ctrl_deadline_us) return;
+    d->ctrl_deadline_us = 0;
+    if (d->esc_osc_pending) {
+        d->esc_osc_pending = false;
+        ev_text_cp(d, ']', BRD_TTY_MOD_ALT);
+    }
+    if (d->seq_osc) {
+        d->osc_len = 0;
+        seq_reset(d);
+    }
+    if (d->osc_skip) {
+        d->osc_skip = false;
+        d->osc_skip_esc = false;
+    }
+    if (d->str_skip) {
+        d->str_skip = false;
+        d->str_skip_esc = false;
+    }
 }
 
 /* Drop every partial sequence and paste/OSC collection: input in flight
@@ -346,6 +383,7 @@ static void seq_reset(BrdTtyDecode *d)
 void tty_decode_reset_input(BrdTtyDecode *d)
 {
     seq_reset(d);
+    d->ctrl_deadline_us = 0;
     d->osc_len = 0;
     d->osc_skip = false;
     d->osc_skip_esc = false;
@@ -356,6 +394,7 @@ void tty_decode_reset_input(BrdTtyDecode *d)
     d->x10_left = 0;
     d->paste_hold_len = 0;
     d->in_paste = false;
+    d->paste_aborted = false;
     d->utf8_hold_len = 0;
     for (uint32_t i = 0; i < d->ev_count; i++) {
         BrdTtyEvent *ev = &d->ev[(d->ev_head + i) % d->ev_cap];
@@ -489,7 +528,7 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
 
 /* ── feed ───────────────────────────────────────────────────────────── */
 
-static void c1_start(BrdTtyDecode *d, uint8_t c)
+static void c1_start(BrdTtyDecode *d, uint8_t c, uint64_t now_us)
 {
     switch (c) {
     case 0x9B:   /* CSI */
@@ -506,6 +545,7 @@ static void c1_start(BrdTtyDecode *d, uint8_t c)
         d->seq_len = 2;
         d->seq_osc = true;
         d->osc_len = 0;
+        ctrl_deadline_set(d, now_us);
         (void)osc_byte(d, 0x1B);
         (void)osc_byte(d, ']');
         break;
@@ -516,6 +556,7 @@ static void c1_start(BrdTtyDecode *d, uint8_t c)
         seq_reset(d);
         d->str_skip = true;
         d->str_skip_esc = false;
+        ctrl_deadline_set(d, now_us);
         break;
     default:     /* other C1 controls are swallowed */
         break;
@@ -524,7 +565,14 @@ static void c1_start(BrdTtyDecode *d, uint8_t c)
 
 void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
 {
+    tty_decode_feed_at(d, data, len, 0);
+}
+
+void tty_decode_feed_at(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
+                        uint64_t now_us)
+{
     uint32_t i = 0;
+    if (now_us) tty_decode_idle(d, now_us);
 
     /* 0. a UTF-8 sequence split by the previous feed read */
     if (d->utf8_hold_len) {
@@ -536,7 +584,7 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
         if (d->utf8_hold_len < want && i >= len) return;   /* still split */
         if (d->utf8_hold_len == 2 && lead == 0xC2
             && d->utf8_hold[1] >= 0x80 && d->utf8_hold[1] <= 0x9F) {
-            c1_start(d, d->utf8_hold[1]);
+            c1_start(d, d->utf8_hold[1], now_us);
         } else {
             /* complete, or the next byte is not a continuation: a broken
              * lead is handed up as text rather than swallowed */
@@ -550,6 +598,24 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
         bool had_cr = d->prev_cr;
         d->prev_cr = false;
 
+        if (d->esc_osc_pending) {
+            if ((c >= '0' && c <= '9') || c == '?') {
+                d->esc_osc_pending = false;
+                d->seq_osc = true;
+                d->seq[0] = 0x1B;
+                d->seq[1] = ']';
+                d->seq_len = 2;
+                d->osc_len = 0;
+                (void)osc_byte(d, 0x1B);
+                (void)osc_byte(d, ']');
+                continue;
+            }
+            d->esc_osc_pending = false;
+            d->ctrl_deadline_us = 0;
+            ev_text_cp(d, ']', BRD_TTY_MOD_ALT);
+            continue;
+        }
+
         /* 0a. an oversized OSC payload is dropped through its terminator;
          * its base64 tail must never reach the document as text */
         if (d->osc_skip) {
@@ -557,6 +623,7 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 || (d->osc_skip_esc && c == '\\')) {
                 d->osc_skip = false;
                 d->osc_skip_esc = false;
+                d->ctrl_deadline_us = 0;
             } else {
                 d->osc_skip_esc = c == 0x1B;
             }
@@ -569,6 +636,7 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
             if (c == 0x9C || (d->str_skip_esc && c == '\\')) {
                 d->str_skip = false;
                 d->str_skip_esc = false;
+                d->ctrl_deadline_us = 0;
             } else {
                 d->str_skip_esc = c == 0x1B;
             }
@@ -623,16 +691,14 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 } else if (c == 'O') {
                     d->seq_ss3 = true;
                 } else if (c == ']') {
-                    d->seq_osc = true;
-                    /* the collector carries the whole run: seed it with
-                     * the ESC ] prefix tty_clip_osc52_decode expects */
-                    d->osc_len = 0;
-                    osc_byte(d, 0x1B);
-                    osc_byte(d, ']');
+                    seq_reset(d);
+                    d->esc_osc_pending = true;
+                    ctrl_deadline_set(d, now_us);
                 } else if (c == 'P' || c == 'X' || c == '^' || c == '_') {
                     seq_reset(d);
                     d->str_skip = true;
                     d->str_skip_esc = false;
+                    ctrl_deadline_set(d, now_us);
                 } else if (c == '\\') {
                     seq_reset(d);
                 } else {
@@ -654,12 +720,19 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 if (!osc_byte(d, c)) {
                     /* oversized or OOM: drop the rest of the run, up to
                      * its BEL/ST terminator */
+                    bool term = c == 0x07 || c == 0x9C
+                             || (c == '\\' && d->osc_len >= 1
+                                 && d->osc_buf[d->osc_len - 1] == 0x1B);
                     d->osc_len = 0;
-                    if (c != 0x07) {
+                    d->seq_osc = false;
+                    d->seq_len = 0;
+                    if (!term) {
                         d->osc_skip = true;
                         d->osc_skip_esc = c == 0x1B;
+                        ctrl_deadline_set(d, now_us);
+                    } else {
+                        d->ctrl_deadline_us = 0;
                     }
-                    seq_reset(d);
                 } else if (c == 0x07
                            || (c == '\\'
                                && d->osc_len >= 2
@@ -763,13 +836,13 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
 
         /* 5b. C1 controls (raw or their UTF-8 C2 xx form) */
         if (c >= 0x80u && c <= 0x9Fu) {
-            c1_start(d, c);
+            c1_start(d, c, now_us);
             i++;
             continue;
         }
         if (c == 0xC2u && i + 1 < len && data[i + 1] >= 0x80u
             && data[i + 1] <= 0x9Fu) {
-            c1_start(d, data[i + 1]);
+            c1_start(d, data[i + 1], now_us);
             i += 2;
             continue;
         }
@@ -802,7 +875,7 @@ void tty_decode_flush(BrdTtyDecode *d)
     }
 }
 
-void tty_decode_paste_expire(BrdTtyDecode *d)
+void tty_decode_paste_abort(BrdTtyDecode *d)
 {
     if (!d->in_paste) return;
     if (d->paste_hold_len) {
@@ -810,6 +883,7 @@ void tty_decode_paste_expire(BrdTtyDecode *d)
         d->paste_hold_len = 0;
     }
     d->in_paste = false;
+    d->paste_aborted = true;
     BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
     ev_push(d, &ev);
 }

@@ -1024,4 +1024,117 @@ UTEST(TtyDecode, NulIsCtrlSpace)
     tty_decode_close(&d);
 }
 
+UTEST(TtyDecode, UnterminatedOscRecoversOnDeadline)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    uint64_t t = 1000000ull;
+    tty_decode_feed_at(&d, (const uint8_t *)ESC "]52;c;AAAA", 11, t);
+    tty_decode_feed_at(&d, (const uint8_t *)"BBBB", 4, t + 100000ull);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_idle(&d, t + 299999ull);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_idle(&d, t + 300000ull);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed_at(&d, (const uint8_t *)"X", 1, t + 300001ull);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ(1u, ev.len);
+    ASSERT_EQ('X', ev.bytes[0]);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, UnterminatedDcsRecoversOnDeadline)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    tty_decode_feed_at(&d, (const uint8_t *)ESC "Pabc", 5, 1000000ull);
+    tty_decode_idle(&d, 1300000ull);
+    tty_decode_feed_at(&d, (const uint8_t *)"Y", 1, 1300000ull);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ('Y', ev.bytes[0]);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, AltBracketResolvesAsAltText)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    tty_decode_feed_at(&d, (const uint8_t *)ESC "]", 2, 1000000ull);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_flush(&d);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_idle(&d, 1300000ull);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ((uint32_t)BRD_TTY_MOD_ALT, ev.mods);
+    ASSERT_EQ(1u, ev.utf8_len);
+    ASSERT_EQ(']', ev.utf8[0]);
+    tty_decode_close(&d);
+
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)ESC "]x", 3);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ((uint32_t)BRD_TTY_MOD_ALT, ev.mods);
+    ASSERT_EQ(']', ev.utf8[0]);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ('x', ev.bytes[0]);
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, OversizedOscRawStTerminator)
+{
+    const size_t payload = (size_t)8 * 1024 * 1024 + 64;
+    uint8_t *buf = (uint8_t *)malloc(payload + 16);
+    ASSERT_TRUE(buf != NULL);
+    memcpy(buf, "\x1b]52;c;", 7);
+    memset(buf + 7, 'A', payload);
+    size_t n = 7 + payload;
+    buf[n++] = 0x9C;
+    buf[n++] = 'Z';
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, buf, (uint32_t)n);
+    bool saw_z = false;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind == BRD_TTY_EV_TEXT && ev.len == 1 && ev.bytes[0] == 'Z')
+            saw_z = true;
+        if (ev.owned) free((void *)ev.bytes);
+    }
+    ASSERT_TRUE(saw_z);
+    tty_decode_close(&d);
+    free(buf);
+}
+
+UTEST(TtyDecode, StrayPasteEndEventAfterAbort)
+{
+    BrdTtyDecode d;
+    BrdTtyEvent ev;
+    tty_decode_init(&d);
+    d.paste_bracketed = true;
+    const char *start = ESC "[200~abc";
+    tty_decode_feed(&d, (const uint8_t *)start, (uint32_t)strlen(start));
+    tty_decode_paste_abort(&d);
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.owned) free((void *)ev.bytes);
+    }
+    const char *close = ESC "[201~";
+    tty_decode_feed(&d, (const uint8_t *)close, (uint32_t)strlen(close));
+    bool stray = false;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind == BRD_TTY_EV_PASTE_STRAY) stray = true;
+        if (ev.owned) free((void *)ev.bytes);
+    }
+    ASSERT_TRUE(stray);
+    tty_decode_close(&d);
+}
+
 UTEST_MAIN()

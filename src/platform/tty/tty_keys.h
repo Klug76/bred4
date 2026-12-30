@@ -76,3 +76,10 @@ void tty_keys_paste_via_exec(struct BrdTtyApp *a, bool plain);
 
 /* Continue what the dirty-confirm dialog guarded (after Save As). */
 void tty_keys_confirm_resume(struct BrdTtyApp *a);
+
+/* Finalize an in-flight bracketed paste before a recovery snapshot. */
+void tty_keys_finalize_paste(struct BrdTtyApp *a);
+
+/* Test seams for paste cap / allocation failure. */
+void tty_keys_debug_set_paste_cap(uint32_t cap);
+void tty_keys_debug_set_paste_oom(bool on);

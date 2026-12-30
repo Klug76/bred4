@@ -512,6 +512,11 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
         snprintf(out, cap, "%s", a->msg);
         return;
     }
+    if (a->paste_stalled) {
+        snprintf(out, cap,
+                 "Paste stalled: input is text; Esc alone ends");
+        return;
+    }
     const BrdEditState *st = &a->edit[a->pane];
     const BrdView *v = &st->view;
     char pos[64];

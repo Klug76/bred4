@@ -44,6 +44,7 @@ typedef enum {
      * event, the consumer frees them (clipboards exceed any fixed
      * buffer, so this is the one owning event). */
     BRD_TTY_EV_OSC52,
+    BRD_TTY_EV_PASTE_STRAY,
     BRD_TTY_EV_MOUSE
 } BrdTtyEvKind;
 
@@ -79,10 +80,13 @@ typedef struct {
 
 typedef struct {
     bool         paste_bracketed;   /* the app wrote CSI ?2004h */
+    bool         paste_aborted;
     /* sequence assembly */
     uint8_t      seq[64];
     uint32_t     seq_len;
     bool         seq_esc, seq_csi, seq_ss3, seq_osc, seq_utf8;
+    bool         esc_osc_pending;   /* ESC ] awaits a digit or '?' */
+    uint64_t     ctrl_deadline_us;  /* unterminated OSC/DCS deadline */
     /* OSC 52 collection (malloc'd, grows as the response arrives) */
     uint8_t     *osc_buf;
     uint32_t     osc_len, osc_cap;
@@ -113,12 +117,20 @@ typedef struct {
 
 void tty_decode_init(BrdTtyDecode *dec);
 void tty_decode_close(BrdTtyDecode *dec);
-/* Feed raw bytes; queued events pop through tty_decode_pop. */
+#define TTY_DECODE_CTRL_TIMEOUT_US 300000ull
+
+/* Feed raw bytes; queued events pop through tty_decode_pop. now_us is the
+ * monotonic clock used for unterminated control sequence deadlines. */
 void tty_decode_feed(BrdTtyDecode *dec, const uint8_t *data, uint32_t len);
+void tty_decode_feed_at(BrdTtyDecode *dec, const uint8_t *data, uint32_t len,
+                        uint64_t now_us);
 /* A bare ESC held for the next read resolves into an ESC key press. */
 void tty_decode_flush(BrdTtyDecode *dec);
-/* Finalize an unterminated bracketed paste after the idle timeout. */
-void tty_decode_paste_expire(BrdTtyDecode *dec);
+/* Expire unterminated OSC/DCS/string states after their total lifetime. */
+void tty_decode_idle(BrdTtyDecode *dec, uint64_t now_us);
+/* Abort a bracketed paste: flush the held closer prefix as content and
+ * close the paste; a later stray 201~ is reported separately. */
+void tty_decode_paste_abort(BrdTtyDecode *dec);
 /* Drop partial sequences, paste state and OSC collection (suspend). */
 void tty_decode_reset_input(BrdTtyDecode *dec);
 bool tty_decode_pop(BrdTtyDecode *dec, BrdTtyEvent *out);

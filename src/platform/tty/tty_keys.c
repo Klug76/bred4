@@ -1160,23 +1160,45 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (hit) tty_keys_exec_action(a, hit->act, hit->arg, extend);
 }
 
+static uint32_t g_paste_cap = 256u * 1024u * 1024u;
+static bool g_paste_oom_inject;
+
+void tty_keys_debug_set_paste_cap(uint32_t cap)
+{
+    g_paste_cap = cap ? cap : 256u * 1024u * 1024u;
+}
+
+void tty_keys_debug_set_paste_oom(bool on)
+{
+    g_paste_oom_inject = on;
+}
+
+static void paste_drop(BrdTtyApp *a, const char *msg)
+{
+    if (a->paste_dropped) return;
+    a->paste_dropped = true;
+    a->paste_len = 0;
+    free(a->paste_buf);
+    a->paste_buf = NULL;
+    a->paste_cap = 0;
+    tty_app_notice(a, msg);
+}
+
 static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
 {
-#define TTY_PASTE_CAP (256u * 1024u * 1024u)
-    if (!a->paste_on) return;
+    if (!a->paste_on || a->paste_dropped) return;
     uint64_t need = (uint64_t)a->paste_len + len;
-    if (need > TTY_PASTE_CAP) {
-        tty_app_msg(a, "paste: too large");
-        a->paste_on = false;
+    if (need > g_paste_cap) {
+        paste_drop(a, "paste: too large; not inserted");
         return;
     }
     if (need > a->paste_cap) {
         uint32_t cap = a->paste_cap ? a->paste_cap : 4096;
         while ((uint64_t)cap < need) cap *= 2;
-        uint8_t *p = (uint8_t *)realloc(a->paste_buf, cap);
+        uint8_t *p = g_paste_oom_inject
+                         ? NULL : (uint8_t *)realloc(a->paste_buf, cap);
         if (!p) {
-            tty_app_msg(a, "paste: out of memory");
-            a->paste_on = false;
+            paste_drop(a, "paste: out of memory; not inserted");
             return;
         }
         a->paste_buf = p;
@@ -1184,18 +1206,11 @@ static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
     }
     memcpy(a->paste_buf + a->paste_len, bytes, len);
     a->paste_len += len;
-#undef TTY_PASTE_CAP
 }
 
-static void paste_end(BrdTtyApp *a)
+static void paste_commit(BrdTtyApp *a)
 {
-    if (!a->paste_on) return;
-    a->paste_on = false;
-    if (!paste_allowed(a)) {
-        a->paste_len = 0;
-        return;
-    }
-    if (a->paste_len) {
+    if (!a->paste_dropped && a->paste_len && paste_allowed(a)) {
         if (a->mode == TTY_MODE_PROMPT) {
             tty_minibuf_paste(a, a->paste_buf, a->paste_len);
         } else {
@@ -1207,6 +1222,30 @@ static void paste_end(BrdTtyApp *a)
         }
     }
     a->paste_len = 0;
+    a->paste_dropped = false;
+    a->paste_on = false;
+    a->paste_stalled = false;
+    a->paste_esc_candidate = false;
+}
+
+static void paste_end(BrdTtyApp *a)
+{
+    if (!a->paste_on) return;
+    paste_commit(a);
+}
+
+void tty_keys_finalize_paste(BrdTtyApp *a)
+{
+    if (!a || !a->paste_on) return;
+    if (!a->paste_dropped && a->dec.paste_hold_len) {
+        paste_chunk(a, a->dec.paste_hold, a->dec.paste_hold_len);
+        a->dec.paste_hold_len = 0;
+    }
+    if (a->dec.in_paste) {
+        a->dec.in_paste = false;
+        a->dec.paste_hold_len = 0;
+    }
+    paste_commit(a);
 }
 
 void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -1252,6 +1291,9 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
     case BRD_TTY_EV_PASTE_BEGIN:
         a->paste_on = true;
         a->paste_len = 0;
+        a->paste_dropped = false;
+        a->paste_stalled = false;
+        a->paste_esc_candidate = false;
         a->paste_last_us = a->now_us;
         break;
     case BRD_TTY_EV_PASTE:
@@ -1260,6 +1302,10 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         break;
     case BRD_TTY_EV_PASTE_END:
         paste_end(a);
+        a->needs_paint = true;
+        break;
+    case BRD_TTY_EV_PASTE_STRAY:
+        tty_app_notice(a, "stray paste end marker ignored");
         a->needs_paint = true;
         break;
     case BRD_TTY_EV_RESIZE:
