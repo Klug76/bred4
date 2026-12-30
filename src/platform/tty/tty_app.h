@@ -194,6 +194,8 @@ typedef struct BrdTtyApp {
     TtyConfirmGoal save_resume_goal;  /* dirty goal for a save/conflict */
     bool       has_save_resume_goal;
     bool       save_resume_keep_confirm; /* failed save keeps the y/n prompt */
+    bool       cut_lost;              /* latest Cut was not published */
+    bool       cut_lost_warned;       /* overwrite notice already shown */
     TtyElevPending elev;
     char       pending_open_path[4096]; /* OPEN_RECENT target awaiting y/n */
     int        pending_open_enc;        /* its normalized encoding */
@@ -281,6 +283,10 @@ bool tty_app_load(BrdTtyApp *a, const char *path);
  * install; releases the previous pair. Called by the session layer. */
 void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
                      const char *path);
+
+/* Publish the current in-session clipboard to the outside world after a
+ * Copy/Cut action; reports the honest destination and updates cut_lost. */
+void tty_app_clip_publish(BrdTtyApp *a, bool is_cut);
 
 /* Make `pane` the active one: the core focus gate follows the same flag
  * (brackets and wrap_sync reporting are per-pane). */

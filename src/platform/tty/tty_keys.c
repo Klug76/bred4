@@ -352,6 +352,8 @@ static void print_pdf_default(BrdTtyApp *a, char *out, size_t cap)
     memcpy(out + stem, ".pdf", 5);
 }
 
+static void request_quit(BrdTtyApp *a);
+
 void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 {
     BrdEditState *st = &a->edit[a->pane];
@@ -387,17 +389,21 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     }
     case TTY_ACT_COPY: {
-        uint8_t *bytes = NULL;
-        uint32_t len = 0;
-        bool column = false;
-        /* the env clip_set seam stores and publishes (OSC 52 + exec) */
-        if (brd_edit_copy(st, &bytes, &len, &column)) free(bytes);
+        bool had = st->view.has_selection;
+        bool ok = brd_edit_copy(st, NULL, NULL, NULL);
+        if (had && ok) tty_app_clip_publish(a, false);
+        else if (had) tty_app_notice(a, "clipboard: out of memory");
         return;
     }
     case TTY_ACT_CUT: {
+        bool had = st->view.has_selection;
         uint64_t mark = brd_oom_mark();
-        brd_edit_cut(st, a->now_us, &a->vp_reveal[a->pane]);
+        bool ok = brd_edit_cut(st, a->now_us, &a->vp_reveal[a->pane]);
         tty_app_note_edit_failure(a, mark);
+        if (had) {
+            if (ok) tty_app_clip_publish(a, true);
+            else tty_app_notice(a, "clipboard: out of memory");
+        }
         return;
     }
     case TTY_ACT_PASTE:
@@ -410,12 +416,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         tty_session_save_flow(a);
         return;
     case TTY_ACT_QUIT:
-        if (tty_session_dirty(a)) {
-            a->confirm_goal = TTY_CONFIRM_QUIT;
-            a->mode = TTY_MODE_CONFIRM;
-            return;
-        }
-        a->quit = true;
+        request_quit(a);
         return;
     case TTY_ACT_WRAP:
         tty_settings_toggle_wrap(a);
@@ -584,6 +585,23 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 
 /* ── modal modes ────────────────────────────────────────────────────── */
 
+static void request_quit(BrdTtyApp *a)
+{
+    if (a->cut_lost) {
+        a->confirm_goal = TTY_CONFIRM_CUT_UNPUBLISHED;
+        a->mode = TTY_MODE_CONFIRM;
+        a->needs_paint = true;
+        return;
+    }
+    if (tty_session_dirty(a)) {
+        a->confirm_goal = TTY_CONFIRM_QUIT;
+        a->mode = TTY_MODE_CONFIRM;
+        a->needs_paint = true;
+        return;
+    }
+    a->quit = true;
+}
+
 void tty_keys_confirm_resume(BrdTtyApp *a)
 {
     switch (a->confirm_goal) {
@@ -636,6 +654,21 @@ static void confirm_answer(BrdTtyApp *a, char ch)
     if (a->confirm_goal == TTY_CONFIRM_NEW) {
         a->mode = TTY_MODE_NONE;
         if (ch == 'y' || ch == 'Y') tty_session_install_new(a);
+        return;
+    }
+    if (a->confirm_goal == TTY_CONFIRM_CUT_UNPUBLISHED) {
+        if (ch == 'y' || ch == 'Y') {
+            a->mode = TTY_MODE_NONE;
+            if (tty_session_dirty(a)) {
+                a->confirm_goal = TTY_CONFIRM_QUIT;
+                a->mode = TTY_MODE_CONFIRM;
+                a->needs_paint = true;
+            } else {
+                a->quit = true;
+            }
+        } else if (ch == 'n' || ch == 'N') {
+            a->mode = TTY_MODE_NONE;
+        }
         return;
     }
     /* the save-conflict and reload dialogs answer their own questions */
@@ -1142,12 +1175,7 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             return;
         }
         a->esc_wait = false;
-        if (tty_session_dirty(a)) {
-            a->confirm_goal = TTY_CONFIRM_QUIT;
-            a->mode = TTY_MODE_CONFIRM;
-        } else {
-            a->quit = true;
-        }
+        request_quit(a);
         return;
     }
 
@@ -1319,28 +1347,43 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         uint8_t *text = NULL;
         size_t text_len = 0;
         char sel = 0;
-        bool ok = tty_clip_osc52_decode(ev->bytes, ev->len, &text,
-                                        &text_len, &sel);
+        TtyClipOscStatus osc = tty_clip_osc52_decode(ev->bytes, ev->len,
+                                                     &text, &text_len, &sel);
         free((void *)ev->bytes);
-        if (ok) {
-            bool answer_pending = a->paste_pending;
-            bool target_ok = answer_pending && tty_app_paste_target_alive(a);
-            a->osc52_blocked = false;
-            a->paste_pending = false;
-            tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
-            if (target_ok && text_len && paste_allowed(a)) {
-                if (a->mode == TTY_MODE_PROMPT) {
-                    tty_minibuf_paste(a, text, (uint32_t)text_len);
-                } else {
-                    uint64_t mark = brd_oom_mark();
-                    brd_edit_paste(&a->edit[a->pane], a->paste_plain,
-                                   a->now_us, &a->vp_reveal[a->pane]);
-                    tty_app_note_edit_failure(a, mark);
-                }
-            }
+        if (osc == TTY_CLIP_OSC_INVALID) break;
+        bool pending = a->paste_pending && tty_app_paste_target_alive(a);
+        if (!pending || sel != 'c') {
             free(text);
-            a->needs_paint = true;
+            break;
         }
+        a->paste_pending = false;
+        if (osc == TTY_CLIP_OSC_REFUSED) {
+            free(text);
+            a->osc52_blocked = true;
+            if (tty_app_paste_target_alive(a))
+                tty_keys_paste_via_exec(a, a->paste_plain);
+            break;
+        }
+        a->osc52_blocked = false;
+        if (osc == TTY_CLIP_OSC_EMPTY) {
+            free(text);
+            tty_clip_set(&a->clip, NULL, 0, false);
+            a->needs_paint = true;
+            break;
+        }
+        tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
+        if (text_len && tty_app_paste_target_alive(a) && paste_allowed(a)) {
+            if (a->mode == TTY_MODE_PROMPT) {
+                tty_minibuf_paste(a, text, (uint32_t)text_len);
+            } else {
+                uint64_t mark = brd_oom_mark();
+                brd_edit_paste(&a->edit[a->pane], a->paste_plain,
+                               a->now_us, &a->vp_reveal[a->pane]);
+                tty_app_note_edit_failure(a, mark);
+            }
+        }
+        free(text);
+        a->needs_paint = true;
         break;
     }
     case BRD_TTY_EV_NONE:

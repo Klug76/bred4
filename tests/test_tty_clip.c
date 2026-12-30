@@ -29,8 +29,9 @@ UTEST(TtyClip, Base64RoundTrip)
         uint8_t *dec = NULL;
         size_t dec_len = 0;
         char sel = 0;
-        ASSERT_TRUE(tty_clip_osc52_decode(osc, out_len, &dec, &dec_len,
-                                          &sel));
+        TtyClipOscStatus st = tty_clip_osc52_decode(osc, out_len, &dec,
+                                                    &dec_len, &sel);
+        ASSERT_EQ(n ? TTY_CLIP_OSC_OK : TTY_CLIP_OSC_EMPTY, st);
         ASSERT_EQ((int)'c', (int)sel);
         ASSERT_EQ(n, dec_len);
         if (n) ASSERT_EQ(0, memcmp(src, dec, n));
@@ -77,29 +78,33 @@ UTEST(TtyClip, DecodeShapes)
     char sel = 0;
 
     /* BEL terminator */
-    ASSERT_TRUE(tty_clip_osc52_decode(
+    ASSERT_EQ(TTY_CLIP_OSC_OK, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]52;c;QQ==\x07", 12, &out, &out_len, &sel));
     ASSERT_EQ((int)'c', (int)sel);
     ASSERT_EQ(1u, out_len);
     ASSERT_EQ('A', out[0]);
     free(out);
 
-    /* the query response: an empty clip */
-    ASSERT_TRUE(tty_clip_osc52_decode(
+    /* query refusal: '?' is not an empty clip */
+    ASSERT_EQ(TTY_CLIP_OSC_REFUSED, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]52;c;?\x1b\\", 10, &out, &out_len, &sel));
-    ASSERT_EQ(0u, out_len);
-    free(out);
+    ASSERT_EQ(TTY_CLIP_OSC_REFUSED, tty_clip_osc52_decode(
+        (const uint8_t *)"\x1b]52;c;?\x07", 9, &out, &out_len, &sel));
+    ASSERT_EQ(TTY_CLIP_OSC_EMPTY, tty_clip_osc52_decode(
+        (const uint8_t *)"\x1b]52;c;\x07", 8, &out, &out_len, &sel));
+    ASSERT_EQ(TTY_CLIP_OSC_EMPTY, tty_clip_osc52_decode(
+        (const uint8_t *)"\x1b]52;c;\x1b\\", 9, &out, &out_len, &sel));
 
     /* garbage: bad header, bad terminator, bad base64, bad length */
-    ASSERT_FALSE(tty_clip_osc52_decode(
+    ASSERT_EQ(TTY_CLIP_OSC_INVALID, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]0;title\x1b\\", 10, &out, &out_len, &sel));
-    ASSERT_FALSE(tty_clip_osc52_decode(
+    ASSERT_EQ(TTY_CLIP_OSC_INVALID, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]52;c;QQ==xx", 14, &out, &out_len, &sel));
-    ASSERT_FALSE(tty_clip_osc52_decode(
+    ASSERT_EQ(TTY_CLIP_OSC_INVALID, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]52;c;QQ!=", 12, &out, &out_len, &sel));
-    ASSERT_FALSE(tty_clip_osc52_decode(
+    ASSERT_EQ(TTY_CLIP_OSC_INVALID, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]52;c;QQ=", 11, &out, &out_len, &sel));
-    ASSERT_FALSE(tty_clip_osc52_decode(
+    ASSERT_EQ(TTY_CLIP_OSC_INVALID, tty_clip_osc52_decode(
         (const uint8_t *)"\x1b]52;c;A", 9, &out, &out_len, &sel));
 }
 
@@ -146,7 +151,8 @@ UTEST(TtyClip, LargePayloadRoundTrip)
     uint8_t *dec = NULL;
     size_t dec_len = 0;
     char sel = 0;
-    ASSERT_TRUE(tty_clip_osc52_decode(osc, osc_len, &dec, &dec_len, &sel));
+    ASSERT_EQ(TTY_CLIP_OSC_OK,
+              tty_clip_osc52_decode(osc, osc_len, &dec, &dec_len, &sel));
     ASSERT_EQ(n, dec_len);
     ASSERT_EQ(0, memcmp(src, dec, n));
     free(dec);

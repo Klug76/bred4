@@ -37,7 +37,8 @@ typedef enum {
     TTY_CONFIRM_REPLACE_ALL, /* a large Replace All: y=run */
     TTY_CONFIRM_RECOVERY_DELETE, /* list: y=discard the snapshot */
     TTY_CONFIRM_RECOVERY_OPEN,   /* File → Recovery... with a dirty doc */
-    TTY_CONFIRM_ELEVATE          /* Save with administrator rights? y/N */
+    TTY_CONFIRM_ELEVATE,         /* Save with administrator rights? y/N */
+    TTY_CONFIRM_CUT_UNPUBLISHED  /* latest Cut was not published */
 } TtyConfirmGoal;
 
 typedef struct {

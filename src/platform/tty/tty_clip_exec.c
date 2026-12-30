@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -24,6 +25,7 @@ typedef struct {
 } ClipExec;
 
 static ClipExec s_backend;
+static bool (*s_tmux_backend)(const uint8_t *, size_t, bool *);
 static bool     s_probe_ready;
 static int      s_tool;   /* index into the tool table, -1 = unknown */
 
@@ -208,8 +210,10 @@ static bool run_read(const char *const argv[], uint8_t **out, size_t *out_len)
                           tty_exec_now_ms() + tty_exec_timeout_ms(), NULL);
 }
 
-static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len)
+static bool run_write(const char *const argv[], const uint8_t *bytes,
+                      size_t len, bool *out_timed_out)
 {
+    if (out_timed_out) *out_timed_out = false;
     int fds[2];
     if (pipe(fds) != 0)
         return false;
@@ -269,6 +273,7 @@ static bool run_write(const char *const argv[], const uint8_t *bytes, size_t len
         tty_exec_kill(pid);
         int rst = 0;
         (void)tty_exec_wait_reap(pid, tty_exec_now_ms() + 1000, &rst);
+        if (out_timed_out) *out_timed_out = true;
         return false;
     }
     if (off != len)
@@ -324,7 +329,7 @@ static bool exec_write(const uint8_t *bytes, size_t len)
 {
     if (s_backend.write) return s_backend.write(bytes, len);
     if (!probe_ready()) return false;
-    return run_write(k_tools[s_tool].write_argv, bytes, len);
+    return run_write(k_tools[s_tool].write_argv, bytes, len, NULL);
 }
 
 void tty_clip_exec_set_backend(bool (*read)(uint8_t **, size_t *),
@@ -347,4 +352,59 @@ bool tty_clip_exec_read(uint8_t **out, size_t *out_len)
 bool tty_clip_exec_write(const uint8_t *bytes, size_t len)
 {
     return exec_write(bytes, len);
+}
+
+bool tty_clip_exec_write_info(const uint8_t *bytes, size_t len,
+                              char *tool, size_t tool_cap)
+{
+    if (tool && tool_cap) tool[0] = 0;
+    if (s_backend.write) {
+        bool ok = s_backend.write(bytes, len);
+        if (ok && tool && tool_cap) snprintf(tool, tool_cap, "helper");
+        return ok;
+    }
+    if (!probe_ready()) return false;
+    static const char *const names[] = { "pbcopy", "xclip", "xsel" };
+    if (!run_write(k_tools[s_tool].write_argv, bytes, len, NULL)) return false;
+    if (tool && tool_cap && s_tool >= 0
+        && (size_t)s_tool < sizeof names / sizeof names[0])
+        snprintf(tool, tool_cap, "%s", names[s_tool]);
+    return true;
+}
+
+static bool tmux_write_default(const uint8_t *bytes, size_t len,
+                               bool *out_legacy)
+{
+    const char *sock = getenv("TMUX");
+    if (!sock || !*sock) return false;
+    static const char *const k_new[] = {
+        "tmux", "load-buffer", "-w", "-", NULL
+    };
+    static const char *const k_old[] = {
+        "tmux", "load-buffer", "-", NULL
+    };
+    bool timed_out = false;
+    if (run_write(k_new, bytes, len, &timed_out)) {
+        if (out_legacy) *out_legacy = false;
+        return true;
+    }
+    if (!timed_out && run_write(k_old, bytes, len, NULL)) {
+        if (out_legacy) *out_legacy = true;
+        return true;
+    }
+    return false;
+}
+
+void tty_clip_exec_set_tmux_backend(
+    bool (*write)(const uint8_t *bytes, size_t len, bool *out_legacy))
+{
+    s_tmux_backend = write;
+}
+
+bool tty_clip_exec_tmux_write(const uint8_t *bytes, size_t len,
+                              bool *out_legacy)
+{
+    if (out_legacy) *out_legacy = false;
+    if (s_tmux_backend) return s_tmux_backend(bytes, len, out_legacy);
+    return tmux_write_default(bytes, len, out_legacy);
 }

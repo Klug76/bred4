@@ -127,30 +127,29 @@ uint8_t *tty_clip_osc52_encode(const uint8_t *text, size_t len, char sel,
     return p;
 }
 
-bool tty_clip_osc52_decode(const uint8_t *seq, size_t len, uint8_t **out,
-                           size_t *out_len, char *out_sel)
+TtyClipOscStatus tty_clip_osc52_decode(const uint8_t *seq, size_t len,
+                                       uint8_t **out, size_t *out_len,
+                                       char *out_sel)
 {
     *out = NULL;
     *out_len = 0;
-    if (len < 9) return false;              /* ESC]52;c;?ST minimum */
-
+    if (len < 8) return TTY_CLIP_OSC_INVALID;
     if (seq[0] != 0x1B || seq[1] != ']' || seq[2] != '5' || seq[3] != '2'
         || seq[4] != ';')
-        return false;
-    if (seq[len - 2] != 0x1B || seq[len - 1] != '\\') {
-        if (seq[len - 1] != 0x07) return false;
-    }
+        return TTY_CLIP_OSC_INVALID;
+    size_t tail = 0;
+    if (len >= 2 && seq[len - 2] == 0x1B && seq[len - 1] == '\\') tail = 2;
+    else if (seq[len - 1] == 0x07) tail = 1;
+    else return TTY_CLIP_OSC_INVALID;
+    if (len < 7 + tail) return TTY_CLIP_OSC_INVALID;
     *out_sel = (char)seq[5];
-    if (seq[6] != ';') return false;
-
+    if (seq[6] != ';') return TTY_CLIP_OSC_INVALID;
     const char *b64 = (const char *)seq + 7;
-    size_t tail = (seq[len - 1] == 0x07) ? 1 : 2;
     size_t b64_len = len - 7 - tail;
-    if (b64_len == 1 && b64[0] == '?') {
-        *out_len = 0;                       /* the terminal refused: empty */
-        return true;
-    }
-    return b64_decode(b64, b64_len, out, out_len);
+    if (b64_len == 1 && b64[0] == '?') return TTY_CLIP_OSC_REFUSED;
+    if (b64_len == 0) return TTY_CLIP_OSC_EMPTY;
+    return b64_decode(b64, b64_len, out, out_len) ? TTY_CLIP_OSC_OK
+                                                  : TTY_CLIP_OSC_INVALID;
 }
 
 /* ── in-session store (BrdEditEnv seam) ─────────────────────────────── */

@@ -2281,10 +2281,11 @@ UTEST(TtyApp, PasteFallsBackToExecOnSilence)
     ASSERT_TRUE(cell_is(&a, 1, 2, 'f'));   /* hi + from-exec */
     ASSERT_TRUE(cell_is(&a, 1, 10, 'c'));
 
-    /* a response that arrives after the fallback is stored, not pasted */
+    /* a late response has no outstanding query: it is ignored */
     app_feed(&a, "\x1b]52;c;b2theQ==\x1b\\");
     app_step(&a);
     ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(9u, a.clip.len);
     ASSERT_FALSE(cell_is(&a, 1, 11, 'o'));
 
     exec_stub_install();
@@ -10074,7 +10075,7 @@ UTEST(TtyApp, LargeCopySkipsOsc52)
     a.msg[0] = 0;
     app_feed(&a, "\x03");
     app_step(&a);
-    ASSERT_TRUE(strstr(a.msg, "too large") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "System clipboard failed") != NULL);
     tty_clip_debug_set_osc52_max(0);
     tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
     tty_app_close(&a);
@@ -10101,8 +10102,7 @@ UTEST(TtyApp, PastePendingDroppedAfterPromptCloses)
 
     app_feed(&a, "\x1b]52;c;aGk=\x1b\\");
     app_step(&a);
-    ASSERT_TRUE(a.clip.has);
-    ASSERT_EQ(2u, a.clip.len);
+    ASSERT_FALSE(a.clip.has);
     BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
     ASSERT_EQ(0u, lb.len);
 
@@ -10117,8 +10117,7 @@ UTEST(TtyApp, PastePendingDroppedAfterPromptCloses)
     tty_minibuf_begin(&a, TTY_MB_FIND, "");
     app_feed(&a, "\x1b]52;c;eHl6\x1b\\");
     app_step(&a);
-    ASSERT_TRUE(a.clip.has);
-    ASSERT_EQ(3u, a.clip.len);
+    ASSERT_FALSE(a.clip.has);
     ASSERT_EQ(0u, a.mb.len);
     lb = brd_doc_line_bytes(a.sess.doc, 0);
     ASSERT_EQ(3u, lb.len);
@@ -10716,6 +10715,312 @@ UTEST(TtyApp, HardlinkSaveRefusedWithoutElevation)
     ASSERT_TRUE(strstr(a.msg, "multiple hard links") != NULL);
     tty_app_close(&a);
     fe_uninstall();
+}
+
+static bool stub_tmux_legacy(const uint8_t *b, size_t l, bool *legacy)
+{
+    (void)b; (void)l;
+    if (legacy) *legacy = true;
+    return true;
+}
+
+static bool stub_tmux_new(const uint8_t *b, size_t l, bool *legacy)
+{
+    (void)b; (void)l;
+    if (legacy) *legacy = false;
+    return true;
+}
+
+UTEST(TtyApp, CutReportsInternalOnlyAndQuitWarns)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    unsetenv("TMUX");
+    tty_clip_debug_set_osc52_max(1);
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write_fail);
+    app_feed(&a, "\x18");   /* Ctrl+X */
+    app_step(&a);
+    ASSERT_TRUE(a.cut_lost);
+    ASSERT_TRUE(strstr(a.msg, "System clipboard failed") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "text is in br4 only") != NULL);
+    app_feed(&a, "\x11");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_CUT_UNPUBLISHED, (int)a.confirm_goal);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1,
+                        "Last cut was not published"));
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.quit);
+    app_feed(&a, "x");
+    app_step(&a);
+    app_feed(&a, "\x11");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.quit);
+    tty_clip_debug_set_osc52_max(0);
+    exec_stub_install();
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CutQuitWarningCleanDocument)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "hi"));
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    unsetenv("TMUX");
+    tty_clip_debug_set_osc52_max(1);
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write_fail);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    app_feed(&a, "\x18");
+    app_step(&a);
+    ASSERT_TRUE(a.cut_lost);
+    app_feed(&a, "\x13");   /* Ctrl+S makes the document clean */
+    app_step(&a);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    app_feed(&a, "\x11");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_CUT_UNPUBLISHED, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    tty_clip_debug_set_osc52_max(0);
+    exec_stub_install();
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CutReportsOsc52Unconfirmed)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    unsetenv("TMUX");
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write_fail);
+    app_feed(&a, "\x18");
+    app_step(&a);
+    ASSERT_FALSE(a.cut_lost);
+    ASSERT_TRUE(strstr(a.msg, "Sent to terminal (unconfirmed)") != NULL);
+    exec_stub_install();
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CutReportsHelperAccepted)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    unsetenv("TMUX");
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    exec_stub_install();
+    app_feed(&a, "\x18");
+    app_step(&a);
+    ASSERT_FALSE(a.cut_lost);
+    ASSERT_TRUE(strstr(a.msg, "Accepted by helper") != NULL);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, TmuxPreferredForCopy)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    const char *old = getenv("TMUX");
+    char keep[128];
+    keep[0] = 0;
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("TMUX", "test", 1);
+    tty_clip_exec_set_tmux_backend(stub_tmux_legacy);
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    out_reset(&a);
+    exec_writes = 0;
+    app_feed(&a, "\x03");
+    app_step(&a);
+    ASSERT_EQ(0, exec_writes);
+    ASSERT_FALSE(out_has(&a, "\x1b]52;c;"));
+    /* Copy success is silent; a Cut reports the tmux destination. */
+    app_feed(&a, "\x01");
+    app_step(&a);
+    app_feed(&a, "\x18");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "Stored in tmux buffer") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "outer clipboard not updated") != NULL);
+    tty_clip_exec_set_tmux_backend(NULL);
+    if (old) setenv("TMUX", keep, 1); else unsetenv("TMUX");
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, TmuxNormalReportsStored)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    const char *old = getenv("TMUX");
+    char keep[128];
+    keep[0] = 0;
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("TMUX", "test", 1);
+    tty_clip_exec_set_tmux_backend(stub_tmux_new);
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    app_feed(&a, "\x18");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "Stored in tmux buffer.") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "outer clipboard") == NULL);
+    ASSERT_FALSE(a.cut_lost);
+    tty_clip_exec_set_tmux_backend(NULL);
+    if (old) setenv("TMUX", keep, 1); else unsetenv("TMUX");
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CutOverwriteWarnsAndCopySilentOnSuccess)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    unsetenv("TMUX");
+    tty_clip_debug_set_osc52_max(1);
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write_fail);
+    app_feed(&a, "\x18");
+    app_step(&a);
+    ASSERT_TRUE(a.cut_lost);
+    a.msg[0] = 0;
+    exec_stub_install();
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x01");
+    app_step(&a);
+    app_feed(&a, "\x03");   /* Copy over the failed cut */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "Previous cut was not published") != NULL);
+    a.msg[0] = 0;
+    tty_clip_debug_set_osc52_max(0);
+    app_feed(&a, "\x03");   /* plain successful Copy is silent */
+    app_step(&a);
+    ASSERT_EQ(0, a.msg[0]);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, UnsolicitedOsc52Ignored)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "\x1b]52;c;eHl6\x1b\\");
+    app_step(&a);
+    ASSERT_FALSE(a.clip.has);
+    ASSERT_FALSE(a.paste_pending);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, Osc52WrongSelectorIgnored)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
+    app_feed(&a, "\x16");
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    app_feed(&a, "\x1b]52;p;eHl6\x1b\\");
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    ASSERT_FALSE(a.clip.has);
+    ASSERT_FALSE(cell_is(&a, 1, 0, 'x'));
+    app_feed(&a, "\x1b]52;c;eHl6\x1b\\");
+    app_step(&a);
+    ASSERT_FALSE(a.paste_pending);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'x'));
+    exec_stub_install();
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, Osc52RefusalFallsBackToExec)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    exec_read_called = false;
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
+    app_feed(&a, "\x16");
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    app_feed(&a, "\x1b]52;c;?\x1b\\");
+    app_step(&a);
+    ASSERT_FALSE(a.paste_pending);
+    ASSERT_TRUE(a.osc52_blocked);
+    ASSERT_TRUE(exec_read_called);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(9u, a.clip.len);
+    exec_stub_install();
+    tty_app_close(&a);
 }
 
 UTEST(TtyApp, CloseOnZeroedApp)

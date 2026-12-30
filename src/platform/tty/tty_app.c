@@ -74,32 +74,116 @@ static bool env_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                         out_column);
 }
 
-/* Publish a copy to the outside world: OSC 52 for terminals that support
- * it, then the exec tool — Terminal.app ignores OSC 52, and pbcopy/xclip
- * is what actually reaches the system clipboard there. */
-static void clip_publish(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
-{
-    bool osc = tty_clip_osc52_publish_ok(len);
-    if (osc) {
-        size_t n = 0;
-        uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false, &n);
-        if (seq) {
-            a->ops.write_out(a->ops.ud, seq, (int)n);
-            free(seq);
-        }
-    }
-    bool exec = tty_clip_exec_write(bytes, len);
-    if (!osc && !exec)
-        tty_app_notice(a, "clipboard: selection too large for the terminal");
-}
-
 static bool env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                          bool column)
 {
     BrdTtyApp *a = ((TtyPaneTag *)ud)->app;
-    if (!tty_clip_set(&a->clip, bytes, len, column)) return false;
-    clip_publish(a, bytes, len);
-    return true;
+    return tty_clip_set(&a->clip, bytes, len, column);
+}
+
+typedef enum {
+    CLIP_PUB_INTERNAL = 0,
+    CLIP_PUB_OSC_SENT,
+    CLIP_PUB_HELPER_OK,
+    CLIP_PUB_TMUX_OK,
+    CLIP_PUB_TMUX_LEGACY
+} TtyClipPubKind;
+
+void tty_app_clip_publish(BrdTtyApp *a, bool is_cut)
+{
+    if (!a) return;
+    bool prev_lost = a->cut_lost;
+    bool warn_prev = prev_lost && !a->cut_lost_warned;
+    const uint8_t *bytes = a->clip.bytes;
+    size_t len = a->clip.len;
+    TtyClipPubKind kind = CLIP_PUB_INTERNAL;
+    char tool[16];
+    tool[0] = 0;
+    bool too_large = len > TTY_CLIP_MAX_BYTES;
+    if (!too_large) {
+        const char *tmux = getenv("TMUX");
+        if (tmux && *tmux) {
+            bool legacy = false;
+            if (tty_clip_exec_tmux_write(bytes, len, &legacy))
+                kind = legacy ? CLIP_PUB_TMUX_LEGACY : CLIP_PUB_TMUX_OK;
+        }
+        if (kind == CLIP_PUB_INTERNAL) {
+            bool osc = tty_clip_osc52_publish_ok(len);
+            if (osc) {
+                size_t n = 0;
+                uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false,
+                                                     &n);
+                if (seq) {
+                    if (a->ops.write_out(a->ops.ud, seq, (int)n))
+                        kind = CLIP_PUB_OSC_SENT;
+                    free(seq);
+                }
+            }
+            if (tty_clip_exec_write_info(bytes, len, tool, sizeof tool))
+                kind = CLIP_PUB_HELPER_OK;
+            else if (kind != CLIP_PUB_OSC_SENT)
+                kind = CLIP_PUB_INTERNAL;
+        }
+    }
+    if (is_cut) {
+        a->cut_lost = kind == CLIP_PUB_INTERNAL;
+        a->cut_lost_warned = false;
+    } else if (warn_prev) {
+        a->cut_lost_warned = true;
+    }
+    bool show = is_cut || kind == CLIP_PUB_INTERNAL || warn_prev;
+    if (!show) return;
+    char msg[512];
+    size_t pos = 0;
+    msg[0] = 0;
+    if (warn_prev) {
+        int n = snprintf(msg, sizeof msg,
+                         "Previous cut was not published; it stays only in "
+                         "undo.");
+        if (n > 0) pos = (size_t)n < sizeof msg ? (size_t)n : sizeof msg - 1;
+    }
+    const char *who = is_cut ? "Cut" : "Copy";
+    const char *body = NULL;
+    char bodybuf[256];
+    switch (kind) {
+    case CLIP_PUB_TMUX_OK:
+        snprintf(bodybuf, sizeof bodybuf, "%s. Stored in tmux buffer.", who);
+        body = bodybuf;
+        break;
+    case CLIP_PUB_TMUX_LEGACY:
+        snprintf(bodybuf, sizeof bodybuf,
+                 "%s. Stored in tmux buffer (outer clipboard not updated).",
+                 who);
+        body = bodybuf;
+        break;
+    case CLIP_PUB_HELPER_OK:
+        if (!tool[0]) snprintf(tool, sizeof tool, "helper");
+        snprintf(bodybuf, sizeof bodybuf, "%s. Accepted by %s.", who, tool);
+        body = bodybuf;
+        break;
+    case CLIP_PUB_OSC_SENT:
+        snprintf(bodybuf, sizeof bodybuf,
+                 "%s. Sent to terminal (unconfirmed).", who);
+        body = bodybuf;
+        break;
+    case CLIP_PUB_INTERNAL:
+    default:
+        if (too_large)
+            snprintf(bodybuf, sizeof bodybuf,
+                     "%s. System clipboard failed; text is in br4 only "
+                     "(selection too large).", who);
+        else
+            snprintf(bodybuf, sizeof bodybuf,
+                     "%s. System clipboard failed; text is in br4 only "
+                     "(clipboard helper unavailable or failed).", who);
+        body = bodybuf;
+        break;
+    }
+    if (body) {
+        if (pos) snprintf(msg + pos, sizeof msg - pos, " %s", body);
+        else snprintf(msg, sizeof msg, "%s", body);
+    }
+    if (msg[0]) tty_app_notice(a, msg);
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────── */
@@ -213,6 +297,8 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
 
     tty_recovery_drop(a);
     s->recovered = false;
+    a->cut_lost = false;
+    a->cut_lost_warned = false;
     tty_session_resume_clear(a);
     memset(&a->elev, 0, sizeof a->elev);
     a->confirm_target = false;

@@ -23,5 +23,16 @@ bool tty_clip_exec_read(uint8_t **out, size_t *out_len);
 /* Push bytes to the system clipboard; false on failure. */
 bool tty_clip_exec_write(const uint8_t *bytes, size_t len);
 
+/* Same, reporting the helper name that accepted the payload. */
+bool tty_clip_exec_write_info(const uint8_t *bytes, size_t len,
+                              char *tool, size_t tool_cap);
+
+/* Store in the tmux buffer when $TMUX is set. out_legacy=true when the
+ * old `load-buffer -` fallback was used (outer clipboard not updated). */
+bool tty_clip_exec_tmux_write(const uint8_t *bytes, size_t len,
+                              bool *out_legacy);
+void tty_clip_exec_set_tmux_backend(
+    bool (*write)(const uint8_t *bytes, size_t len, bool *out_legacy));
+
 /* Forget the cached tool probe; the next exec call probes again. */
 void tty_clip_exec_debug_reset_probe(void);
