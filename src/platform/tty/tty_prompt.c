@@ -122,6 +122,7 @@ void tty_minibuf_close(BrdTtyApp *a)
     mb_clear_candidates(&a->mb);
     memset(&a->mb, 0, sizeof a->mb);
     a->confirm_save_as = false;
+    tty_session_resume_clear(a);
     a->mode = TTY_MODE_NONE;
     a->needs_paint = true;
 }
@@ -894,12 +895,13 @@ static void save_as_commit(BrdTtyApp *a, const char *path,
     TtySaveResult r = tty_session_save_as(a, path, encoding, bom, eol);
     if (r == TTY_SAVE_OK || r == TTY_SAVE_NOT_DURABLE) {
         tty_session_apply_language(a);
-        if (r == TTY_SAVE_NOT_DURABLE) a->save_resume = false;
-        else if (resume) tty_keys_confirm_resume(a);
+        tty_session_resume_clear(a);
+        if (r == TTY_SAVE_OK && resume) tty_keys_confirm_resume(a);
     } else if (r == TTY_SAVE_NEED_ELEVATE) {
+        tty_session_resume_clear(a);
         tty_session_elevate_enter(a, resume, true);
     } else {
-        a->save_resume = false;
+        tty_session_resume_clear(a);
     }
 }
 
@@ -1117,11 +1119,16 @@ static void mb_execute(BrdTtyApp *a)
     case TTY_MB_SAVE_AS: {
         if (!mb->len) return;
         bool resume = a->confirm_save_as;
+        TtyConfirmGoal resume_goal = a->confirm_goal;
         mb_expand(a, path, sizeof path);
         if (same_as_session(a, path)) {
             tty_path_hist_add(&a->path_hist, mb->buf);
             tty_minibuf_close(a);
-            a->save_resume = resume;
+            if (resume) {
+                a->save_resume_goal = resume_goal;
+                a->has_save_resume_goal = true;
+                a->save_resume_keep_confirm = false;
+            }
             tty_session_save_flow(a);
             return;
         }

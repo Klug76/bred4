@@ -767,6 +767,14 @@ bool tty_session_disk_changed(BrdTtyApp *a)
     return !tty_file_stat_equal(&s->disk, &cur);
 }
 
+void tty_session_resume_clear(BrdTtyApp *a)
+{
+    if (!a) return;
+    a->has_save_resume_goal = false;
+    a->save_resume_goal = TTY_CONFIRM_QUIT;
+    a->save_resume_keep_confirm = false;
+}
+
 void tty_session_elevate_enter(BrdTtyApp *a, bool resume_confirm,
                                bool apply_language)
 {
@@ -798,7 +806,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     a->mode = TTY_MODE_NONE;
     if (!yes) {
         a->confirm_goal = goal;
-        a->save_resume = false;
+        tty_session_resume_clear(a);
         a->elev.active = false;
         session_message(a, "Save cancelled");
         return;
@@ -809,7 +817,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
     if (!bytes) {
         a->confirm_goal = goal;
-        a->save_resume = false;
+        tty_session_resume_clear(a);
         a->elev.active = false;
         session_message_err(a, "save: serialize failed");
         return;
@@ -825,7 +833,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     free(bytes);
     if (!tty_app_resume(a)) {
         a->confirm_goal = goal;
-        a->save_resume = false;
+        tty_session_resume_clear(a);
         a->elev.active = false;
         return;
     }
@@ -837,7 +845,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         session_saved_commit(a, true, &out.final_ident);
         if (apply_lang) tty_session_apply_language(a);
         a->confirm_goal = goal;
-        a->save_resume = false;
+        tty_session_resume_clear(a);
         a->elev.active = false;
         const char *base = out.result == TTY_ELEV_RES_UNVERIFIED
                                ? "Saved (elevated; verified by child)"
@@ -923,7 +931,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     }
     }
     a->confirm_goal = goal;
-    a->save_resume = false;
+    tty_session_resume_clear(a);
     a->elev.active = false;
     a->needs_paint = true;
 }
@@ -934,6 +942,9 @@ void tty_session_save_flow(BrdTtyApp *a)
         tty_minibuf_begin(a, TTY_MB_SAVE_AS, "");
         return;
     }
+    bool resume = a->has_save_resume_goal;
+    bool keep_confirm = a->save_resume_keep_confirm;
+    TtyConfirmGoal goal = a->save_resume_goal;
     if (tty_session_disk_changed(a)) {
         a->confirm_goal = TTY_CONFIRM_OVERWRITE;
         a->mode = TTY_MODE_CONFIRM;
@@ -942,14 +953,29 @@ void tty_session_save_flow(BrdTtyApp *a)
     }
     TtySaveResult r = tty_session_save(a);
     if (r == TTY_SAVE_OK) {
-        if (a->save_resume) {
-            a->save_resume = false;
+        tty_session_resume_clear(a);
+        if (resume) {
+            a->mode = TTY_MODE_NONE;
+            a->confirm_goal = goal;
             tty_keys_confirm_resume(a);
         }
     } else if (r == TTY_SAVE_NEED_ELEVATE) {
-        tty_session_elevate_enter(a, a->save_resume, false);
+        tty_session_resume_clear(a);
+        if (resume) a->confirm_goal = goal;
+        tty_session_elevate_enter(a, resume, false);
+    } else if (r == TTY_SAVE_NOT_DURABLE) {
+        tty_session_resume_clear(a);
+        if (resume) {
+            a->mode = TTY_MODE_NONE;
+            a->confirm_goal = goal;
+        }
     } else {
-        a->save_resume = false;
+        tty_session_resume_clear(a);
+        if (resume) {
+            a->confirm_goal = goal;
+            a->mode = keep_confirm ? TTY_MODE_CONFIRM : TTY_MODE_NONE;
+            a->needs_paint = true;
+        }
     }
 }
 

@@ -9533,6 +9533,11 @@ UTEST(TtyApp, ElevateYesCommitsAndQuitResumes)
     ASSERT_EQ(123456789u, (unsigned)a.sess.disk.mtime_ns);
     ASSERT_EQ(7u, (unsigned)fe.last_len);
     ASSERT_EQ(0, (int)(a.msg[0] != 0));
+    /* the fake elevated writer does not touch the real file: make the
+     * disk baseline match the simulated committed result */
+    ASSERT_TRUE(td_write(&td, "doc.txt", "Xstart\n"));
+    ASSERT_TRUE(tty_file_stat_ex(td_path(&td, "doc.txt", (char[300]){0},
+                                         300), &a.sess.disk));
 
     /* dirty quit resumes its goal after a committed elevated save */
     app_feed(&a, "Q");
@@ -10327,6 +10332,147 @@ UTEST(TtyApp, ElevateSaveWarnsOnStats)
     ASSERT_TRUE(strstr(a.msg, "character(s) do not exist in") != NULL);
     tty_app_close(&a);
     ASSERT_EQ(0, chmod(td2.dir, 0755));
+    fe_uninstall();
+}
+
+static bool load_edited_conflict(BrdTtyApp *a, FakeOps *f, BrdTtyOps *ops,
+                                 TempDir *td, const char *text)
+{
+    fake_init(f);
+    *ops = fake_ops(f);
+    if (!tty_app_init(a, ops)) return false;
+    a->gutter = false;
+    if (!tty_app_load(a, td_path(td, "doc.txt", (char[300]){0}, 300)))
+        return false;
+    app_step(a);
+    app_feed(a, "X");
+    app_step(a);
+    return td_write(td, "doc.txt", text);
+}
+
+UTEST(TtyApp, DirtyConfirmQuitHonorsDiskConflict)
+{
+    FakeOps f;
+    BrdTtyOps ops;
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    BrdTtyApp a;
+    ASSERT_TRUE(load_edited_conflict(&a, &f, &ops, &td, "external\n"));
+    app_feed(&a, "\x11");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    ASSERT_TRUE(a.has_save_resume_goal);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.save_resume_goal);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "File changed on disk"));
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    ASSERT_FALSE(a.has_save_resume_goal);
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "Xstart\n") == 0);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, DirtyConfirmConflictCancelKeepsDirty)
+{
+    FakeOps f;
+    BrdTtyOps ops;
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    BrdTtyApp a;
+    ASSERT_TRUE(load_edited_conflict(&a, &f, &ops, &td, "external\n"));
+    app_feed(&a, "\x11");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.quit);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    ASSERT_FALSE(a.has_save_resume_goal);
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "external\n") == 0);
+
+    app_feed(&a, "\x11");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.quit);
+    ASSERT_TRUE(tty_session_dirty(&a));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, DirtyConflictOpenResumesGoal)
+{
+    FakeOps f;
+    BrdTtyOps ops;
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    BrdTtyApp a;
+    ASSERT_TRUE(load_edited_conflict(&a, &f, &ops, &td, "external\n"));
+    tty_keys_exec_action(&a, TTY_ACT_OPEN, 0, false);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_OPEN, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ((int)TTY_MB_OPEN, (int)a.mb.kind);
+    ASSERT_FALSE(a.has_save_resume_goal);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, DirtyConflictElevateResumesGoal)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    fe.final_ident.size = 7;
+    fe.final_ident.mtime_ns = 99;
+    fe.final_ident.mode = 0100644;
+    fe.final_ident.nlink = 1;
+    FakeOps f;
+    BrdTtyOps ops;
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    BrdTtyApp a;
+    ASSERT_TRUE(load_edited_conflict(&a, &f, &ops, &td, "external\n"));
+    ASSERT_EQ(0, chmod(td.dir, 0555));
+    app_feed(&a, "\x11");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    ASSERT_TRUE(a.elev.active);
+    ASSERT_TRUE(a.elev.resume_confirm);
+    ASSERT_EQ((int)TTY_CONFIRM_QUIT, (int)a.elev.goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(1, fe.run_calls);
+    ASSERT_TRUE(a.quit);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td.dir, 0755));
     fe_uninstall();
 }
 

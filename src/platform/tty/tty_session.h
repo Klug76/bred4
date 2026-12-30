@@ -81,6 +81,9 @@ TtySaveResult tty_session_save_as(struct BrdTtyApp *a, const char *path,
 void tty_session_elevate_enter(struct BrdTtyApp *a, bool resume_confirm,
                                bool apply_language);
 
+/* Drop the pending dirty-action goal of a save/resume chain. */
+void tty_session_resume_clear(struct BrdTtyApp *a);
+
 /* User answered the elevation dialog: yes=false cancels; yes=true runs the
  * suspended elevated flow, verifies and commits or rolls back Save As. */
 void tty_session_elevate_answer(struct BrdTtyApp *a, bool yes);

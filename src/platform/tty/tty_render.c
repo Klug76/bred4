@@ -476,7 +476,9 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
                      a->confirm_path_is_pdf ? "PDF " : "", brief);
             q = qbuf;
         } else if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
-            q = "File changed on disk: y=Save Over, n=Reload, Esc=Cancel";
+            q = a->has_save_resume_goal
+                    ? "File changed on disk: y=Save Over, Esc=Cancel"
+                    : "File changed on disk: y=Save Over, n=Reload, Esc=Cancel";
         } else if (a->confirm_goal == TTY_CONFIRM_ELEVATE) {
             q = "Save with administrator rights? [y/N]";
         } else if (a->confirm_goal == TTY_CONFIRM_RELOAD) {

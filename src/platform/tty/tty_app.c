@@ -199,7 +199,7 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
 
     tty_recovery_drop(a);
     s->recovered = false;
-    a->save_resume = false;
+    tty_session_resume_clear(a);
     memset(&a->elev, 0, sizeof a->elev);
     a->confirm_target = false;
     a->confirm_path_is_pdf = false;

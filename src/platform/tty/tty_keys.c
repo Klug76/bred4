@@ -617,6 +617,7 @@ static void confirm_target_clear(BrdTtyApp *a)
     a->confirm_path_is_pdf = false;
     a->confirm_target_resume = false;
     a->confirm_path[0] = 0;
+    tty_session_resume_clear(a);
 }
 
 static void confirm_answer(BrdTtyApp *a, char ch)
@@ -639,23 +640,41 @@ static void confirm_answer(BrdTtyApp *a, char ch)
     }
     /* the save-conflict and reload dialogs answer their own questions */
     if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
+        bool had_goal = a->has_save_resume_goal;
+        TtyConfirmGoal goal = a->save_resume_goal;
         if (ch == 'y' || ch == 'Y') {
             a->mode = TTY_MODE_NONE;
             TtySaveResult r = tty_session_save(a);
             if (r == TTY_SAVE_OK) {
-                if (a->save_resume) {
-                    a->save_resume = false;
+                if (had_goal) {
+                    a->confirm_goal = goal;
+                    tty_session_resume_clear(a);
                     tty_keys_confirm_resume(a);
+                } else {
+                    tty_session_resume_clear(a);
                 }
             } else if (r == TTY_SAVE_NEED_ELEVATE) {
-                tty_session_elevate_enter(a, a->save_resume, false);
+                if (had_goal) {
+                    a->confirm_goal = goal;
+                    tty_session_resume_clear(a);
+                    tty_session_elevate_enter(a, true, false);
+                } else {
+                    tty_session_resume_clear(a);
+                    tty_session_elevate_enter(a, false, false);
+                }
             } else {
-                a->save_resume = false;
+                if (had_goal) a->confirm_goal = goal;
+                tty_session_resume_clear(a);
             }
         } else if (ch == 'n' || ch == 'N') {
             a->mode = TTY_MODE_NONE;
-            a->save_resume = false;
-            (void)tty_session_reload(a);
+            if (had_goal) {
+                a->confirm_goal = goal;
+                tty_session_resume_clear(a);
+            } else {
+                tty_session_resume_clear(a);
+                (void)tty_session_reload(a);
+            }
         }
         return;
     }
@@ -695,22 +714,15 @@ static void confirm_answer(BrdTtyApp *a, char ch)
             tty_minibuf_begin(a, TTY_MB_SAVE_AS, "");
             return;
         }
-        TtySaveResult r = tty_session_save(a);
-        if (r == TTY_SAVE_OK) {
-            a->mode = TTY_MODE_NONE;
-            tty_keys_confirm_resume(a);
-        } else if (r == TTY_SAVE_NOT_DURABLE) {
-            a->mode = TTY_MODE_NONE;
-            a->save_resume = false;
-        } else if (r == TTY_SAVE_NEED_ELEVATE) {
-            tty_session_elevate_enter(a, true, false);
-        } else {
-            a->save_resume = false;
-        }
+        a->save_resume_goal = a->confirm_goal;
+        a->has_save_resume_goal = true;
+        a->save_resume_keep_confirm = true;
+        tty_session_save_flow(a);
         return;
     }
     if (ch == 'n' || ch == 'N') {
         a->mode = TTY_MODE_NONE;
+        tty_session_resume_clear(a);
         tty_keys_confirm_resume(a);
     }
 }
@@ -743,6 +755,10 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
                 confirm_target_clear(a);
                 a->mode = TTY_MODE_PROMPT;
                 a->needs_paint = true;
+            } else if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
+                if (a->has_save_resume_goal) a->confirm_goal = a->save_resume_goal;
+                tty_session_resume_clear(a);
+                a->mode = TTY_MODE_NONE;
             } else {
                 a->mode = TTY_MODE_NONE;
             }

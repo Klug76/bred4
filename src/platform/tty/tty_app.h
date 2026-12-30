@@ -191,7 +191,9 @@ typedef struct BrdTtyApp {
     char       confirm_path[4096];
     bool       confirm_path_is_pdf;
     bool       confirm_target_resume; /* resume the dirty goal after save */
-    bool       save_resume;           /* save_flow resumes the dirty goal */
+    TtyConfirmGoal save_resume_goal;  /* dirty goal for a save/conflict */
+    bool       has_save_resume_goal;
+    bool       save_resume_keep_confirm; /* failed save keeps the y/n prompt */
     TtyElevPending elev;
     char       pending_open_path[4096]; /* OPEN_RECENT target awaiting y/n */
     int        pending_open_enc;        /* its normalized encoding */
