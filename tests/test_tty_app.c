@@ -4939,6 +4939,61 @@ UTEST(TtyApp, CompletionAppendsDirectorySlash)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, CompletionListsCwdAndTilde)
+{
+    TempDir td, home, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&home));
+    ASSERT_TRUE(td_make(&cfg));
+    ASSERT_TRUE(td_write(&td, "foo.txt", "x"));
+    ASSERT_TRUE(td_write(&home, "home.txt", "y"));
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep_cfg[512] = { 0 };
+    if (ox) snprintf(keep_cfg, sizeof keep_cfg, "%s", ox);
+    const char *oh = getenv("HOME");
+    char keep_home[512] = { 0 };
+    if (oh) snprintf(keep_home, sizeof keep_home, "%s", oh);
+    char cwd[1024];
+    bool have_cwd = getcwd(cwd, sizeof cwd) != NULL;
+
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+    setenv("HOME", home.dir, 1);
+    ASSERT_EQ(0, chdir(td.dir));
+
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "\x0f");            /* Ctrl+O */
+    app_feed(&a, "fo");
+    app_feed(&a, "\t");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(0, strcmp(a.mb.buf, "foo.txt"));
+    tty_app_close(&a);
+
+    fake_init(&f);
+    ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "\x0f");
+    app_feed(&a, "~");
+    app_feed(&a, "\t");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(0, strcmp(a.mb.buf, "~/home.txt"));
+    tty_app_close(&a);
+
+    if (have_cwd) ASSERT_EQ(0, chdir(cwd));
+    if (oh) setenv("HOME", keep_home, 1);
+    else unsetenv("HOME");
+    if (ox) setenv("XDG_CONFIG_HOME", keep_cfg, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 UTEST(TtyApp, SaveAsReattachesLanguage)
 {
     FakeOps f;

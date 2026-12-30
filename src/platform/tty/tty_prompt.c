@@ -328,6 +328,14 @@ static char *mb_dup(const char *s, uint32_t n)
 static void mb_load_candidates(BrdTtyApp *a)
 {
     TtyMinibuf *mb = &a->mb;
+    if (mb->len == 1 && mb->buf[0] == '~') {
+        mb->buf[1] = '/';
+        mb->buf[2] = 0;
+        mb->len = 2;
+        mb->cur = 2;
+        mb->edited = true;
+        mb_hist_reset(mb);
+    }
     char dir[4096], exp[4096];
     uint32_t seg_start = 0;
     uint32_t seg_len = mb_segment(mb, &seg_start);
@@ -336,6 +344,8 @@ static void mb_load_candidates(BrdTtyApp *a)
     const char *real_dir = dir;
     if (dir[0] == '~' && tty_file_expand_path(dir, exp, sizeof exp))
         real_dir = exp;
+    else if (!dir[0] && seg_start == 0)
+        real_dir = ".";
 
     char **names = NULL;
     int count = 0;
@@ -352,8 +362,10 @@ static void mb_load_candidates(BrdTtyApp *a)
             size_t nl = strlen(names[i]);
             if (!seg_match(names[i], mb->buf + seg_start, seg_len)) continue;
             char probe[4200];
-            int pn = snprintf(probe, sizeof probe, "%s%s", real_dir,
-                              names[i]);
+            size_t rlen = strlen(real_dir);
+            const char *sep = rlen && real_dir[rlen - 1] == '/' ? "" : "/";
+            int pn = snprintf(probe, sizeof probe, "%s%s%s", real_dir,
+                              sep, names[i]);
             size_t extra = pn > 0 && (size_t)pn < sizeof probe
                                && tty_file_is_dir(probe) ? 1 : 0;
             char *full = mb_dup(mb->buf, seg_start);
