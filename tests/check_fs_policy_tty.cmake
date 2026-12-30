@@ -87,6 +87,7 @@ set(tty_wrappers
     tty_file_elev_socket_chmod tty_file_elev_socket_verify
     tty_file_elev_socket_cleanup
     tty_file_open_tty tty_file_tty_available tty_file_self_exe
+    tty_file_self_exe_trusted tty_file_exec_path_trusted
     tty_file_validate_sudo)
 
 set(wrap_tty_file_read_bytes      "tty_file_io.c;tty_cli.c;tty_session.c")
@@ -129,6 +130,8 @@ set(wrap_tty_file_elev_socket_cleanup "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_open_tty        "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_tty_available   "tty_file_io.c;tty_elevate.c")
 set(wrap_tty_file_self_exe        "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_self_exe_trusted "tty_file_io.c;tty_elevate.c")
+set(wrap_tty_file_exec_path_trusted "tty_file_io.c")
 set(wrap_tty_file_validate_sudo   "tty_file_io.c;tty_elevate.c")
 
 foreach(src IN LISTS tty_sources)

@@ -296,6 +296,17 @@ bool tty_file_tty_available(void);
  * be resolved or ends with " (deleted)". */
 bool tty_file_self_exe(char *out, size_t cap, uint32_t *out_errno);
 
+/* The running binary must be root-owned with a root-owned, non-writable
+ * chain of real directories and no ACL write grant for another principal. */
+bool tty_file_self_exe_trusted(char *out, size_t cap, uint32_t *out_errno);
+
+/* Same trust check for an arbitrary canonicalized executable path. */
+bool tty_file_exec_path_trusted(const char *path, char *out, size_t cap,
+                                uint32_t *out_errno);
+
+/* Test seam: true when a POSIX ACL blob grants write or is malformed. */
+bool tty_file_acl_has_write(const uint8_t *acl, size_t len);
+
 /* Validate a fixed sudo candidate: regular file, st_uid == 0, S_ISUID,
  * no group/other write (symlinks are followed by stat). */
 bool tty_file_validate_sudo(const char *path, uint32_t *out_errno);

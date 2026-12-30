@@ -698,4 +698,56 @@ UTEST(TtyFileError, TextParity)
     ASSERT_TRUE(tty_file_error_text(BRD_FILE_ERR_OTHER) == NULL);
 }
 
+static void acl_entry(uint8_t *p, uint16_t tag, uint16_t perm, uint32_t id)
+{
+    p[0] = (uint8_t)(tag & 0xff);
+    p[1] = (uint8_t)(tag >> 8);
+    p[2] = (uint8_t)(perm & 0xff);
+    p[3] = (uint8_t)(perm >> 8);
+    p[4] = (uint8_t)(id & 0xff);
+    p[5] = (uint8_t)((id >> 8) & 0xff);
+    p[6] = (uint8_t)((id >> 16) & 0xff);
+    p[7] = (uint8_t)((id >> 24) & 0xff);
+}
+
+UTEST(TtyFileIo, AclWriteGrantDetection)
+{
+#if defined(__linux__)
+    uint8_t acl[4 + 5 * 8] = { 2, 0, 0, 0 };
+    acl_entry(acl + 4, 0x01, 6, 0xffffffffu);   /* owner rw */
+    acl_entry(acl + 12, 0x02, 2, 1234);          /* named user -w- */
+    acl_entry(acl + 20, 0x04, 4, 0xffffffffu);  /* group r-- */
+    acl_entry(acl + 28, 0x10, 2, 0xffffffffu);  /* mask -w- */
+    acl_entry(acl + 36, 0x20, 4, 0xffffffffu);  /* other r-- */
+    ASSERT_TRUE(tty_file_acl_has_write(acl, sizeof acl));
+    acl_entry(acl + 12, 0x02, 0, 1234);          /* named user no perms */
+    ASSERT_FALSE(tty_file_acl_has_write(acl, sizeof acl));
+    acl_entry(acl + 36, 0x20, 6, 0xffffffffu);  /* other rw */
+    ASSERT_TRUE(tty_file_acl_has_write(acl, sizeof acl));
+    ASSERT_TRUE(tty_file_acl_has_write(acl, 5)); /* malformed fails closed */
+#endif
+}
+
+UTEST(TtyFileIo, ExecPathTrustRequiresRootOwnedChain)
+{
+#if defined(__linux__)
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "tool", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"x", 1));
+    ASSERT_EQ(0, chmod(p, 0755));
+    char canon[4096];
+    uint32_t err = 0;
+    ASSERT_FALSE(tty_file_exec_path_trusted(p, canon, sizeof canon, &err));
+    ASSERT_TRUE(err == (uint32_t)EPERM || err == (uint32_t)EACCES
+                || err == (uint32_t)ENOENT);
+    if (access("/bin/sh", X_OK) == 0)
+        ASSERT_TRUE(tty_file_exec_path_trusted("/bin/sh", canon,
+                                               sizeof canon, &err));
+    if (geteuid() != 0)
+        ASSERT_FALSE(tty_file_self_exe_trusted(canon, sizeof canon, &err));
+#endif
+}
+
 UTEST_MAIN()

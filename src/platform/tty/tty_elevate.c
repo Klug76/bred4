@@ -67,6 +67,8 @@ const char *tty_elevate_pre_message(TtyElevPre pre)
         return "Cannot elevate: sudo is not available";
     case TTY_ELEV_PRE_SELF_DELETED:
         return "Cannot elevate: editor binary was updated on disk, please restart br4";
+    case TTY_ELEV_PRE_SELF_UNTRUSTED:
+        return "Cannot elevate: br4 must be installed root-owned in a non-writable path";
     case TTY_ELEV_PRE_NO_TTY:
         return "Cannot elevate: no terminal available";
     case TTY_ELEV_PRE_ERROR:
@@ -625,8 +627,9 @@ static TtyElevPre real_preflight(const char *path, char *out_canon,
         return TTY_ELEV_PRE_NO_SUDO;
     char exe[4096];
     uint32_t e = 0;
-    if (!tty_file_self_exe(exe, sizeof exe, &e))
-        return TTY_ELEV_PRE_SELF_DELETED;
+    if (!tty_file_self_exe_trusted(exe, sizeof exe, &e))
+        return e == (uint32_t)ESTALE ? TTY_ELEV_PRE_SELF_DELETED
+                                     : TTY_ELEV_PRE_SELF_UNTRUSTED;
     if (!out_canon || canon_cap == 0) return TTY_ELEV_PRE_ERROR;
     TtyFileIdent id;
     TtyElevGuard g = tty_file_elev_preflight(path, out_canon, canon_cap,
@@ -819,8 +822,9 @@ static void real_run(const char *canonical, const char *requested,
 
     char exe[4096];
     uint32_t e = 0;
-    if (!tty_file_self_exe(exe, sizeof exe, &e)) {
-        out->pre = TTY_ELEV_PRE_SELF_DELETED;
+    if (!tty_file_self_exe_trusted(exe, sizeof exe, &e)) {
+        out->pre = e == (uint32_t)ESTALE ? TTY_ELEV_PRE_SELF_DELETED
+                                         : TTY_ELEV_PRE_SELF_UNTRUSTED;
         out->err_no = e;
         out->result = TTY_ELEV_RES_REFUSED;
         return;

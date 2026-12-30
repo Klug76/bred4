@@ -2157,6 +2157,150 @@ bool tty_file_self_exe(char *out, size_t cap, uint32_t *out_errno)
     return true;
 }
 
+static uint16_t acl_u16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[0] | (uint16_t)p[1] << 8);
+}
+
+static uint32_t acl_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16
+         | (uint32_t)p[3] << 24;
+}
+
+bool tty_file_acl_has_write(const uint8_t *acl, size_t len)
+{
+    /* POSIX ACL xattr: u32 version=2, then (u16 tag, u16 perm, u32 id). */
+    if (!acl || len < 4 || (len - 4) % 8 != 0) return true;
+    if (acl_u32(acl) != 2) return true;
+    uint16_t mask = 0;
+    bool have_mask = false;
+    for (size_t off = 4; off < len; off += 8) {
+        uint16_t tag = acl_u16(acl + off);
+        uint16_t perm = acl_u16(acl + off + 2);
+        if (tag == 0x10) { mask = perm; have_mask = true; }
+        else if (tag != 0x01 && tag != 0x02 && tag != 0x04 && tag != 0x08
+                 && tag != 0x20)
+            return true;
+    }
+    for (size_t off = 4; off < len; off += 8) {
+        uint16_t tag = acl_u16(acl + off);
+        uint16_t perm = acl_u16(acl + off + 2);
+        if (tag == 0x01 || tag == 0x10) continue;  /* owner/root or mask */
+        uint16_t eff = (tag == 0x20 || !have_mask) ? perm
+                                                   : (uint16_t)(perm & mask);
+        if (eff & 2u) return true;
+    }
+    return false;
+}
+
+static bool path_acl_has_write(const char *path, bool *out_write,
+                               uint32_t *out_errno)
+{
+    *out_write = false;
+    ssize_t n = lgetxattr(path, "system.posix_acl_access", NULL, 0);
+    if (n < 0) {
+        if (errno == ENODATA || errno == ENOTSUP || errno == EOPNOTSUPP)
+            return true;
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (n == 0) return true;
+    uint8_t *buf = (uint8_t *)malloc((size_t)n);
+    if (!buf) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        return false;
+    }
+    ssize_t got = lgetxattr(path, "system.posix_acl_access", buf, (size_t)n);
+    if (got < 0) {
+        uint32_t e = (uint32_t)errno;
+        free(buf);
+        if (out_errno) *out_errno = e;
+        return false;
+    }
+    *out_write = tty_file_acl_has_write(buf, (size_t)got);
+    free(buf);
+    return true;
+}
+
+static bool path_component_trusted(const char *path, bool final,
+                                   uint32_t *out_errno)
+{
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    if (st.st_uid != 0 || (st.st_mode & 0022) != 0
+        || (final ? (!S_ISREG(st.st_mode) || (st.st_mode & 0111) == 0)
+                  : !S_ISDIR(st.st_mode))) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        return false;
+    }
+    bool write_acl = false;
+    uint32_t e = 0;
+    if (!path_acl_has_write(path, &write_acl, &e)) {
+        if (out_errno) *out_errno = e;
+        return false;
+    }
+    if (write_acl) {
+        if (out_errno) *out_errno = (uint32_t)EPERM;
+        return false;
+    }
+    return true;
+}
+
+bool tty_file_exec_path_trusted(const char *path, char *out, size_t cap,
+                                uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (out && cap) out[0] = 0;
+    if (!path || !path[0]) {
+        if (out_errno) *out_errno = (uint32_t)EINVAL;
+        return false;
+    }
+    char *abs = realpath(path, NULL);
+    if (!abs) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    size_t len = strlen(abs);
+    if (len == 0 || len >= 4096 || (out && len >= cap)) {
+        free(abs);
+        if (out_errno) *out_errno = (uint32_t)ENAMETOOLONG;
+        return false;
+    }
+    if (!path_component_trusted("/", false, out_errno)) {
+        free(abs);
+        return false;
+    }
+    char prefix[4096];
+    for (size_t i = 1; i <= len; i++) {
+        if (abs[i] != '/' && abs[i] != '\0') continue;
+        memcpy(prefix, abs, i);
+        prefix[i] = 0;
+        if (!path_component_trusted(prefix, i == len, out_errno)) {
+            free(abs);
+            return false;
+        }
+    }
+    if (out) memcpy(out, abs, len + 1);
+    free(abs);
+    return true;
+}
+
+bool tty_file_self_exe_trusted(char *out, size_t cap, uint32_t *out_errno)
+{
+    char exe[4096];
+    uint32_t e = 0;
+    if (!tty_file_self_exe(exe, sizeof exe, &e)) {
+        if (out_errno) *out_errno = e;
+        if (out && cap) out[0] = 0;
+        return false;
+    }
+    return tty_file_exec_path_trusted(exe, out, cap, out_errno);
+}
+
 bool tty_file_validate_sudo(const char *path, uint32_t *out_errno)
 {
     if (out_errno) *out_errno = 0;
@@ -2298,6 +2442,27 @@ bool tty_file_self_exe(char *out, size_t cap, uint32_t *out_errno)
     (void)out; (void)cap;
     if (out_errno) *out_errno = (uint32_t)ENOSYS;
     return false;
+}
+
+bool tty_file_self_exe_trusted(char *out, size_t cap, uint32_t *out_errno)
+{
+    (void)out; (void)cap;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+bool tty_file_exec_path_trusted(const char *path, char *out, size_t cap,
+                                uint32_t *out_errno)
+{
+    (void)path; (void)out; (void)cap;
+    if (out_errno) *out_errno = (uint32_t)ENOSYS;
+    return false;
+}
+
+bool tty_file_acl_has_write(const uint8_t *acl, size_t len)
+{
+    (void)acl; (void)len;
+    return true;
 }
 
 bool tty_file_validate_sudo(const char *path, uint32_t *out_errno)
