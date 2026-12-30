@@ -375,6 +375,50 @@ static void session_message_err(BrdTtyApp *a, const char *fmt, ...)
     va_end(ap);
 }
 
+static void warn_append(char *out, size_t cap, size_t *pos, const char *text)
+{
+    if (!out || cap == 0 || *pos >= cap - 1) return;
+    if (*pos && out[*pos - 1]) {
+        out[(*pos)++] = ' ';
+        if (*pos >= cap - 1) {
+            out[cap - 1] = 0;
+            return;
+        }
+    }
+    size_t len = strlen(text);
+    if (len > cap - 1 - *pos) len = cap - 1 - *pos;
+    memcpy(out + *pos, text, len);
+    *pos += len;
+    out[*pos] = 0;
+}
+
+void tty_session_save_warning_text(const BrdSaveStats *stats, BrdEncoding enc,
+                                   char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (!stats) return;
+    size_t pos = 0;
+    char clause[160];
+    if (stats->unrepr_count > 0) {
+        snprintf(clause, sizeof clause,
+                 "%d character(s) do not exist in %s and were saved as '?'.",
+                 stats->unrepr_count, brd_enc_name(enc));
+        warn_append(out, cap, &pos, clause);
+    }
+    if (stats->escape_count > 0) {
+        snprintf(clause, sizeof clause,
+                 "%d undecodable byte(s) from the original encoding were "
+                 "saved as '?' in %s.", stats->escape_count,
+                 brd_enc_name(enc));
+        warn_append(out, cap, &pos, clause);
+    }
+    if (stats->odd_tail_shifted)
+        warn_append(out, cap, &pos,
+                    "The saved file has an undecodable byte inside a UTF-16 "
+                    "unit; text after it will change when reopened.");
+}
+
 /* Reason text from the portable kind: fixed English phrases (win toast
  * parity, no strerror — it follows the OS locale) or "system error <N>"
  * when the code is unmapped. */
@@ -607,14 +651,15 @@ static void elev_set_pending(BrdTtyApp *a, const char *path, BrdEncoding enc,
 static bool session_serialize_write(BrdTtyApp *a, const char *path,
                                     BrdEncoding enc, bool bom, BrdEol eol,
                                     TtyFileWriteResult *out_res,
-                                    uint32_t *out_err)
+                                    uint32_t *out_err, BrdSaveStats *out_stats)
 {
     *out_res = TTY_FILE_WRITE_FAILED;
     *out_err = 0;
     BrdSaveOpts opts = { enc, eol, bom };
     size_t len = 0;
-    BrdSaveStats stats;
+    BrdSaveStats stats = { .unrepr_row0 = -1 };
     uint8_t *bytes = brd_doc_serialize(a->sess.doc, &opts, &len, &stats);
+    if (out_stats) *out_stats = stats;
     if (!bytes) return false;
     *out_res = tty_file_write_atomic_ex(path, bytes, len, out_err);
     free(bytes);
@@ -643,7 +688,8 @@ static bool elev_request(BrdTtyApp *a, const char *path, uint32_t werr,
 static TtySaveResult session_handle_write(BrdTtyApp *a, const char *path,
                                           BrdEncoding enc, bool bom,
                                           BrdEol eol, TtyFileWriteResult wr,
-                                          uint32_t werr, bool apply_now)
+                                          uint32_t werr, bool apply_now,
+                                          const BrdSaveStats *stats)
 {
     if (wr == TTY_FILE_WRITE_FAILED) {
         if (werr == EACCES || werr == EPERM) {
@@ -655,13 +701,24 @@ static TtySaveResult session_handle_write(BrdTtyApp *a, const char *path,
         return TTY_SAVE_FAILED;
     }
     if (apply_now) session_apply_options(a, path, enc, bom, eol);
+    char warn[256];
+    tty_session_save_warning_text(stats, enc, warn, sizeof warn);
     if (wr == TTY_FILE_WRITE_NOT_DURABLE) {
         session_disk_commit(a, false, NULL);
-        session_message(a, "Saved but directory sync failed; file may "
-                           "not be durable");
+        if (warn[0]) {
+            char msg[640];
+            snprintf(msg, sizeof msg,
+                     "%s Saved but directory sync failed; file may not be "
+                     "durable.", warn);
+            tty_app_notice(a, msg);
+        } else {
+            session_message(a, "Saved but directory sync failed; file may "
+                               "not be durable");
+        }
         return TTY_SAVE_NOT_DURABLE;
     }
     session_saved_commit(a, false, NULL);
+    if (warn[0]) tty_app_notice(a, warn);
     return TTY_SAVE_OK;
 }
 
@@ -674,13 +731,14 @@ TtySaveResult tty_session_save(BrdTtyApp *a)
     }
     TtyFileWriteResult wr;
     uint32_t werr = 0;
+    BrdSaveStats stats;
     if (!session_serialize_write(a, s->path, s->encoding, s->bom,
-                                 s->eol_policy, &wr, &werr)) {
+                                 s->eol_policy, &wr, &werr, &stats)) {
         session_message_err(a, "save: serialize failed");
         return TTY_SAVE_FAILED;
     }
     return session_handle_write(a, s->path, s->encoding, s->bom, s->eol_policy,
-                                wr, werr, false);
+                                wr, werr, false, &stats);
 }
 
 TtySaveResult tty_session_save_as(BrdTtyApp *a, const char *path,
@@ -692,11 +750,12 @@ TtySaveResult tty_session_save_as(BrdTtyApp *a, const char *path,
     }
     TtyFileWriteResult wr;
     uint32_t werr = 0;
-    if (!session_serialize_write(a, path, enc, bom, eol, &wr, &werr)) {
+    BrdSaveStats stats;
+    if (!session_serialize_write(a, path, enc, bom, eol, &wr, &werr, &stats)) {
         session_message_err(a, "save: serialize failed");
         return TTY_SAVE_FAILED;
     }
-    return session_handle_write(a, path, enc, bom, eol, wr, werr, true);
+    return session_handle_write(a, path, enc, bom, eol, wr, werr, true, &stats);
 }
 
 bool tty_session_disk_changed(BrdTtyApp *a)
@@ -746,7 +805,7 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     }
     BrdSaveOpts opts = { penc, peol, pbom };
     size_t len = 0;
-    BrdSaveStats stats;
+    BrdSaveStats stats = { .unrepr_row0 = -1 };
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
     if (!bytes) {
         a->confirm_goal = goal;
@@ -755,6 +814,8 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         session_message_err(a, "save: serialize failed");
         return;
     }
+    char warn[256];
+    tty_session_save_warning_text(&stats, penc, warn, sizeof warn);
     (void)tty_recovery_flush(a, TTY_REC_FLUSH_SUSPEND);
     (void)tty_app_suspend(a);
     TtyElevOutcome out;
@@ -778,13 +839,22 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
         a->confirm_goal = goal;
         a->save_resume = false;
         a->elev.active = false;
-        if (out.result == TTY_ELEV_RES_UNVERIFIED)
-            session_message(a, "Saved (elevated; verified by child)");
-        else if (out.result == TTY_ELEV_RES_UNVERIFIED_NO_STAT)
-            session_message(a, "Saved (elevated; verified by child; parent "
-                               "read-back unavailable)");
-        else
+        const char *base = out.result == TTY_ELEV_RES_UNVERIFIED
+                               ? "Saved (elevated; verified by child)"
+                           : out.result == TTY_ELEV_RES_UNVERIFIED_NO_STAT
+                               ? "Saved (elevated; verified by child; parent "
+                                 "read-back unavailable)"
+                               : "";
+        if (warn[0]) {
+            char msg[640];
+            if (base[0]) snprintf(msg, sizeof msg, "%s %s", base, warn);
+            else snprintf(msg, sizeof msg, "%s", warn);
+            tty_app_notice(a, msg);
+        } else if (base[0]) {
+            session_message(a, "%s", base);
+        } else {
             tty_app_msg_clear(a);
+        }
         a->needs_paint = true;
         if (resume_confirm) tty_keys_confirm_resume(a);
         return;
@@ -793,8 +863,16 @@ void tty_session_elevate_answer(BrdTtyApp *a, bool yes)
     case TTY_ELEV_RES_NOT_DURABLE:
         session_apply_options(a, path, penc, pbom, peol);
         session_disk_commit(a, true, &out.final_ident);
-        session_message(a, "Saved (elevated) but directory sync failed; "
-                           "file may not be durable");
+        if (warn[0]) {
+            char msg[640];
+            snprintf(msg, sizeof msg,
+                     "%s Saved (elevated) but directory sync failed; file "
+                     "may not be durable.", warn);
+            tty_app_notice(a, msg);
+        } else {
+            session_message(a, "Saved (elevated) but directory sync failed; "
+                               "file may not be durable");
+        }
         break;
     case TTY_ELEV_RES_CHANGED:
         session_message_err(a, "The file changed on disk and was not saved. "

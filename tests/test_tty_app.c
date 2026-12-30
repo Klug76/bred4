@@ -10205,6 +10205,131 @@ UTEST(TtyApp, RenderTextOutRejectsControls)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, SaveWarnsOnUnrepresentableCharacters)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "\xf0\x9f\x98\x80");
+    app_step(&a);
+    char path[300];
+    td_path(&td, "lossy.txt", path, sizeof path);
+    TtySaveResult r = tty_session_save_as(&a, path, BRD_ENC_CP1251, false,
+                                           BRD_EOL_LF);
+    ASSERT_EQ(TTY_SAVE_OK, r);
+    ASSERT_TRUE(strstr(a.msg, "character(s) do not exist in") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "saved as '?'") != NULL);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveCleanDoesNotWarn)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "clean text\n");
+    app_step(&a);
+    a.msg[0] = 0;
+    char path[300];
+    td_path(&td, "clean.txt", path, sizeof path);
+    ASSERT_EQ(TTY_SAVE_OK, tty_session_save_as(&a, path, BRD_ENC_UTF8, false,
+                                               BRD_EOL_LF));
+    ASSERT_EQ(0, a.msg[0]);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveWarningTextCombinesStats)
+{
+    BrdSaveStats st = { .unrepr_row0 = -1 };
+    char buf[512];
+    tty_session_save_warning_text(&st, BRD_ENC_CP1251, buf, sizeof buf);
+    ASSERT_EQ(0, buf[0]);
+    st.unrepr_count = 2;
+    st.escape_count = 3;
+    st.odd_tail_shifted = true;
+    tty_session_save_warning_text(&st, BRD_ENC_CP1251, buf, sizeof buf);
+    ASSERT_TRUE(strstr(buf, "2 character(s) do not exist in") != NULL);
+    ASSERT_TRUE(strstr(buf, "3 undecodable byte(s)") != NULL);
+    ASSERT_TRUE(strstr(buf, "UTF-16 unit") != NULL);
+    char tiny[24];
+    tty_session_save_warning_text(&st, BRD_ENC_CP1251, tiny, sizeof tiny);
+    ASSERT_TRUE(strlen(tiny) < sizeof tiny);
+    ASSERT_TRUE(tiny[0] != 0);
+}
+
+UTEST(TtyApp, ElevateSaveWarnsOnStats)
+{
+    FakeElev fe;
+    fe_install(&fe, TTY_ELEV_PRE_OK, TTY_ELEV_RES_OK);
+    fe.final_ident.size = 8;
+    fe.final_ident.mtime_ns = 123;
+    fe.final_ident.mode = 0100644;
+    fe.final_ident.nlink = 1;
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_write(&td, "doc.txt", "start\n"));
+    ASSERT_EQ(0, chmod(td.dir, 0555));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    a.sess.encoding = BRD_ENC_CP1251;
+    app_feed(&a, "\xf0\x9f\x98\x80");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_ELEVATE, (int)a.confirm_goal);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(1, fe.run_calls);
+    ASSERT_FALSE(tty_session_dirty(&a));
+    ASSERT_TRUE(strstr(a.msg, "character(s) do not exist in") != NULL);
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td.dir, 0755));
+
+    TempDir td2;
+    ASSERT_TRUE(td_make(&td2));
+    ASSERT_TRUE(td_write(&td2, "doc.txt", "start\n"));
+    ASSERT_EQ(0, chmod(td2.dir, 0555));
+    fe.result = TTY_ELEV_RES_UNVERIFIED;
+    fe.run_calls = 0;
+    fake_init(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td2, "doc.txt", (char[300]){0},
+                                          300)));
+    app_step(&a);
+    a.sess.encoding = BRD_ENC_CP1251;
+    app_feed(&a, "\xf0\x9f\x98\x80");
+    app_step(&a);
+    app_feed(&a, "\x13");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(1, fe.run_calls);
+    ASSERT_TRUE(strstr(a.msg, "Saved (elevated; verified by child)") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "character(s) do not exist in") != NULL);
+    tty_app_close(&a);
+    ASSERT_EQ(0, chmod(td2.dir, 0755));
+    fe_uninstall();
+}
+
 UTEST(TtyApp, CloseOnZeroedApp)
 {
     BrdTtyApp a;

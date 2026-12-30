@@ -232,7 +232,7 @@ typedef struct BrdTtyApp {
     uint32_t   paste_target_gen;
     uint32_t   paste_target_doc_id;
     uint32_t   mb_gen;              /* minibuffer surface generation */
-    char       msg[160];              /* transient statusline message */
+    char       msg[512];              /* transient statusline message */
     uint64_t   msg_hold_us;           /* 0 = clear on the next input */
     bool       msg_error;             /* paint the status message as an error */
     char       find_info[32];         /* last find result, a detail field */

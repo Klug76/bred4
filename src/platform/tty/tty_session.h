@@ -4,6 +4,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_file.h"
 #include "core/brd_indent.h"
+#include "core/brd_save.h"
 #include "platform/tty/tty_file_io.h"
 
 /*
@@ -63,6 +64,10 @@ typedef enum {
  * permission error NEED_ELEVATE means the guard accepted the elevated
  * path and pending.canonical/requested are ready for the dialog. */
 TtySaveResult tty_session_save(struct BrdTtyApp *a);
+
+/* One-line warning for lossy serialization stats; empty when clean. */
+void tty_session_save_warning_text(const BrdSaveStats *stats,
+                                   BrdEncoding enc, char *out, size_t cap);
 
 /* Save As: write to `path` with the chosen options; the session adopts
  * them only after the write succeeds (or is NOT_DURABLE). On NEED_ELEVATE
