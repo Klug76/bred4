@@ -5373,6 +5373,85 @@ UTEST(TtyApp, FindRangeInvalidatedByEdit)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, LiveFindRebuildsOnRangeToggle)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "one two one\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;1;2M");
+    app_feed(&a, "\x1b[<32;4;2M");   /* select the first "one" */
+    app_step(&a);
+    app_feed(&a, "\x06");            /* Find */
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "one");
+    app_step(&a);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_EQ(2, a.find_hl_count);
+
+    app_feed(&a, "\x1bs");           /* Find in Selection on */
+    app_step(&a);
+    ASSERT_TRUE(a.find_range.active);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_EQ(1, a.find_hl_count);
+
+    app_feed(&a, "\x1bs");           /* off: whole document again */
+    app_step(&a);
+    ASSERT_FALSE(a.find_range.active);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_EQ(2, a.find_hl_count);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, LiveFindClearsHighlightOnInvalidEscape)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "one two one\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "one");
+    app_step(&a);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_EQ(2, a.find_hl_count);
+    ASSERT_TRUE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+
+    a.mb.buf[0] = '\r';              /* unescape_ui rejects a raw CR */
+    a.needs_paint = false;
+    app_step(&a);                    /* new signature arms the debounce */
+    f.now += 100000;
+    app_step(&a);                    /* invalid escape clears the cache */
+    ASSERT_TRUE(a.find_hl == NULL);
+    ASSERT_EQ(0, a.find_hl_count);
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ReplaceAllConfirmsLargeRuns)
 {
     FakeOps f;

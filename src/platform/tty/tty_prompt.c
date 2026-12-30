@@ -597,6 +597,7 @@ static void live_clear(BrdTtyApp *a)
     a->find_hl_current = -1;
     a->find_hl_sig = 0;
     a->find_hl_pending = false;
+    a->needs_paint = true;
 }
 
 static uint64_t live_sig(BrdTtyApp *a, uint32_t flags)
@@ -608,8 +609,22 @@ static uint64_t live_sig(BrdTtyApp *a, uint32_t flags)
     }
     h ^= flags;
     h *= 0x100000001b3ull;
-    h ^= a->sess.doc->content_version;
+    uint64_t ver = a->sess.doc->content_version;
+    h ^= ver;
     h *= 0x100000001b3ull;
+    bool rng = a->find_range.active && a->find_range_ver == ver;
+    h ^= rng ? 1u : 0u;
+    h *= 0x100000001b3ull;
+    if (rng) {
+        h ^= (uint64_t)a->find_range.row0;
+        h *= 0x100000001b3ull;
+        h ^= (uint64_t)a->find_range.col0;
+        h *= 0x100000001b3ull;
+        h ^= (uint64_t)a->find_range.row1;
+        h *= 0x100000001b3ull;
+        h ^= (uint64_t)a->find_range.col1;
+        h *= 0x100000001b3ull;
+    }
     return h;
 }
 
