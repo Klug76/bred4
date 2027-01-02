@@ -1,1 +1,3 @@
 * -text
+handoff/**/*.md text eol=lf
+memo/**/*.md text eol=lf
